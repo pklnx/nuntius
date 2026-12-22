@@ -126,7 +126,7 @@ services:
   postgres:
     <<: *service
     profiles: [control]
-    image: postgres:18.6-trixie@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+    image: postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
     user: "999:999"
     read_only: true
     mem_limit: 384m
@@ -161,7 +161,7 @@ services:
   valkey:
     <<: *service
     profiles: [control]
-    image: valkey/valkey:9.2.0-trixie@sha256:1c2b25b09f354c66fe994733acdf12fcfd4bdf6f3bd92b88a93a70378d884056
+    image: valkey/valkey:9.2.1-trixie@sha256:1b0f8bddc9e92cfb06880738844dcfab84133c7b6a4825f5379cfcd7b8d53c70
     user: "999:999"
     read_only: true
     mem_limit: 256m
@@ -638,7 +638,7 @@ services:
   groupware-memcached:
     <<: *service
     profiles: [groupware]
-    image: memcached:1.6.45-trixie@sha256:a395a1bcf5e0e2b0fa4a0142e12b4e24a2320ba4b7c6ffa8655a1a86e8f29dee
+    image: memcached:1.6.46-trixie@sha256:bb8bea16b4cd536df6d0953ee213ab00efcc9a054b3119992a7f57ba13aa91ff
     user: "11211:11211"
     read_only: true
     mem_limit: 64m
