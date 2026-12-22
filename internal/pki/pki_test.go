@@ -314,13 +314,14 @@ func TestVerifyClientShape(t *testing.T) {
 		t.Fatalf("crafted base certificate: %v", err)
 	}
 	cases := map[string]func(*x509.Certificate){
-		"no EKU":       func(c *x509.Certificate) { c.ExtKeyUsage = nil },
-		"two EKUs":     func(c *x509.Certificate) { c.ExtKeyUsage = append(c.ExtKeyUsage, x509.ExtKeyUsageServerAuth) },
-		"any EKU":      func(c *x509.Certificate) { c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageAny} },
-		"two URI SANs": func(c *x509.Certificate) { c.URIs = append(c.URIs, mustURL(t, "nuntius:store:4")) },
-		"a DNS SAN":    func(c *x509.Certificate) { c.DNSNames = []string{"s1.store.nuntius.internal"} },
-		"CA:TRUE":      func(c *x509.Certificate) { c.IsCA = true },
-		"bad URI":      func(c *x509.Certificate) { c.URIs = []*url.URL{mustURL(t, "nuntius:store:03")} },
+		"no EKU":             func(c *x509.Certificate) { c.ExtKeyUsage = nil },
+		"two EKUs":           func(c *x509.Certificate) { c.ExtKeyUsage = append(c.ExtKeyUsage, x509.ExtKeyUsageServerAuth) },
+		"any EKU":            func(c *x509.Certificate) { c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageAny} },
+		"two URI SANs":       func(c *x509.Certificate) { c.URIs = append(c.URIs, mustURL(t, "nuntius:store:4")) },
+		"a DNS SAN":          func(c *x509.Certificate) { c.DNSNames = []string{"s1.store.nuntius.internal"} },
+		"CA:TRUE":            func(c *x509.Certificate) { c.IsCA = true },
+		"bad URI":            func(c *x509.Certificate) { c.URIs = []*url.URL{mustURL(t, "nuntius:store:03")} },
+		"foreign URI scheme": func(c *x509.Certificate) { c.URIs = []*url.URL{mustURL(t, "example:store:3")} },
 	}
 	for name, change := range cases {
 		tmpl := base()
