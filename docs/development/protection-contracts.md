@@ -63,7 +63,7 @@ The recorded local image executions report:
 | Component | Actual executable/source |
 | --- | --- |
 | rspamd | `4.3.0-git.25c9ecc95`; upstream source `25c9ecc959b328834557a8a48013d39dbeced464` |
-| Valkey | `9.2.0`, jemalloc 5.3.0 (`valkey-server --version` of the pinned image, #52) |
+| Valkey | `9.2.1`, jemalloc 5.3.0 (`valkey-server --version` of the pinned image, #52) |
 | ClamAV and freshclam | `1.4.7` |
 | Postfix | `3.10.13` |
 | Unbound | `1.26.2`, validator module compiled in |
