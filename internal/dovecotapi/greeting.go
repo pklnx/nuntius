@@ -75,7 +75,7 @@ func parseGreeting(line []byte) (Greeting, error) {
 		return Greeting{}, ErrNotYet
 	}
 	fields := bytes.Split(text, []byte(" "))
-	if len(fields) != 4 || string(fields[0]) != "Keepia" || string(fields[1]) != "ready" || !hex16(fields[2]) || !hex16(fields[3]) {
+	if len(fields) != 4 || string(fields[0]) != "Nuntius" || string(fields[1]) != "ready" || !hex16(fields[2]) || !hex16(fields[3]) {
 		return Greeting{}, ErrProtocol
 	}
 	return Greeting{Marker: string(fields[2]), Start: string(fields[3])}, nil

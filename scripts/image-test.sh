@@ -1127,7 +1127,10 @@ dovecot)
 	;;
 keepia)
 	out=$(docker run --rm --name "$prefix-smoke" --network none "$ref" --version)
-	case $out in "nuntius version "*) ;; *) fail "--version printed '$out'" ;; esac
+	# A regular expression, so that the binary's name is no word of its own:
+	# tools/check-image-pins would take it for the Compose wrapper in the
+	# repository's root and follow that file.
+	[[ $out =~ ^nuntius\ version\ . ]] || fail "--version printed '$out'"
 	pass "smoke: $out"
 	check_config 65532:65532
 	# The copied SHA-crypt core's full BSD notice and provenance travel with

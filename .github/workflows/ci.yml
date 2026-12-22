@@ -104,7 +104,7 @@ jobs:
       - run: sh scripts/check-go-toolchain-test.sh
       # The shell scripts that are tested without Docker: check-source with
       # source-listing.sh, the SOGo stop wrapper nuntius-sogod (#55), the
-      # edge address guard (#61) and test 7's km failure cause (#69).
+      # edge address guard (#61) and test 7's wrapper failure cause (#69).
       - run: make image-scripts-test
       - run: python3 images/dovecot/source_test.py
       # The release scripts (#27 tests 14 and 15): scripts/version-policy.sh
@@ -457,7 +457,7 @@ jobs:
           NUNTIUS_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
           NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
         run: bash scripts/compose-test.sh
-      # Test 7: km runs nuntius in the running template. serve has
+      # Test 7: the wrapper runs nuntius in the running template. serve has
       # applied the migrations at its start, so migrate finds none to
       # apply, and status lists version 1 as applied.
       - name: ./nuntius migrate (test 7)
@@ -489,14 +489,14 @@ jobs:
           NUNTIUS_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
           NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
         run: bash scripts/nuntius-cli-test.sh
-      # Test 7's counter-case: with a wrong database password km must fail.
-      # Compose recreates postgres (same volume, so the old password
+      # Test 7's counter-case: with a wrong database password the wrapper must
+      # fail. Compose recreates postgres (same volume, so the old password
       # stays) and nuntius, whose serve then cannot log in, so Docker
-      # restarts nuntius again and again. km's exec meets that loop (#61):
-      # the step asserts each link of that chain, in the new nuntius
+      # restarts nuntius again and again. The wrapper's exec meets that loop
+      # (#61): the step asserts each link of that chain, in the new nuntius
       # container only. How the exec fails depends on where it lands in
       # the loop (#69), so scripts/nuntius-failure-cause.sh decides by what
-      # does not: km reached its exec (its sh -x trace), nuntius did
+      # does not: the wrapper reached its exec (its sh -x trace), nuntius did
       # not crash (exit 2, panic), and its own error, if it printed one,
       # is SQLSTATE 28P01. Any other exec failure counts as the loop.
       - name: ./nuntius with a wrong database password fails (test 7)
@@ -512,9 +512,9 @@ jobs:
           since=$(date +%s)
           rc=0
           out=$(PS4='+ ' sh -x ./nuntius migrate status 2>&1) || rc=$?
-          echo "km exited $rc: $out"
-          # Why km failed: at its exec, because of nuntius's restart loop.
-          # Anything else, also before the exec, fails the step.
+          echo "the wrapper exited $rc: $out"
+          # Why the wrapper failed: at its exec, because of nuntius's restart
+          # loop. Anything else, also before the exec, fails the step.
           sh scripts/nuntius-failure-cause.sh "$rc" "$out"
           # nuntius restarts because serve cannot log in. Docker counts a
           # restart, after the run's log is copied, before it reports the

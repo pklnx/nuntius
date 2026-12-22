@@ -29,11 +29,11 @@ COPY internal ./internal
 RUN --network=none CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
       -o /out/nuntius ./cmd/nuntius \
- && mkdir -p /out/nuntius/kek /out/nuntius/control-gate /out/nuntius/gate /out/nuntius/gate-status \
-      /out/nuntius/agent-identity /out/nuntius/agent-journal /out/nuntius/agent-staging \
-      /out/nuntius/agent-token /out/nuntius/agent-proof /out/nuntius/edge-replica \
-      /out/nuntius/store-gate /out/nuntius/edge-gate \
-      /out/nuntius/store-gate-status /out/nuntius/edge-gate-status \
+ && mkdir -p /out/lib/kek /out/lib/control-gate /out/lib/gate /out/lib/gate-status \
+      /out/lib/agent-identity /out/lib/agent-journal /out/lib/agent-staging \
+      /out/lib/agent-token /out/lib/agent-proof /out/lib/edge-replica \
+      /out/lib/store-gate /out/lib/edge-gate \
+      /out/lib/store-gate-status /out/lib/edge-gate-status \
       /out/dovecot/store-dovecot /out/dovecot/edge-dovecot \
  && mkdir -p /out/edge-replica /out/edge-auth /out/edge-maps /out/edge-status
 
@@ -50,7 +50,7 @@ COPY --chmod=u=rwX,go=rX LICENSE NOTICE /usr/share/doc/nuntius/
 # copies a mount point's owner and mode into a new, empty named volume, so
 # nuntius-kek and control-gate-pki start that way and serve can create the
 # KEK and the gate bundle there at its first start.
-COPY --from=build --chown=65532:65532 --chmod=0700 /out/nuntius /var/lib/nuntius
+COPY --from=build --chown=65532:65532 --chmod=0700 /out/lib /var/lib/nuntius
 COPY --from=build --chown=65532:1000 --chmod=0750 /out/dovecot /var/lib/nuntius
 # nuntius-edge's mount points (edge-service.md, "Compose service"): a fresh
 # named volume takes these owners and modes, which the edge service checks

@@ -7,7 +7,7 @@
 #     (the override variable stays, so a verified local image ID still
 #     works), and no build: section;
 #   - .env.example without NUNTIUS_REGISTRY and NUNTIUS_VERSION;
-#   - deploy/, km (mode 0755, unchanged), LICENSE, NOTICE, README.txt and,
+#   - deploy/, nuntius (mode 0755, unchanged), LICENSE, NOTICE, README.txt and,
 #     when given, SOURCES.md;
 #   - images.txt: canonical rows "<name> sha256:<index>", all six artifacts.
 # It fails unless all six artifacts have digests, all six own images were
@@ -24,7 +24,7 @@
 #   SOURCES_MD  the release's SOURCES.md (tools/release-sources)
 #
 # NUNTIUS_BUNDLE_SOURCE (tests only): the directory to read
-# docker-compose.yml, .env.example, km, LICENSE, NOTICE and deploy/ from;
+# docker-compose.yml, .env.example, nuntius, LICENSE, NOTICE and deploy/ from;
 # default the repository.
 set -eu
 
@@ -185,9 +185,9 @@ if grep -q 'NUNTIUS_REGISTRY\|NUNTIUS_VERSION' "$dir/.env.example"; then
 fi
 
 cp -R "$src/deploy" "$dir/deploy"
-cp -p "$src/km" "$dir/km"
-if [ ! -x "$dir/km" ]; then
-	echo "release-bundle: km is not executable" >&2
+cp -p "$src/nuntius" "$dir/nuntius"
+if [ ! -x "$dir/nuntius" ]; then
+	echo "release-bundle: nuntius is not executable" >&2
 	exit 1
 fi
 cp "$src/LICENSE" "$src/NOTICE" "$dir/"

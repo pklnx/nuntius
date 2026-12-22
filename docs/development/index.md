@@ -480,8 +480,8 @@ write), and the hash never appears in an audit row, an output or an error.
     one trailing newline or CRLF: for pipes and files.
   - On a terminal, `mailbox add` without a password flag, and
     `--password-stdin`, prompt twice without echo on stderr instead; the
-    two entries must match. Through `./nuntius` this needs km's stdin and stdout
-    at a terminal ([Wrapper](#wrapper)).
+    two entries must match. Through `./nuntius` this needs the wrapper's
+    stdin and stdout at a terminal ([Wrapper](#wrapper)).
   - A new password has 12 to 256 characters of valid UTF-8 without control
     characters. nuntius stores it as Argon2id with 64 MiB, 3 passes
     and one lane, a 16-byte salt and a 32-byte tag, in Dovecot's form:
@@ -520,12 +520,17 @@ write), and the hash never appears in an audit row, an output or an error.
 `./nuntius migrate`. The local flow is:
 
 ```sh
-make images      # build the images, the only local build path
-./nuntius migrate     # then run nuntius commands
+make images         # build the images, the only local build path
+./nuntius migrate   # then run nuntius commands
 ```
 
-`./nuntius` never builds (#56), so a CI job can run it without a second, unchecked
-build path. The only images it pulls are upstream images pinned by digest,
+The wrapper is a tracked shell script. The binary `make build` writes is
+`bin/nuntius`; never build it into the repository's root, where it would
+replace the wrapper (a plain `go build ./cmd/nuntius` there refuses to
+overwrite the script).
+
+`./nuntius` never builds (#56), so a CI job can run it without a second,
+unchecked build path. The only images it pulls are upstream images pinned by digest,
 and it pulls them by that digest. In order:
 
 1. If no Docker daemon is reachable, it stops with docker's own error.
@@ -535,22 +540,23 @@ and it pulls them by that digest. In order:
    store. Nothing has been started yet. For a missing image:
    - an upstream image pinned by digest (`…@sha256:…`) is pulled by that
      digest (`docker pull -q -- <image>`), which is content-addressed. If
-     the pull fails, km exits non-zero with docker's error and the image;
-   - for any other image, km exits non-zero and names the image and `make
-     images`.
+     the pull fails, the wrapper exits non-zero with docker's error and the
+     image;
+   - for any other image, the wrapper exits non-zero and names the image and
+     `make images`.
 3. It starts `postgres` (`docker compose up -d --wait --no-build --pull
    never postgres`) and `nuntius` (`docker compose up -d --no-build --pull
    never nuntius`). Every image, including those of all dependencies, is in
    the local store by now, so neither call builds or pulls.
 4. It runs the command in the running container (`docker compose exec -T
    nuntius nuntius …`). Its exit status is the command's. Only when
-   km's own stdin **and** stdout are terminals does it leave out `-T`, so
-   that nuntius gets a terminal for its no-echo password prompt
+   the wrapper's own stdin **and** stdout are terminals does it leave out
+   `-T`, so that nuntius gets a terminal for its no-echo password prompt
    ([Operator CLI](#operator-cli)). Piped or in CI it keeps `-T`: that
-   exec line is km's last line, unchanged, because
+   exec line is the wrapper's last line, unchanged, because
    `scripts/nuntius-failure-cause.sh` matches its trace. With stdin at a
-   terminal but stdout piped, km keeps `-T` and the host terminal echoes
-   what is typed: use `--password-stdin` there.
+   terminal but stdout piped, the wrapper keeps `-T` and the host terminal
+   echoes what is typed: use `--password-stdin` there.
 
 That is the contract the Compose template of #5 meets; the image's health
 probe is `nuntius healthcheck` (exit 0 when `/healthz` answers 200),
@@ -672,7 +678,7 @@ below.
 make images                       # every image into the local Docker store, tag $(VERSION)
 make image-test IMAGE=postfix     # smoke, health and reload tests of one built image
 make image-pins-test image-pins   # the pin check: tests, then the repository
-make image-scripts-test           # check-source, source-listing.sh, nuntius-sogod, edge guard, km failure cause, LICENSE/NOTICE copies in images/common (no Docker, no network)
+make image-scripts-test           # check-source, source-listing.sh, nuntius-sogod, edge guard, wrapper failure cause, LICENSE/NOTICE copies in images/common (no Docker, no network)
 ```
 
 - **Pins.** Base images and the `# syntax=` frontend are pinned by tag and

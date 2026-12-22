@@ -1,5 +1,5 @@
 #!/bin/sh
-# km: run nuntius commands through Docker Compose.
+# nuntius: run nuntius commands through Docker Compose.
 #
 #   ./nuntius migrate
 #   ./nuntius migrate status
@@ -7,12 +7,12 @@
 #
 # Starts PostgreSQL (Compose service postgres) and the Compose service
 # nuntius if needed, then runs `nuntius <arguments>` in the running
-# nuntius container. km never builds an image (#56) and pulls only upstream
-# images pinned by digest: the own images are built only by `make images`
-# or CI's checked build. If one of them is not in the local Docker store,
-# km stops before starting anything and names `make images`. Docker
+# nuntius container. The wrapper never builds an image (#56) and pulls only
+# upstream images pinned by digest: the own images are built only by `make
+# images` or CI's checked build. If one of them is not in the local Docker
+# store, it stops before starting anything and names `make images`. Docker
 # Compose's progress output is hidden. The exit status is the command's.
-# CI's test 7 runs km under `sh -x` and logs the trace: never expand a
+# CI's test 7 runs the wrapper under `sh -x` and logs the trace: never expand a
 # secret in a shell word here.
 set -eu
 
@@ -21,12 +21,12 @@ cd "$(dirname "$0")"
 # A daemon that cannot be reached is not a missing image: stop with
 # docker's own error.
 if ! docker version --format '{{.Server.Version}}' >/dev/null; then
-	echo "km: the Docker daemon is not reachable (see docker's error above)." >&2
+	echo "nuntius: the Docker daemon is not reachable (see docker's error above)." >&2
 	exit 1
 fi
 
 # The images of postgres, nuntius and every service they depend on, one
-# per line. Assigned on its own, so that set -e stops km when config
+# per line. Assigned on its own, so that set -e stops the wrapper when config
 # fails.
 images=$(docker compose --progress quiet config --images postgres nuntius)
 set -f
@@ -38,13 +38,13 @@ for image in $images; do
 	*@sha256:*)
 		# Upstream, pinned by digest: a pull by digest is content-addressed.
 		if ! docker pull -q -- "$image" >/dev/null; then
-			echo "km: could not pull $image (see docker's error above)." >&2
+			echo "nuntius: could not pull $image (see docker's error above)." >&2
 			exit 1
 		fi
 		;;
 	*)
-		echo "km: the image $image (Compose service postgres or nuntius, or a service they depend on) is missing." >&2
-		echo "km: build it with \`make images\`; km does not build or pull images." >&2
+		echo "nuntius: the image $image (Compose service postgres or nuntius, or a service they depend on) is missing." >&2
+		echo "nuntius: build it with \`make images\`; it does not build or pull images." >&2
 		exit 1
 		;;
 	esac
@@ -54,7 +54,7 @@ set +f
 # Every image is now in the local store, so neither up builds or pulls.
 docker compose --progress quiet up -d --wait --no-build --pull never postgres
 docker compose --progress quiet up -d --no-build --pull never nuntius
-# A terminal for nuntius only when km's own stdin and stdout are both
+# A terminal for nuntius only when the wrapper's own stdin and stdout are both
 # terminals (an operator typing a password at the no-echo prompt, #95):
 # then exec allocates a TTY. Piped or in CI it runs with -T, the last line,
 # whose trace scripts/nuntius-failure-cause.sh matches; keep it unchanged.

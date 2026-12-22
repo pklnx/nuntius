@@ -3,16 +3,16 @@
 # counter-case (#69). No Docker, no network. Run it with
 # `make image-scripts-test`.
 #
-# It feeds the classifier km's outputs one by one. The accepted ones are
-# the exec's messages seen when km's exec meets a nuntius in its restart
-# loop, behind the trace of a km that reached its exec: in CI (Engine
-# 28.0.4: "is restarting", "cannot exec in a stopped container", and
-# migrate's own SQLSTATE 28P01) and in 400 local runs of km's up and exec
-# against a container that exits 30 ms after each start (Engine 29.9.2,
+# It feeds the classifier the wrapper's outputs one by one. The accepted ones
+# are the exec's messages seen when the wrapper's exec meets a nuntius in its
+# restart loop, behind the trace of a wrapper that reached its exec: in CI
+# (Engine 28.0.4: "is restarting", "cannot exec in a stopped container", and
+# migrate's own SQLSTATE 28P01) and in 400 local runs of the wrapper's up and
+# exec against a container that exits 30 ms after each start (Engine 29.9.2,
 # containerd 2.4.2, runc 1.5.2). The refused ones are every other reason.
-# TestWrapperFailureCause (cmd/nuntius/wrapper_test.go) runs the real ./nuntius with
-# sh -x and a fake docker through the classifier, so a change of km's exec
-# line, which the classifier looks for, fails there.
+# TestWrapperFailureCause (cmd/nuntius/wrapper_test.go) runs the real ./nuntius
+# with sh -x and a fake docker through the classifier, so a change of the
+# wrapper's exec line, which the classifier looks for, fails there.
 set -u
 
 cd "$(dirname "$0")/.."
@@ -51,13 +51,13 @@ check() {
 	fi
 }
 
-# exec <ok|fail> <exit status> <exec output>: km reached its exec.
+# exec <ok|fail> <exit status> <exec output>: the wrapper reached its exec.
 exec_case() {
 	check "$1" "$2" "$trace
 $3" "exit $2: $(printf '%s' "$3" | head -n 1 | cut -c1-60)"
 }
 
-# ---- Part 1: accepted, km's exec met nuntius's restart loop ----
+# ---- Part 1: accepted, the wrapper's exec met nuntius's restart loop ----
 # Refused while restarting (CI, and 273 of the 400 local runs).
 exec_case ok 1 "Error response from daemon: Container $id is restarting, wait until the container is running"
 # migrate ran in a live run of nuntius and failed its own login (CI).
@@ -79,9 +79,9 @@ exec_case ok 128 "FailedPrecondition: container $id init process is not running:
 exec_case ok 127 'OCI runtime exec failed: exec failed: unable to create new parent process: namespace path …'
 
 # ---- Part 1: refused, every other reason ----
-# km succeeded.
+# The wrapper succeeded.
 check fail 0 "$trace
-00001_baseline.sql   applied   2026-11-12" "km succeeded"
+00001_baseline.sql   applied   2026-11-12" "the wrapper succeeded"
 # nuntius ran and failed for another reason, also with a runtime
 # message beside it.
 exec_case fail 1 'error: connect to database: failed to connect to `user=nuntius database=nuntius`: 172.29.1.11:5432 (172.29.1.11): dial error: dial tcp 172.29.1.11:5432: connect: connection refused'
@@ -99,25 +99,25 @@ main.runMigrate(...)'
 exec_case fail 2 'fatal error: concurrent map writes'
 exec_case fail 2 ''
 exec_case fail 137 'goroutine 7 [chan receive]:'
-# A traced line after km's exec line (#70, N1): km's exec is its last
-# command, so such a line can only come from a traced value with a
+# A traced line after the wrapper's exec line (#70, N1): the wrapper's exec is
+# its last command, so such a line can only come from a traced value with a
 # newline in it.
 exec_case fail 1 "+ docker compose --progress quiet up -d --no-build --pull never nuntius
 Error response from daemon: Container $id is restarting, wait until the container is running"
-# km stopped before its exec: no traced exec line, whatever the message,
-# even one that names a restarting container or the wrong password.
+# The wrapper stopped before its exec: no traced exec line, whatever the
+# message, even one that names a restarting container or the wrong password.
 check fail 1 "+ cd .
 + docker version --format {{.Server.Version}}
 Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?
-km: the Docker daemon is not reachable (see docker's error above)." "daemon not reachable"
+nuntius: the Docker daemon is not reachable (see docker's error above)." "daemon not reachable"
 check fail 1 "+ docker image inspect -- ghcr.io/keepia/mail:dev
-km: the image ghcr.io/keepia/mail:dev (Compose service postgres or nuntius, or a service they depend on) is missing." "image missing"
+nuntius: the image ghcr.io/keepia/mail:dev (Compose service postgres or nuntius, or a service they depend on) is missing." "image missing"
 check fail 1 "+ docker compose --progress quiet up -d --wait --no-build --pull never postgres
 container nuntius-postgres-1 is restarting, wait until the container is running
 dependency failed to start: container nuntius-postgres-1 is unhealthy" "postgres up failed"
 check fail 1 "+ docker compose --progress quiet up -d --no-build --pull never nuntius
 Error response from daemon: password authentication failed (SQLSTATE 28P01)" "nuntius up failed"
-# An exec line that is not km's.
+# An exec line that is not the wrapper's.
 check fail 1 "+ exec docker compose exec -T postgres psql
 Error response from daemon: Container $id is restarting, wait until the container is running" "another exec"
 check fail 1 "" "no output"

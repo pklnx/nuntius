@@ -352,7 +352,7 @@ var releaseCases = []releaseCase{
 		nil, []string{"job attest: step 3 uses other/sign@" + sha40 + ", which is not one of this job's actions", "job attest has 23 steps; the release policy has exactly 22"}},
 	{"fail-27-4b-attest-assets-github-env", inJob("attest-assets", "      - uses: actions/attest@", "      - run: echo \"BASH_ENV=$PWD/x\" >>\"$GITHUB_ENV\"\n      - uses: actions/attest@"),
 		nil, []string{"job attest-assets: step 3 runs a text that is not one of this job's lines", "job attest-assets has 4 steps; the release policy has exactly 3"}},
-	{"fail-27-4b-release-km", inJob("release", "      - name: Create the tag\n", "      - run: ./nuntius/km migrate\n      - name: Create the tag\n"),
+	{"fail-27-4b-release-nuntius", inJob("release", "      - name: Create the tag\n", "      - run: ./nuntius/nuntius migrate\n      - name: Create the tag\n"),
 		nil, []string{"job release: step 3 runs a repository-relative command", "job release: step 3 runs a text that is not one of this job's lines", "job release has 6 steps"}},
 	{"fail-27-4b-sbom-subject", inJob("attest", "subject-digest: ${{ steps.subjects.outputs.postfix-amd64 }}", "subject-digest: ${{ steps.subjects.outputs.postfix }}"),
 		nil, []string{"job attest: step 9 must be exactly uses actions/attest@" + actionPins["actions/attest"]}},

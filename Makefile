@@ -149,7 +149,7 @@ image-pins:
 image-pins-test:
 	$(GO) test -count=1 ./tools/check-image-pins/
 
-## image-scripts-test: tests of source checks, SOGo, edge addresses, km failure cause, gate log waiting and the LICENSE/NOTICE copies (no Docker, no network)
+## image-scripts-test: tests of source checks, SOGo, edge addresses, wrapper failure cause, gate log waiting and the LICENSE/NOTICE copies (no Docker, no network)
 image-scripts-test:
 	python3 scripts/gate-log-wait-test.py
 	python3 scripts/gate-crl-fixture-test.py

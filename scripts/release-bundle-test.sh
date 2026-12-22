@@ -103,11 +103,11 @@ else
 	fail "override" "NUNTIUS_DOVECOT_IMAGE does not replace the image"
 fi
 
-# The exact file list, owner 0/0, km executable, SHA256SUMS.
+# The exact file list, owner 0/0, nuntius executable, SHA256SUMS.
 want_files=$(
 	cd "$repo"
 	echo nuntius
-	for f in .env.example LICENSE NOTICE README.txt SOURCES.md docker-compose.yml images.txt km; do
+	for f in .env.example LICENSE NOTICE README.txt SOURCES.md docker-compose.yml images.txt nuntius; do
 		echo "nuntius/$f"
 	done
 	find deploy | sed 's|^|nuntius/|'
@@ -127,7 +127,7 @@ if tar -tvzf "$tarball" | awk '{ print $2 }' | grep -vqx '0/0'; then
 else
 	pass
 fi
-if [ -x "$b/km" ] && cmp -s "$b/km" "$repo/km"; then pass; else fail "km" "not executable or changed"; fi
+if [ -x "$b/nuntius" ] && cmp -s "$b/nuntius" "$repo/nuntius"; then pass; else fail "nuntius" "not executable or changed"; fi
 for f in LICENSE NOTICE; do
 	if cmp -s "$b/$f" "$repo/$f"; then pass; else fail "$f" "missing or changed in the bundle"; fi
 done
@@ -199,7 +199,7 @@ source_copy() {
 	s=$tmp/src-$1
 	mkdir -p "$s"
 	cp -R "$repo/deploy" "$s/deploy"
-	cp -p "$repo/km" "$repo/.env.example" "$repo/docker-compose.yml" "$repo/LICENSE" "$repo/NOTICE" "$s/"
+	cp -p "$repo/nuntius" "$repo/.env.example" "$repo/docker-compose.yml" "$repo/LICENSE" "$repo/NOTICE" "$s/"
 	echo "$s"
 }
 s=$(source_copy build)
