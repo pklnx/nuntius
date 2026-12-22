@@ -1,4 +1,4 @@
-# Dovecot only from mail-dovecot (keepia/mail#38): a consumer on the vendor
+# Dovecot only from mail-dovecot (pklnx/nuntius#38): a consumer on the vendor
 # image (pinned, so rule 4 alone passes it), on another own image or on a
 # look-alike name, and a vendor Dovecot in any other service.
 services:

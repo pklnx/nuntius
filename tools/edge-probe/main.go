@@ -23,10 +23,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/password"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/password"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 type settings struct {

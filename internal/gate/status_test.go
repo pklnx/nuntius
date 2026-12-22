@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func TestStatusAppliedTruth(t *testing.T) {

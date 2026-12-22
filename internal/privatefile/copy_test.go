@@ -142,7 +142,7 @@ func TestPrivateCopyFrom(t *testing.T) {
 }
 
 // TestPrivateCopyFromAtAndDigest: the mtime is set on the temporary file
-// before the rename (keepia/mail#40, design 10), and Digest streams the
+// before the rename (pklnx/nuntius#40, design 10), and Digest streams the
 // checked file's SHA-256 with that mtime.
 func TestPrivateCopyFromAtAndDigest(t *testing.T) {
 	sourcePath, destinationPath := privateDir(t), privateDir(t)

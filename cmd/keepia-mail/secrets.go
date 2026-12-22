@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/mail/internal/secrets"
+	"github.com/pklnx/nuntius/internal/secrets"
 )
 
 func newSecretsCmd(o options) *cobra.Command {

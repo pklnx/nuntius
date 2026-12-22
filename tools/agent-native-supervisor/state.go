@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 func nativeAgentState(root, phase string) error {

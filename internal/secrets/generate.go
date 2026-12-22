@@ -12,8 +12,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // Names of the control secrets (CD9). Each anchor's key is

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/mail/internal/agentprotocol"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // A negative native assertion must use the actual HTTP status, and a response

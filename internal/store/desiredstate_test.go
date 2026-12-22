@@ -6,7 +6,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 func TestDesiredRevisionOverflowRollsBackWriters(t *testing.T) {

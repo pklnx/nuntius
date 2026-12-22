@@ -14,8 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/mail/internal/publictls"
-	"github.com/keepia/mail/internal/store/db"
+	"github.com/pklnx/nuntius/internal/publictls"
+	"github.com/pklnx/nuntius/internal/store/db"
 )
 
 // ErrTLSConflict requires preflight against a fresh complete state snapshot.

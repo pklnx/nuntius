@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/mail/internal/agent"
+	"github.com/pklnx/nuntius/internal/agent"
 )
 
 func newAgentCmd() *cobra.Command {

@@ -6,10 +6,10 @@ import (
 	"io/fs"
 	"slices"
 
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
-// The two keepia.conf renderings of the flat writer before keepia/mail#40
+// The two keepia.conf renderings of the flat writer before pklnx/nuntius#40
 // (main at e997dd4, internal/agent/render.go: edge-config and store-config).
 // Only a byte-identical file is the agent's own old file.
 var oldRenderings = [][]byte{
@@ -32,7 +32,7 @@ func flatNames(r Role) []string {
 }
 
 // MigrateFlat removes the flat writer's files from a role's volume (plan of
-// keepia/mail#40, design 11): edge client.pem and trust.pem, store
+// pklnx/nuntius#40, design 11): edge client.pem and trust.pem, store
 // mail-crypt-*.pem and trust.pem, their temporary files, and keepia.conf only
 // if it is byte for byte one of the two old renderings. users and master stay.
 // Each removed file must be the agent's regular 0440 file; the removal is

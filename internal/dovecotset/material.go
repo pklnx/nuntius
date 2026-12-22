@@ -1,6 +1,6 @@
 // Package dovecotset writes the agent's Dovecot material: versioned material
 // sets under sets/<seq>/ and the typed keepia.conf pointer that names one of
-// them (plan of keepia/mail#2, revision 2, designs 1 and 2). Every file name,
+// them (plan of pklnx/nuntius#2, revision 2, designs 1 and 2). Every file name,
 // path and setting is compiled here; wire data supplies only validated bytes
 // and tokens. Material is validated before anything is written, because a
 // Dovecot reload accepts readable but invalid material (dovecot-reload.md, M3e).

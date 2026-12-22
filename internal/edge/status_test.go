@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // statusSocket serves the real status server on a test Unix socket.

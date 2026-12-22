@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // testPass is a test passphrase of more than 16 characters.

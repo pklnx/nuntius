@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // TokenPrefix starts every join token (CD20).

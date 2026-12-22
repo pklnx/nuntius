@@ -1,5 +1,8 @@
 # Development
 
+This repository was `keepia/mail` until it moved on 2026-12-22; older commits
+and issues cite that name.
+
 The [agent publication primitives](agent-primitives.md) document the private gate
 status socket, durable counter reservations and journal/file recovery contract.
 
@@ -593,7 +596,7 @@ release (#5):
 | `ghcr.io/keepia/mail-unbound` | [`images/unbound/Dockerfile`](../../images/unbound/Dockerfile) | 10053, no capabilities | `unbound-control status` |
 | `ghcr.io/keepia/mail-olefy` | [`images/olefy/Dockerfile`](../../images/olefy/Dockerfile) | 10055, no capabilities | olefy's `PING` answered by `PONG` |
 | `ghcr.io/keepia/mail-sogo` | [`images/sogo/Dockerfile`](../../images/sogo/Dockerfile) | 10060, no capabilities | `GET /SOGo/` answered by an HTTP status line |
-| `ghcr.io/keepia/mail-dovecot` (edge and store Dovecot, `edge-addresses`; keepia/mail#38) | [`images/dovecot/Dockerfile`](../../images/dovecot/Dockerfile) | 1000:1000, no setuid or setgid file; edge Dovecot runs `keepia-dovecot-start edge` as 0:0 with five capabilities (keepia/mail#49) | IMAP `* OK ` and LMTP `220 ` greetings |
+| `ghcr.io/keepia/mail-dovecot` (edge and store Dovecot, `edge-addresses`; pklnx/nuntius#38) | [`images/dovecot/Dockerfile`](../../images/dovecot/Dockerfile) | 1000:1000, no setuid or setgid file; edge Dovecot runs `keepia-dovecot-start edge` as 0:0 with five capabilities (pklnx/nuntius#49) | IMAP `* OK ` and LMTP `220 ` greetings |
 
 Each Debian-based image lists its installed packages in
 `/usr/share/keepia/packages.txt`; the Keepia image has none, because it is
@@ -640,7 +643,7 @@ bash <repo>/scripts/source-listing.sh olefy.git <c>      # the manifest's lines,
 
 The [Dovecot source build](dovecot-source.md) uses exact commit archives,
 independent Git-tree manifests and a closed released auxiliary-data manifest.
-Every Dovecot consumer runs it (keepia/mail#38).
+Every Dovecot consumer runs it (pklnx/nuntius#38).
 
 For SOPE and SOGo at a new release `<v>`, for each of `sope SOPE` and
 `sogo SOGo` (shown for SOGo), also in a scratch directory:
@@ -759,7 +762,7 @@ docker compose up -d --wait --no-build --pull never
 
 With the edge profile, `--wait` fails until `keepia-edge` has a replica:
 its health is readiness (a loaded, fresh replica), and the agent that
-writes the replica comes with keepia/mail#2. Until then start the edge
+writes the replica comes with pklnx/nuntius#2. Until then start the edge
 role with `up -d` and expect `keepia-edge` unhealthy, every edge lookup
 temporary (`451 4.3.0`, `NO [UNAVAILABLE]`). Tests provision a synthetic
 replica with `scripts/edge-bootstrap-test.sh`
@@ -800,7 +803,7 @@ replica with `scripts/edge-bootstrap-test.sh`
   Unbound refuses everything but its health zone.
 - **Every container** drops all capabilities, runs with
   `no-new-privileges` and a fixed non-root uid. Two exceptions run a root
-  master: Postfix, and edge Dovecot (keepia/mail#49: root master with
+  master: Postfix, and edge Dovecot (pklnx/nuntius#49: root master with
   CHOWN KILL SETGID SETUID SYS_CHROOT, read-only root and mounts, login
   processes as their own uid in a chroot; [edge
   service](edge-service.md#privileges)). Each
@@ -920,7 +923,7 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   apply primitives (`scripts/dovecot-primitives-test.sh`: sets and
   `keepia.conf` through `doveconf -n`, the doveadm HTTP API on its Unix
   socket, marker and per-start token across reload and restart) and the
-  agent's Dovecot apply (`scripts/dovecot-apply-test.sh`, keepia/mail#40:
+  agent's Dovecot apply (`scripts/dovecot-apply-test.sh`, pklnx/nuntius#40:
   migration, first apply, data-only G, mail_crypt, deferral, refused set,
   API key, anvil restart; [agent](agent.md#native-dovecot-apply-fixture)). Then
   `scripts/compose-test.sh` (tests 6 and 8–14), `./km migrate` and `./km
@@ -953,20 +956,20 @@ the tests of `images/common/check-source`, `scripts/source-listing.sh`,
 network.
 
 `scripts/ci-docker-mirror.sh` and `scripts/check-go-toolchain.sh` (with its
-test) are byte-identical copies of keepia/archive's; `scripts/ci-pull-images.sh`
-is derived from keepia/archive's and differs from it in one comment only (the
+test) are byte-identical copies of pklnx/archivum's; `scripts/ci-pull-images.sh`
+is derived from pklnx/archivum's and differs from it in one comment only (the
 name of the image variable). Change them there first. `ci-pull-images.sh` is
 used by the `compose` job.
 
-`scripts/next-version.sh` is byte-identical with keepia/archive's at
+`scripts/next-version.sh` is byte-identical with pklnx/archivum's at
 `a5f19db` (sha256 `e030c0ac6503f5fd60e55d611e273eff8452a5fadbf71e3030a870cdea3e02fe`,
 unchanged since `6c11065`); change it there first. Its `last` reads
 `.github/previous-release` while the repository has no `vX.Y.Z` tag; `base`
-never does. The header's example (1.7.1) is keepia/archive's own value;
+never does. The header's example (1.7.1) is pklnx/archivum's own value;
 Keepia Mail's `.github/previous-release` holds 0.1.0, the last release
 before this repository started with a fresh history (process.md,
-"Releases"). keepia/archive's `next-version-test.sh` is not vendored: its
-last sections test keepia/archive's own release-bundle and release-notes
+"Releases"). pklnx/archivum's `next-version-test.sh` is not vendored: its
+last sections test pklnx/archivum's own release-bundle and release-notes
 scripts, so it cannot pass here. Instead `scripts/version-policy-test.sh`
 (test 14) covers the `next`, `last`, `base`, `pr` and `summary` behaviour
 Keepia relies on, `.github/previous-release` included, besides the 0.x
@@ -1064,7 +1067,7 @@ lives, also under a skipped path.
    template is started only with `--pull never`, but a plain `up` without
    it would honour the key, and `always` would pull an own image by tag
    over the verified one. Dovecot runs only from the source-built
-   `mail-dovecot` (keepia/mail#38): `edge-addresses`, `edge-dovecot` and
+   `mail-dovecot` (pklnx/nuntius#38): `edge-addresses`, `edge-dovecot` and
    `store-dovecot` must name `${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecot`
    (or `${KEEPIA_DOVECOT_IMAGE:-<that name>}`), and any other image that
    names Dovecot, such as the vendor `dovecot/dovecot` pinned by digest,
@@ -1532,7 +1535,7 @@ fixed lines above, and take no argument and no tag name:
   existing `X.Y.Z` of the same content is a no-op and any other is never
   overwritten. It puts out `digests` (image to index digest).
 - `-move-latest` (`latest`): first `git ls-remote --tags` of the constant
-  `https://github.com/keepia/mail` (an empty temp directory, no git config,
+  `https://github.com/pklnx/nuntius` (an empty temp directory, no git config,
   no inherited `GIT_*`, a 2-minute timeout): the highest `vX.Y.Z`
   (numeric; an annotated tag through its `^{}` line) must be `v$VERSION`
   on `GITHUB_SHA`. Then `X.Y.Z` must be the index job's digest, and

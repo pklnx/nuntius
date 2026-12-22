@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 
 	"golang.org/x/sys/unix"
 )

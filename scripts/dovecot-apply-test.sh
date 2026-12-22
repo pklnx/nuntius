@@ -1,6 +1,6 @@
 #!/bin/bash
 # The agent's Dovecot apply against real edge and store Dovecots
-# (keepia/mail#40, part 4a). Each phase runs TestDovecotApplyNative
+# (pklnx/nuntius#40, part 4a). Each phase runs TestDovecotApplyNative
 # (internal/agent/dovecot_native_test.go) as a new agent, as the agent runs:
 # uid 65532 with groups 1000 and 2528, no capabilities, read-only root, the
 # role volumes read-write and the doveadm API sockets read-only. Between
@@ -193,10 +193,10 @@ edge_keys='["build","cap_add","cap_drop","command","configs","depends_on","dns",
 
 # edge_create: edge Dovecot on the template's runtime. Deltas (listed in
 # docs/development/agent.md): the fixture dovecot.conf (edge.delta) and no
-# keepia.lua (fallback passdb); keepia/mail#44's agent volume read-only and
+# keepia.lua (fallback passdb); pklnx/nuntius#44's agent volume read-only and
 # doveadm socket directory (a tmpfs volume 0:2528 0750, nosuid, nodev,
 # noexec); KEEPIA_START from the container's environment, one token per
-# container (keepia/mail#44 moves it into keepia-dovecot-start).
+# container (pklnx/nuntius#44 moves it into keepia-dovecot-start).
 edge_create() {
 	local args=() x
 	args+=(--user "$(jq -r .user <<<"$edge_svc")")
@@ -286,7 +286,7 @@ mesh_subnet=$prefix.0/24
 new_network store
 store_ip=$prefix.10 store_gate=$prefix.20 agent_store=$prefix.30
 for v in bin state edge-conf edge-vmail edge-auth store-static edge-dovecot store-dovecot store-api; do new_volume "$v"; done
-# keepia/mail#44's doveadm socket directory: a tmpfs volume, nosuid, nodev,
+# pklnx/nuntius#44's doveadm socket directory: a tmpfs volume, nosuid, nodev,
 # noexec, 0:2528 0750 (keepia-dovecot-start checks it).
 docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
 	--opt o=nosuid,nodev,noexec,size=1m,uid=0,gid=2528,mode=0750 "$p-edge-api" >/dev/null

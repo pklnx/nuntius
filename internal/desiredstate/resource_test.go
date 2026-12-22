@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/secrets"
-	"github.com/keepia/mail/internal/testfixtures/publicationfixture"
+	"github.com/pklnx/nuntius/internal/secrets"
+	"github.com/pklnx/nuntius/internal/testfixtures/publicationfixture"
 )
 
 // This is a local preflight, not native cgroup acceptance. Run with -benchtime=1x.

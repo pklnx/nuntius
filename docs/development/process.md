@@ -10,7 +10,7 @@ coordinator's ([`CLAUDE.md`](../../CLAUDE.md),
 "Coordinator autonomy"). Labels carry these decisions.
 
 A bare `#N` in a file written before the move refers to the earlier private
-repository; text written after the move cites `keepia/mail#N`.
+repository; text written after the move cites `pklnx/nuntius#N`.
 
 ## 1. Issue
 
@@ -21,7 +21,7 @@ Every change starts as a GitHub issue:
 - Findings from test reports become issues, one per topic, with a link to
   the report.
 - Security problems go to the
-  [private vulnerability report](https://github.com/keepia/mail/security/advisories/new),
+  [private vulnerability report](https://github.com/pklnx/nuntius/security/advisories/new),
   not to a public issue.
 
 ## 2. Plan
@@ -210,7 +210,7 @@ the exact commit proposed for release.
      evidence of which jobs ran (run 43420238830 concluded "success" with
      four release jobs skipped). The coordinator reads the jobs of the
      **latest attempt** only, `GET
-     repos/keepia/mail/actions/runs/<id>/attempts/<run_attempt>/jobs?per_page=100`
+     repos/pklnx/nuntius/actions/runs/<id>/attempts/<run_attempt>/jobs?per_page=100`
      (REST; the default page holds 30 jobs, and a dry run lists 33): that
      list holds the jobs carried over from earlier attempts
      too; earlier attempts are context, not gates. Every expected job
@@ -266,7 +266,7 @@ the exact commit proposed for release.
    - **after the first release from the public repository, the maintainer
      makes the six GHCR packages** (`mail`, `mail-postfix`, `mail-unbound`,
      `mail-olefy`, `mail-sogo`, `mail-dovecot`) **public and checks that
-     each is linked to keepia/mail** (package settings). That release
+     each is linked to pklnx/nuntius** (package settings). That release
      creates them fresh. New packages may start private; until then the bundle's
      `docker compose pull` fails for anyone else. Later releases check that
      they still are; newly added image packages require the same public/link

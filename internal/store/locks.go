@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/keepia/mail/internal/store/db"
+	"github.com/pklnx/nuntius/internal/store/db"
 )
 
 // PostgreSQL advisory locks of Keepia Mail, in the two-int4 form

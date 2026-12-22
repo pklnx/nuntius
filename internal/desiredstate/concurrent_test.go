@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/secrets"
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/store/storetest"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/secrets"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func TestConcurrentMasterHashInstallationPreservesFirstSalt(t *testing.T) {

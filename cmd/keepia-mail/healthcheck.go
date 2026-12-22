@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/mail/internal/config"
+	"github.com/pklnx/nuntius/internal/config"
 )
 
 // healthcheckTimeout bounds the whole health request.

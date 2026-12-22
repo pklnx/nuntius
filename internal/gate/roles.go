@@ -3,7 +3,7 @@ package gate
 import (
 	"slices"
 
-	"github.com/keepia/mail/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 // Role is a gate's role (architecture §5a).

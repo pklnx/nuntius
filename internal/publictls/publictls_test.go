@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/testfixtures/publictlsfixture"
+	"github.com/pklnx/nuntius/internal/testfixtures/publictlsfixture"
 )
 
 var names = []string{"mail.example.org"}

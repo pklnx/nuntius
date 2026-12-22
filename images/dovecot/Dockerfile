@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-# #156 source build; edge and store Dovecot run it (keepia/mail#38). This ABI
+# #156 source build; edge and store Dovecot run it (pklnx/nuntius#38). This ABI
 # is NOT #157's lifetime-v1 ABI or an activation capability.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS core-source
 ADD --checksum=sha256:86b505af09f05134213165016e11fabb169da8ab290460a90bc475dcfc19b3d6 https://api.github.com/repos/dovecot/core/tarball/0cbb641e3e88d1616c2e8c1ff109c67c0985ddc6 /tmp/core.tar.gz
@@ -33,15 +33,15 @@ COPY --from=build /out/ /
 COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/keepia-mail/
 COPY --chmod=0755 dovecot/keepia-health /usr/local/bin/keepia-health
 COPY --chmod=0644 dovecot/loader.conf /etc/ld.so.conf.d/keepia-dovecot.conf
-# The edge's start check (keepia/mail#49): refuses a wrong runtime, then
+# The edge's start check (pklnx/nuntius#49): refuses a wrong runtime, then
 # runs the root master (edge-service.md, "Privileges").
 COPY --chmod=0755 dovecot/keepia-dovecot-start /usr/local/bin/keepia-dovecot-start
-# Identities (keepia/mail#49, design 1): vmail 1000 runs the store and the
+# Identities (pklnx/nuntius#49, design 1): vmail 1000 runs the store and the
 # edge's auth, auth worker, stats, anvil, log and LMTP proxy; dovenull 2527
 # (no home, no shell, no supplementary group) runs the edge's chrooted login
 # processes; keepia-edge-auth 2526 is the auth socket's group, held only by
 # the edge's auth workers; keepia-dovecot-api 2528 is the group of the
-# agent-only doveadm socket (keepia/mail#44). /run/dovecot is 0755 for the
+# agent-only doveadm socket (pklnx/nuntius#44). /run/dovecot is 0755 for the
 # store, so Dovecot does not fix its mode at every start. The image's
 # setuid and setgid bits are stripped: the edge master runs as root
 # (defence in depth beside no-new-privileges; check-install scans for them).

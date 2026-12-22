@@ -2,7 +2,7 @@
 
 `keepia-mail agent` joins a server and publishes its validated role files. It needs
 neither a database URL nor a KEK. It reloads edge and store Dovecot through their
-doveadm API sockets (keepia/mail#40, "Dovecot apply messages" below) but does not
+doveadm API sockets (pklnx/nuntius#40, "Dovecot apply messages" below) but does not
 activate a store; `configuration_incomplete` is expected until the subsequent
 integration is installed. See the [agent contract](../development/agent.md) for the exact files,
 permissions and resource limits.
@@ -56,7 +56,7 @@ publication remains refused even after agent restart. Recovery of a simultaneous
 control and agent disk rollback is not claimed.
 
 **No image downgrade across the journal upgrade.** A release with journal
-version 2 (keepia/mail#39) upgrades a version 1 journal once when the agent
+version 2 (pklnx/nuntius#39) upgrades a version 1 journal once when the agent
 starts. An older agent image refuses the upgraded journal with `agent journal
 recovery required`; going back to it is not supported. Keep the journal volume
 and start the newer image again.
@@ -76,7 +76,7 @@ enforce its original signed deadline independently of agent/control health.
 ## Dovecot apply messages
 
 The agent logs these on stderr with `volume=edge-dovecot` or
-`volume=store-dovecot` (keepia/mail#40, part 4a). Mail data (users, master
+`volume=store-dovecot` (pklnx/nuntius#40, part 4a). Mail data (users, master
 passwords, the replica) never waits for them; only that role's Dovecot set
 waits.
 

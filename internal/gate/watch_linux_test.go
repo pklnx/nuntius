@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // U12: a generation renamed into place is applied by the real inotify

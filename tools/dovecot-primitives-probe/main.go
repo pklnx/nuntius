@@ -1,5 +1,5 @@
 // Command dovecot-primitives-probe drives the Dovecot apply primitives of
-// keepia/mail#39 (part 3 of #2) against the real mail-dovecot image:
+// pklnx/nuntius#39 (part 3 of #2) against the real mail-dovecot image:
 // internal/dovecotset writes the sets and keepia.conf, internal/dovecotapi
 // talks to the doveadm HTTP API on its Unix socket and reads the greeting.
 // scripts/dovecot-primitives-test.sh builds it and runs it in fixture
@@ -37,8 +37,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/mail/internal/dovecotapi"
-	"github.com/keepia/mail/internal/dovecotset"
+	"github.com/pklnx/nuntius/internal/dovecotapi"
+	"github.com/pklnx/nuntius/internal/dovecotset"
 )
 
 type settings struct {

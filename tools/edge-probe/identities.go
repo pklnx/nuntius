@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-// Edge Dovecot's privilege split (keepia/mail#49; edge-service.md,
+// Edge Dovecot's privilege split (pklnx/nuntius#49; edge-service.md,
 // "Privileges"): the identities its processes run with and what each may
 // reach.
 const (
@@ -36,7 +36,7 @@ const (
 )
 
 // rootNames are the only processes that may run as root in edge Dovecot:
-// tini, the master, config and (on connect, keepia/mail#44) doveadm-server.
+// tini, the master, config and (on connect, pklnx/nuntius#44) doveadm-server.
 // setpriv is the health probe's launcher for the moment before it drops to
 // nobody.
 var rootNames = []string{"tini", "dovecot", "config", "doveadm-server", "setpriv"}
@@ -306,7 +306,7 @@ func srvSummary(m map[string]string) string {
 	return strings.Join(out, "+")
 }
 
-// judge applies the expectations of keepia/mail#49, design 5, to one
+// judge applies the expectations of pklnx/nuntius#49, design 5, to one
 // identity's reach.
 func judge(s settings, r reach) error {
 	id := r.Identity

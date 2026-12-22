@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // verifiedImageID is an image ID as tools/check-image-pins -verify-built puts

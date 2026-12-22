@@ -17,9 +17,9 @@
 # Every container:
 # - drops every capability and runs with no-new-privileges; only Postfix
 #   (five) and edge Dovecot (five) get any back (#5 plan, C14;
-#   keepia/mail#49);
+#   pklnx/nuntius#49);
 # - runs as a fixed non-root uid, except Postfix's master and edge
-#   Dovecot's master (keepia/mail#49);
+#   Dovecot's master (pklnx/nuntius#49);
 # - has a memory limit (architecture section 9), a process limit
 #   (pids_limit, well above what the service uses, so a fork or thread
 #   storm stops there and not at the host's limit; #61) and a protocol
@@ -31,7 +31,7 @@
 #   service with a configs: content cannot have one ("'file' is the sole
 #   supported option" for read-only services): Postfix, store Dovecot,
 #   ClamAV and Unbound. Edge Dovecot reads its address from the environment
-#   and is read-only (keepia/mail#49).
+#   and is read-only (pklnx/nuntius#49).
 #
 # Networks: one internal network per role (<role>-private), plus
 # filter-olefy, an internal network for rspamd and olefy only, and
@@ -272,7 +272,7 @@ services:
       - postfix-spool:/var/spool/postfix
       # keepia-edge's map socket (65532:2525 0660 in a 0750 parent);
       # Postfix's user is in group 2525 (images/postfix/Dockerfile). The
-      # production map wiring in main.cf comes with keepia/mail#5.
+      # production map wiring in main.cf comes with pklnx/nuntius#5.
       - edge-socketmaps:/run/keepia-edge-maps:ro
     # Only to the edge addresses. Unset, they are documentation addresses
     # (RFC 5737, RFC 3849) that no host has, so nothing is published by
@@ -302,10 +302,10 @@ services:
   # The edge service (keepia-mail edge; docs/development/edge-service.md):
   # Dovecot's passdb over edge-auth-http, Postfix's socketmaps over
   # edge-socketmaps and the agent's status over edge-status, all from the
-  # replica the agent writes into edge-replica (keepia/mail#2). No network,
+  # replica the agent writes into edge-replica (pklnx/nuntius#2). No network,
   # no database, no capability. Its supplementary groups are the map
   # socket's 2525 and the auth socket's 2526; in edge Dovecot only the auth
-  # workers hold 2526 (keepia/mail#49). The health is readiness: 503 until
+  # workers hold 2526 (pklnx/nuntius#49). The health is readiness: 503 until
   # a valid, fresh replica is loaded, so the container shows unhealthy until
   # the agent has provisioned it; nothing waits for it to be healthy and nothing restarts on it.
   keepia-edge:
@@ -333,11 +333,11 @@ services:
       GOMAXPROCS: "2"
       GOMEMLIMIT: 256MiB
     volumes:
-      # Read-only here; the agent's read-write mount comes with keepia/mail#2.
+      # Read-only here; the agent's read-write mount comes with pklnx/nuntius#2.
       - edge-replica:/var/lib/keepia-edge:ro
       - edge-auth-http:/run/keepia-edge-auth
       - edge-socketmaps:/run/keepia-edge-maps
-      # The agent's read-only mount comes with keepia/mail#2.
+      # The agent's read-only mount comes with pklnx/nuntius#2.
       - edge-status:/run/keepia-edge-status
     healthcheck:
       <<: *health
@@ -350,7 +350,7 @@ services:
     build:
       context: images
       dockerfile: dovecot/Dockerfile
-    # Dovecot's privilege split (keepia/mail#49; edge-service.md,
+    # Dovecot's privilege split (pklnx/nuntius#49; edge-service.md,
     # "Privileges"): a root master with exactly these five capabilities
     # starts the login processes as dovenull (2527), chrooted, and the rest
     # as vmail (1000); only the auth workers get the auth socket's group 2526
@@ -375,7 +375,7 @@ services:
     configs:
       - source: edge-dovecot
         target: /etc/dovecot/dovecot.conf
-      # The Lua passdb (keepia/mail#34): keepia-edge over the auth socket;
+      # The Lua passdb (pklnx/nuntius#34): keepia-edge over the auth socket;
       # without keepia-edge or its replica every lookup is a temporary
       # failure.
       - source: edge-dovecot-lua
@@ -385,7 +385,7 @@ services:
       # read-only.
       - edge-vmail:/srv/vmail:ro
       # keepia-edge's auth socket (65532:2526 0660 in a 0750 parent).
-      # keepia/mail#44's agent volume edge-dovecot-tls at
+      # pklnx/nuntius#44's agent volume edge-dovecot-tls at
       # /var/lib/keepia/edge-dovecot must be read-only too.
       - edge-auth-http:/run/keepia-edge-auth:ro
     depends_on:
@@ -398,7 +398,7 @@ services:
       # for authentication process" banner must not pass); LMTP: the
       # greeting. Through the image's traditional netcat (nc -q 1, N15).
       # As nobody (65534) with no group and no capability, never as the
-      # container's root (keepia/mail#49).
+      # container's root (pklnx/nuntius#49).
       test:
         - CMD
         - /usr/bin/setpriv

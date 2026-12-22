@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/keepia/mail/internal/gate"
+	"github.com/pklnx/nuntius/internal/gate"
 )
 
 func readStatus(ctx context.Context, path string) (gate.Status, error) {

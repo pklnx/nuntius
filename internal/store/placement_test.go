@@ -12,9 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/mail/internal/password"
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/password"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // Quotas of the placement tests.

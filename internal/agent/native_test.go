@@ -20,17 +20,17 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/mail/internal/agentapi"
-	"github.com/keepia/mail/internal/controlgate"
-	"github.com/keepia/mail/internal/desiredstate"
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/gate"
-	"github.com/keepia/mail/internal/gatebundle"
-	"github.com/keepia/mail/internal/join"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/privatefile"
-	"github.com/keepia/mail/internal/testfixtures/publicationfixture"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/agentapi"
+	"github.com/pklnx/nuntius/internal/controlgate"
+	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/gate"
+	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/join"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/testfixtures/publicationfixture"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // Native proof processes use the real API and role gates in distinct containers.

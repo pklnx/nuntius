@@ -15,9 +15,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/keepia/mail/internal/gatebundle"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // The anchors in the control gate's bundle: the agent anchor for the

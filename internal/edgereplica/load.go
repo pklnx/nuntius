@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 // Clock drives both per-operation checks and idle-health expiry.

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/keepia/mail/internal/store/db"
+	"github.com/pklnx/nuntius/internal/store/db"
 )
 
 // AuditEntry is one row of audit_log: who did what to which object. Every

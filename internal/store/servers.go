@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/keepia/mail/internal/store/db"
+	"github.com/pklnx/nuntius/internal/store/db"
 )
 
 // Server is a host of one or more roles. Its name (a DNS label) never

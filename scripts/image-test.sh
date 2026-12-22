@@ -43,7 +43,7 @@
 #   files root-owned with exact modes, equal to the repository's, readable by
 #   the image's own user (check_notices; every image);
 # - docker stop ends the service cleanly (status 0);
-# - Dovecot (keepia/mail#49): no setuid or setgid file in the image; the
+# - Dovecot (pklnx/nuntius#49): no setuid or setgid file in the image; the
 #   store's /run/dovecot needs no "Fixing permissions"; edge Dovecot's start
 #   check (keepia-dovecot-start edge) starts the template's runtime with
 #   both historical edge-vmail shapes and with or without the agent
@@ -726,7 +726,7 @@ check_notices() {
 
 postfix_caps=(--cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID --cap-add SETGID)
 
-# ---- edge Dovecot's start check (keepia/mail#49, design 4) ----
+# ---- edge Dovecot's start check (pklnx/nuntius#49, design 4) ----
 
 # edge_volume <suffix> <owner> <mode> [<file> <owner> <mode>]...: a fresh
 # named volume with that owner and mode, holding files copied from
@@ -845,7 +845,7 @@ edge_case() {
 	pass "start check, $label: $out"
 }
 
-# edge_matrix: the start check's matrix (keepia/mail#49, tests).
+# edge_matrix: the start check's matrix (pklnx/nuntius#49, tests).
 edge_matrix() {
 	edge_conf=$repo_root/deploy/edge/dovecot
 	edge_fixture=$(mktemp -d)
@@ -916,7 +916,7 @@ edge_matrix() {
 		edge_volume "agent-$name" 65532:1000 0750 "${files[@]}"
 	done
 	edge_fixture=$base
-	# keepia/mail#44's doveadm socket directory: a tmpfs volume
+	# pklnx/nuntius#44's doveadm socket directory: a tmpfs volume
 	# (nosuid,nodev,noexec), or a plain one (api-plain, without them).
 	local api
 	for api in api:0750 api-wide:0770; do
@@ -1025,8 +1025,8 @@ check_notices
 
 case $name in
 dovecot)
-	# The source-built mail-dovecot (keepia/mail#38) with a synthetic fixture
-	# configuration, then edge Dovecot's start check (keepia/mail#49). Every
+	# The source-built mail-dovecot (pklnx/nuntius#38) with a synthetic fixture
+	# configuration, then edge Dovecot's start check (pklnx/nuntius#49). Every
 	# invocation uses the verified ID.
 	check_config 1000:1000
 	fixture=$(cd "$(dirname "$0")/../images/dovecot/fixtures" && pwd)
@@ -1046,7 +1046,7 @@ dovecot)
 		--security-opt no-new-privileges:true --memory 128m --pids-limit 32 \
 		--entrypoint sh "$ref" /usr/share/dovecot/keepia/check-install
 	# No setuid or setgid file anywhere (the edge master runs as root,
-	# keepia/mail#49); find must read every directory of the root file system.
+	# pklnx/nuntius#49); find must read every directory of the root file system.
 	out=$(docker run --rm --pull never --network none --read-only --cap-drop ALL --cap-add DAC_READ_SEARCH --user 0:0 \
 		--security-opt no-new-privileges:true --memory 128m --pids-limit 32 \
 		--entrypoint find "$ref" / -xdev -type f -perm /6000 -print) || fail "setuid scan failed: $out"

@@ -13,11 +13,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/mail/internal/config"
-	"github.com/keepia/mail/internal/join"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/secrets"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/config"
+	"github.com/pklnx/nuntius/internal/join"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/secrets"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 func newServerCmd(o options) *cobra.Command {

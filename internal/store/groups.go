@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/keepia/mail/internal/store/db"
+	"github.com/pklnx/nuntius/internal/store/db"
 )
 
 // Group is a customer group: the unit of isolation (§13 property 2).

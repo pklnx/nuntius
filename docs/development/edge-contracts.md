@@ -6,7 +6,7 @@ production agent/control mutation or selected password-upgrade protocol.
 #98 owns the producer and authenticated delivery; #100 owns service
 configuration. Their integration acceptance remains separate. The consumer
 of these contracts is the edge service, `keepia-mail edge`
-([Edge service](edge-service.md), keepia/mail#4).
+([Edge service](edge-service.md), pklnx/nuntius#4).
 
 ## Publication and trust
 
@@ -172,8 +172,8 @@ generation and rechecks store readiness after crypto. Resource tests use a
 of its old index while copied request state remains live. These are library
 heap proofs; the service's login throughput with crypto in the 384 MiB
 budget is measured in [Edge service](edge-service.md), "Throughput tuning"
-(keepia/mail#34); the full workload with sockets, blocked clients and
-reloads is part 3 (keepia/mail#35).
+(pklnx/nuntius#34); the full workload with sockets, blocked clients and
+reloads is part 3 (pklnx/nuntius#35).
 
 ## Logical material linkage and local freshness
 

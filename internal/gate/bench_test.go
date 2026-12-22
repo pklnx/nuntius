@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // B1: one full mTLS handshake at the store's IMAP listener, both sides in

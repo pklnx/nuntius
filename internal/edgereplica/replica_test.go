@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 var fixtureTime = time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)

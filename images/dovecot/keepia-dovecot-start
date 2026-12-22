@@ -1,6 +1,6 @@
 #!/bin/sh
 # shellcheck disable=SC2086 # /proc fields are split on purpose; no globbing (set -f)
-# keepia-dovecot-start edge: the edge Dovecot's start check (keepia/mail#49,
+# keepia-dovecot-start edge: the edge Dovecot's start check (pklnx/nuntius#49,
 # design 4; edge-service.md, "Privileges"). It refuses a runtime that is not
 # the template's and never repairs one: one line
 # "keepia-dovecot-start: <check>: <observed>" on stderr, exit 1. Then it runs
@@ -66,7 +66,7 @@ set -- $nnp
 # 3: mounts, an allowlist. mountinfo: id parent dev root mountpoint
 # options [optional] - fstype source superoptions. Mount points with blanks
 # are escaped (\040) and match nothing below. Allowed: the template's
-# mounts (read-only but the two tmpfs), keepia/mail#44's doveadm socket
+# mounts (read-only but the two tmpfs), pklnx/nuntius#44's doveadm socket
 # directory (writable, nosuid,nodev,noexec, owner checked below), Docker's
 # own /etc/hosts, /etc/hostname and /etc/resolv.conf (read-only) and
 # Docker's kernel file systems under /proc, /sys and /dev (its masks
@@ -211,14 +211,14 @@ found=$(setpriv --reuid=1000 --regid=1000 --clear-groups find /srv/vmail -mindep
 owner=$(stat -c '%u:%g %a' /run/keepia-edge-auth) || refuse auth-socket "/run/keepia-edge-auth: stat failed"
 [ "$owner" = '65532:2526 750' ] || refuse auth-socket "/run/keepia-edge-auth is $owner, want 65532:2526 750"
 
-# 6: the agent directory (keepia/mail#44), checked only with the config
+# 6: the agent directory (pklnx/nuntius#44), checked only with the config
 # process's identity (uid 0, groups 0 and vmail), its presence included:
 # the root shell itself cannot see into a 65532:1000 0750 directory. Check 3
 # refuses any mount under /var/lib/keepia but exactly this one.
 #
 # From the first reload on, the master takes its settings from the config
 # process, keepia.conf's included: keepia.conf is as privileged as
-# dovecot.conf. So it must be keepia/mail#44's closed edge template
+# dovecot.conf. So it must be pklnx/nuntius#44's closed edge template
 # (internal/dovecotset): comments and the template's global keys only, no
 # block, no include, no other setting. A refusal names the line number,
 # never the content.

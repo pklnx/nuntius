@@ -13,11 +13,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/argon2"
 
-	"github.com/keepia/mail/internal/config"
-	"github.com/keepia/mail/internal/password"
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/store/storetest"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/config"
+	"github.com/pklnx/nuntius/internal/password"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // Placeholders of the CLI tests: never a real password or a real user's

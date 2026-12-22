@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/mail/internal/password"
+	"github.com/pklnx/nuntius/internal/password"
 )
 
 type snapshot struct {

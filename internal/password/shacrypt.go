@@ -9,7 +9,7 @@ import (
 	crypt256 "github.com/sergeymakinen/go-crypt/sha256"
 	crypt512 "github.com/sergeymakinen/go-crypt/sha512"
 
-	"github.com/keepia/mail/internal/password/internal/sha2crypt"
+	"github.com/pklnx/nuntius/internal/password/internal/sha2crypt"
 )
 
 // These tables are copied unchanged from go-crypt v1.0.7's sha256/sha256.go

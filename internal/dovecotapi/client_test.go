@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/dovecotset"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/dovecotset"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // testKey is built at run time: a hex literal looks like a leaked key to the

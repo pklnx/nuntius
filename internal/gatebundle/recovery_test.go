@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/controlgate"
-	"github.com/keepia/mail/internal/gatebundle"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/pki/pkitest"
-	"github.com/keepia/mail/internal/store/storetest"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/controlgate"
+	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki/pkitest"
+	"github.com/pklnx/nuntius/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 var recoveryNow = time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)

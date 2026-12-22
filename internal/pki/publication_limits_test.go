@@ -7,10 +7,10 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/pki/pkitest"
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki/pkitest"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func TestPublicationRevocationAdmissionBeforeSigning(t *testing.T) {

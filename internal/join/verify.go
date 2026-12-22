@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 // ErrServer is wrapped by every refusal of the join listener's identity.

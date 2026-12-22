@@ -1,6 +1,6 @@
-# Synthetic edge-postfix-probe fixture only (keepia/mail#33, #34). No DATA
+# Synthetic edge-postfix-probe fixture only (pklnx/nuntius#33, #34). No DATA
 # is sent and no production role is configured: production map and SASL
-# wiring is keepia/mail#5. Every listener stays inside a network-none
+# wiring is pklnx/nuntius#5. Every listener stays inside a network-none
 # container. Outbound delivery does not exist yet, so relay_transport defers
 # (retry:), and smtpd answers an authenticated external recipient with 450.
 compatibility_level = 3.6

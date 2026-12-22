@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/keepia/mail/internal/agentprotocol"
-	"github.com/keepia/mail/internal/gate"
+	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/gate"
 )
 
 func requireEmptyStaging(t testing.TB, f *producerFixture) {

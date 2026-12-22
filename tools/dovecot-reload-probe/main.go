@@ -1,5 +1,5 @@
 // Command dovecot-reload-probe measures stock Dovecot reloads
-// (keepia/mail#37, part 1 of #2). scripts/dovecot-reload-test.sh builds it
+// (pklnx/nuntius#37, part 1 of #2). scripts/dovecot-reload-test.sh builds it
 // and runs it in fixture containers; it is never copied into a production
 // image. Modes:
 //

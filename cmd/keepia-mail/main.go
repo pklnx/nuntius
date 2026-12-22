@@ -14,9 +14,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/mail/internal/edge"
-	"github.com/keepia/mail/internal/gate"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/edge"
+	"github.com/pklnx/nuntius/internal/gate"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".

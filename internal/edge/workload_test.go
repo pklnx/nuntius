@@ -26,14 +26,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/password"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/password"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
-// TestEdgeWorkload is the native workload of keepia/mail#35 (plan revision
-// 2 of keepia/mail#4, part 3): the real service with the largest replica
+// TestEdgeWorkload is the native workload of pklnx/nuntius#35 (plan revision
+// 2 of pklnx/nuntius#4, part 3): the real service with the largest replica
 // (100,000 records, Argon2id at today's parameters) under everything at
 // once, inside keepia-edge's budget. Opt-in, run by
 // scripts/edge-workload-test.sh in a fresh container with keepia-edge's

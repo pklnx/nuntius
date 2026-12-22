@@ -19,10 +19,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/mail/internal/config"
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/store/storetest"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/config"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // syncBuffer is a bytes.Buffer safe for concurrent writes and reads.

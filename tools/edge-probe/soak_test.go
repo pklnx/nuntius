@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/edge"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/edge"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // logLine is one Dovecot log line with the Docker receive time.

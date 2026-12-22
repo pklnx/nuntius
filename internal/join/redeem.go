@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // ErrRefused is wrapped by every refusal of a redeem. The reasons below

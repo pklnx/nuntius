@@ -10,7 +10,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/keepia/mail/internal/testfixtures/publictlsfixture"
+	"github.com/pklnx/nuntius/internal/testfixtures/publictlsfixture"
 )
 
 func sanDER(t *testing.T, extra ...asn1.RawValue) []byte {

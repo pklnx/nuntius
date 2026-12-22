@@ -10,7 +10,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Since keepia/mail#38 production Dovecot is mail-dovecot: the compose job
+// Since pklnx/nuntius#38 production Dovecot is mail-dovecot: the compose job
 // verifies the loaded artifact first and then gives every Dovecot user its
 // verified ID (the password interoperability, the edge Dovecot matrix and
 // soak, the Postfix SASL checks and every step that starts Compose), so

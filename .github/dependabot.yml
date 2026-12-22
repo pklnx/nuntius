@@ -32,7 +32,7 @@ updates:
       default-days: 14
   # The upstream images of the Compose template (docker-compose.yml, tag
   # and digest together; #5 part 3). A PostgreSQL major version needs a
-  # dump and restore, so it is not proposed (as in keepia/archive). ClamAV
+  # dump and restore, so it is not proposed (as in pklnx/archivum). ClamAV
   # stays on the 1.4 LTS line (maintainer decision of 2026-11-12, #66
   # item 10; #62 closed): 1.5 and later are not proposed, 1.4.x patches
   # are.

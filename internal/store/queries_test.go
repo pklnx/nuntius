@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/store/db"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/store/db"
 )
 
 func names[T any](items []T, name func(T) string) []string {

@@ -17,10 +17,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/mail/internal/publictls"
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/testfixtures/publictlsfixture"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/publictls"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/testfixtures/publictlsfixture"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func tlsFixture(t *testing.T) (*store.Store, Config, *pgx.Conn) {

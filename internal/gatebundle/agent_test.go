@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/keepia/mail/internal/pki/pkitest"
+	"github.com/pklnx/nuntius/internal/pki/pkitest"
 )
 
 func agentDir(t *testing.T) string {

@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/pki/pkitest"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki/pkitest"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 var testNow = time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)

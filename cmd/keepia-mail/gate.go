@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/mail/internal/gate"
-	"github.com/keepia/mail/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/gate"
+	"github.com/pklnx/nuntius/internal/gatebundle"
 )
 
 func newGateCmd(o options) *cobra.Command {

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Stock Dovecot reload measurement (keepia/mail#37, part 1 of #2; plan of
+# Stock Dovecot reload measurement (pklnx/nuntius#37, part 1 of #2; plan of
 # #2, revision 2, step 1). Topology: probe → edge Dovecot → real edge gate
 # → real store gate → store Dovecot; sessions beyond the store's capacity
 # go to an unmeasured sink Dovecot behind a second store gate. Cases M1,

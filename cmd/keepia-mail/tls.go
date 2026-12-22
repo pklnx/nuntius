@@ -8,8 +8,8 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
-	"github.com/keepia/mail/internal/publictls"
-	"github.com/keepia/mail/internal/secrets"
+	"github.com/pklnx/nuntius/internal/publictls"
+	"github.com/pklnx/nuntius/internal/secrets"
 )
 
 func newTLSCmd(o options) *cobra.Command {

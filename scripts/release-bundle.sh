@@ -12,7 +12,7 @@
 #   - images.txt: canonical rows "<name> sha256:<index>", all six artifacts.
 # It fails unless all six artifacts have digests, all six own images were
 # rewritten, the image: lines of the three Dovecot consumers
-# (edge-addresses, edge-dovecot, store-dovecot; keepia/mail#38) name this
+# (edge-addresses, edge-dovecot, store-dovecot; pklnx/nuntius#38) name this
 # release's mail-dovecot and no other service's image: line names Dovecot,
 # and no build:, KEEPIA_REGISTRY or KEEPIA_VERSION is left.
 #
@@ -110,7 +110,7 @@ for n in $names; do
 	sed_args="$sed_args -e s|\${KEEPIA_REGISTRY:-ghcr.io/keepia}/$n:\${KEEPIA_VERSION:-dev}}|ghcr.io/keepia/$n:$version@$d}|"
 done
 {
-	echo "# Keepia Mail $version: https://github.com/keepia/mail/releases/tag/v$version"
+	echo "# Keepia Mail $version: https://github.com/pklnx/nuntius/releases/tag/v$version"
 	echo "#"
 	awk '
 		/^# Copy \.env\.example to \.env and fill it in first\. The own images$/ {
@@ -145,7 +145,7 @@ if grep -Eq '^[[:space:]]+build:|KEEPIA_REGISTRY|KEEPIA_VERSION|nothing here bui
 fi
 
 # The image: lines of the three Dovecot consumers name exactly this
-# release's mail-dovecot (keepia/mail#38), and no other service's image:
+# release's mail-dovecot (pklnx/nuntius#38), and no other service's image:
 # line names Dovecot (a vendor image would bypass the source build and its
 # checks). The guard reads lines, not YAML: an image given as a folded
 # scalar or through a merge key is not seen here. tools/check-image-pins
@@ -203,7 +203,7 @@ Images:  ghcr.io/keepia/mail, mail-postfix, mail-unbound, mail-olefy,
          mail-sogo and mail-dovecot, $version (linux/amd64, linux/arm64),
          pinned by digest in docker-compose.yml; images.txt lists their
          index digests
-Release: https://github.com/keepia/mail/releases/tag/v$version
+Release: https://github.com/pklnx/nuntius/releases/tag/v$version
 Licence: the PolyForm Strict License 1.0.0 (LICENSE); third-party files
          and their licences: NOTICE.
 
@@ -211,7 +211,7 @@ Needs Docker Engine 28 or later: the internal networks use the gateway
 mode isolated, which Engine 27 refuses and 26 or older ignores silently.
 After the first start, check that the host has no address in the internal
 subnets, as section 7 of
-https://github.com/keepia/mail/blob/v$version/docs/development/architecture.md
+https://github.com/pklnx/nuntius/blob/v$version/docs/development/architecture.md
 shows.
 
 First start:

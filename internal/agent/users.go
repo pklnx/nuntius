@@ -4,13 +4,13 @@ import (
 	"io"
 	"strconv"
 
-	"github.com/keepia/mail/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/desiredstate"
 )
 
 // userLine renders the fixed interface from an already shared-validated user:
 // no password (every direct login is refused; master logins work), uid and
 // gid 1000, no home (Dovecot takes it from mail_home) and the quota
-// (keepia/mail#40, design 10).
+// (pklnx/nuntius#40, design 10).
 func userLine(dst []byte, u desiredstate.User) []byte {
 	dst = append(dst, u.Address...)
 	dst = append(dst, "::1000:1000::::userdb_quota_storage_size="...)

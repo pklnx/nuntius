@@ -9,12 +9,12 @@ import (
 	"time"
 )
 
-// TestDovecotWorkload is the edge pair under load (keepia/mail#35): the real
+// TestDovecotWorkload is the edge pair under load (pklnx/nuntius#35): the real
 // keepia-edge (384 MiB, 2 CPUs, pids 128) with a replica of production-cost
 // Argon2id hashes, and mail-dovecot with the production dovecot.conf
 // under the production runtime and edge-dovecot's limits (256 MiB, pids
-// 128; keepia/mail#49). For 30 s, 40 real IMAP connections log in and stay
-// open (since keepia/mail#49 the login processes serve up to 64 connections
+// 128; pklnx/nuntius#49). For 30 s, 40 real IMAP connections log in and stay
+// open (since pklnx/nuntius#49 the login processes serve up to 64 connections
 // each, #2's high-performance mode, so the 40 fit into the two
 // process_min_avail processes),
 // one probe process floods Dovecot's auth-client socket with 16 concurrent
@@ -23,11 +23,11 @@ import (
 // lookup through the auth workers the flood keeps busy. The load comes from
 // three long-lived processes, so it does not spend the pids it measures. It
 // requires: every RCPT answered 451 4.4.0 (the lookup succeeded, the proxy
-// to the store gate cannot connect before keepia/mail#2) within 1 s; the
+// to the store gate cannot connect before pklnx/nuntius#2) within 1 s; the
 // flood's logins verified or refused at the edge, with queue_full there;
 // every IMAP connection still open after the hold, served by at most
 // process_min_avail (2) imap-login processes (one per connection, the
-// mode before keepia/mail#49, would be 40); no fork refused in edge Dovecot
+// mode before pklnx/nuntius#49, would be 40); no fork refused in edge Dovecot
 // and its pids peak at most 90 % of 128; both memory peaks at most 90 % of
 // their limits; no OOM, restart or exit.
 func TestDovecotWorkload(t *testing.T) {
@@ -53,8 +53,8 @@ func TestDovecotWorkload(t *testing.T) {
 		return c
 	}
 	// One lookup first. It stands in for the production mitigation that the
-	// reload path of keepia/mail#2 and keepia/mail#40 needs (tracked on
-	// keepia/mail#37): Dovecot's auth process learns the auth workers'
+	// reload path of pklnx/nuntius#2 and pklnx/nuntius#40 needs (tracked on
+	// pklnx/nuntius#37): Dovecot's auth process learns the auth workers'
 	// process limit from its first worker, so after every start and every
 	// reload a burst can open more worker connections than the limit; the
 	// master drops the excess and the requests queued on them are aborted

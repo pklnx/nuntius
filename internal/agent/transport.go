@@ -20,11 +20,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/mail/internal/agentprotocol"
-	"github.com/keepia/mail/internal/desiredstate"
-	"github.com/keepia/mail/internal/join"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/join"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 var errTransport = errors.New("agent control request refused")

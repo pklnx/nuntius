@@ -1,7 +1,7 @@
 # Dovecot source foundation (#156)
 
-`mail-dovecot` is the sixth checked own image and, since keepia/mail#38
-(part 2 of keepia/mail#2), the only Dovecot: `edge-dovecot`, `store-dovecot`
+`mail-dovecot` is the sixth checked own image and, since pklnx/nuntius#38
+(part 2 of pklnx/nuntius#2), the only Dovecot: `edge-dovecot`, `store-dovecot`
 and the one-shot `edge-addresses` run it in Compose, and the password
 interoperability, the edge Dovecot matrix and soak and the Postfix SASL
 checks run against it, each by the image ID that `check-image-pins
@@ -16,7 +16,7 @@ core commit `0cbb641`):
 - the image ships no `dovecot.conf`: the roles mount theirs, and a bare
   `doveadm` runs with `-O` (built-in defaults), as the password
   interoperability test does;
-- no file capabilities and, since keepia/mail#49, no setuid or setgid file
+- no file capabilities and, since pklnx/nuntius#49, no setuid or setgid file
   (the build strips the 11 the base image has; `check-install` refuses
   one). Store Dovecot gets no capability and nothing chroots there (C13);
   on the edge, C13 ends: a root master with CHOWN KILL SETGID SETUID
@@ -28,14 +28,14 @@ core commit `0cbb641`):
 - the same uid and gid 1000 (`vmail`) and `VOLUME /srv/vmail`, and
   `/var/lib/dovecot` owned by 1000, so existing `store-mail`, `store-index`,
   `store-users` and `edge-vmail` volumes keep working unchanged;
-  keepia/mail#49 adds the user `dovenull` (2527) and the groups
+  pklnx/nuntius#49 adds the user `dovenull` (2527) and the groups
   `keepia-edge-auth` (2526) and `keepia-dovecot-api` (2528), and
   `/run/dovecot` is 1000:1000 0755 (with 0700 a root master would repair
   it at start);
 - store Dovecot runs every process as uid 1000 (a rootless master cannot
   give login processes another uid, drop a group for them or chroot them);
   edge Dovecot separates them with a root master and the start check
-  `keepia-dovecot-start edge` (keepia/mail#49). What that rests on in
+  `keepia-dovecot-start edge` (pklnx/nuntius#49). What that rests on in
   2.4.5, measured: anvil kicks a proxied session over the login process's
   own anvil connection (`anvil-connect-limit`, kick type A; not the
   `srv.*-login/<pid>` admin socket) only with `client_limit > 1` and
@@ -113,7 +113,7 @@ also exercised by the isolated native fixture.
 
 The entrypoint is `tini -- dovecot -F`, uid/gid1000, with pre-owned mail, index
 and run directories; edge Dovecot replaces the command with
-`keepia-dovecot-start edge` and runs as 0:0 (keepia/mail#49). There is no runtime chown, setuid helper, file capability,
+`keepia-dovecot-start edge` and runs as 0:0 (pklnx/nuntius#49). There is no runtime chown, setuid helper, file capability,
 wrapper supervisor or generic active config. Root-owned loader configuration
 names only `/usr/lib/dovecot`. The role mounts and hard caps of the Compose
 template did not change with the switch.
@@ -144,7 +144,7 @@ all admitted raw non-NUL byte classes are preserved, including invalid UTF-8.
 Username bytes are escaped without normalization; the existing Go receiver
 retains its UTF-8 refusal. The native fixture checks escaped ASCII, malformed
 escapes/Unicode/type/size/shape refusals, and base64 round-trips at1/72/1024 bytes.
-`keepia.lua` (keepia/mail#34) does the strict outer response parsing itself and
+`keepia.lua` (pklnx/nuntius#34) does the strict outer response parsing itself and
 uses the adapter for string decoding and request encoding; production password
 compatibility is `scripts/edge-password-test.sh` on this image.
 
@@ -186,8 +186,8 @@ Preparing those inventories does not authorize a release.
 
 Two independent implementation reviews, exact-head native checks and required
 post-merge checks remain mandatory. #157 supplies lifetime semantics and final
-both-role profiles; keepia/mail#38 made the production image/helper switch and
-keepia/mail#2's later parts own the agent integration; #153, #147 and #154 retain their separate policy/activation proofs;
+both-role profiles; pklnx/nuntius#38 made the production image/helper switch and
+pklnx/nuntius#2's later parts own the agent integration; #153, #147 and #154 retain their separate policy/activation proofs;
 #159 retains full137/98 acceptance. All accepted mail/session/storage/quota
 semantics, hard budgets, five security guarantees, Q-A1/Q-E1 decisions and130
 credential fences remain unchanged.

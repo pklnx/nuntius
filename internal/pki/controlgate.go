@@ -9,7 +9,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // IssueControlGate issues the control gate's server certificate (CD34):

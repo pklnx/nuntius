@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/server"
-	"github.com/keepia/mail/internal/store/storetest"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/server"
+	"github.com/pklnx/nuntius/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func get(t *testing.T, h http.Handler, method, path string) (int, string, http.Header) {

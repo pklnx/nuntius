@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // replyAtEOF is a server that answers only after the client's EOF: a

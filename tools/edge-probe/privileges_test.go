@@ -20,10 +20,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
-// Edge Dovecot's privilege split (keepia/mail#49; edge-service.md,
+// Edge Dovecot's privilege split (pklnx/nuntius#49; edge-service.md,
 // "Privileges"), native (scripts/edge-test.sh).
 
 // doveconfBlocks is doveconf's service and listener settings:
@@ -248,7 +248,7 @@ func TestEdgeDovecotListeners(t *testing.T) {
 			t.Errorf("mail_max_userip_connections for %s is %q, want above 0 (kick type A needs the login process's anvil connection)", proto, v)
 		}
 	}
-	// The reload fixture (tools/dovecot-reload-probe, keepia/mail#37) measured
+	// The reload fixture (tools/dovecot-reload-probe, pklnx/nuntius#37) measured
 	// the same login values.
 	fixture, err := os.ReadFile("../../scripts/testdata/dovecot-reload/edge.conf")
 	if err != nil {
@@ -399,7 +399,7 @@ service managesieve-login {
 }
 `
 
-// privilegesFixture is the doveadm listener in keepia/mail#49's design 5
+// privilegesFixture is the doveadm listener in pklnx/nuntius#49's design 5
 // form (root, group keepia-dovecot-api, 0660, in a root:2528 0750
 // directory) and #2's lifecycle setting, appended to the production file.
 const privilegesFixture = `
@@ -420,7 +420,7 @@ service doveadm {
 // production runtime against the real keepia-edge and a TLS store Dovecot
 // that accepts the master user, with the agent's files (keepia.conf with a
 // greeting marker and the CA, the client key) and a doveadm socket in
-// keepia/mail#49's form on read-only and fixture mounts. It checks the
+// pklnx/nuntius#49's form on read-only and fixture mounts. It checks the
 // process table and replays every process identity (-mode identities), the
 // login chroot, the greeting marker, proxyKick of a session in the current
 // and in the old generation, the listen address after a reload, and that a

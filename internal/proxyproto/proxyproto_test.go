@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/proxyproto"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/proxyproto"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 var leaf = bytes.Repeat([]byte{0x30, 0x82}, 300)

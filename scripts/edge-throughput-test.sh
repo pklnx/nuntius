@@ -1,5 +1,5 @@
 #!/bin/bash
-# Login throughput of the edge service (keepia/mail#34, plan "Login
+# Login throughput of the edge service (pklnx/nuntius#34, plan "Login
 # throughput"): internal/edge's TestEdgeThroughput, compiled from this
 # checkout, in a fresh container per variant with keepia-edge's budget
 # (384 MiB without swap, 2 CPUs, pids 128, GOMAXPROCS=2), run in the

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/mail/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/gatebundle"
 )
 
 func journalDir(t *testing.T) string {
@@ -185,7 +185,7 @@ func TestReservedPublicationRestart(t *testing.T) {
 }
 
 // writeV1 replaces the journal with the canonical bytes of a version 1 state,
-// as an image before keepia/mail#39 wrote it.
+// as an image before pklnx/nuntius#39 wrote it.
 func writeV1(t *testing.T, dir string, s stateV1) []byte {
 	t.Helper()
 	raw, e := json.Marshal(s)

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // Execute the real caller assignment and controller-create command with Docker

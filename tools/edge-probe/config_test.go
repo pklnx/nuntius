@@ -47,7 +47,7 @@ func doveconf(t *testing.T, keepiaConf string, args ...string) string {
 // TestDovecotConfiguration checks the production dovecot.conf with the
 // mail-dovecot: the Lua passdb is the only passdb, the tempfail stub is
 // gone, and the hardening after the include holds against a keepia.conf
-// with weaker global values (plan test 4, global scope only; keepia/mail#2's
+// with weaker global values (plan test 4, global scope only; pklnx/nuntius#2's
 // typed writer restricts keepia.conf to its named keys).
 func TestDovecotConfiguration(t *testing.T) {
 	base := doveconf(t, "", "-n")

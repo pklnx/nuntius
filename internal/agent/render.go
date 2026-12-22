@@ -10,21 +10,21 @@ import (
 	"slices"
 	"time"
 
-	"github.com/keepia/mail/internal/agentprotocol"
-	"github.com/keepia/mail/internal/desiredstate"
-	"github.com/keepia/mail/internal/dovecotset"
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/gate"
-	"github.com/keepia/mail/internal/gatebundle"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/dovecotset"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/gate"
+	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 type renderedFile struct {
 	stage, name string
 	volume      Volume
 	// obsolete stage names of the flat writer stay in staging's closed set
-	// for removal only (keepia/mail#40, design 11): set material stays in
+	// for removal only (pklnx/nuntius#40, design 11): set material stays in
 	// memory, only users and master are staged.
 	obsolete bool
 }

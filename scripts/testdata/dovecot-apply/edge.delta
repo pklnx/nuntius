@@ -1,8 +1,8 @@
 34a35,36
->   # Fixture delta (keepia/mail#44): the per-start token S of the marker.
+>   # Fixture delta (pklnx/nuntius#44): the per-start token S of the marker.
 >   KEEPIA_START = %{env:KEEPIA_START}
 35a38,39
-> # Fixture delta (keepia/mail#44): sessions survive a reload.
+> # Fixture delta (pklnx/nuntius#44): sessions survive a reload.
 > shutdown_clients = no
 88,89c92,105
 < passdb lua {
@@ -24,7 +24,7 @@
 >   }
 236a253,266
 > 
-> # Fixture delta (keepia/mail#44): the agent's doveadm HTTP API on its
+> # Fixture delta (pklnx/nuntius#44): the agent's doveadm HTTP API on its
 > # socket directory (0:2528 0750), group keepia-dovecot-api, and the edge
 > # allowlist.
 > service doveadm {

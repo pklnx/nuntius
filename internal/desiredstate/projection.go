@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // One publisher owns the transaction and immutable candidate. At most two

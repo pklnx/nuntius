@@ -25,16 +25,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/password"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/password"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 const throughputPassword = "native-edge-fixture-password"
 
 // TestEdgeThroughput is the throughput tuning of plan "Login throughput"
-// (keepia/mail#34): the real service with the maximum replica, real
+// (pklnx/nuntius#34): the real service with the maximum replica, real
 // Argon2id at today's parameters through the auth socket, the crypto
 // admission saturated (workers + the queue of 8 clients) while maps, the
 // LMTP lookup and health are queried. Opt-in, run by

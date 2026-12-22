@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // The production runtime of edge Dovecot (docker-compose.yml, edge-dovecot;
-// keepia/mail#49): uid 0 with exactly five capabilities, no supplementary
+// pklnx/nuntius#49): uid 0 with exactly five capabilities, no supplementary
 // group, no-new-privileges, a read-only root with the two tmpfs, read-only
 // mounts, the listen address from the environment and the start check
 // keepia-dovecot-start edge as the command.
@@ -28,7 +28,7 @@ type edgeDovecot struct {
 	config   []byte // dovecot.conf (default: the production file)
 	authVol  string // keepia-edge's auth socket volume (65532:2526 0750)
 	agentVol string // optional: the agent directory, read-only
-	apiVol   string // optional: the doveadm socket directory, read-write at /run/keepia/dovecot-api (keepia/mail#44's path, root:2528 0750)
+	apiVol   string // optional: the doveadm socket directory, read-write at /run/keepia/dovecot-api (pklnx/nuntius#44's path, root:2528 0750)
 	network  string // default none
 	ip       string // the address on network, also the listen address (default 127.0.0.1)
 	memory   string
@@ -59,7 +59,7 @@ func newVolume(t *testing.T, kind string) string {
 	return vol
 }
 
-// apiVolume is keepia/mail#44's doveadm socket directory as the start check
+// apiVolume is pklnx/nuntius#44's doveadm socket directory as the start check
 // wants it: a tmpfs volume, root:2528 0750, nosuid,nodev,noexec.
 func apiVolume(t *testing.T) string {
 	t.Helper()
