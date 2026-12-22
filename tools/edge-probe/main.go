@@ -45,7 +45,7 @@ type settings struct {
 func main() {
 	var s settings
 	flag.StringVar(&s.mode, "mode", "", "init-ipc, init-local, health, status, counters, sasl, sasl-flood, cgroup, boundary, identities, imap-hold, imap-keep, lmtp-latency, auth-flood or relay (synthetic fixtures only)")
-	flag.StringVar(&s.dir, "dir", "/var/lib/keepia-edge", "owned private directory (replica or socket parent)")
+	flag.StringVar(&s.dir, "dir", "/var/lib/nuntius-edge", "owned private directory (replica or socket parent)")
 	flag.StringVar(&s.dirMode, "dir-mode", "0750", "init-ipc: socket parent mode, 0750 (auth, maps) or 0700 (status)")
 	flag.StringVar(&s.edgeIP, "edge-gate-ip", "172.30.1.2", "configured private edge-gate IPv4")
 	flag.StringVar(&s.storeIP, "store-gate-ip", "10.20.0.1", "fixture store-gate IPv4")
@@ -61,8 +61,8 @@ func main() {
 	flag.StringVar(&s.password64, "password-b64", "c2hvcnQ=", "sasl: synthetic password bytes, base64")
 	flag.StringVar(&s.protocol, "protocol", "smtp", "sasl: service")
 	flag.StringVar(&s.rip, "rip", "", "sasl: the client address Dovecot's auth penalty counts by (optional); sasl-flood: the first three octets, login i comes from <rip>.<i+1>")
-	flag.StringVar(&s.service, "service", "", "boundary: the template service this runs in (keepia-edge, edge-dovecot, edge-postfix or other)")
-	flag.StringVar(&s.agentDir, "agent-dir", "/var/lib/keepia/edge-dovecot", "identities: the agent directory (keepia.conf, client.key), if present")
+	flag.StringVar(&s.service, "service", "", "boundary: the template service this runs in (nuntius-edge, edge-dovecot, edge-postfix or other)")
+	flag.StringVar(&s.agentDir, "agent-dir", "/var/lib/nuntius/edge-dovecot", "identities: the agent directory (nuntius.conf, client.key), if present")
 	flag.StringVar(&s.apiSocket, "api-socket", "", "identities: the agent-only doveadm HTTP socket, if any")
 	flag.StringVar(&s.apiKey, "api-key", "", "identities: the doveadm API key (base64) for -api-socket")
 	flag.StringVar(&s.srv, "srv", "", "identity-check (internal): per-pid admin sockets, comma separated")
@@ -158,7 +158,7 @@ func fixturePayload(ip, storeIP string, hash func(string) (string, error)) (edge
 		Groups:       []edgereplica.Group{{ID: 1, Name: "fixture"}, {ID: 2, Name: "other"}},
 		Domains:      []edgereplica.Domain{{ID: 1, GroupID: 1, Name: "example.test", Active: true}, {ID: 2, GroupID: 1, Name: "inactive.test"}, {ID: 3, GroupID: 2, Name: "other.test", Active: true}},
 		AliasDomains: []edgereplica.AliasDomain{{ID: 1, DomainID: 1, Name: "alias.test", Active: true}},
-		Stores:       []edgereplica.Store{{ID: 1, ServerID: 1, GateName: "s1.store.keepia.internal", GateIPv4: pointer(storeIP), EgressPort: pointer(20000), State: "active"}},
+		Stores:       []edgereplica.Store{{ID: 1, ServerID: 1, GateName: "s1.store.nuntius.internal", GateIPv4: pointer(storeIP), EgressPort: pointer(20000), State: "active"}},
 		Mailboxes:    []edgereplica.Mailbox{},
 		Aliases: []edgereplica.Alias{
 			{ID: 1, DomainID: 1, LocalPart: pointer("list"), Active: true, Targets: []int64{1}},
@@ -168,7 +168,7 @@ func fixturePayload(ip, storeIP string, hash func(string) (string, error)) (edge
 			{ID: 5, DomainID: 3, Targets: []int64{9}},
 		},
 		SendAs: []edgereplica.SendAs{{ID: 1, MailboxID: 1, DomainID: 1, LocalPart: pointer("send"), Active: true}},
-		Role:   edgereplica.Role{EdgeGateIPv4: ip, MasterUser: "keepia-master", MasterPassword: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))},
+		Role:   edgereplica.Role{EdgeGateIPv4: ip, MasterUser: "nuntius-master", MasterPassword: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))},
 	}
 	for i, item := range []struct {
 		name, pw string
@@ -249,7 +249,7 @@ func initLocal(s settings) error {
 		return err
 	}
 	if s.partialRoute {
-		p.Stores = append(p.Stores, edgereplica.Store{ID: 2, ServerID: 3, GateName: "s2.store.keepia.internal", State: "joining"})
+		p.Stores = append(p.Stores, edgereplica.Store{ID: 2, ServerID: 3, GateName: "s2.store.nuntius.internal", State: "joining"})
 		p.Mailboxes = append(p.Mailboxes, edgereplica.Mailbox{ID: 10, DomainID: 1, LocalPart: "unavailable", StoreID: 2, PasswordHash: p.Mailboxes[0].PasswordHash, IMAP: true, POP3: true, SMTP: true, State: "active"})
 		p.Aliases = append(p.Aliases, edgereplica.Alias{ID: 6, DomainID: 1, LocalPart: pointer("partial"), Active: true, Targets: []int64{1, 10}})
 	}
@@ -362,7 +362,7 @@ func waitHealth(s settings) error {
 func statusClient() *http.Client {
 	return &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", "/run/keepia-edge-status/status.sock")
+			return (&net.Dialer{}).DialContext(ctx, "unix", "/run/nuntius-edge-status/status.sock")
 		}}}
 }
 
@@ -385,7 +385,7 @@ func waitStatus(s settings) error {
 		return errors.New("invalid status phase")
 	}
 	return poll("status "+s.phase, func(ctx context.Context) (string, error) {
-		return get(ctx, client, "http://keepia-edge.invalid/status")
+		return get(ctx, client, "http://nuntius-edge.invalid/status")
 	}, func(b string) bool {
 		return strings.HasPrefix(b, "200 ") && want(b)
 	})
@@ -398,7 +398,7 @@ func countersStream() error {
 	client := statusClient()
 	in := bufio.NewScanner(os.Stdin)
 	for in.Scan() {
-		body, err := get(context.Background(), client, "http://keepia-edge.invalid/status")
+		body, err := get(context.Background(), client, "http://nuntius-edge.invalid/status")
 		code, raw, _ := strings.Cut(body, " ")
 		var st struct {
 			Counters json.RawMessage `json:"counters"`

@@ -198,7 +198,7 @@ func TestBootstrapKEKWithoutSecrets(t *testing.T) {
 	}
 	_, err := Bootstrap(context.Background(), st, c)
 	le := lockedBy(t, err, ErrKEKWithoutSecrets)
-	if !strings.Contains(le, "remove the volume keepia-kek") {
+	if !strings.Contains(le, "remove the volume nuntius-kek") {
 		t.Errorf("message: %s", le)
 	}
 	if n := count(t, dbURL, "secret_keyring"); n != 0 {
@@ -314,7 +314,7 @@ func TestBootstrapCrashBeforeCommit(t *testing.T) {
 	// A partial kek.new (a crash during its write) goes the same way.
 	st2, _ := newDB(t)
 	c2 := testConfig(t)
-	writeFile(t, c2.newPath(), "keepia-kek-v1 abc", 0o400)
+	writeFile(t, c2.newPath(), "nuntius-kek-v1 abc", 0o400)
 	if res := bootstrap(t, st2, c2); !res.Created {
 		t.Error("a partial kek.new with an empty keyring blocked the first start")
 	}
@@ -446,10 +446,10 @@ func TestBootstrapStrayKEKNewIsKept(t *testing.T) {
 		if err := os.Remove(c.KEKFile); err != nil {
 			t.Fatal(err)
 		}
-		writeFile(t, c.newPath(), "keepia-kek-v1 partial", 0o400)
+		writeFile(t, c.newPath(), "nuntius-kek-v1 partial", 0o400)
 		_, err := Bootstrap(context.Background(), st, c)
 		lockedBy(t, err, ErrStrayKEKNew)
-		if string(fileBytes(t, c.newPath())) != "keepia-kek-v1 partial" {
+		if string(fileBytes(t, c.newPath())) != "nuntius-kek-v1 partial" {
 			t.Error("kek.new changed")
 		}
 	})

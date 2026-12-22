@@ -36,7 +36,7 @@ func New(tb testing.TB) *store.Store {
 	return st
 }
 
-// NewUnmigrated creates a fresh, empty database named keepia_test_<hex>
+// NewUnmigrated creates a fresh, empty database named nuntius_test_<hex>
 // without the schema and returns its URL. It is dropped WITH (FORCE) when
 // the test ends, after every cleanup registered later (stores opened on it
 // close first).
@@ -61,7 +61,7 @@ func NewUnmigrated(tb testing.TB) string {
 	}
 	suffix := make([]byte, 6)
 	_, _ = rand.Read(suffix)
-	name := "keepia_test_" + hex.EncodeToString(suffix)
+	name := "nuntius_test_" + hex.EncodeToString(suffix)
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
 		_ = admin.Close(ctx)
 		tb.Fatalf("create database: %v", err)

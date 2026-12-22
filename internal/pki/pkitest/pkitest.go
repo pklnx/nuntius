@@ -47,8 +47,8 @@ func CSR(tb testing.TB) ([]byte, *ecdsa.PrivateKey) {
 		tb.Fatal(err)
 	}
 	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
-		Subject:  pkix.Name{CommonName: "control.keepia.internal"},
-		DNSNames: []string{"control.keepia.internal"},
+		Subject:  pkix.Name{CommonName: "control.nuntius.internal"},
+		DNSNames: []string{"control.nuntius.internal"},
 	}, key)
 	if err != nil {
 		tb.Fatal(err)

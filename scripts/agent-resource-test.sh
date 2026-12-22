@@ -11,7 +11,7 @@ agent_prefix="${AGENT_PROJECT}-agent136"
 agent_containers=()
 agent_volumes=()
 agent_database_started=0
-AGENT_TEST_DATABASE="keepia_agent136_$(tr -d '-' </proc/sys/kernel/random/uuid)"
+AGENT_TEST_DATABASE="nuntius_agent136_$(tr -d '-' </proc/sys/kernel/random/uuid)"
 export AGENT_TEST_DATABASE
 cleanup_agent_resource() {
  local result=$? item
@@ -30,7 +30,7 @@ cleanup_agent_resource() {
   if timeout 20 docker create --name "$agent_prefix-db-cleanup" --pull never --network "${AGENT_PROJECT}_control-private" \
    --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
    --memory 128m --memory-swap 128m --cpus 1 --pids-limit 32 \
-   --env TEST_DATABASE_URL --env AGENT_TEST_DATABASE --env KEEPIA_AGENT_NATIVE=1 --env GOMEMLIMIT=80MiB --env GOMAXPROCS=1 \
+   --env TEST_DATABASE_URL --env AGENT_TEST_DATABASE --env NUNTIUS_AGENT_NATIVE=1 --env GOMEMLIMIT=80MiB --env GOMAXPROCS=1 \
    --entrypoint /agent-test -v "$agent_tmp/agent-test:/agent-test:ro" "$AGENT_IMAGE" \
    -test.run '^$' -test.bench '^BenchmarkAgentNativeCleanup$' -test.benchtime=1x -test.timeout=25s -test.v >/dev/null; then
    timeout 40 docker start -a "$agent_prefix-db-cleanup" || result=1
@@ -82,23 +82,23 @@ docker create --name "$controller" --pull never --network "${AGENT_PROJECT}_cont
  --memory 256m --memory-swap 256m --cpus 2 --pids-limit 128 \
  --tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777 \
  --env TEST_DATABASE_URL --env AGENT_TEST_DATABASE --env CI=true --env GOMEMLIMIT="$CONTROL_GOMEMLIMIT" --env GOMAXPROCS=2 \
- --env KEEPIA_AGENT_NATIVE=1 --env AGENT_CONTROL_PRIVATE="$control_ip" --env AGENT_CONTROL_MESH="$control_mesh" \
+ --env NUNTIUS_AGENT_NATIVE=1 --env AGENT_CONTROL_PRIVATE="$control_ip" --env AGENT_CONTROL_MESH="$control_mesh" \
  --env AGENT_EDGE_PRIVATE="$edge_ip" --env AGENT_STORE_MESH="$store_mesh" \
  --env AGENT_MESH_PREFIX="$mesh_net" --env AGENT_EDGE_PREFIX="$edge_net" \
  --entrypoint /agent-test -v "$agent_tmp/agent-test:/agent-test:ro" \
- -v "$agent_prefix-token:/var/lib/keepia/agent-token" -v "$agent_prefix-proof:/var/lib/keepia/agent-proof" \
+ -v "$agent_prefix-token:/var/lib/nuntius/agent-token" -v "$agent_prefix-proof:/var/lib/nuntius/agent-proof" \
  "$AGENT_IMAGE" -test.run '^$' -test.bench '^BenchmarkAgentNativeController$' -test.benchtime=1x -test.timeout=300s -test.v >/dev/null
 agent_containers+=("$controller")
 docker network connect --ip "$control_mesh" "${AGENT_PROJECT}_mesh" "$controller"
 for role in edge store; do
  name="$agent_prefix-$role-gate"
  if [ "$role" = edge ]; then private_ip=$edge_ip; mesh_ip=$edge_mesh; private_network=edge-private; else private_ip=$store_ip; mesh_ip=$store_mesh; private_network=store-private; fi
- args=(gate --role "$role" --private "$private_ip" --dir /var/lib/keepia/gate --control "$control_mesh" --mesh-net "$mesh_net")
+ args=(gate --role "$role" --private "$private_ip" --dir /var/lib/nuntius/gate --control "$control_mesh" --mesh-net "$mesh_net")
  if [ "$role" = store ]; then args+=(--mesh "$mesh_ip" --target "$store_ip"); fi
  docker create --name "$name" --pull never --network "${AGENT_PROJECT}_$private_network" --ip "$private_ip" \
   --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
   --memory 32m --memory-swap 32m --cpus 1 --pids-limit 64 --env GOMEMLIMIT=24MiB --env GOMAXPROCS=2 \
-  -v "$agent_prefix-$role-gate:/var/lib/keepia/gate:ro" -v "$agent_prefix-$role-status:/var/lib/keepia/gate-status" \
+  -v "$agent_prefix-$role-gate:/var/lib/nuntius/gate:ro" -v "$agent_prefix-$role-status:/var/lib/nuntius/gate-status" \
   "$AGENT_IMAGE" "${args[@]}" >/dev/null
  agent_containers+=("$name")
  docker network connect --ip "$mesh_ip" "${AGENT_PROJECT}_mesh" "$name"
@@ -114,16 +114,16 @@ create_agent() {
  agent="$agent_prefix-worker-$phase"
 docker create --name "$agent" --pull never --network "${AGENT_PROJECT}_control-private" --ip "$agent_control" \
  --user 65532:65532 --group-add 1000 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
- --entrypoint /agent-native-supervisor --env KEEPIA_AGENT_NATIVE=1 --env AGENT_NATIVE_PHASE="$phase" \
+ --entrypoint /agent-native-supervisor --env NUNTIUS_AGENT_NATIVE=1 --env AGENT_NATIVE_PHASE="$phase" \
  --env AGENT_EDGE_PRIVATE="$edge_ip" --env AGENT_CONTROL_PREFIX="$control_net" --env AGENT_EDGE_PREFIX="$edge_net" --env AGENT_STORE_PREFIX="$store_net" --env AGENT_MESH_PREFIX="$mesh_net" \
  --memory 64m --memory-swap 64m --cpus 1 --pids-limit 64 --env GOMEMLIMIT=24MiB --env GOMAXPROCS=1 \
  -v "$agent_tmp/agent-native-supervisor:/agent-native-supervisor:ro" -v "$agent_tmp/agent-resource-probe:/agent-resource-probe:ro" \
- -v "$agent_prefix-identity:/var/lib/keepia/agent-identity" -v "$agent_prefix-journal:/var/lib/keepia/agent-journal" \
- -v "$agent_prefix-staging:/var/lib/keepia/agent-staging" -v "$agent_prefix-token:/var/lib/keepia/agent-token:ro" \
- -v "$agent_prefix-edge-replica:/var/lib/keepia/edge-replica" \
- -v "$agent_prefix-edge-dovecot:/var/lib/keepia/edge-dovecot" -v "$agent_prefix-store-dovecot:/var/lib/keepia/store-dovecot" \
- -v "$agent_prefix-edge-gate:/var/lib/keepia/edge-gate:$edge_gate_mode" -v "$agent_prefix-store-gate:/var/lib/keepia/store-gate" \
- -v "$agent_prefix-edge-status:/var/lib/keepia/edge-gate-status:ro" -v "$agent_prefix-store-status:/var/lib/keepia/store-gate-status:ro" \
+ -v "$agent_prefix-identity:/var/lib/nuntius/agent-identity" -v "$agent_prefix-journal:/var/lib/nuntius/agent-journal" \
+ -v "$agent_prefix-staging:/var/lib/nuntius/agent-staging" -v "$agent_prefix-token:/var/lib/nuntius/agent-token:ro" \
+ -v "$agent_prefix-edge-replica:/var/lib/nuntius/edge-replica" \
+ -v "$agent_prefix-edge-dovecot:/var/lib/nuntius/edge-dovecot" -v "$agent_prefix-store-dovecot:/var/lib/nuntius/store-dovecot" \
+ -v "$agent_prefix-edge-gate:/var/lib/nuntius/edge-gate:$edge_gate_mode" -v "$agent_prefix-store-gate:/var/lib/nuntius/store-gate" \
+ -v "$agent_prefix-edge-status:/var/lib/nuntius/edge-gate-status:ro" -v "$agent_prefix-store-status:/var/lib/nuntius/store-gate-status:ro" \
  "$AGENT_IMAGE" >/dev/null
 agent_containers+=("$agent")
 docker network connect --ip "$agent_edge" "${AGENT_PROJECT}_edge-private" "$agent"
@@ -133,16 +133,16 @@ docker inspect "$agent" | jq -e --arg p "$AGENT_PROJECT" '.[0] | (.NetworkSettin
 }
 # Every gate sees only its own material read-only and its status volume.
 for role in edge store; do
- docker inspect "$agent_prefix-$role-gate" | jq -e '.[0].Mounts | length==2 and any(.[];.Destination=="/var/lib/keepia/gate" and .RW==false) and all(.[];.Destination=="/var/lib/keepia/gate" or .Destination=="/var/lib/keepia/gate-status")' >/dev/null
+ docker inspect "$agent_prefix-$role-gate" | jq -e '.[0].Mounts | length==2 and any(.[];.Destination=="/var/lib/nuntius/gate" and .RW==false) and all(.[];.Destination=="/var/lib/nuntius/gate" or .Destination=="/var/lib/nuntius/gate-status")' >/dev/null
 done
 # A separate read-only consumer loads the exact producer G and signed DER.
 run_consumer() {
  consumer="$agent_prefix-consumer-$1"
 docker create --name "$consumer" --pull never --network none --user 65532:65532 \
  --cap-drop ALL --security-opt no-new-privileges:true --read-only --memory 128m --pids-limit 32 \
- --env KEEPIA_AGENT_NATIVE=1 --env GOMEMLIMIT=80MiB --env GOMAXPROCS=1 \
+ --env NUNTIUS_AGENT_NATIVE=1 --env GOMEMLIMIT=80MiB --env GOMAXPROCS=1 \
  --entrypoint /agent-test -v "$agent_tmp/agent-test:/agent-test:ro" \
- -v "$agent_prefix-edge-replica:/var/lib/keepia/edge-replica:ro" -v "$agent_prefix-proof:/var/lib/keepia/agent-proof:ro" \
+ -v "$agent_prefix-edge-replica:/var/lib/nuntius/edge-replica:ro" -v "$agent_prefix-proof:/var/lib/nuntius/agent-proof:ro" \
  "$AGENT_IMAGE" -test.run '^$' -test.bench '^BenchmarkAgentNativeConsumer$' -test.benchtime=1x -test.timeout=30s -test.v >/dev/null
 agent_containers+=("$consumer")
 timeout 40 docker start -a "$consumer"

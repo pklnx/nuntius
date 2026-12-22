@@ -219,7 +219,7 @@ func probe(ctx context.Context, mode string) error {
 	case "socket":
 		// Run in the Dovecot fixture: the SASL listener is 1000:2525 0660,
 		// the group Postfix's user has.
-		info, err := os.Stat("/run/keepia-sasl/auth")
+		info, err := os.Stat("/run/nuntius-sasl/auth")
 		if err != nil {
 			return err
 		}

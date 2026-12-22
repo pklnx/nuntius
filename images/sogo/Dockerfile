@@ -39,8 +39,8 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 # from the SOPE tag), debhelper (no Debian package is made).
 # python-is-python3: SOGo's gen-saml2-exceptions.py starts with
 # #!/usr/bin/python.
-RUN --mount=type=bind,source=common/keepia-apt-install,target=/tmp/keepia-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
-    sh /tmp/keepia-apt-install make gobjc gnustep-make libgnustep-base-dev pkgconf \
+RUN --mount=type=bind,source=common/nuntius-apt-install,target=/tmp/nuntius-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
+    sh /tmp/nuntius-apt-install make gobjc gnustep-make libgnustep-base-dev pkgconf \
       libxml2-dev libldap-dev libpq-dev libssl-dev zlib1g-dev \
       libcurl4-openssl-dev liblasso3-dev libmemcached-dev liboath-dev libsodium-dev \
       libwbxml2-dev libytnef-dev libzip-dev python3 python-is-python3
@@ -99,8 +99,8 @@ RUN --network=none groupadd --system --gid 10060 sogo \
 
 # The run-time libraries of SOPE and SOGo (their ldd, mapped to Debian
 # packages in #25), tzdata for calendar time zones, and tini.
-RUN --mount=type=bind,source=common/keepia-apt-install,target=/tmp/keepia-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
-    sh /tmp/keepia-apt-install libgnustep-base1.31 libobjc4 libxml2 libldap2 libpq5 libssl3t64 zlib1g \
+RUN --mount=type=bind,source=common/nuntius-apt-install,target=/tmp/nuntius-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
+    sh /tmp/nuntius-apt-install libgnustep-base1.31 libobjc4 libxml2 libldap2 libpq5 libssl3t64 zlib1g \
       libcurl4t64 liblasso3t64 libmemcached11t64 liboath0t64 libsodium23 libwbxml2-1 libytnef0 libzip5 \
       tzdata tini
 
@@ -117,22 +117,22 @@ RUN --network=none --mount=type=bind,from=build,source=/out,target=/tmp/out \
 # Keepia's own licence and the notices of what it contains (#16). The build
 # context is images/, so images/common/ holds the copies of the repository's
 # LICENSE and NOTICE (scripts/notice-copies-test.sh keeps them equal).
-COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/keepia-mail/
-COPY --chmod=0755 sogo/keepia-health /usr/local/bin/keepia-health
-COPY --chmod=0755 sogo/keepia-sogod /usr/local/bin/keepia-sogod
+COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/nuntius/
+COPY --chmod=0755 sogo/nuntius-health /usr/local/bin/nuntius-health
+COPY --chmod=0755 sogo/nuntius-sogod /usr/local/bin/nuntius-sogod
 
 ENV HOME=/var/lib/sogo
 USER 10060:10060
 WORKDIR /var/lib/sogo
 EXPOSE 20000
 # sogod listens on loopback by default; Compose sets the container's
-# private address (R-BIND-PRIVATE) as WOPort and KEEPIA_HEALTH_ADDR. It
-# logs to stdout and stays in the foreground under tini and keepia-sogod,
+# private address (R-BIND-PRIVATE) as WOPort and NUNTIUS_HEALTH_ADDR. It
+# logs to stdout and stays in the foreground under tini and nuntius-sogod,
 # which bounds the stop (SIGTERM to the master, SIGKILL to workers still
-# running after KEEPIA_SOGOD_GRACE seconds).
+# running after NUNTIUS_SOGOD_GRACE seconds).
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["/usr/local/bin/keepia-sogod", "/usr/sbin/sogod", "-WONoDetach", "YES", "-WOPort", "127.0.0.1:20000", "-WOLogFile", "-", "-WOPidFile", "/tmp/sogod.pid"]
-# GET /SOGo/ needs an HTTP status line from sogod (keepia-health).
+CMD ["/usr/local/bin/nuntius-sogod", "/usr/sbin/sogod", "-WONoDetach", "YES", "-WOPort", "127.0.0.1:20000", "-WOLogFile", "-", "-WOPidFile", "/tmp/sogod.pid"]
+# GET /SOGo/ needs an HTTP status line from sogod (nuntius-health).
 HEALTHCHECK --interval=60s --timeout=5s --start-period=60s --start-interval=1s --retries=2 \
-  CMD ["/usr/local/bin/keepia-health"]
+  CMD ["/usr/local/bin/nuntius-health"]

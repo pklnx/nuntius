@@ -22,7 +22,7 @@ const maxGreeting = 1024
 var ErrNotYet = errors.New("dovecot greeting not ready")
 
 // Greeting is the marker T and the per-start token S of a new IMAP connection
-// on the role's private plain listener: "Keepia ready <T> <S>".
+// on the role's private plain listener: "Nuntius ready <T> <S>".
 type Greeting struct {
 	Marker string
 	Start  string
@@ -53,7 +53,7 @@ func ProbeGreeting(ctx context.Context, dial func(context.Context) (net.Conn, er
 	return g, err
 }
 
-// parseGreeting reads "* OK [CAPABILITY …] Keepia ready <T> <S>\r\n"; the
+// parseGreeting reads "* OK [CAPABILITY …] Nuntius ready <T> <S>\r\n"; the
 // capability code is optional.
 func parseGreeting(line []byte) (Greeting, error) {
 	text, ok := bytes.CutSuffix(line, []byte("\r\n"))

@@ -13,7 +13,7 @@ func TestDovecotFlags(t *testing.T) {
 		"--private-net", "172.29.1.0/24,172.29.2.0/24", "--mesh-net", "172.29.8.0/24", "--edge-gate-ipv4", "172.29.2.20"}
 	c, err := ParseFlags(base, "dev")
 	must(t, err)
-	if c.DovecotAPI[EdgeDovecot] != "/run/keepia/edge-dovecot-api/doveadm.sock" || c.DovecotAPI[StoreDovecot] != "/run/keepia/store-dovecot-api/doveadm.sock" || len(c.DovecotIMAP) != 0 {
+	if c.DovecotAPI[EdgeDovecot] != "/run/nuntius/edge-dovecot-api/doveadm.sock" || c.DovecotAPI[StoreDovecot] != "/run/nuntius/store-dovecot-api/doveadm.sock" || len(c.DovecotIMAP) != 0 {
 		t.Fatalf("defaults: %v %v", c.DovecotAPI, c.DovecotIMAP)
 	}
 	c, err = ParseFlags(append(base, "--edge-dovecot-imap", "172.29.1.10", "--store-dovecot-imap", "172.29.1.11", "--store-dovecot-api", "/run/x/doveadm.sock"), "dev")

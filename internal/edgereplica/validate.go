@@ -133,7 +133,7 @@ func decode(data []byte, id Identity, now time.Time) (*snapshot, error) {
 		return nil, errInvalid
 	}
 	credential, err := base64.RawURLEncoding.Strict().DecodeString(p.Role.MasterPassword)
-	if err != nil || len(credential) != 32 || len(p.Role.MasterPassword) != 43 || p.Role.MasterUser != "keepia-master" || p.Role.EdgeGateIPv4 != id.EdgeGateIP {
+	if err != nil || len(credential) != 32 || len(p.Role.MasterPassword) != 43 || p.Role.MasterUser != "nuntius-master" || p.Role.EdgeGateIPv4 != id.EdgeGateIP {
 		return nil, errInvalid
 	}
 	s := rowSnapshot(p)

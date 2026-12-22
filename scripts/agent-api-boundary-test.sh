@@ -9,7 +9,7 @@ api_names=()
 cleanup_api() {
  local api_cleanup_status=$? name
  for name in "${api_names[@]}"; do
-  docker compose exec -T keepia /usr/local/bin/keepia-mail server remove "$name" >/dev/null || api_cleanup_status=1
+  docker compose exec -T nuntius /usr/local/bin/nuntius server remove "$name" >/dev/null || api_cleanup_status=1
  done
  for name in agent-api-probe anchor.pem; do
   [ ! -f "$api_tmp/$name" ] || unlink "$api_tmp/$name"
@@ -45,9 +45,9 @@ api_gate_container=$(docker compose ps -q control-gate)
 [ -n "$api_gate_container" ]
 for family in ipv4_address ipv6_address; do
  api_gate=$(jq -er --arg f "$family" '.services["control-gate"].networks.mesh[$f]' <<<"$api_config")
- api_control=$(jq -er --arg f "$family" '.services.keepia.networks["control-private"][$f]' <<<"$api_config")
+ api_control=$(jq -er --arg f "$family" '.services.nuntius.networks["control-private"][$f]' <<<"$api_config")
  api_name="api-boundary-${family//_/-}"
- api_token=$(docker compose exec -T keepia /usr/local/bin/keepia-mail server add "$api_name" --roles filter)
+ api_token=$(docker compose exec -T nuntius /usr/local/bin/nuntius server add "$api_name" --roles filter)
  api_names+=("$api_name")
  api_probe "${AGENT_API_PROJECT}_mesh" -mode check -address "$api_gate" <<<"$api_token"
  unset api_token
@@ -55,7 +55,7 @@ for family in ipv4_address ipv6_address; do
  # The real gate uses one fixed IPv4 target. Also exercise the IPv6 API bind
  # from the actual gate namespace with a valid verified-leaf PROXY header.
  api_name="api-backend-${family//_/-}"
- api_token=$(docker compose exec -T keepia /usr/local/bin/keepia-mail server add "$api_name" --roles filter)
+ api_token=$(docker compose exec -T nuntius /usr/local/bin/nuntius server add "$api_name" --roles filter)
  api_names+=("$api_name")
  api_probe "container:$api_gate_container" -mode check -address "$api_gate" -backend "$api_control:8081" <<<"$api_token"
  unset api_token

@@ -2,7 +2,7 @@
 UPDATE desired_state_head SET data_revision = data_revision + 1 WHERE id AND data_revision < 9223372036854775807;
 
 -- name: NotifyDesiredState :exec
-NOTIFY keepia_desired_state;
+NOTIFY nuntius_desired_state;
 
 -- name: DesiredServerConfig :one
 SELECT server_id,edge_gate_ipv4,edge_identity_published FROM server_desired_config WHERE server_id=$1;

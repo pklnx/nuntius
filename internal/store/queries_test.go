@@ -120,7 +120,7 @@ func TestServersAndStores(t *testing.T) {
 	wantKind(t, "store on an unknown server", err, store.ErrNotFound, "")
 	_, err = d.st.CreateStore(ctx, store.NewStore{Server: "srv2", GateName: "srv2.store"})
 	wantKind(t, "store on a server without the role", err, store.ErrRefused, "store_server_role")
-	ms, err := d.st.CreateStore(ctx, store.NewStore{Server: "srv4", GateName: "srv4.store.keepia.internal"})
+	ms, err := d.st.CreateStore(ctx, store.NewStore{Server: "srv4", GateName: "srv4.store.nuntius.internal"})
 	must(t, err)
 	if ms.State != store.StoreJoining || ms.GateIPv4.IsValid() || ms.EgressPort != 0 {
 		t.Errorf("new store %+v, want joining without address or port", ms)
@@ -141,10 +141,10 @@ func TestServersAndStores(t *testing.T) {
 	wantNames(t, "stores", names(stores, func(s store.MailStore) string {
 		return fmt.Sprintf("%s@%s:%s:%v:%v:%d", s.GateName, s.Server, s.State, s.GateIPv4, s.GateIPv6, s.EgressPort)
 	}), []string{
-		"srv1.store.keepia.internal@srv1:active:192.0.2.10:invalid IP:2000",
-		"srv1b.store.keepia.internal@srv1:joining:invalid IP:invalid IP:0",
-		"srv3.store.keepia.internal@srv3:active:invalid IP:2001:db8::3:2008",
-		"srv4.store.keepia.internal@srv4:active:invalid IP:2001:db8::4:2004",
+		"srv1.store.nuntius.internal@srv1:active:192.0.2.10:invalid IP:2000",
+		"srv1b.store.nuntius.internal@srv1:joining:invalid IP:invalid IP:0",
+		"srv3.store.nuntius.internal@srv3:active:invalid IP:2001:db8::3:2008",
+		"srv4.store.nuntius.internal@srv4:active:invalid IP:2001:db8::4:2004",
 	})
 }
 

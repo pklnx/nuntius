@@ -2,11 +2,11 @@
 # compose job sets the verified image ID, #26); its default is the
 # registry name.
 services:
-  keepia:
-    image: ${KEEPIA_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail:${KEEPIA_VERSION:-dev}}
+  nuntius:
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:${NUNTIUS_VERSION:-dev}}
     build: .
   edge-postfix:
-    image: ${KEEPIA_POSTFIX_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-postfix:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_POSTFIX_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-postfix:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: postfix/Dockerfile

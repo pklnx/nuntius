@@ -12,7 +12,7 @@ import (
 )
 
 // UnlimitedPlacementWeight is what an unlimited mailbox (quota 0) weighs
-// in placement: 10 GiB (CD13). The migration's keepia_placement_weight
+// in placement: 10 GiB (CD13). The migration's nuntius_placement_weight
 // uses the same number; a test checks that both agree.
 const UnlimitedPlacementWeight int64 = 10 << 30
 

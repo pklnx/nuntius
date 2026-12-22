@@ -67,7 +67,7 @@ SET number = EXCLUDED.number, this_update = EXCLUDED.this_update, next_update = 
 
 -- Delivered at the commit, and only then (CD34).
 -- name: NotifyCRL :exec
-SELECT pg_notify('keepia_crl', '');
+SELECT pg_notify('nuntius_crl', '');
 
 -- The expiry of each server's newest unrevoked agent certificate.
 -- name: AgentCertificateExpiries :many

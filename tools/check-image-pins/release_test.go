@@ -352,7 +352,7 @@ var releaseCases = []releaseCase{
 		nil, []string{"job attest: step 3 uses other/sign@" + sha40 + ", which is not one of this job's actions", "job attest has 23 steps; the release policy has exactly 22"}},
 	{"fail-27-4b-attest-assets-github-env", inJob("attest-assets", "      - uses: actions/attest@", "      - run: echo \"BASH_ENV=$PWD/x\" >>\"$GITHUB_ENV\"\n      - uses: actions/attest@"),
 		nil, []string{"job attest-assets: step 3 runs a text that is not one of this job's lines", "job attest-assets has 4 steps; the release policy has exactly 3"}},
-	{"fail-27-4b-release-km", inJob("release", "      - name: Create the tag\n", "      - run: ./keepia-mail/km migrate\n      - name: Create the tag\n"),
+	{"fail-27-4b-release-km", inJob("release", "      - name: Create the tag\n", "      - run: ./nuntius/km migrate\n      - name: Create the tag\n"),
 		nil, []string{"job release: step 3 runs a repository-relative command", "job release: step 3 runs a text that is not one of this job's lines", "job release has 6 steps"}},
 	{"fail-27-4b-sbom-subject", inJob("attest", "subject-digest: ${{ steps.subjects.outputs.postfix-amd64 }}", "subject-digest: ${{ steps.subjects.outputs.postfix }}"),
 		nil, []string{"job attest: step 9 must be exactly uses actions/attest@" + actionPins["actions/attest"]}},
@@ -401,7 +401,7 @@ var releaseCases = []releaseCase{
 		nil, []string{"job push: step 3 must be exactly uses docker/setup-buildx-action@", `job push: step 3: BuildKit image (driver-opts) "moby/buildkit:latest" is not pinned`}},
 	// #72 round 2. Review A, B1: release uploads every file SHA256SUMS
 	// lists (all of dist), not a list that leaves notes.md out.
-	{"fail-27-4b-release-asset-list", inJob("release", `"${start[@]}" ./*`+"\n", `"${start[@]}" \`+"\n            \"keepia-mail-$VERSION.tar.gz\" sbom-*.spdx.json sources.json SOURCES.md SHA256SUMS\n"),
+	{"fail-27-4b-release-asset-list", inJob("release", `"${start[@]}" ./*`+"\n", `"${start[@]}" \`+"\n            \"nuntius-$VERSION.tar.gz\" sbom-*.spdx.json sources.json SOURCES.md SHA256SUMS\n"),
 		nil, []string{"job release: step 4 runs a text that is not one of this job's lines"}},
 	// Review B, N1: the tag step refuses any existing release, a draft
 	// included, so the cleanup only ever finds this run's draft.
@@ -826,7 +826,7 @@ func TestBuildRefusesPushedTar(t *testing.T) {
 					err = os.WriteFile(filepath.Join(root, "elsewhere"), nil, 0o600)
 				}
 			case "dangling symlink":
-				err = os.Symlink("/nonexistent/keepia", p)
+				err = os.Symlink("/nonexistent/nuntius", p)
 			}
 			if err != nil {
 				t.Fatal(err)

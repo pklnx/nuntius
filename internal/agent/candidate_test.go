@@ -158,7 +158,7 @@ func TestAgentCandidateValidationBeforePublication(t *testing.T) {
 func TestAgentNonemptyAndListHistory(t *testing.T) {
 	f := newProducerFixture(t)
 	f.provision()
-	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.keepia.internal", "active"))
+	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.nuntius.internal", "active"))
 	_, e := f.st.CreateGroup(f.ctx, "test-group")
 	must(t, e)
 	_, e = f.st.CreateDomain(f.ctx, "example.test", "test-group")

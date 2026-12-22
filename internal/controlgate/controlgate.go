@@ -174,7 +174,7 @@ func (w *Writer) Tick(ctx context.Context) (err error) {
 
 // Run is the gate writer until ctx ends. One goroutine LISTENs on its own
 // connection, outside the pool, and only wakes the writer: after every
-// (re)connect, once LISTEN is in place, and at every NOTIFY keepia_crl.
+// (re)connect, once LISTEN is in place, and at every NOTIFY nuntius_crl.
 // The writer, the only one that writes, reconciles on each wake and runs
 // Tick on each value of ticks (an hourly ticker in serve). A failed
 // reconcile or tick is logged and tried again at the next wake.

@@ -87,7 +87,7 @@ func BenchmarkVerifyClient(b *testing.B) {
 
 // ---- V1: memory per session, measured on a gate in its own process ----
 
-const childEnv = "KEEPIA_GATE_CHILD"
+const childEnv = "NUNTIUS_GATE_CHILD"
 
 // TestGateProcess is the gate of BenchmarkSessionMemory, in a child
 // process; it does nothing in a normal test run.
@@ -95,21 +95,21 @@ func TestGateProcess(t *testing.T) {
 	if os.Getenv(childEnv) == "" {
 		t.Skip("only as BenchmarkSessionMemory's child")
 	}
-	dir := os.Getenv("KEEPIA_GATE_DIR")
+	dir := os.Getenv("NUNTIUS_GATE_DIR")
 	ip := func(name string) netip.Addr { return netip.MustParseAddr(os.Getenv(name)) }
-	role := Role(os.Getenv("KEEPIA_GATE_ROLE"))
-	cfg := Config{Role: role, Private: []netip.Addr{ip("KEEPIA_GATE_PRIVATE")}, Dir: dir, MaxConns: DefaultMaxConns[role],
-		MeshNet: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, Control: ip("KEEPIA_GATE_PRIVATE")}
-	target := os.Getenv("KEEPIA_GATE_TARGET")
+	role := Role(os.Getenv("NUNTIUS_GATE_ROLE"))
+	cfg := Config{Role: role, Private: []netip.Addr{ip("NUNTIUS_GATE_PRIVATE")}, Dir: dir, MaxConns: DefaultMaxConns[role],
+		MeshNet: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, Control: ip("NUNTIUS_GATE_PRIVATE")}
+	target := os.Getenv("NUNTIUS_GATE_TARGET")
 	if role == RoleStore {
-		cfg.Mesh, cfg.Target = []netip.Addr{ip("KEEPIA_GATE_MESH")}, ip("KEEPIA_GATE_MESH")
+		cfg.Mesh, cfg.Target = []netip.Addr{ip("NUNTIUS_GATE_MESH")}, ip("NUNTIUS_GATE_MESH")
 	}
 	var d net.Dialer
 	g, err := New(cfg, Options{
 		Log:            slog.New(slog.NewTextHandler(os.Stdout, nil)),
 		ReadGeneration: readGeneration,
 		LoadBundle:     loadDERFiles,
-		HealthAddr:     netip.AddrPortFrom(ip("KEEPIA_GATE_PRIVATE"), 0).String(),
+		HealthAddr:     netip.AddrPortFrom(ip("NUNTIUS_GATE_PRIVATE"), 0).String(),
 		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if role == RoleStore {
 				addr = target
@@ -129,7 +129,7 @@ func TestGateProcess(t *testing.T) {
 			runtime.GC()
 			var ms runtime.MemStats
 			runtime.ReadMemStats(&ms)
-			if hp := os.Getenv("KEEPIA_GATE_HEAPPROFILE"); hp != "" {
+			if hp := os.Getenv("NUNTIUS_GATE_HEAPPROFILE"); hp != "" {
 				if f, err := os.Create(hp); err == nil {
 					_ = pprof.WriteHeapProfile(f)
 					_ = f.Close()
@@ -240,7 +240,7 @@ func fdCount(b *testing.B, pid int) int {
 // descriptors, and the runtime's heap and stack per session after a GC.
 // Kernel socket and pipe buffers are not in RSS; part 2's test 18 reads
 // the cgroup's memory.peak. Run it with -benchtime=1x; with
-// KEEPIA_GATE_HEAPPROFILE=<file> the child also writes a heap profile.
+// NUNTIUS_GATE_HEAPPROFILE=<file> the child also writes a heap profile.
 func BenchmarkSessionMemory(b *testing.B) {
 	for _, role := range []Role{RoleStore, RoleEdge} {
 		b.Run(string(role), func(b *testing.B) {
@@ -277,14 +277,14 @@ func measureSessions(b *testing.B, role Role) {
 		target = echoServer(b, netip.AddrPortFrom(remote, 0).String())
 	} else {
 		target = echoServer(b, netip.AddrPortFrom(remote, PortIMAP).String())
-		write(EgressFileName, []byte(fmt.Sprintf(`{"version":1,"listeners":[{"port":20000,"remote":"%s","store":"s1.store.keepia.internal"}]}`, target.Addr())))
+		write(EgressFileName, []byte(fmt.Sprintf(`{"version":1,"listeners":[{"port":20000,"remote":"%s","store":"s1.store.nuntius.internal"}]}`, target.Addr())))
 	}
 	write(GenerationFileName, []byte("1\n"))
 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestGateProcess$")
 	cmd.Env = append(os.Environ(), childEnv+"=1", "GOMAXPROCS=2", "GOMEMLIMIT=24MiB",
-		"KEEPIA_GATE_ROLE="+string(role), "KEEPIA_GATE_DIR="+dir, "KEEPIA_GATE_MESH="+mesh.String(),
-		"KEEPIA_GATE_PRIVATE="+priv.String(), "KEEPIA_GATE_TARGET="+target.Addr().String())
+		"NUNTIUS_GATE_ROLE="+string(role), "NUNTIUS_GATE_DIR="+dir, "NUNTIUS_GATE_MESH="+mesh.String(),
+		"NUNTIUS_GATE_PRIVATE="+priv.String(), "NUNTIUS_GATE_TARGET="+target.Addr().String())
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		b.Fatal(err)

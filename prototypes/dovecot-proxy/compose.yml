@@ -1,7 +1,7 @@
 # Throwaway prototype for #3: one edge Dovecot 2.4 in proxy mode, two mail
 # stores and Postfix delivering over LMTP through the edge. Run it with
 # run.sh. No port is published.
-name: keepia-proto3
+name: nuntius-proto3
 
 x-dovecot: &dovecot
   image: dovecot/dovecot:2.4.5@sha256:43c14def08a57f25107593cbcf64a0a6fbae84a7b9de7aa038513c9b21e91914

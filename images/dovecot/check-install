@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
-base=/usr/share/doc/keepia-dovecot/build
-grep -qx 'abi=2.4.ABIv5-keepia-foundation-v1' "$base/identity.txt"
+base=/usr/share/doc/nuntius-dovecot/build
+grep -qx 'abi=2.4.ABIv5-nuntius-foundation-v1' "$base/identity.txt"
 grep -qx 'lifetime-capability=none' "$base/identity.txt"
 sha256sum -c "$base/native.sha256"
 (cd / && sha256sum -c "$base/json.sha256")
@@ -24,12 +24,12 @@ test -z "$(find /usr/lib/dovecot /usr/libexec/dovecot /usr/bin/doveadm /usr/bin/
 # master runs as root). find must read every directory: a failed scan fails.
 suid=$(find / -xdev -type f -perm /6000 -print)
 [ -z "$suid" ] || { printf 'setuid or setgid files: %s\n' "$suid" >&2; exit 1; }
-# Names and ids (images/dovecot/Dockerfile; keepia-dovecot-start checks them too).
+# Names and ids (images/dovecot/Dockerfile; nuntius-dovecot-start checks them too).
 [ "$(getent passwd vmail | cut -d: -f3,4)" = 1000:1000 ]
 [ "$(getent passwd dovenull | cut -d: -f3,4,7)" = 2527:2527:/usr/sbin/nologin ]
 [ "$(getent group dovenull | cut -d: -f3,4)" = 2527: ]
-[ "$(getent group keepia-edge-auth | cut -d: -f3,4)" = 2526: ]
-[ "$(getent group keepia-dovecot-api | cut -d: -f3,4)" = 2528: ]
+[ "$(getent group nuntius-edge-auth | cut -d: -f3,4)" = 2526: ]
+[ "$(getent group nuntius-dovecot-api | cut -d: -f3,4)" = 2528: ]
 [ "$(stat -c '%u:%g %a' /run/dovecot)" = '1000:1000 755' ]
-test -x /usr/local/bin/keepia-dovecot-start
+test -x /usr/local/bin/nuntius-dovecot-start
 printf '%s\n' 'Dovecot foundation install verified; lifetime capability: none'

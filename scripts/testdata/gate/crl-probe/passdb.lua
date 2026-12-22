@@ -6,7 +6,7 @@ local function route(req)
   local port = "20000"
   if req.protocol == "lmtp" then port = "20002" end
   return dovecot.auth.PASSDB_RESULT_OK, {
-    nopassword = "y", proxy = "y", host = "s1.store.keepia.internal", hostip = "@EDGE@",
+    nopassword = "y", proxy = "y", host = "s1.store.nuntius.internal", hostip = "@EDGE@",
     port = port, ssl = "yes", user = "probe@example.org"
   }
 end

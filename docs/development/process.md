@@ -254,7 +254,7 @@ the exact commit proposed for release.
      of them with its result. A failure there follows that job's case in
      step 5, which is the recovery path;
    - check the release page: the notes, and the assets: the bundle
-     `keepia-mail-X.Y.Z.tar.gz`, the twelve `sbom-<image>-<arch>.spdx.json`,
+     `nuntius-X.Y.Z.tar.gz`, the twelve `sbom-<image>-<arch>.spdx.json`,
      `sources.json`, `SOURCES.md`, `notes.md` and `SHA256SUMS`;
      `sha256sum -c SHA256SUMS` passes on the downloaded assets;
    - for each of the six images, `gh attestation verify

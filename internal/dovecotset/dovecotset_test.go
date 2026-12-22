@@ -276,18 +276,18 @@ const marker = "0123456789abcdef0123456789abcdef"
 // fails this golden test.
 func TestPointerClosedTemplate(t *testing.T) {
 	want := map[Role]string{
-		Edge: "# Written by keepia-mail agent. Closed template; never edit.\n" +
-			"ssl_client_cert_file = /var/lib/keepia/edge-dovecot/sets/7/client.pem\n" +
-			"ssl_client_key_file = /var/lib/keepia/edge-dovecot/sets/7/client.pem\n" +
-			"ssl_client_ca_file = /var/lib/keepia/edge-dovecot/sets/7/trust.pem\n" +
+		Edge: "# Written by nuntius agent. Closed template; never edit.\n" +
+			"ssl_client_cert_file = /var/lib/nuntius/edge-dovecot/sets/7/client.pem\n" +
+			"ssl_client_key_file = /var/lib/nuntius/edge-dovecot/sets/7/client.pem\n" +
+			"ssl_client_ca_file = /var/lib/nuntius/edge-dovecot/sets/7/trust.pem\n" +
 			"doveadm_api_key = " + key + "\n" +
-			"login_greeting = Keepia ready " + marker + " %{env:KEEPIA_START}\n",
-		Store: "# Written by keepia-mail agent. Closed template; never edit.\n" +
+			"login_greeting = Nuntius ready " + marker + " %{env:NUNTIUS_START}\n",
+		Store: "# Written by nuntius agent. Closed template; never edit.\n" +
 			"doveadm_api_key = " + key + "\n" +
-			"login_greeting = Keepia ready " + marker + " %{env:KEEPIA_START}\n" +
-			"crypt_global_public_key_file = /var/lib/keepia/store-dovecot/sets/7/mail-crypt-public.pem\n" +
+			"login_greeting = Nuntius ready " + marker + " %{env:NUNTIUS_START}\n" +
+			"crypt_global_public_key_file = /var/lib/nuntius/store-dovecot/sets/7/mail-crypt-public.pem\n" +
 			"crypt_global_private_key main {\n" +
-			"  crypt_private_key_file = /var/lib/keepia/store-dovecot/sets/7/mail-crypt-private.pem\n" +
+			"  crypt_private_key_file = /var/lib/nuntius/store-dovecot/sets/7/mail-crypt-private.pem\n" +
 			"}\n",
 	}
 	for r, w := range want {
@@ -317,7 +317,7 @@ func TestPointerClosedTemplate(t *testing.T) {
 				"crlf":          strings.ReplaceAll(string(raw), "\n", "\r\n"),
 				"other-path":    strings.ReplaceAll(string(raw), "/sets/7/", "/sets/7/../8/"),
 				"short-key":     strings.Replace(string(raw), key, key[:62], 1),
-				"literal-start": strings.Replace(string(raw), "%{env:KEEPIA_START}", marker, 1),
+				"literal-start": strings.Replace(string(raw), "%{env:NUNTIUS_START}", marker, 1),
 				"leading-zero":  strings.ReplaceAll(string(raw), "/sets/7/", "/sets/07/"),
 				"other-role":    string(func() []byte { b, _ := Pointer{Role: other(r), Set: 7, APIKey: key, Marker: marker}.Render(); return b }()),
 			} {
@@ -472,7 +472,7 @@ func TestVolumeSetsAndPointer(t *testing.T) {
 	if got, err := v.ReadPointer(); err != nil || got != ptr {
 		t.Fatalf("read back %+v %v", got, err)
 	}
-	for _, f := range []string{"keepia.conf", "sets/1/client.pem", "sets/1/trust.pem"} {
+	for _, f := range []string{"nuntius.conf", "sets/1/client.pem", "sets/1/trust.pem"} {
 		st, err := os.Stat(filepath.Join(root, f))
 		if err != nil || st.Mode().Perm() != 0o440 {
 			t.Fatalf("%s: %v %v", f, st, err)
@@ -651,7 +651,7 @@ func TestVolumeRecoversInterruptedWrites(t *testing.T) {
 				}
 			case "pointer-tmp":
 				seq = 1
-				if err := os.WriteFile(filepath.Join(root, "keepia.conf.tmp"), []byte("partial"), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(root, "nuntius.conf.tmp"), []byte("partial"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -676,7 +676,7 @@ func TestVolumeRecoversInterruptedWrites(t *testing.T) {
 					t.Fatalf("%s: %v %v", d, st, err)
 				}
 			}
-			if _, err := os.Lstat(filepath.Join(root, "keepia.conf.tmp")); !errors.Is(err, fs.ErrNotExist) {
+			if _, err := os.Lstat(filepath.Join(root, "nuntius.conf.tmp")); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("leftover temporary pointer: %v", err)
 			}
 		})

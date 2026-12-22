@@ -8,9 +8,9 @@ import (
 
 const (
 	// EnvControlPrivateIPs lists Keepia's fixed control-private bind addresses.
-	EnvControlPrivateIPs = "KEEPIA_CONTROL_PRIVATE_IPS"
+	EnvControlPrivateIPs = "NUNTIUS_CONTROL_PRIVATE_IPS"
 	// EnvControlGateIPs lists only the control gate's exact private peer addresses.
-	EnvControlGateIPs = "KEEPIA_CONTROL_GATE_IPS"
+	EnvControlGateIPs = "NUNTIUS_CONTROL_GATE_IPS"
 )
 
 // AgentAddresses is optional for standalone health/CLI use. Configuring either

@@ -391,7 +391,7 @@ func TestKeyNeverPrinted(t *testing.T) {
 	if _, err := (&Client{socket: "/nonexistent/doveadm.sock", key: testKey, maxRows: 1, dial: (&Client{socket: "/nonexistent/doveadm.sock"}).dialSocket}).Who(ctx); err != nil {
 		fmt.Fprintf(&out, "%v\n", err)
 	}
-	// The pointer that carries the key in keepia.conf prints without it too.
+	// The pointer that carries the key in nuntius.conf prints without it too.
 	ptr := dovecotset.Pointer{Role: dovecotset.Edge, Set: 1, APIKey: testKey, Marker: strings.Repeat("0", 32)}
 	log.Error("pointer", "pointer", ptr, "ref", &ptr)
 	fmt.Fprintf(&out, "%v %+v %#v %s %q %v %+v\n", ptr, ptr, ptr, ptr, ptr, &ptr, []dovecotset.Pointer{ptr})
@@ -409,8 +409,8 @@ func TestKeyNeverPrinted(t *testing.T) {
 func TestParseGreeting(t *testing.T) {
 	const tt, ss = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
 	good := map[string]string{
-		"capability": "* OK [CAPABILITY IMAP4rev1 LOGIN-REFERRALS ID ENABLE IDLE SASL-IR LITERAL+ AUTH=PLAIN] Keepia ready " + tt + " " + ss + "\r\n",
-		"plain":      "* OK Keepia ready " + tt + " " + ss + "\r\n",
+		"capability": "* OK [CAPABILITY IMAP4rev1 LOGIN-REFERRALS ID ENABLE IDLE SASL-IR LITERAL+ AUTH=PLAIN] Nuntius ready " + tt + " " + ss + "\r\n",
+		"plain":      "* OK Nuntius ready " + tt + " " + ss + "\r\n",
 	}
 	for name, line := range good {
 		g, err := parseGreeting([]byte(line))
@@ -423,14 +423,14 @@ func TestParseGreeting(t *testing.T) {
 	}
 	for name, line := range map[string]string{
 		"dovecot-default": "* OK [CAPABILITY IMAP4rev1] Dovecot ready.\r\n",
-		"no-start":        "* OK Keepia ready " + tt + "\r\n",
-		"literal-env":     "* OK Keepia ready " + tt + " %{env:KEEPIA_START}\r\n",
-		"upper":           "* OK Keepia ready " + strings.ToUpper(tt) + " " + ss + "\r\n",
-		"extra":           "* OK Keepia ready " + tt + " " + ss + " x\r\n",
-		"bye":             "* BYE Keepia ready " + tt + " " + ss + "\r\n",
-		"no-crlf":         "* OK Keepia ready " + tt + " " + ss + "\n",
-		"open-code":       "* OK [CAPABILITY IMAP4rev1 Keepia ready " + tt + " " + ss + "\r\n",
-		"other-code":      "* OK [ALERT] Keepia ready " + tt + " " + ss + "\r\n",
+		"no-start":        "* OK Nuntius ready " + tt + "\r\n",
+		"literal-env":     "* OK Nuntius ready " + tt + " %{env:NUNTIUS_START}\r\n",
+		"upper":           "* OK Nuntius ready " + strings.ToUpper(tt) + " " + ss + "\r\n",
+		"extra":           "* OK Nuntius ready " + tt + " " + ss + " x\r\n",
+		"bye":             "* BYE Nuntius ready " + tt + " " + ss + "\r\n",
+		"no-crlf":         "* OK Nuntius ready " + tt + " " + ss + "\n",
+		"open-code":       "* OK [CAPABILITY IMAP4rev1 Nuntius ready " + tt + " " + ss + "\r\n",
+		"other-code":      "* OK [ALERT] Nuntius ready " + tt + " " + ss + "\r\n",
 	} {
 		if _, err := parseGreeting([]byte(line)); !errors.Is(err, ErrProtocol) {
 			t.Fatalf("%s accepted: %v", name, err)
@@ -444,7 +444,7 @@ func TestProbeGreetingBounded(t *testing.T) {
 		send string
 		want error
 	}{
-		"ready":    {"* OK Keepia ready " + tt + " " + ss + "\r\n", nil},
+		"ready":    {"* OK Nuntius ready " + tt + " " + ss + "\r\n", nil},
 		"waiting":  {"* OK Waiting for authentication process to respond..\r\n", ErrNotYet},
 		"overlong": {"* OK " + strings.Repeat("x", 2*maxGreeting) + "\r\n", ErrUnavailable},
 		"silent":   {"", ErrUnavailable},

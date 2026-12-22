@@ -113,8 +113,8 @@ relabeled as fresh. Reviewers must explicitly assess this due-boundary behavior.
 
 `server configure <name>` accepts `--store-gate-ipv4`, `--store-gate-ipv6` and
 `--edge-gate-ipv4`. At least one address is required. The command and publisher
-read canonical comma-separated CIDRs from `KEEPIA_MESH_PREFIXES` and
-`KEEPIA_EDGE_PRIVATE_PREFIXES`; missing allocations authorize no addresses.
+read canonical comma-separated CIDRs from `NUNTIUS_MESH_PREFIXES` and
+`NUNTIUS_EDGE_PRIVATE_PREFIXES`; missing allocations authorize no addresses.
 Agents and their future status reports cannot assign these values.
 Edge addresses must additionally be private IPv4 addresses (RFC 1918), matching
 the publisher's validation. Public and shared CGNAT space is refused before any

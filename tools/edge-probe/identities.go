@@ -28,11 +28,11 @@ const (
 	noCaps     = "0000000000000000"
 	vmailUID   = 1000
 	loginUID   = 2527 // dovenull
-	authGroup  = 2526 // keepia-edge-auth
-	apiGroup   = 2528 // keepia-dovecot-api
+	authGroup  = 2526 // nuntius-edge-auth
+	apiGroup   = 2528 // nuntius-dovecot-api
 	nobodyUID  = 65534
 	agentUID   = 65532
-	authSocket = "/run/keepia-edge-auth/auth.sock"
+	authSocket = "/run/nuntius-edge-auth/auth.sock"
 )
 
 // rootNames are the only processes that may run as root in edge Dovecot:
@@ -521,7 +521,7 @@ func identityCheck(s settings) error {
 		}
 	}
 	if _, err := os.Lstat(s.agentDir); err == nil || !errors.Is(err, syscall.ENOENT) {
-		r.Conf = readable(filepath.Join(s.agentDir, "keepia.conf"))
+		r.Conf = readable(filepath.Join(s.agentDir, "nuntius.conf"))
 		r.Key = readable(filepath.Join(s.agentDir, "client.key"))
 	}
 	if s.apiSocket != "" {

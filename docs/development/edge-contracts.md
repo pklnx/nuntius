@@ -5,7 +5,7 @@ This is the v1 contract implemented by `internal/edgereplica` and
 production agent/control mutation or selected password-upgrade protocol.
 #98 owns the producer and authenticated delivery; #100 owns service
 configuration. Their integration acceptance remains separate. The consumer
-of these contracts is the edge service, `keepia-mail edge`
+of these contracts is the edge service, `nuntius edge`
 ([Edge service](edge-service.md), pklnx/nuntius#4).
 
 ## Publication and trust
@@ -110,7 +110,7 @@ and gate application, which one JSON object cannot prove remotely.
 | Member | Meaning |
 |---|---|
 | `edge_gate_ipv4` | exactly pinned EdgeGateIP |
-| `master_user` | exactly `keepia-master` |
+| `master_user` | exactly `nuntius-master` |
 | `master_password` | 43-character strict unpadded base64url encoding of 32 bytes |
 | `store_client_material` | object below |
 

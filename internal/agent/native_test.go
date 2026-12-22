@@ -154,7 +154,7 @@ func nativeAddr(b *testing.B, name string) netip.Addr {
 	return a
 }
 func BenchmarkAgentNativeController(b *testing.B) {
-	if b.N != 1 || os.Getenv("KEEPIA_AGENT_NATIVE") != "1" {
+	if b.N != 1 || os.Getenv("NUNTIUS_AGENT_NATIVE") != "1" {
 		b.Fatal("native controller requires bounded dedicated invocation")
 	}
 	b.StopTimer()
@@ -173,7 +173,7 @@ func BenchmarkAgentNativeController(b *testing.B) {
 	// fixture's real addresses and actual one-use all-role join. No real data.
 	_, e = db.Exec(ctx, `UPDATE servers SET roles=ARRAY['control','edge','store'],joined_at=NULL WHERE name='store-one'`)
 	must(b, e)
-	_, e = db.Exec(ctx, `UPDATE stores SET gate_ipv4=$1::inet WHERE gate_name='store-one.store.keepia.internal'`, storeMesh.String())
+	_, e = db.Exec(ctx, `UPDATE stores SET gate_ipv4=$1::inet WHERE gate_name='store-one.store.nuntius.internal'`, storeMesh.String())
 	must(b, e)
 	_, e = db.Exec(ctx, `INSERT INTO server_desired_config(server_id,edge_gate_ipv4) SELECT id,$1::inet FROM servers WHERE name='store-one' ON CONFLICT(server_id) DO UPDATE SET edge_gate_ipv4=EXCLUDED.edge_gate_ipv4`, edge.String())
 	must(b, e)
@@ -181,7 +181,7 @@ func BenchmarkAgentNativeController(b *testing.B) {
 	oldJoin := time.Now().Add(-11 * 24 * time.Hour)
 	token, e := join.NewToken(ctx, f.Store, f.Keyring.Anchor(pki.AnchorService).Cert, "store-one", join.DefaultTTL, oldJoin)
 	must(b, e)
-	tokenDir, e := privatefile.Open("/var/lib/keepia/agent-token")
+	tokenDir, e := privatefile.Open("/var/lib/nuntius/agent-token")
 	must(b, e)
 	defer func() { _ = tokenDir.Close() }()
 	must(b, tokenDir.Write("token", []byte(token.String()), 0600))
@@ -321,7 +321,7 @@ func BenchmarkAgentNativeController(b *testing.B) {
 		proof := nativeProof{pub.DeploymentID, sid, edge.String(), uint64(high), sum(raw), sum(list), len(raw), storeBytes, len(payload.Mailboxes), len(payload.Aliases)}
 		encoded, e := json.Marshal(proof)
 		must(b, e)
-		dir, e := privatefile.Open("/var/lib/keepia/agent-proof")
+		dir, e := privatefile.Open("/var/lib/nuntius/agent-proof")
 		must(b, e)
 		must(b, dir.Write("proof.json", encoded, 0400))
 		must(b, dir.Close())
@@ -346,17 +346,17 @@ func BenchmarkAgentNativeController(b *testing.B) {
 	}
 }
 func BenchmarkAgentNativeConsumer(b *testing.B) {
-	if b.N != 1 || os.Getenv("KEEPIA_AGENT_NATIVE") != "1" {
+	if b.N != 1 || os.Getenv("NUNTIUS_AGENT_NATIVE") != "1" {
 		b.Fatal("native consumer requires bounded dedicated invocation")
 	}
-	proofDir, e := privatefile.Open("/var/lib/keepia/agent-proof")
+	proofDir, e := privatefile.Open("/var/lib/nuntius/agent-proof")
 	must(b, e)
 	defer func() { _ = proofDir.Close() }()
 	raw, e := proofDir.Read("proof.json", 4096, 0400)
 	must(b, e)
 	var proof nativeProof
 	must(b, json.Unmarshal(raw, &proof))
-	dir, e := privatefile.Open("/var/lib/keepia/edge-replica")
+	dir, e := privatefile.Open("/var/lib/nuntius/edge-replica")
 	must(b, e)
 	defer func() { _ = dir.Close() }()
 	replica, e := dir.Read("replica.json", edgereplica.MaxBytes, 0400)
@@ -376,7 +376,7 @@ func BenchmarkAgentNativeConsumer(b *testing.B) {
 	loader, e := edgereplica.NewLoader(edgereplica.Identity{DeploymentID: proof.Deployment, EdgeServerID: proof.Server, EdgeGateIP: proof.EdgeIP}, edgereplica.SystemClock{})
 	must(b, e)
 	defer loader.Close()
-	must(b, loader.Reload("/var/lib/keepia/edge-replica"))
+	must(b, loader.Reload("/var/lib/nuntius/edge-replica"))
 	if h := loader.Health(); !h.Loaded || !h.StoreReady || h.Generation != proof.Generation {
 		b.Fatal("native shared loader refused agent output")
 	}
@@ -391,7 +391,7 @@ func BenchmarkAgentNativeConsumer(b *testing.B) {
 func nativeDatabase(b *testing.B, cleanup bool) string {
 	b.Helper()
 	name := os.Getenv("AGENT_TEST_DATABASE")
-	if os.Getenv("KEEPIA_AGENT_NATIVE") != "1" || !regexp.MustCompile(`^keepia_agent136_[0-9a-f]{32}$`).MatchString(name) {
+	if os.Getenv("NUNTIUS_AGENT_NATIVE") != "1" || !regexp.MustCompile(`^nuntius_agent136_[0-9a-f]{32}$`).MatchString(name) {
 		b.Fatal("invalid owned native database name")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), min(15*time.Second, testwait.Limit(b)))

@@ -104,7 +104,7 @@ func newFixture(t *testing.T) *edgeFixture {
 		},
 		Aliases: []edgereplica.Alias{{ID: 1, DomainID: 1, LocalPart: pointer("list"), Active: true, Targets: []int64{1}}, {ID: 2, DomainID: 1, LocalPart: pointer("inactive"), Active: false, Targets: []int64{2}}, {ID: 3, DomainID: 1, LocalPart: pointer("empty"), Active: true, Targets: []int64{2}}, {ID: 4, DomainID: 1, Active: true, Targets: []int64{1}}},
 		SendAs:  []edgereplica.SendAs{{ID: 1, MailboxID: 1, DomainID: 1, LocalPart: pointer("send"), Active: true}},
-		Role:    edgereplica.Role{EdgeGateIPv4: id.EdgeGateIP, MasterUser: "keepia-master", MasterPassword: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))},
+		Role:    edgereplica.Role{EdgeGateIPv4: id.EdgeGateIP, MasterUser: "nuntius-master", MasterPassword: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))},
 	}
 	c := &testClock{now: now}
 	l, err := edgereplica.NewLoader(id, c)

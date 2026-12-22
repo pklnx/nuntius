@@ -1,10 +1,10 @@
 services:
   a:
-    image: keepia-mail:dev
+    image: nuntius:dev
     build: .
   b:
     build: .
   c:
-    image: ${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-c:dev
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-c:dev
     build: 7
 # want-lines: 2 5 7

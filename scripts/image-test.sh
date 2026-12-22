@@ -4,7 +4,7 @@
 # locally):
 #
 # - smoke: the image's own check command, and its package list
-#   (/usr/share/keepia/packages.txt) printed;
+#   (/usr/share/nuntius/packages.txt) printed;
 # - user and capabilities as the plan sets them (Compose sets the same in
 #   part 3): Keepia as 65532, Unbound as 10053, olefy as 10055, SOGo as
 #   10060, all with no capabilities; Postfix's root master with exactly
@@ -39,13 +39,13 @@
 #     from the start (chroot = y for smtpd, the probe red) can still be
 #     reloaded (T9);
 #   - a watch that cannot be set up exits 1 (Unbound row, T7);
-# - LICENSE and NOTICE in /usr/share/doc/keepia-mail/ (#16): directory and
+# - LICENSE and NOTICE in /usr/share/doc/nuntius/ (#16): directory and
 #   files root-owned with exact modes, equal to the repository's, readable by
 #   the image's own user (check_notices; every image);
 # - docker stop ends the service cleanly (status 0);
 # - Dovecot (pklnx/nuntius#49): no setuid or setgid file in the image; the
 #   store's /run/dovecot needs no "Fixing permissions"; edge Dovecot's start
-#   check (keepia-dovecot-start edge) starts the template's runtime with
+#   check (nuntius-dovecot-start edge) starts the template's runtime with
 #   both historical edge-vmail shapes and with or without the agent
 #   directory, and refuses every wrong item of its design 4 with its one
 #   line (edge_matrix).
@@ -66,7 +66,7 @@ if [ $# -ne 2 ]; then
 fi
 name=$1 ref=$2
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
-prefix=keepia-image-test-$$
+prefix=nuntius-image-test-$$
 sudo=
 [ "$(id -u)" = 0 ] || sudo=sudo
 
@@ -351,7 +351,7 @@ no_event_pipe() {
 	pipe=$($sudo readlink "/proc/$ipid/fd/1")
 	[[ $pipe == pipe:* ]] || fail "$c: inotifywait writes to '$pipe', not a pipe"
 	main=$(awk -v p="$init" '$2 == p { print $1 }' <<<"$top")
-	svc=$(awk -v p="$main" '$2 == p && $3 != "inotifywait" && $3 != "keepia-reload-w" { print $1 }' <<<"$top")
+	svc=$(awk -v p="$main" '$2 == p && $3 != "inotifywait" && $3 != "nuntius-watch-r" { print $1 }' <<<"$top")
 	[ -n "$svc" ] || fail "$c: no service process under the watcher"
 	pids=$(awk -v root="$svc" 'NR > 1 { pp[$1] = $2 }
 		END {
@@ -380,19 +380,19 @@ watcher_test() {
 	shift 2
 	new_volume "$prefix-gen"
 	write_gen "$prefix-gen" '5\n'
-	start "$c" "${health_flags[@]}" -v "$prefix-gen:/run/keepia/generation:ro" "$@" "$ref"
+	start "$c" "${health_flags[@]}" -v "$prefix-gen:/run/nuntius/generation:ro" "$@" "$ref"
 	wait_log "$c" "(generation at start: 5)" 30
 	# A reload needs a running service: write once the service answers.
 	wait_health "$c" healthy 60
 	no_event_pipe "$c"
 	write_gen "$prefix-gen" '5\n'
-	wait_log "$c" "keepia-entrypoint: generation 5 ignored: already applied" 30
+	wait_log "$c" "nuntius-entrypoint: generation 5 ignored: already applied" 30
 	write_gen "$prefix-gen" '4\n'
-	wait_log "$c" "keepia-entrypoint: generation 4, reloading" 30
+	wait_log "$c" "nuntius-entrypoint: generation 4, reloading" 30
 	wait_log "$c" "$reload_line" 30
-	wait_log "$c" "keepia-entrypoint: reload of generation 4 done" 30
+	wait_log "$c" "nuntius-entrypoint: reload of generation 4 done" 30
 	write_gen "$prefix-gen" '6\n'
-	wait_log "$c" "keepia-entrypoint: reload of generation 6 done" 30
+	wait_log "$c" "nuntius-entrypoint: reload of generation 6 done" 30
 	n=$(log_count "$c" ", reloading")
 	[ "$n" = 2 ] || fail "$c: $n reloads, want 2 (4 and 6)"
 	pass "$name: generation 5 at the start is applied, writing 5 again is ignored, 4 and 6 written and renamed by another container reload ('$reload_line') (T3)"
@@ -406,7 +406,7 @@ safety_start() {
 	local c=$1
 	shift
 	new_volume "$prefix-gen"
-	start "$c" "${health_flags[@]}" -v "$prefix-gen:/run/keepia/generation:ro" "$@" "$ref"
+	start "$c" "${health_flags[@]}" -v "$prefix-gen:/run/nuntius/generation:ro" "$@" "$ref"
 	wait_health "$c" healthy 60
 }
 
@@ -416,11 +416,11 @@ symlink_test() {
 	local c=$1
 	shift
 	safety_start "$c" "$@"
-	docker exec -u 0 "$c" sh -c 'echo 424242 >/run/keepia-test-secret'
-	agent -v "$prefix-gen:/g" -- 'ln -s /run/keepia-test-secret /g/.generation.tmp && mv -T /g/.generation.tmp /g/generation'
-	wait_log "$c" "keepia-entrypoint: generation file refused: symbolic link" 30
+	docker exec -u 0 "$c" sh -c 'echo 424242 >/run/nuntius-test-secret'
+	agent -v "$prefix-gen:/g" -- 'ln -s /run/nuntius-test-secret /g/.generation.tmp && mv -T /g/.generation.tmp /g/generation'
+	wait_log "$c" "nuntius-entrypoint: generation file refused: symbolic link" 30
 	write_gen "$prefix-gen" '8\n'
-	wait_log "$c" "keepia-entrypoint: reload of generation 8 done" 30
+	wait_log "$c" "nuntius-entrypoint: reload of generation 8 done" 30
 	log_lacks "$c" 424242 "the log shows the symlink target's content"
 	pass "$name: a symlink in place of generation is refused without its target's content, a later write reloads (T4)"
 	docker rm -f "$c" >/dev/null
@@ -432,9 +432,9 @@ fifo_test() {
 	shift
 	safety_start "$c" "$@"
 	agent -v "$prefix-gen:/g" -- 'mkfifo /g/.generation.tmp && mv /g/.generation.tmp /g/generation'
-	wait_log "$c" "keepia-entrypoint: generation file refused: fifo" 30
+	wait_log "$c" "nuntius-entrypoint: generation file refused: fifo" 30
 	write_gen "$prefix-gen" '9\n'
-	wait_log "$c" "keepia-entrypoint: reload of generation 9 done" 30
+	wait_log "$c" "nuntius-entrypoint: reload of generation 9 done" 30
 	pass "$name: a FIFO in place of generation is refused and does not hang the watcher, a later write reloads (T5)"
 	docker rm -f "$c" >/dev/null
 }
@@ -449,15 +449,15 @@ content_test() {
 	for bad in '07\n' '12a\n' '12345678901234567890\n' '' '5\n\n' '5\n\n\n' '1\0002\n'; do
 		write_gen "$prefix-gen" "$bad"
 		k=$((k + 1))
-		wait_log_n "$c" "keepia-entrypoint: generation file refused: not a decimal generation (" "$k" 30
+		wait_log_n "$c" "nuntius-entrypoint: generation file refused: not a decimal generation (" "$k" 30
 	done
 	if [ "$unreadable" = 1 ]; then
 		# A valid value the service user (not root) cannot read (N4).
 		agent -v "$prefix-gen:/g" -- 'umask 077 && echo 11 >/g/.generation.tmp && mv /g/.generation.tmp /g/generation'
-		wait_log "$c" "keepia-entrypoint: generation file refused: unreadable" 30
+		wait_log "$c" "nuntius-entrypoint: generation file refused: unreadable" 30
 	fi
 	write_gen "$prefix-gen" '10\n'
-	wait_log "$c" "keepia-entrypoint: reload of generation 10 done" 30
+	wait_log "$c" "nuntius-entrypoint: reload of generation 10 done" 30
 	n=$(log_count "$c" ", reloading")
 	[ "$n" = 1 ] || fail "$c: $n reloads, want 1 (10)"
 	pass "$name: $k files that are not a decimal generation$([ "$unreadable" = 0 ] || echo ' and an unreadable one') are refused without a reload, a later write reloads (T6)"
@@ -531,8 +531,8 @@ fake_start() {
 	agent -v "$prefix-cfg:/cfg" -- 'echo old >/cfg/value'
 	write_gen "$prefix-gen" '1\n'
 	start "$c" --cap-drop ALL -v "$prefix-t:/t:ro" -v "$prefix-cfg:/cfg" \
-		-v "$prefix-gen:/run/keepia/generation:ro" -v "$prefix-gen:/gen-rw" \
-		-e KEEPIA_RELOAD_COMMAND=/t/reload "$@" "$ref" /t/service
+		-v "$prefix-gen:/run/nuntius/generation:ro" -v "$prefix-gen:/gen-rw" \
+		-e NUNTIUS_RELOAD_COMMAND=/t/reload "$@" "$ref" /t/service
 }
 
 # agent_state <value> <generation>: the agent's write of a new state to the
@@ -551,18 +551,18 @@ open_gate() {
 # startup_race_test: T1, then T8 in the same container.
 startup_race_test() {
 	local c=$prefix-race
-	fake_start "$c" -e FAKE_AGENT=1 -e "KEEPIA_READY_COMMAND=test -e /tmp/ready"
+	fake_start "$c" -e FAKE_AGENT=1 -e "NUNTIUS_READY_COMMAND=test -e /tmp/ready"
 	wait_log "$c" "fake-service: loaded old" 30
-	wait_log "$c" "keepia-entrypoint: generation 2: service not ready" 30
+	wait_log "$c" "nuntius-entrypoint: generation 2: service not ready" 30
 	open_gate "$c"
 	# The retry delay may have grown to 16 s by then.
 	wait_log "$c" "fake-service: loaded new" 60
-	wait_log "$c" "keepia-entrypoint: reload of generation 2 done" 60
+	wait_log "$c" "nuntius-entrypoint: reload of generation 2 done" 60
 	pass "$name: generation 2 written between the config read and readiness is reloaded once the service is ready (T1)"
 	# T8: once ready, a red ready command no longer holds a reload.
 	docker exec "$c" rm /tmp/ready
 	agent_state newer 3
-	wait_log "$c" "keepia-entrypoint: reload of generation 3 done" 30
+	wait_log "$c" "nuntius-entrypoint: reload of generation 3 done" 30
 	wait_log "$c" "fake-service: loaded newer" 30
 	pass "$name: after the first success the ready command no longer gates a reload (T8)"
 	docker rm -f "$c" >/dev/null
@@ -571,13 +571,13 @@ startup_race_test() {
 # retry_test: T2.
 retry_test() {
 	local c=$prefix-retry
-	fake_start "$c" -e FAKE_RELOAD=fail -e KEEPIA_READY_COMMAND=
+	fake_start "$c" -e FAKE_RELOAD=fail -e NUNTIUS_READY_COMMAND=
 	wait_log "$c" "fake-service: loaded old" 30
 	agent_state new 3
-	wait_log "$c" "keepia-entrypoint: reload of generation 3 failed (exit 1), retry" 30
+	wait_log "$c" "nuntius-entrypoint: reload of generation 3 failed (exit 1), retry" 30
 	open_gate "$c"
 	wait_log "$c" "fake-service: loaded new" 60
-	wait_log "$c" "keepia-entrypoint: reload of generation 3 done" 60
+	wait_log "$c" "nuntius-entrypoint: reload of generation 3 done" 60
 	pass "$name: a failed reload is retried until the service has the new config (T2)"
 	docker rm -f "$c" >/dev/null
 }
@@ -585,10 +585,10 @@ retry_test() {
 # retry_eof_test: T10, the end of the event stream during a pending retry.
 retry_eof_test() {
 	local c=$prefix-retry-eof
-	fake_start "$c" -e FAKE_RELOAD=fail -e KEEPIA_READY_COMMAND=
+	fake_start "$c" -e FAKE_RELOAD=fail -e NUNTIUS_READY_COMMAND=
 	wait_log "$c" "fake-service: loaded old" 30
 	agent_state new 3
-	wait_log "$c" "keepia-entrypoint: reload of generation 3 failed (exit 1), retry" 30
+	wait_log "$c" "nuntius-entrypoint: reload of generation 3 failed (exit 1), retry" 30
 	watcher_dies "$c" "during a pending retry (T10)"
 	docker rm -f "$c" >/dev/null
 }
@@ -599,7 +599,7 @@ setup_stop_test() {
 	path=$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$ref" | awk '/^PATH=/ { print substr($0, 6) }')
 	[ -n "$path" ] || fail "the image sets no PATH"
 	fake_start "$c" -e "PATH=/t:$path"
-	wait_log "$c" "keepia-entrypoint: inotifywait: held" 30
+	wait_log "$c" "nuntius-entrypoint: inotifywait: held" 30
 	docker stop -t 20 "$c" >/dev/null
 	rc=$(docker inspect -f '{{.State.ExitCode}}' "$c")
 	[ "$rc" = 0 ] || fail "$c exited with $rc after docker stop during the set-up, want 0"
@@ -614,16 +614,16 @@ setup_stop_test() {
 postfix_gate_test() {
 	local c=$prefix-gate pf
 	new_volume "$prefix-gen"
-	start "$c" "${postfix_caps[@]}" -v "$prefix-gen:/run/keepia/generation:ro" "$ref" \
+	start "$c" "${postfix_caps[@]}" -v "$prefix-gen:/run/nuntius/generation:ro" "$ref" \
 		sh -c 'mkfifo /tmp/gate && echo "gated-service: waiting" >&2 && read -r _ </tmp/gate && exec postfix start-fg'
 	wait_log "$c" "gated-service: waiting" 30
 	write_gen "$prefix-gen" '2\n'
-	wait_log "$c" "keepia-entrypoint: generation 2: service not ready" 30
+	wait_log "$c" "nuntius-entrypoint: generation 2: service not ready" 30
 	open_gate "$c"
 	wait_log "$c" "refreshing the Postfix mail system" 60
-	wait_log "$c" "keepia-entrypoint: reload of generation 2 done" 60
+	wait_log "$c" "nuntius-entrypoint: reload of generation 2 done" 60
 	pf=$(docker exec "$c" cat /var/spool/postfix/pid/master.pid)
-	pass "$name: generation 2 written before the master ran is reloaded once $(docker exec "$c" /usr/local/bin/keepia-reload-ready) (master.pid: '${pf//[[:space:]]/}' right-aligned in ${#pf} characters) (T1b)"
+	pass "$name: generation 2 written before the master ran is reloaded once $(docker exec "$c" /usr/local/bin/nuntius-reload-ready) (master.pid: '${pf//[[:space:]]/}' right-aligned in ${#pf} characters) (T1b)"
 	docker rm -f "$c" >/dev/null
 }
 
@@ -636,12 +636,12 @@ postfix_gate_test() {
 broken_start_test() {
 	local c=$prefix-broken
 	new_volume "$prefix-gen"
-	start "$c" "${health_flags[@]}" "${postfix_caps[@]}" -v "$prefix-gen:/run/keepia/generation:ro" --entrypoint sh "$ref" \
-		-c "postconf -F 'smtp/inet/chroot = y' && exec /usr/bin/tini -- /usr/local/bin/keepia-reload-watch postfix start-fg"
+	start "$c" "${health_flags[@]}" "${postfix_caps[@]}" -v "$prefix-gen:/run/nuntius/generation:ro" --entrypoint sh "$ref" \
+		-c "postconf -F 'smtp/inet/chroot = y' && exec /usr/bin/tini -- /usr/local/bin/nuntius-watch-reload postfix start-fg"
 	wait_health "$c" unhealthy 60
 	write_gen "$prefix-gen" '2\n'
 	wait_log "$c" "refreshing the Postfix mail system" 60
-	wait_log "$c" "keepia-entrypoint: reload of generation 2 done" 60
+	wait_log "$c" "nuntius-entrypoint: reload of generation 2 done" 60
 	pass "$name: with chroot = y for smtpd from the start ($(last_probe "$c")) generation 2 is still reloaded (T9)"
 	docker rm -f "$c" >/dev/null
 }
@@ -650,11 +650,11 @@ broken_start_test() {
 # directory (a root-owned tmpfs with mode 0700).
 watch_fails_test() {
 	local c=$prefix-nowatch rc logs
-	start "$c" --tmpfs /run/keepia/generation:mode=0700 "$@" "$ref"
+	start "$c" --tmpfs /run/nuntius/generation:mode=0700 "$@" "$ref"
 	rc=$(timeout 30 docker wait "$c") || fail "$c still runs 30 s after a watch that cannot be set up"
 	[ "$rc" = 1 ] || fail "$c exited with $rc when it could not watch, want 1"
 	logs=$(logs_of "$c")
-	if [[ $logs != *"keepia-entrypoint: could not watch /run/keepia/generation"* ]]; then
+	if [[ $logs != *"nuntius-entrypoint: could not watch /run/nuntius/generation"* ]]; then
 		printf '%s\n' "$logs" | tail -20 >&2
 		fail "$c: no 'could not watch' line"
 	fi
@@ -677,15 +677,15 @@ stop_test() {
 }
 
 print_packages() {
-	echo "---- /usr/share/keepia/packages.txt"
-	docker run --rm --name "$prefix-pkgs" --network none --entrypoint cat "$ref" /usr/share/keepia/packages.txt
+	echo "---- /usr/share/nuntius/packages.txt"
+	docker run --rm --name "$prefix-pkgs" --network none --entrypoint cat "$ref" /usr/share/nuntius/packages.txt
 	echo "----"
 }
 
 # check_notices: the repository's LICENSE and NOTICE are in the image under
-# /usr/share/doc/keepia-mail/ (#16). Read with docker create and cp, so it
+# /usr/share/doc/nuntius/ (#16). Read with docker create and cp, so it
 # works in the shell-free distroless Keepia image too. Checked:
-# - /usr/share/doc and /usr/share/doc/keepia-mail are directories drwxr-xr-x
+# - /usr/share/doc and /usr/share/doc/nuntius are directories drwxr-xr-x
 #   owned by 0/0 (a COPY --chmod=0644 would make the directory it creates 0644,
 #   and the image's own user could not read the files);
 # - each file is regular, exactly -rw-r--r-- (no setuid, no write for others),
@@ -696,7 +696,7 @@ check_notices() {
 	local f d out mode owner user
 	created+=("$prefix-docs")
 	docker create --name "$prefix-docs" "$ref" >/dev/null
-	for d in /usr/share/doc /usr/share/doc/keepia-mail; do
+	for d in /usr/share/doc /usr/share/doc/nuntius; do
 		# The first tar entry of a directory is the directory itself.
 		out=$(docker cp "$prefix-docs:$d" - 2>/dev/null | tar --numeric-owner -tvf - 2>/dev/null | head -n 1 || true)
 		[ -n "$out" ] || fail "$name: $d is missing in the image"
@@ -706,22 +706,22 @@ check_notices() {
 	done
 	for f in LICENSE NOTICE; do
 		[ -s "$repo_root/$f" ] || fail "$repo_root/$f is missing or empty"
-		out=$(docker cp "$prefix-docs:/usr/share/doc/keepia-mail/$f" - 2>/dev/null | tar --numeric-owner -tvf - 2>/dev/null) ||
-			fail "$name: /usr/share/doc/keepia-mail/$f is missing in the image"
+		out=$(docker cp "$prefix-docs:/usr/share/doc/nuntius/$f" - 2>/dev/null | tar --numeric-owner -tvf - 2>/dev/null) ||
+			fail "$name: /usr/share/doc/nuntius/$f is missing in the image"
 		read -r mode owner _ <<<"$out"
-		[ "$mode" = -rw-r--r-- ] || fail "$name: /usr/share/doc/keepia-mail/$f has mode '$mode', want -rw-r--r--"
-		[ "$owner" = 0/0 ] || fail "$name: /usr/share/doc/keepia-mail/$f is owned by '$owner', want 0/0"
-		docker cp "$prefix-docs:/usr/share/doc/keepia-mail/$f" - | tar -xO | cmp -s - "$repo_root/$f" ||
-			fail "$name: /usr/share/doc/keepia-mail/$f is empty or differs from the repository's $f"
+		[ "$mode" = -rw-r--r-- ] || fail "$name: /usr/share/doc/nuntius/$f has mode '$mode', want -rw-r--r--"
+		[ "$owner" = 0/0 ] || fail "$name: /usr/share/doc/nuntius/$f is owned by '$owner', want 0/0"
+		docker cp "$prefix-docs:/usr/share/doc/nuntius/$f" - | tar -xO | cmp -s - "$repo_root/$f" ||
+			fail "$name: /usr/share/doc/nuntius/$f is empty or differs from the repository's $f"
 	done
 	if [ "$name" != keepia ]; then
 		user=$(docker image inspect -f '{{.Config.User}}' "$ref")
 		for f in LICENSE NOTICE; do
-			docker run --rm --pull never --network none --user "${user:-0}" --entrypoint cat "$ref" "/usr/share/doc/keepia-mail/$f" 2>/dev/null |
-				cmp -s - "$repo_root/$f" || fail "$name: the image user '${user:-0}' cannot read /usr/share/doc/keepia-mail/$f"
+			docker run --rm --pull never --network none --user "${user:-0}" --entrypoint cat "$ref" "/usr/share/doc/nuntius/$f" 2>/dev/null |
+				cmp -s - "$repo_root/$f" || fail "$name: the image user '${user:-0}' cannot read /usr/share/doc/nuntius/$f"
 		done
 	fi
-	pass "$name: LICENSE and NOTICE in /usr/share/doc/keepia-mail/ (drwxr-xr-x and -rw-r--r--, root-owned), non-empty, equal to the repository's${user:+, read as $user}"
+	pass "$name: LICENSE and NOTICE in /usr/share/doc/nuntius/ (drwxr-xr-x and -rw-r--r--, root-owned), non-empty, equal to the repository's${user:+, read as $user}"
 }
 
 postfix_caps=(--cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID --cap-add SETGID)
@@ -756,7 +756,7 @@ edge_started() {
 	while IFS= read -r line; do
 		case $line in
 		*'starting up'*) rc=0 && break ;;
-		*'keepia-dovecot-start:'*) rc=3 && break ;;
+		*'nuntius-dovecot-start:'*) rc=3 && break ;;
 		esac
 	done < <(exec timeout 60 docker logs -f "$1" 2>&1)
 	kill "$!" 2>/dev/null || true
@@ -767,12 +767,12 @@ edge_started() {
 # configuration under the template's runtime (docker-compose.yml,
 # edge-dovecot) with the named changes and requires that the start check
 # starts Dovecot, or refuses with exactly one line that starts with
-# "keepia-dovecot-start: " and contains <text>. Keys: vmail, auth, agent
+# "nuntius-dovecot-start: " and contains <text>. Keys: vmail, auth, agent
 # (a volume and its mount options), caps (the added capabilities), nnp
 # (no-new-privileges, yes/no), run and tmp (the /run/dovecot and /tmp tmpfs
 # options, none for no tmpfs), ro (read-only root, yes/no), groups
 # (--group-add), entry (an entrypoint that runs before the start check,
-# setpriv's options), user (--user), listen (KEEPIA_DOVECOT_LISTEN), extra
+# setpriv's options), user (--user), listen (NUNTIUS_DOVECOT_LISTEN), extra
 # (more docker run options, one per word), tiniwarn (yes: tini is not pid
 # 1 and warns before the refusal).
 edge_case() {
@@ -803,10 +803,10 @@ edge_case() {
 	done
 	# shellcheck disable=SC2054 # the commas are inside mount options
 	local args=(--pull never --network none --user "$user" --cap-drop ALL --no-healthcheck --memory 256m --pids-limit 128
-		-e "KEEPIA_DOVECOT_LISTEN=$listen"
+		-e "NUNTIUS_DOVECOT_LISTEN=$listen"
 		--mount "type=bind,src=$edge_conf/dovecot.conf,dst=/etc/dovecot/dovecot.conf,readonly"
-		--mount "type=bind,src=$edge_conf/keepia.lua,dst=/etc/dovecot/keepia.lua,readonly"
-		-v "${vmail%%:*}:/srv/vmail${vmail#"${vmail%%:*}"}" -v "${auth%%:*}:/run/keepia-edge-auth${auth#"${auth%%:*}"}")
+		--mount "type=bind,src=$edge_conf/nuntius.lua,dst=/etc/dovecot/nuntius.lua,readonly"
+		-v "${vmail%%:*}:/srv/vmail${vmail#"${vmail%%:*}"}" -v "${auth%%:*}:/run/nuntius-edge-auth${auth#"${auth%%:*}"}")
 	[ "$run" = none ] || args+=(--tmpfs "/run/dovecot:$run")
 	[ "$tmp" = none ] || args+=(--tmpfs "/tmp:$tmp")
 	# shellcheck disable=SC2206 # docker run options, one per word
@@ -815,8 +815,8 @@ edge_case() {
 	for v in $groups; do args+=(--group-add "$v"); done
 	[ "$nnp" = no ] || args+=(--security-opt no-new-privileges:true)
 	[ "$ro" = no ] || args+=(--read-only)
-	[ -z "$agent" ] || args+=(-v "${agent%%:*}:/var/lib/keepia/edge-dovecot${agent#"${agent%%:*}"}")
-	local cmd=(/usr/local/bin/keepia-dovecot-start edge)
+	[ -z "$agent" ] || args+=(-v "${agent%%:*}:/var/lib/nuntius/edge-dovecot${agent#"${agent%%:*}"}")
+	local cmd=(/usr/local/bin/nuntius-dovecot-start edge)
 	if [ -n "$entry" ]; then
 		# shellcheck disable=SC2206 # setpriv's options, one per word
 		args+=(--entrypoint setpriv)
@@ -840,7 +840,7 @@ edge_case() {
 		[[ $out == *'Tini is not running as PID 1'* ]] || fail "start check, $label: no tini warning: ${out:0:400}"
 		out=${out##*$'\n'}
 	fi
-	{ [[ $out != *$'\n'* ]] && [[ $out == "keepia-dovecot-start: "* ]] && [[ $out == *"$text"* ]]; } ||
+	{ [[ $out != *$'\n'* ]] && [[ $out == "nuntius-dovecot-start: "* ]] && [[ $out == *"$text"* ]]; } ||
 		fail "start check, $label: refusal [$out], want one line with [$text]"
 	pass "start check, $label: $out"
 }
@@ -851,19 +851,19 @@ edge_matrix() {
 	edge_fixture=$(mktemp -d)
 	chmod 755 "$edge_fixture"
 	local marker
-	marker=keepia-49-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+	marker=nuntius-49-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
 	# Synthetic agent files: doveconf -x reads every referenced file; the
 	# proxy, which would parse them, is not used here.
-	printf 'ssl_client_ca_file = /var/lib/keepia/edge-dovecot/ca.pem\nssl_client_key_file = /var/lib/keepia/edge-dovecot/client.key\nssl_client_cert_file = /var/lib/keepia/edge-dovecot/ca.pem\n' >"$edge_fixture/keepia.conf"
+	printf 'ssl_client_ca_file = /var/lib/nuntius/edge-dovecot/ca.pem\nssl_client_key_file = /var/lib/nuntius/edge-dovecot/client.key\nssl_client_cert_file = /var/lib/nuntius/edge-dovecot/ca.pem\n' >"$edge_fixture/nuntius.conf"
 	printf 'fixture trust anchor %s\n' "$marker" >"$edge_fixture/ca.pem"
 	printf 'fixture client material %s\n' "$marker" >"$edge_fixture/client.key"
 	echo x >"$edge_fixture/stray"
 	chmod 644 "$edge_fixture"/*
 	# An unchanged copy of the start check: bound over the image's, it runs
 	# and has to refuse its own mount.
-	cp "$repo_root/images/dovecot/keepia-dovecot-start" "$edge_fixture/start-copy"
+	cp "$repo_root/images/dovecot/nuntius-dovecot-start" "$edge_fixture/start-copy"
 	chmod 755 "$edge_fixture/start-copy"
-	local files=(keepia.conf 65532:1000 0640 ca.pem 65532:1000 0640 client.key 65532:1000 0640)
+	local files=(nuntius.conf 65532:1000 0640 ca.pem 65532:1000 0640 client.key 65532:1000 0640)
 	edge_volume auth 65532:2526 0750
 	edge_volume auth-wide 65532:2526 0770
 	# edge-vmail: today's image shape (a fresh volume takes 1000:1000 0750)
@@ -880,18 +880,18 @@ edge_matrix() {
 	edge_volume vmail-wide 1000:1000 0777
 	edge_volume agent 65532:1000 0750 "${files[@]}"
 	edge_volume agent-closed 65532:1000 0700 "${files[@]}"
-	edge_volume agent-noconf 65532:1000 0750 keepia.conf 65532:1000 0600 ca.pem 65532:1000 0640 client.key 65532:1000 0640
-	edge_volume agent-noca 65532:1000 0750 keepia.conf 65532:1000 0640 ca.pem 65532:1000 0600 client.key 65532:1000 0640
-	# keepia.conf beyond the closed edge template (the master applies it
+	edge_volume agent-noconf 65532:1000 0750 nuntius.conf 65532:1000 0600 ca.pem 65532:1000 0640 client.key 65532:1000 0640
+	edge_volume agent-noca 65532:1000 0750 nuntius.conf 65532:1000 0640 ca.pem 65532:1000 0600 client.key 65532:1000 0640
+	# nuntius.conf beyond the closed edge template (the master applies it
 	# from the first reload on): a block, an include, another global key.
 	local extra name base=$edge_fixture
-	for extra in 'block:service imap-login {\n  extra_groups = keepia-edge-auth\n}' 'include:!include_try /etc/dovecot/conf.d/x.conf' \
+	for extra in 'block:service imap-login {\n  extra_groups = nuntius-edge-auth\n}' 'include:!include_try /etc/dovecot/conf.d/x.conf' \
 		'key:default_internal_user = root'; do
 		name=${extra%%:*}
 		edge_fixture=$base/$name
 		mkdir "$edge_fixture"
-		cp "$base/keepia.conf" "$base/ca.pem" "$base/client.key" "$edge_fixture/"
-		printf '%b\n' "${extra#*:}" >>"$edge_fixture/keepia.conf"
+		cp "$base/nuntius.conf" "$base/ca.pem" "$base/client.key" "$edge_fixture/"
+		printf '%b\n' "${extra#*:}" >>"$edge_fixture/nuntius.conf"
 		chmod 755 "$edge_fixture"
 		chmod 644 "$edge_fixture"/*
 		edge_volume "agent-$name" 65532:1000 0750 "${files[@]}"
@@ -908,9 +908,9 @@ edge_matrix() {
 			printf '#'
 			printf "%${extra#*:}s" '' | tr ' ' '\000'
 			printf '\n'
-			cat "$base/keepia.conf"
-			printf 'service imap-login {\n  extra_groups = keepia-edge-auth\n}\n'
-		} >"$edge_fixture/keepia.conf"
+			cat "$base/nuntius.conf"
+			printf 'service imap-login {\n  extra_groups = nuntius-edge-auth\n}\n'
+		} >"$edge_fixture/nuntius.conf"
 		chmod 755 "$edge_fixture"
 		chmod 644 "$edge_fixture"/*
 		edge_volume "agent-$name" 65532:1000 0750 "${files[@]}"
@@ -940,14 +940,14 @@ edge_matrix() {
 
 	edge_case 'template runtime, edge-vmail 0750, no agent directory' start ''
 	edge_case 'edge-vmail in 0.1.0 shape (1000:1000 0700)' start '' "vmail=$prefix-vmail-010:ro,nocopy"
-	edge_case 'agent directory 65532:1000 0750 with a valid keepia.conf' start '' "agent=$prefix-agent:ro"
+	edge_case 'agent directory 65532:1000 0750 with a valid nuntius.conf' start '' "agent=$prefix-agent:ro"
 	edge_case 'edge-vmail writable' refuse 'mounts: /srv/vmail is rw' "vmail=$prefix-vmail"
-	edge_case 'auth mount writable' refuse 'mounts: /run/keepia-edge-auth is rw' "auth=$prefix-auth"
-	edge_case 'agent mount writable' refuse 'mounts: /var/lib/keepia/edge-dovecot is rw' "agent=$prefix-agent"
+	edge_case 'auth mount writable' refuse 'mounts: /run/nuntius-edge-auth is rw' "auth=$prefix-auth"
+	edge_case 'agent mount writable' refuse 'mounts: /var/lib/nuntius/edge-dovecot is rw' "agent=$prefix-agent"
 	edge_case 'edge-vmail not empty' refuse 'vmail: /srv/vmail is not empty' "vmail=$prefix-vmail-full:ro,nocopy"
 	edge_case 'edge-vmail owned 0:0' refuse 'vmail: /srv/vmail is 0:0 750' "vmail=$prefix-vmail-root:ro,nocopy"
 	edge_case 'edge-vmail 0777' refuse 'vmail: /srv/vmail is 1000:1000 777' "vmail=$prefix-vmail-wide:ro,nocopy"
-	edge_case 'auth directory 0770' refuse 'auth-socket: /run/keepia-edge-auth is 65532:2526 770' "auth=$prefix-auth-wide:ro"
+	edge_case 'auth directory 0770' refuse 'auth-socket: /run/nuntius-edge-auth is 65532:2526 770' "auth=$prefix-auth-wide:ro"
 	# Docker adds nodev to every tmpfs unless the options say dev.
 	edge_case '/run/dovecot without nodev' refuse 'mounts: /run/dovecot is' run=rw,noexec,nosuid,dev,size=32m,uid=0,gid=0,mode=0755
 	edge_case '/run/dovecot 0700' refuse 'mounts: /run/dovecot is 0:0 700' run=rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0700
@@ -958,20 +958,20 @@ edge_matrix() {
 	edge_case 'CapInh not 0' refuse 'capabilities: CapInh 0000000000000001' 'entry=--inh-caps=+chown'
 	edge_case 'CapAmb not 0' refuse 'capabilities: CapAmb 0000000000000001' 'entry=--inh-caps=+chown --ambient-caps=+chown'
 	edge_case 'group 2526 on the master' refuse 'identity: supplementary groups [0 2526], want [0]' groups=2526
-	edge_case 'keepia.conf present, agent directory 0700' refuse 'agent: agent directory not searchable by the config identity' "agent=$prefix-agent-closed:ro"
-	edge_case 'keepia.conf unreadable' refuse 'agent: ' "agent=$prefix-agent-noconf:ro"
+	edge_case 'nuntius.conf present, agent directory 0700' refuse 'agent: agent directory not searchable by the config identity' "agent=$prefix-agent-closed:ro"
+	edge_case 'nuntius.conf unreadable' refuse 'agent: ' "agent=$prefix-agent-noconf:ro"
 	edge_case 'a referenced file unreadable (the CA)' refuse 'agent: doveconf: ' "agent=$prefix-agent-noca:ro"
-	edge_case 'keepia.conf with a service block' refuse 'agent: keepia.conf line 4: not a template key' "agent=$prefix-agent-block:ro"
-	edge_case 'keepia.conf with an include' refuse 'agent: keepia.conf line 4: not a template key' "agent=$prefix-agent-include:ro"
-	edge_case 'keepia.conf with another global key' refuse 'agent: keepia.conf line 4: not a template key' "agent=$prefix-agent-key:ro"
-	edge_case 'keepia.conf with NUL bytes in a comment' refuse 'agent: keepia.conf contains a NUL byte' "agent=$prefix-agent-nul:ro"
-	edge_case 'keepia.conf padded past 64 KiB with NUL bytes' refuse 'agent: keepia.conf larger than 64 KiB' "agent=$prefix-agent-nulpad:ro"
+	edge_case 'nuntius.conf with a service block' refuse 'agent: nuntius.conf line 4: not a template key' "agent=$prefix-agent-block:ro"
+	edge_case 'nuntius.conf with an include' refuse 'agent: nuntius.conf line 4: not a template key' "agent=$prefix-agent-include:ro"
+	edge_case 'nuntius.conf with another global key' refuse 'agent: nuntius.conf line 4: not a template key' "agent=$prefix-agent-key:ro"
+	edge_case 'nuntius.conf with NUL bytes in a comment' refuse 'agent: nuntius.conf contains a NUL byte' "agent=$prefix-agent-nul:ro"
+	edge_case 'nuntius.conf padded past 64 KiB with NUL bytes' refuse 'agent: nuntius.conf larger than 64 KiB' "agent=$prefix-agent-nulpad:ro"
 	# Check 6 sees the agent directory with the config identity: mounted at
 	# its parent instead, check 3 refuses it.
-	edge_case 'agent volume at /var/lib/keepia' refuse 'mounts: unexpected mount /var/lib/keepia' "extra=-v $prefix-agent:/var/lib/keepia:ro,nocopy"
+	edge_case 'agent volume at /var/lib/nuntius' refuse 'mounts: unexpected mount /var/lib/nuntius' "extra=-v $prefix-agent:/var/lib/nuntius:ro,nocopy"
 	# Check 3's allowlist (review N3 of PR #70).
-	edge_case 'a read-only bind over the start check' refuse 'mounts: unexpected mount /usr/local/bin/keepia-dovecot-start' \
-		"extra=--mount type=bind,src=$edge_fixture/start-copy,dst=/usr/local/bin/keepia-dovecot-start,readonly"
+	edge_case 'a read-only bind over the start check' refuse 'mounts: unexpected mount /usr/local/bin/nuntius-dovecot-start' \
+		"extra=--mount type=bind,src=$edge_fixture/start-copy,dst=/usr/local/bin/nuntius-dovecot-start,readonly"
 	edge_case 'a read-only volume at /var' refuse 'mounts: unexpected mount /var' "extra=-v $prefix-api-plain:/var:ro,nocopy"
 	edge_case 'a read-only volume at /usr/lib/dovecot' refuse 'mounts: unexpected mount /usr/lib/dovecot' "extra=-v $prefix-api-plain:/usr/lib/dovecot:ro,nocopy"
 	edge_case 'a read-only file at a new top-level path' refuse 'mounts: unexpected mount /scratch' "extra=--mount type=bind,src=$edge_fixture/stray,dst=/scratch,readonly"
@@ -985,11 +985,11 @@ edge_matrix() {
 	edge_case 'systempaths=unconfined' refuse 'mounts: /proc/sys is not Docker'"'"'s read-only proc mount' 'extra=--security-opt systempaths=unconfined'
 	edge_case 'a writable cgroup bind' refuse 'mounts: /sys/fs/cgroup is ' 'extra=--mount type=bind,src=/sys/fs/cgroup,dst=/sys/fs/cgroup'
 	edge_case 'an extra device (--device)' refuse 'mounts: device node /dev/xnull' 'extra=--device /dev/null:/dev/xnull'
-	edge_case 'listen 0.0.0.0' refuse 'listen: KEEPIA_DOVECOT_LISTEN [0.0.0.0], want the container'"'"'s own address' listen=0.0.0.0
+	edge_case 'listen 0.0.0.0' refuse 'listen: NUNTIUS_DOVECOT_LISTEN [0.0.0.0], want the container'"'"'s own address' listen=0.0.0.0
 	edge_case 'tty: true (devpts at /dev/console)' start '' extra=-t
-	edge_case 'the doveadm socket directory 0:2528 0750' start '' "extra=-v $prefix-api:/run/keepia/dovecot-api:nocopy"
-	edge_case 'the doveadm socket directory 0:2528 0770' refuse 'mounts: /run/keepia/dovecot-api is 0:2528 770' "extra=-v $prefix-api-wide:/run/keepia/dovecot-api:nocopy"
-	edge_case 'the doveadm socket directory without nosuid' refuse 'mounts: /run/keepia/dovecot-api is ' "extra=-v $prefix-api-plain:/run/keepia/dovecot-api:nocopy"
+	edge_case 'the doveadm socket directory 0:2528 0750' start '' "extra=-v $prefix-api:/run/nuntius/dovecot-api:nocopy"
+	edge_case 'the doveadm socket directory 0:2528 0770' refuse 'mounts: /run/nuntius/dovecot-api is 0:2528 770' "extra=-v $prefix-api-wide:/run/nuntius/dovecot-api:nocopy"
+	edge_case 'the doveadm socket directory without nosuid' refuse 'mounts: /run/nuntius/dovecot-api is ' "extra=-v $prefix-api-plain:/run/nuntius/dovecot-api:nocopy"
 	# Under /proc, /sys and /dev only Docker's own kernel file systems.
 	edge_case "a writable tmpfs volume under /dev" refuse "mounts: /dev/hostshm is tmpfs, want Docker's kernel file system there" "extra=-v $prefix-api:/dev/hostshm:nocopy"
 	edge_case "a disk volume under /dev" refuse "want Docker's kernel file system there" "extra=-v $prefix-api-plain:/dev/x:ro,nocopy"
@@ -1003,19 +1003,19 @@ edge_matrix() {
 	# Checks 1 and 7.
 	edge_case 'uid 1000' refuse 'identity: uid 1000 1000 1000 1000, want 0' user=1000:0
 	edge_case 'gid 1000' refuse 'identity: gid 1000 1000 1000 1000, want 0' user=0:1000
-	edge_case 'listen address empty' refuse 'listen: KEEPIA_DOVECOT_LISTEN [], want one IPv4 address' listen=
-	edge_case 'listen address IPv6' refuse 'listen: KEEPIA_DOVECOT_LISTEN [fd00::11], want one IPv4 address' listen=fd00::11
-	edge_case 'listen octet above 255' refuse 'listen: KEEPIA_DOVECOT_LISTEN [127.0.0.256], want one IPv4 address' listen=127.0.0.256
+	edge_case 'listen address empty' refuse 'listen: NUNTIUS_DOVECOT_LISTEN [], want one IPv4 address' listen=
+	edge_case 'listen address IPv6' refuse 'listen: NUNTIUS_DOVECOT_LISTEN [fd00::11], want one IPv4 address' listen=fd00::11
+	edge_case 'listen octet above 255' refuse 'listen: NUNTIUS_DOVECOT_LISTEN [127.0.0.256], want one IPv4 address' listen=127.0.0.256
 	# The refusal carries doveconf's first stderr line only, never a file's
 	# content.
 	out=$(timeout 60 docker run --rm --pull never --network none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add KILL \
 		--cap-add SETGID --cap-add SETUID --cap-add SYS_CHROOT --security-opt no-new-privileges:true --read-only --no-healthcheck \
-		-e KEEPIA_DOVECOT_LISTEN=127.0.0.1 --tmpfs /run/dovecot:rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0755 \
+		-e NUNTIUS_DOVECOT_LISTEN=127.0.0.1 --tmpfs /run/dovecot:rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0755 \
 		--tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777 \
 		--mount "type=bind,src=$edge_conf/dovecot.conf,dst=/etc/dovecot/dovecot.conf,readonly" \
-		--mount "type=bind,src=$edge_conf/keepia.lua,dst=/etc/dovecot/keepia.lua,readonly" \
-		-v "$prefix-vmail:/srv/vmail:ro,nocopy" -v "$prefix-auth:/run/keepia-edge-auth:ro" -v "$prefix-agent-noca:/var/lib/keepia/edge-dovecot:ro" \
-		"$ref" /usr/local/bin/keepia-dovecot-start edge 2>&1) || true
+		--mount "type=bind,src=$edge_conf/nuntius.lua,dst=/etc/dovecot/nuntius.lua,readonly" \
+		-v "$prefix-vmail:/srv/vmail:ro,nocopy" -v "$prefix-auth:/run/nuntius-edge-auth:ro" -v "$prefix-agent-noca:/var/lib/nuntius/edge-dovecot:ro" \
+		"$ref" /usr/local/bin/nuntius-dovecot-start edge 2>&1) || true
 	[[ $out != *"$marker"* ]] || fail "start check: the refusal shows a file's content: $out"
 	pass "start check: the doveconf refusal names no file content"
 	rm -rf "$edge_fixture"
@@ -1044,7 +1044,7 @@ dovecot)
 	# root with DAC_READ_SEARCH, so its setuid scan reads every directory.
 	docker run --rm --pull never --network none --read-only --cap-drop ALL --cap-add DAC_READ_SEARCH --user 0:0 \
 		--security-opt no-new-privileges:true --memory 128m --pids-limit 32 \
-		--entrypoint sh "$ref" /usr/share/dovecot/keepia/check-install
+		--entrypoint sh "$ref" /usr/share/dovecot/nuntius/check-install
 	# No setuid or setgid file anywhere (the edge master runs as root,
 	# pklnx/nuntius#49); find must read every directory of the root file system.
 	out=$(docker run --rm --pull never --network none --read-only --cap-drop ALL --cap-add DAC_READ_SEARCH --user 0:0 \
@@ -1053,8 +1053,8 @@ dovecot)
 	[ -z "$out" ] || fail "setuid or setgid files in the image: ${out//$'\n'/ }"
 	pass 'no setuid or setgid file in the image'
 	out=$(docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-		--memory 64m --pids-limit 16 --entrypoint sh "$ref" -c 'getent passwd vmail dovenull; getent group keepia-edge-auth dovenull keepia-dovecot-api; stat -c "%u:%g %a" /run/dovecot')
-	want=$'vmail:x:1000:1000::/srv/vmail:/usr/sbin/nologin\ndovenull:x:2527:2527::/nonexistent:/usr/sbin/nologin\nkeepia-edge-auth:x:2526:\ndovenull:x:2527:\nkeepia-dovecot-api:x:2528:\n1000:1000 755'
+		--memory 64m --pids-limit 16 --entrypoint sh "$ref" -c 'getent passwd vmail dovenull; getent group nuntius-edge-auth dovenull nuntius-dovecot-api; stat -c "%u:%g %a" /run/dovecot')
+	want=$'vmail:x:1000:1000::/srv/vmail:/usr/sbin/nologin\ndovenull:x:2527:2527::/nonexistent:/usr/sbin/nologin\nnuntius-edge-auth:x:2526:\ndovenull:x:2527:\nnuntius-dovecot-api:x:2528:\n1000:1000 755'
 	[ "$out" = "$want" ] || fail "users, groups and /run/dovecot: [$out], want [$want]"
 	pass "users, groups and /run/dovecot: ${out//$'\n'/; }"
 	out=$(docker run --rm --pull never --network none --read-only --cap-drop ALL \
@@ -1074,7 +1074,7 @@ dovecot)
 	docker exec "$prefix-foundation" doveadm auth test fixture@example.invalid synthetic || rc=$?
 	[ "$rc" = 77 ] || fail "provider fixture auth exit $rc, want permanent refusal 77"
 	logs=$(logs_of "$prefix-foundation")
-	[[ $logs == *'keepia foundation JSON component checks passed'* ]] || fail 'native Lua component checks did not run'
+	[[ $logs == *'nuntius foundation JSON component checks passed'* ]] || fail 'native Lua component checks did not run'
 	# The store's /run/dovecot is 0755 (image and tmpfs): no repair at start.
 	[[ $logs != *'Fixing permissions'* ]] || fail "Dovecot fixed the permissions of its base_dir: $(grep -m1 'Fixing permissions' <<<"$logs")"
 	out=$(docker exec "$prefix-foundation" doveadm pw -l)
@@ -1109,7 +1109,7 @@ dovecot)
 	if docker run --rm --pull never --network none --read-only --cap-drop ALL \
 		--security-opt no-new-privileges:true --memory 128m --pids-limit 32 \
 		--mount type=bind,src=/dev/null,dst=/usr/lib/dovecot/lib10_quota_plugin.so,readonly \
-		--entrypoint sh "$ref" /usr/share/dovecot/keepia/check-install; then
+		--entrypoint sh "$ref" /usr/share/dovecot/nuntius/check-install; then
 		fail 'missing quota module escaped installed-byte verification'
 	fi
 	for v4 in 192.0.2.10 0.0.0.0; do
@@ -1127,7 +1127,7 @@ dovecot)
 	;;
 keepia)
 	out=$(docker run --rm --name "$prefix-smoke" --network none "$ref" --version)
-	case $out in "keepia-mail version "*) ;; *) fail "--version printed '$out'" ;; esac
+	case $out in "nuntius version "*) ;; *) fail "--version printed '$out'" ;; esac
 	pass "smoke: $out"
 	check_config 65532:65532
 	# The copied SHA-crypt core's full BSD notice and provenance travel with
@@ -1135,7 +1135,7 @@ keepia)
 	docker create --name "$prefix-notices" "$ref" >/dev/null
 	created+=("$prefix-notices")
 	for notice in internal/password/internal/LICENSE internal/password/internal/README.md; do
-		docker cp "$prefix-notices:/usr/share/licenses/keepia-mail/go-crypt/${notice##*/}" - |
+		docker cp "$prefix-notices:/usr/share/licenses/nuntius/go-crypt/${notice##*/}" - |
 			tar -xO | cmp - "$notice" || fail "SHA-crypt $notice missing or changed in image"
 	done
 	pass "complete SHA-crypt BSD notice and provenance match the source"
@@ -1160,7 +1160,7 @@ postfix)
 		# Counter-check of the probe: Debian's chroot = y without SYS_CHROOT.
 		# Every smtpd dies on chroot() while the master keeps running.
 		start "$prefix-chroot-y" "${health_flags[@]}" "${postfix_caps[@]}" --entrypoint sh "$ref" \
-			-c "postconf -F '*/*/chroot = y' && exec /usr/bin/tini -- /usr/local/bin/keepia-reload-watch postfix start-fg"
+			-c "postconf -F '*/*/chroot = y' && exec /usr/bin/tini -- /usr/local/bin/nuntius-watch-reload postfix start-fg"
 		wait_health "$prefix-chroot-y" unhealthy 60
 		# `postfix status` can block after it printed; bounded, for the log only.
 		status=$(timeout 10 docker exec "$prefix-chroot-y" postfix status 2>&1 | head -1 || true)

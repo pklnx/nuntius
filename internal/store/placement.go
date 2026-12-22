@@ -101,7 +101,7 @@ func (s *Store) AddMailbox(ctx context.Context, r AddMailboxRequest) (Mailbox, e
 
 // HashPassword returns the stored Argon2id hash of a new password
 // (password.Hash), computed under the hash lock (WithHashLock), so that
-// one hash runs at a time across every keepia-mail process on the
+// one hash runs at a time across every nuntius process on the
 // database. If the lock is not granted within the hash lock timeout, the
 // error wraps ErrLockTimeout.
 func (s *Store) HashPassword(ctx context.Context, pw string) (string, error) {
@@ -112,7 +112,7 @@ func (s *Store) HashPassword(ctx context.Context, pw string) (string, error) {
 		return err
 	})
 	if errors.Is(err, ErrLockTimeout) {
-		return "", &textError{text: "another keepia-mail command is hashing a password; try again", err: err}
+		return "", &textError{text: "another nuntius command is hashing a password; try again", err: err}
 	}
 	if err != nil {
 		return "", err

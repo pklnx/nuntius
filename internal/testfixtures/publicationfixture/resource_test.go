@@ -23,7 +23,7 @@ func TestComposeControlMemoryReserve(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &config); err != nil {
 		t.Fatal(err)
 	}
-	control, ok := config.Services["keepia"]
+	control, ok := config.Services["nuntius"]
 	if !ok || control.Memory != "256m" || control.PIDs != 128 {
 		t.Fatal("production control hard memory/PID limits changed")
 	}

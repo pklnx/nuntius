@@ -19,12 +19,12 @@ import (
 )
 
 // Real-Dovecot tests (scripts/edge-test.sh): the source-built mail-dovecot
-// image that Compose uses, by its verified image ID, the shipped keepia.lua and, except in the adapter test,
-// the real `keepia-mail edge` built from this checkout. Every container is
+// image that Compose uses, by its verified image ID, the shipped nuntius.lua and, except in the adapter test,
+// the real `nuntius edge` built from this checkout. Every container is
 // network none; all records and passwords are synthetic.
 
 // adapterConfig is a minimal Dovecot with the Lua passdb and a PLAIN SASL
-// socket; it loads the shipped keepia.lua from /fixture.
+// socket; it loads the shipped nuntius.lua from /fixture.
 const adapterConfig = `dovecot_config_version = 2.4.3
 dovecot_storage_version = 2.4.0
 protocols =
@@ -39,7 +39,7 @@ auth_allow_cleartext = yes
 auth_cache_size = 0
 auth_mechanisms = plain
 passdb lua {
-  lua_file = /fixture/keepia.lua
+  lua_file = /fixture/nuntius.lua
 }
 service auth {
   unix_listener auth-client {
@@ -102,7 +102,7 @@ func build(t *testing.T, pkg string) string {
 
 func dovecotImage(t *testing.T) string {
 	t.Helper()
-	image := os.Getenv("KEEPIA_DOVECOT_TEST_IMAGE")
+	image := os.Getenv("NUNTIUS_DOVECOT_TEST_IMAGE")
 	if image == "" {
 		t.Skip("scripts/edge-test.sh supplies the verified mail-dovecot image")
 	}
@@ -115,7 +115,7 @@ func dovecotImage(t *testing.T) string {
 // productionLua is the shipped passdb script, read fresh for each fixture.
 func productionLua(t *testing.T) []byte {
 	t.Helper()
-	raw, err := os.ReadFile("../../deploy/edge/dovecot/keepia.lua")
+	raw, err := os.ReadFile("../../deploy/edge/dovecot/nuntius.lua")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,20 +167,20 @@ func startDovecotWith(t *testing.T, ipc string, lua []byte, config string, group
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for name, data := range map[string][]byte{"keepia.lua": lua, "dovecot.conf": []byte(config)} {
+	for name, data := range map[string][]byte{"nuntius.lua": lua, "dovecot.conf": []byte(config)} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil { // #nosec G306 -- synthetic fixture configuration
 			t.Fatal(err)
 		}
 	}
 	probe := build(t, ".")
-	p := &dovecotProbe{t: t, name: fmt.Sprintf("keepia-edge-dovecot-%d-%d", os.Getpid(), time.Now().UnixNano())}
+	p := &dovecotProbe{t: t, name: fmt.Sprintf("nuntius-edge-dovecot-%d-%d", os.Getpid(), time.Now().UnixNano())}
 	args := []string{"run", "-d", "--pull", "never", "--name", p.name, "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
 		"--memory", "128m", "--pids-limit", "64", "--user", "1000:1000"}
 	for _, g := range groups {
 		args = append(args, "--group-add", g)
 	}
 	must(t, append(args, "--tmpfs", "/run/dovecot:uid=1000,gid=1000,mode=0700,size=16m", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "--tmpfs", "/srv/vmail:rw,noexec,nosuid,size=1m,uid=1000,gid=1000,mode=0700",
-		"-v", dir+":/fixture:ro", "-v", probe+":/probe:ro", "-v", ipc+":/run/keepia-edge-auth:ro", "--entrypoint", "dovecot", image, "-F", "-c", "/fixture/dovecot.conf")...)
+		"-v", dir+":/fixture:ro", "-v", probe+":/probe:ro", "-v", ipc+":/run/nuntius-edge-auth:ro", "--entrypoint", "dovecot", image, "-F", "-c", "/fixture/dovecot.conf")...)
 	t.Cleanup(func() {
 		if t.Failed() {
 			out, _ := docker(t, "logs", p.name)
@@ -264,7 +264,7 @@ func fields(out string) map[string]string {
 	return f
 }
 
-// edgeService is the real `keepia-mail edge` in a bounded network-none
+// edgeService is the real `nuntius edge` in a bounded network-none
 // container with private replica, auth, map and status volumes. No
 // database, agent or network.
 type edgeService struct {
@@ -275,7 +275,7 @@ type edgeService struct {
 
 func startEdgeService(t *testing.T) *edgeService {
 	t.Helper()
-	image := os.Getenv("KEEPIA_EDGE_TEST_IMAGE")
+	image := os.Getenv("NUNTIUS_EDGE_TEST_IMAGE")
 	if image == "" {
 		t.Skip("scripts/edge-test.sh supplies the verified Keepia image")
 	}
@@ -283,9 +283,9 @@ func startEdgeService(t *testing.T) *edgeService {
 		t.Fatal("verified immutable Keepia image ID required")
 	}
 	dovecotImage(t)
-	prefix := fmt.Sprintf("keepia-edge-svc-%d-%d", os.Getpid(), time.Now().UnixNano())
+	prefix := fmt.Sprintf("nuntius-edge-svc-%d-%d", os.Getpid(), time.Now().UnixNano())
 	e := &edgeService{t: t, name: prefix, image: image, probe: build(t, "."), replica: prefix + "-replica", authVol: prefix + "-auth", mapsVol: prefix + "-maps", statusVo: prefix + "-status"}
-	binary := build(t, "../../cmd/keepia-mail")
+	binary := build(t, "../../cmd/nuntius")
 	for _, vol := range []string{e.replica, e.authVol, e.mapsVol, e.statusVo} {
 		must(t, "volume", "create", vol)
 		t.Cleanup(func() {
@@ -294,7 +294,7 @@ func startEdgeService(t *testing.T) *edgeService {
 			}
 		})
 	}
-	// A fresh volume first mounted on the image's /var/lib/keepia/kek takes
+	// A fresh volume first mounted on the image's /var/lib/nuntius/kek takes
 	// its owner 65532 and mode 0700 (part 3 gives the real mount points
 	// these owners). Auth parent 65532:2526 0750, maps 65532:2525 0750,
 	// replica and status 65532 0700.
@@ -304,8 +304,8 @@ func startEdgeService(t *testing.T) *edgeService {
 	e.run("65532:65532", e.replica, "-mode", "init-ipc", "-dir-mode", "0700")
 	must(t, "run", "-d", "--pull", "never", "--name", prefix, "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
 		"--memory", "384m", "--memory-swap", "384m", "--cpus", "2", "--pids-limit", "128", "--user", "65532:65532", "--group-add", "2525", "--group-add", "2526", "-e", "GOMAXPROCS=2", "-e", "GOMEMLIMIT=256MiB",
-		"-v", binary+":/keepia-mail:ro", "-v", e.probe+":/probe:ro", "-v", e.replica+":/var/lib/keepia-edge:ro", "-v", e.authVol+":/run/keepia-edge-auth", "-v", e.mapsVol+":/run/keepia-edge-maps", "-v", e.statusVo+":/run/keepia-edge-status",
-		"--entrypoint", "/keepia-mail", image, "edge", "--edge-gate-ip", "172.30.1.2")
+		"-v", binary+":/nuntius:ro", "-v", e.probe+":/probe:ro", "-v", e.replica+":/var/lib/nuntius-edge:ro", "-v", e.authVol+":/run/nuntius-edge-auth", "-v", e.mapsVol+":/run/nuntius-edge-maps", "-v", e.statusVo+":/run/nuntius-edge-status",
+		"--entrypoint", "/nuntius", image, "edge", "--edge-gate-ip", "172.30.1.2")
 	t.Cleanup(func() {
 		if t.Failed() {
 			out, _ := docker(t, "logs", prefix)
@@ -320,8 +320,8 @@ func startEdgeService(t *testing.T) *edgeService {
 func (e *edgeService) run(user, vol string, args ...string) {
 	e.t.Helper()
 	cmd := []string{"run", "--rm", "--pull", "never", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--memory", "128m", "--pids-limit", "32", "--user", user,
-		"-v", e.probe + ":/probe:ro", "-v", vol + ":/var/lib/keepia/kek", "--entrypoint", "/probe", e.image}
-	e.t.Log(must(e.t, append(cmd, append(args, "-dir", "/var/lib/keepia/kek")...)...))
+		"-v", e.probe + ":/probe:ro", "-v", vol + ":/var/lib/nuntius/kek", "--entrypoint", "/probe", e.image}
+	e.t.Log(must(e.t, append(cmd, append(args, "-dir", "/var/lib/nuntius/kek")...)...))
 }
 
 // wait checks the health or status phase inside the service container.

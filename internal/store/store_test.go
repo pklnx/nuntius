@@ -205,11 +205,11 @@ func TestMigrationsHaveDown(t *testing.T) {
 // keyword/value form.
 func TestOpenRejectsUnsafeURL(t *testing.T) {
 	for dbURL, want := range map[string]string{
-		"postgres://keepia:sec@ret-not-real@127.0.0.1:1/keepia":              "%40",
-		"postgres://keepia:sec@127.0.0.1:1,ret@not-real:2/keepia":            "%40",
-		"host=sec@ret-not-real port=1 user=keepia dbname=keepia":             "must start with postgres://",
-		"host=127.0.0.1 port=1 user=keepia password=sec host=ret-not-real":   "must start with postgres://",
-		"host=127.0.0.1,sec@ret-not-real port=1,2 user=keepia dbname=keepia": "must start with postgres://",
+		"postgres://nuntius:sec@ret-not-real@127.0.0.1:1/nuntius":              "%40",
+		"postgres://nuntius:sec@127.0.0.1:1,ret@not-real:2/nuntius":            "%40",
+		"host=sec@ret-not-real port=1 user=nuntius dbname=nuntius":             "must start with postgres://",
+		"host=127.0.0.1 port=1 user=nuntius password=sec host=ret-not-real":    "must start with postgres://",
+		"host=127.0.0.1,sec@ret-not-real port=1,2 user=nuntius dbname=nuntius": "must start with postgres://",
 	} {
 		_, err := store.Open(context.Background(), dbURL)
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -231,7 +231,7 @@ func TestOpenRejectsUnsafeURL(t *testing.T) {
 // write (#95, Review A). The default, also given explicitly, is accepted.
 func TestOpenRefusesQueryExecMode(t *testing.T) {
 	for _, mode := range []string{"simple_protocol", "exec", "describe_exec", "cache_describe"} {
-		dbURL := "postgres://keepia:sec-not-real@127.0.0.1:1/keepia?default_query_exec_mode=" + mode
+		dbURL := "postgres://nuntius:sec-not-real@127.0.0.1:1/nuntius?default_query_exec_mode=" + mode
 		_, err := store.Open(context.Background(), dbURL)
 		if err == nil || !strings.Contains(err.Error(), "default_query_exec_mode must be left at its default") {
 			t.Errorf("%s: %v, want the refusal of the mode", mode, err)

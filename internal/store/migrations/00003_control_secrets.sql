@@ -1,7 +1,7 @@
 -- Control secrets (#96 part 1, CD4 and CD5): the keyring row and the
 -- sealed secrets. Only ciphertext is stored here: each value is sealed
 -- with AES-256-GCM under a key derived from the key-encryption key (KEK),
--- which lives in a file on the volume keepia-kek and never in the
+-- which lives in a file on the volume nuntius-kek and never in the
 -- database, so a dump alone reveals no secret.
 --
 -- 00002 is #95's data model (cross-plan decision CD-C1); this migration has

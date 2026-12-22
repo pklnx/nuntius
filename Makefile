@@ -1,9 +1,9 @@
 GO        ?= go
-BIN       := bin/keepia-mail
+BIN       := bin/nuntius
 VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # PostgreSQL with CREATEDB for `make test`: every database test creates and
 # drops a database of its own (internal/store/storetest).
-TEST_DATABASE_URL ?= postgres://keepia:keepia@localhost:5432/keepia?sslmode=disable
+TEST_DATABASE_URL ?= postgres://nuntius:nuntius@localhost:5432/nuntius?sslmode=disable
 # golangci-lint version for `make lint`; CI's lint job names the same version
 # (.github/workflows/ci.yml). Dependabot cannot update `go install
 # pkg@version`, so bump both here by hand.
@@ -29,9 +29,9 @@ ACTIONLINT := bin/actionlint-$(ACTIONLINT_VERSION)/actionlint
 .PHONY: build test test-unit lint vuln sqlc sqlc-check tidy secrets secrets-test links links-test workflows workflows-test \
 	images image-test image-pins image-pins-test image-scripts-test
 
-## build: the keepia-mail binary in bin/
+## build: the nuntius binary in bin/
 build:
-	$(GO) build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/keepia-mail
+	$(GO) build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/nuntius
 
 ## test: all tests, including the PostgreSQL tests (TEST_DATABASE_URL)
 test:
@@ -126,8 +126,8 @@ REGISTRY ?= ghcr.io/keepia
 # layer), and the build runs on the host network so HTTPS_PROXY (a
 # predefined build argument, kept out of the image history) is reachable.
 # CI leaves it empty.
-KEEPIA_BUILD_CA ?=
-LOCAL_BUILD_OPTIONS = $(if $(KEEPIA_BUILD_CA),-ca "$(KEEPIA_BUILD_CA)" -host-network -https-proxy "$(HTTPS_PROXY)")
+NUNTIUS_BUILD_CA ?=
+LOCAL_BUILD_OPTIONS = $(if $(NUNTIUS_BUILD_CA),-ca "$(NUNTIUS_BUILD_CA)" -host-network -https-proxy "$(HTTPS_PROXY)")
 
 ## images: build every own image (docker-bake.hcl) into the local Docker store
 # The tool is the only local build path (tools/check-image-pins, local mode):
@@ -154,7 +154,7 @@ image-scripts-test:
 	python3 scripts/gate-log-wait-test.py
 	python3 scripts/gate-crl-fixture-test.py
 	sh scripts/check-source-test.sh
-	bash scripts/keepia-sogod-test.sh
+	bash scripts/nuntius-sogod-test.sh
 	sh scripts/check-edge-addresses-test.sh
-	sh scripts/km-failure-cause-test.sh
+	sh scripts/nuntius-failure-cause-test.sh
 	sh scripts/notice-copies-test.sh

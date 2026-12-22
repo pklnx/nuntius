@@ -51,19 +51,19 @@ func build(t *testing.T, dir, name, pkg string) string {
 }
 
 // TestPostfixIntegration runs real Postfix against the real edge service
-// (`keepia-mail edge` built from this source) over the private map socket,
+// (`nuntius edge` built from this source) over the private map socket,
 // and with the source-built Dovecot (mail-dovecot) as its SASL server over the edge auth socket
-// and the shipped keepia.lua: postmap for all four maps, unauthenticated
+// and the shipped nuntius.lua: postmap for all four maps, unauthenticated
 // RCPT and relay checks, SMTP SASL, sender ownership, cross-group 553, the
 // null sender and the deferral of authenticated external recipients (plan
 // tests 1 and 3). Synthetic signed fixtures only; no DATA, no network
 // (every container is network none), no database.
 func TestPostfixIntegration(t *testing.T) {
-	keepia, postfix, dovecot := os.Getenv("KEEPIA_EDGE_TEST_IMAGE"), os.Getenv("KEEPIA_POSTFIX_TEST_IMAGE"), os.Getenv("KEEPIA_DOVECOT_TEST_IMAGE")
-	if keepia == "" || postfix == "" || dovecot == "" {
+	nuntius, postfix, dovecot := os.Getenv("NUNTIUS_EDGE_TEST_IMAGE"), os.Getenv("NUNTIUS_POSTFIX_TEST_IMAGE"), os.Getenv("NUNTIUS_DOVECOT_TEST_IMAGE")
+	if nuntius == "" || postfix == "" || dovecot == "" {
 		t.Skip("scripts/edge-postfix-test.sh supplies the verified images")
 	}
-	for _, id := range []string{keepia, postfix, dovecot} {
+	for _, id := range []string{nuntius, postfix, dovecot} {
 		if !strings.HasPrefix(id, "sha256:") || len(id) != 71 {
 			t.Fatal("verified immutable image IDs required")
 		}
@@ -71,12 +71,12 @@ func TestPostfixIntegration(t *testing.T) {
 	bin := t.TempDir()
 	probe := build(t, bin, "edge-postfix-probe", ".")
 	fixture := build(t, bin, "edge-probe", "../edge-probe")
-	edge := build(t, bin, "keepia-mail", "../../cmd/keepia-mail")
+	edge := build(t, bin, "nuntius", "../../cmd/nuntius")
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"main.cf", "master.cf", "dovecot.conf", "../../../deploy/edge/dovecot/keepia.lua"} {
+	for _, name := range []string{"main.cf", "master.cf", "dovecot.conf", "../../../deploy/edge/dovecot/nuntius.lua"} {
 		data, err := os.ReadFile(filepath.Join("testdata", name))
 		if err != nil {
 			t.Fatal(err)
@@ -86,7 +86,7 @@ func TestPostfixIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	prefix := fmt.Sprintf("keepia-edge-postfix-%d-%d", os.Getpid(), time.Now().UnixNano())
+	prefix := fmt.Sprintf("nuntius-edge-postfix-%d-%d", os.Getpid(), time.Now().UnixNano())
 	replica, auth, maps, status, sasl := prefix+"-replica", prefix+"-auth", prefix+"-maps", prefix+"-status", prefix+"-sasl"
 	must := func(args ...string) string {
 		t.Helper()
@@ -99,7 +99,7 @@ func TestPostfixIntegration(t *testing.T) {
 	// Dovecot's /etc/group plus the name of group 2525, for its SASL
 	// listener's group setting.
 	groups := must("run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "-v", probe+":/probe:ro", "--entrypoint", "/probe", dovecot, "-mode", "groups")
-	if err := os.WriteFile(filepath.Join(dir, "group"), []byte(groups+"\nkeepia-maps:x:2525:\n"), 0o644); err != nil { // #nosec G306 -- public fixture group names
+	if err := os.WriteFile(filepath.Join(dir, "group"), []byte(groups+"\nnuntius-maps:x:2525:\n"), 0o644); err != nil { // #nosec G306 -- public fixture group names
 		t.Fatal(err)
 	}
 	for _, volume := range []string{replica, auth, maps, status, sasl} {
@@ -110,7 +110,7 @@ func TestPostfixIntegration(t *testing.T) {
 			}
 		})
 	}
-	// A fresh volume first mounted on the image's /var/lib/keepia/kek takes
+	// A fresh volume first mounted on the image's /var/lib/nuntius/kek takes
 	// its owner 65532 and mode 0700 (part 3 gives the real mount points
 	// these owners). The replica and status parents stay 65532 0700; the map
 	// parent becomes 65532:2525 0750.
@@ -119,16 +119,16 @@ func TestPostfixIntegration(t *testing.T) {
 		cmd := []string{"run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "128m", "--pids-limit", "32", "--user", user, "-v", fixture + ":/fixture-probe:ro", "-v", volume + ":" + path, "--entrypoint", "/fixture-probe", image}
 		must(append(cmd, append(args, "-dir", path)...)...)
 	}
-	seed(keepia, "65532:2526", auth, "/var/lib/keepia/kek", "-mode", "init-ipc", "-dir-mode", "0750")
-	seed(keepia, "65532:2525", maps, "/var/lib/keepia/kek", "-mode", "init-ipc", "-dir-mode", "0750")
+	seed(nuntius, "65532:2526", auth, "/var/lib/nuntius/kek", "-mode", "init-ipc", "-dir-mode", "0750")
+	seed(nuntius, "65532:2525", maps, "/var/lib/nuntius/kek", "-mode", "init-ipc", "-dir-mode", "0750")
 	// The SASL socket parent takes Dovecot's owner 1000 from the image's
 	// /srv/vmail and becomes 1000:2525 0750.
 	seed(dovecot, "1000:2525", sasl, "/srv/vmail", "-mode", "init-ipc", "-dir-mode", "0750")
-	seed(keepia, "65532:65532", status, "/var/lib/keepia/kek", "-mode", "init-ipc", "-dir-mode", "0700")
-	seed(keepia, "65532:65532", replica, "/var/lib/keepia/kek", "-mode", "init-ipc", "-dir-mode", "0700")
+	seed(nuntius, "65532:65532", status, "/var/lib/nuntius/kek", "-mode", "init-ipc", "-dir-mode", "0700")
+	seed(nuntius, "65532:65532", replica, "/var/lib/nuntius/kek", "-mode", "init-ipc", "-dir-mode", "0700")
 	publish := func(generation string, extra ...string) {
 		t.Helper()
-		t.Log(must(append([]string{"run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "128m", "--pids-limit", "32", "--user", "65532:65532", "-v", fixture + ":/fixture-probe:ro", "-v", replica + ":/var/lib/keepia/kek", "--entrypoint", "/fixture-probe", keepia, "-mode", "init-local", "-dir", "/var/lib/keepia/kek", "-generation", generation}, extra...)...))
+		t.Log(must(append([]string{"run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "128m", "--pids-limit", "32", "--user", "65532:65532", "-v", fixture + ":/fixture-probe:ro", "-v", replica + ":/var/lib/nuntius/kek", "--entrypoint", "/fixture-probe", nuntius, "-mode", "init-local", "-dir", "/var/lib/nuntius/kek", "-generation", generation}, extra...)...))
 	}
 	start := func(name string, args ...string) {
 		t.Helper()
@@ -146,8 +146,8 @@ func TestPostfixIntegration(t *testing.T) {
 	}
 	edgeName, doveName, postName := prefix+"-edge", prefix+"-dovecot", prefix+"-postfix"
 	start(edgeName, "--memory", "384m", "--cpus", "2", "--pids-limit", "128", "--user", "65532:65532", "--group-add", "2525", "--group-add", "2526", "-e", "GOMAXPROCS=2", "-e", "GOMEMLIMIT=256MiB",
-		"-v", edge+":/keepia-mail:ro", "-v", fixture+":/fixture-probe:ro", "-v", replica+":/var/lib/keepia-edge:ro", "-v", auth+":/run/keepia-edge-auth", "-v", maps+":/run/keepia-edge-maps", "-v", status+":/run/keepia-edge-status",
-		"--entrypoint", "/keepia-mail", keepia, "edge", "--edge-gate-ip", "172.30.1.2")
+		"-v", edge+":/nuntius:ro", "-v", fixture+":/fixture-probe:ro", "-v", replica+":/var/lib/nuntius-edge:ro", "-v", auth+":/run/nuntius-edge-auth", "-v", maps+":/run/nuntius-edge-maps", "-v", status+":/run/nuntius-edge-status",
+		"--entrypoint", "/nuntius", nuntius, "edge", "--edge-gate-ip", "172.30.1.2")
 	edgeCheck := func(mode, phase, generation string) {
 		t.Helper()
 		t.Log(must("exec", edgeName, "/fixture-probe", "-mode", mode, "-phase", phase, "-generation", generation))
@@ -156,11 +156,11 @@ func TestPostfixIntegration(t *testing.T) {
 	edgeCheck("status", "waiting", "0")
 	start(doveName, "--memory", "128m", "--pids-limit", "64", "--cap-add", "SYS_CHROOT", "--user", "1000:1000", "--group-add", "2525", "--group-add", "2526",
 		"--tmpfs", "/run/dovecot:uid=1000,gid=1000,mode=0700,size=16m", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "--tmpfs", "/srv/vmail:rw,noexec,nosuid,size=1m,uid=1000,gid=1000,mode=0700",
-		"-v", probe+":/probe:ro", "-v", fixture+":/fixture-probe:ro", "-v", dir+":/fixture:ro", "-v", dir+"/group:/etc/group:ro", "-v", auth+":/run/keepia-edge-auth:ro", "-v", sasl+":/run/keepia-sasl",
+		"-v", probe+":/probe:ro", "-v", fixture+":/fixture-probe:ro", "-v", dir+":/fixture:ro", "-v", dir+"/group:/etc/group:ro", "-v", auth+":/run/nuntius-edge-auth:ro", "-v", sasl+":/run/nuntius-sasl",
 		"--entrypoint", "dovecot", dovecot, "-F", "-c", "/fixture/dovecot.conf")
 	start(postName, "--memory", "128m", "--pids-limit", "128", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "SETUID", "--cap-add", "SETGID",
 		"--tmpfs", "/var/spool/postfix:rw,nosuid,size=16m", "--tmpfs", "/var/lib/postfix:rw,nosuid,size=8m,uid=10025,gid=10025", "--tmpfs", "/run:rw,nosuid,size=8m",
-		"-v", dir+"/main.cf:/etc/postfix/main.cf:ro", "-v", dir+"/master.cf:/etc/postfix/master.cf:ro", "-v", probe+":/probe:ro", "-v", maps+":/run/keepia-edge-maps:ro", "-v", sasl+":/run/keepia-sasl:ro",
+		"-v", dir+"/main.cf:/etc/postfix/main.cf:ro", "-v", dir+"/master.cf:/etc/postfix/master.cf:ro", "-v", probe+":/probe:ro", "-v", maps+":/run/nuntius-edge-maps:ro", "-v", sasl+":/run/nuntius-sasl:ro",
 		"--entrypoint", "/usr/bin/tini", postfix, "--", "/bin/sh", "-c", "postfix check && exec /usr/lib/postfix/sbin/master -d")
 	t.Log(must("exec", postName, "/probe", "-mode", "ready"))
 	t.Log(must("exec", doveName, "/probe", "-mode", "socket"))
@@ -169,7 +169,7 @@ func TestPostfixIntegration(t *testing.T) {
 	}
 	query := func(table, key, want string) {
 		t.Helper()
-		out, code := docker(t, "exec", postName, "postmap", "-q", key, "socketmap:unix:/run/keepia-edge-maps/maps.sock:"+table)
+		out, code := docker(t, "exec", postName, "postmap", "-q", key, "socketmap:unix:/run/nuntius-edge-maps/maps.sock:"+table)
 		exit := 0
 		if want == "" {
 			exit = 1
@@ -181,7 +181,7 @@ func TestPostfixIntegration(t *testing.T) {
 	// A temporary map failure is an error, never a silent NOTFOUND.
 	queryTemp := func(table, key string) {
 		t.Helper()
-		out, code := docker(t, "exec", postName, "postmap", "-q", key, "socketmap:unix:/run/keepia-edge-maps/maps.sock:"+table)
+		out, code := docker(t, "exec", postName, "postmap", "-q", key, "socketmap:unix:/run/nuntius-edge-maps/maps.sock:"+table)
 		if code == 0 || !strings.Contains(out, "fatal") {
 			t.Fatalf("postmap %s %s: exit %d output %q, want a temporary failure", table, key, code, out)
 		}

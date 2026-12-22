@@ -44,7 +44,7 @@ func main() {
 	flag.StringVar(&s.cert, "cert", "", "client certificate (leaf)")
 	flag.StringVar(&s.key, "key", "", "client key (leaf)")
 	flag.StringVar(&s.ca, "ca", "", "server trust anchors (leaf)")
-	flag.StringVar(&s.serverName, "server-name", "s1.store.keepia.internal", "store gate name (leaf)")
+	flag.StringVar(&s.serverName, "server-name", "s1.store.nuntius.internal", "store gate name (leaf)")
 	flag.StringVar(&s.address, "address", "", "host:port (leaf) or status socket (gate-status)")
 	flag.StringVar(&s.expect, "expect", "", "refused or accepted (leaf)")
 	flag.StringVar(&s.bundle, "bundle", "", "published bundle directory (gate-status)")

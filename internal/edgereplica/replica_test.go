@@ -43,7 +43,7 @@ func newFixture(t testing.TB) fixture {
 		Mailboxes: []Mailbox{{1, 1, "one", 1, hash, true, true, true, "active"}, {2, 1, "disabled", 1, hash, true, true, true, "disabled"}},
 		Aliases:   []Alias{{1, 1, ptr("list"), true, []int64{1}}, {2, 1, ptr("inactive"), false, []int64{2}}, {3, 1, ptr("empty"), true, []int64{2}}, {4, 1, nil, true, []int64{1}}},
 		SendAs:    []SendAs{{1, 1, 1, ptr("send"), true}},
-		Role:      Role{"172.30.1.2", "keepia-master", base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)), Material{}},
+		Role:      Role{"172.30.1.2", "nuntius-master", base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)), Material{}},
 	}
 	f := fixture{id, p, a}
 	f.renew(t, 1, 1, fixtureTime)

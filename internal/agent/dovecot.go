@@ -123,7 +123,7 @@ func (a *Agent) dovecotAPI(v Volume, key string) (DovecotAPI, error) {
 	}
 	socket := a.cfg.DovecotAPI[v]
 	if socket == "" {
-		socket = "/run/keepia/" + string(v) + "-api/doveadm.sock"
+		socket = "/run/nuntius/" + string(v) + "-api/doveadm.sock"
 	}
 	role := dovecotapi.Edge
 	if v == StoreDovecot {
@@ -508,8 +508,8 @@ const (
 func (p *apply) classify(g dovecotapi.Greeting, err error) outcome {
 	switch {
 	case errors.Is(err, dovecotapi.ErrProtocol):
-		// A greeting without the Keepia marker (a configuration without
-		// keepia.conf) is a marker the agent did not expect.
+		// A greeting without the Nuntius marker (a configuration without
+		// nuntius.conf) is a marker the agent did not expect.
 		return outOther
 	case err != nil:
 		return outNone
@@ -656,7 +656,7 @@ func (p *apply) poll(ctx context.Context, unknown bool) error {
 	return nil
 }
 
-// rollback writes keepia.conf byte for byte as before and does not reload: a
+// rollback writes nuntius.conf byte for byte as before and does not reload: a
 // refused reload left Dovecot on the old generation (design 5).
 func (p *apply) rollback(ctx context.Context) error {
 	if err := p.writePointer(p.rec.Previous, p.rec.PreviousMarker); err != nil {
@@ -700,7 +700,7 @@ func (p *apply) rolledBack(ctx context.Context) error {
 	return nil
 }
 
-// deferralRollback writes the previous keepia.conf byte for byte without a
+// deferralRollback writes the previous nuntius.conf byte for byte without a
 // reload: the reload is not allowed now, or the API refused it.
 func (p *apply) deferralRollback() error {
 	if p.rec.Previous == 0 || p.rec.Set == p.rec.Previous {
@@ -886,7 +886,7 @@ func (p *apply) allowed(ctx context.Context) (bool, error) {
 	}
 	// No greeting, no decision: the S the reload is judged against, the
 	// anvil baseline and the persistent causes all need it. A greeting
-	// without the Keepia marker (no keepia.conf loaded, as before a first
+	// without the Nuntius marker (no nuntius.conf loaded, as before a first
 	// apply on an upgraded volume) is an answer with no S.
 	g, gerr := p.a.greeting(ctx, p.v)
 	if gerr != nil && !errors.Is(gerr, dovecotapi.ErrProtocol) {
@@ -923,7 +923,7 @@ func (p *apply) allowed(ctx context.Context) (bool, error) {
 		p.set(DovecotDeferred, "session state unknown: "+st.cause, true)
 		return false, nil //nolint:nilerr // an unknown state defers the normal reload; it is a state, not an error of the pass.
 	}
-	// Without an S (no Keepia greeting: no set of ours is loaded, so no
+	// Without an S (no Nuntius greeting: no set of ours is loaded, so no
 	// kick of ours can be lost) a Dovecot restart and an anvil restart
 	// look alike; the anvil guard needs an S.
 	if start == "" {

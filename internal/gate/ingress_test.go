@@ -123,7 +123,7 @@ func TestIngressRefusesWrongPurpose(t *testing.T) {
 	h := newHarness(t, RoleStore)
 	h.startWith()
 	now := h.fc.Now()
-	c := craftClient(t, h.f.storeClient, "keepia:keepia-edge:1", now.Add(-time.Hour), now.Add(24*time.Hour), clientAuth)
+	c := craftClient(t, h.f.storeClient, "nuntius:nuntius-edge:1", now.Add(-time.Hour), now.Add(24*time.Hour), clientAuth)
 	ingressRefuses(t, h, c.tlsCert(), "is not accepted here")
 }
 
@@ -139,7 +139,7 @@ func TestIngressRefusesWrongEKU(t *testing.T) {
 		"both":        {x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := craftClient(t, h.f.storeClient, "keepia:edge-dovecot:3", now.Add(-time.Hour), now.Add(24*time.Hour), eku)
+			c := craftClient(t, h.f.storeClient, "nuntius:edge-dovecot:3", now.Add(-time.Hour), now.Add(24*time.Hour), eku)
 			ingressRefuses(t, h, c.tlsCert(), "")
 		})
 	}
@@ -151,9 +151,9 @@ func TestIngressRefusesOutsideValidity(t *testing.T) {
 	h := newHarness(t, RoleStore)
 	h.startWith()
 	now := h.fc.Now()
-	early := craftClient(t, h.f.storeClient, "keepia:edge-dovecot:3", now.Add(time.Second), now.Add(24*time.Hour), clientAuth)
+	early := craftClient(t, h.f.storeClient, "nuntius:edge-dovecot:3", now.Add(time.Second), now.Add(24*time.Hour), clientAuth)
 	ingressRefuses(t, h, early.tlsCert(), "refused: ")
-	late := craftClient(t, h.f.storeClient, "keepia:edge-dovecot:3", now.Add(-time.Hour), now.Add(time.Hour), clientAuth)
+	late := craftClient(t, h.f.storeClient, "nuntius:edge-dovecot:3", now.Add(-time.Hour), now.Add(time.Hour), clientAuth)
 	h.fc.Advance(time.Hour + time.Second)
 	ingressRefuses(t, h, late.tlsCert(), "refused: ")
 }
@@ -258,7 +258,7 @@ func TestIngressStopsAtListExpiry(t *testing.T) {
 func shortGateLeaf(t *testing.T, f *fixture, now time.Time, d time.Duration) {
 	t.Helper()
 	f.gate = craft(t, f.service, &x509.Certificate{
-		Subject:               pkix.Name{CommonName: "keepia:gate:control"},
+		Subject:               pkix.Name{CommonName: "nuntius:gate:control"},
 		NotBefore:             now.Add(-time.Minute),
 		NotAfter:              now.Add(d),
 		KeyUsage:              x509.KeyUsageDigitalSignature,
@@ -405,7 +405,7 @@ func TestIngressClosesAtClientNotAfter(t *testing.T) {
 	h.target(143)
 	h.startWith()
 	now := h.fc.Now()
-	c := craftClient(t, h.f.storeClient, "keepia:edge-dovecot:4", now.Add(-time.Hour), now.Add(time.Hour), clientAuth)
+	c := craftClient(t, h.f.storeClient, "nuntius:edge-dovecot:4", now.Add(-time.Hour), now.Add(time.Hour), clientAuth)
 	tc, err := h.dialTLS(h.addr(h.mesh, PortIMAP), sendCert(h.clientConfig(nil), c.tlsCert()))
 	if err != nil {
 		t.Fatal(err)

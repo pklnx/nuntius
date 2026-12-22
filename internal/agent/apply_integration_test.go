@@ -65,7 +65,7 @@ func TestApplyOrderDataIndependent(t *testing.T) {
 		f.dc[v].Start()
 	}
 	f.provision()
-	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.keepia.internal", "active"))
+	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.nuntius.internal", "active"))
 	for _, v := range []Volume{EdgeDovecot, StoreDovecot} {
 		if s := f.a.DovecotStatus(v); s.Code != DovecotApplyFailed || s.Healthy {
 			t.Fatalf("%s: %+v", v, s)
@@ -181,7 +181,7 @@ func (f *producerFixture) nextG() {
 func TestUsersUnchangedNotWritten(t *testing.T) {
 	f := newProducerFixture(t)
 	f.provision()
-	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.keepia.internal", "active"))
+	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.nuntius.internal", "active"))
 	addMailbox(t, f, "first.test", "a")
 	f.nextG()
 	ino, mtime := usersStat(t, f)
@@ -199,7 +199,7 @@ func TestUsersUnchangedNotWritten(t *testing.T) {
 func TestUsersMtimeRaise(t *testing.T) {
 	f := newProducerFixture(t)
 	f.provision()
-	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.keepia.internal", "active"))
+	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.nuntius.internal", "active"))
 	addMailbox(t, f, "first.test", "a")
 	f.nextG()
 	path := filepath.Join(f.cfg.Volumes[StoreDovecot], "users")
@@ -266,7 +266,7 @@ func TestFailedFirstGateWriteRetries(t *testing.T) {
 		if e := f.a.preflightOutputs(); !errors.Is(e, ErrRecovery) {
 			t.Fatal("preflight missed a wiped edge gate:", e)
 		}
-		must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.keepia.internal", "active"))
+		must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.nuntius.internal", "active"))
 		addMailbox(t, f, "wiped.test", "w1")
 		f.publish()
 		if e := f.a.Reconcile(f.ctx); !errors.Is(e, ErrRecovery) {

@@ -436,7 +436,7 @@ func TestPlacementHashLock(t *testing.T) {
 		Address: store.Address{LocalPart: "new", Domain: "example.org"}, Password: "testtesttesttest1", QuotaBytes: gib,
 	})
 	wantLockTimeout(t, "a password add while the hash lock is held", err)
-	if err == nil || err.Error() != "another keepia-mail command is hashing a password; try again" {
+	if err == nil || err.Error() != "another nuntius command is hashing a password; try again" {
 		t.Errorf("the message: %v", err)
 	}
 	m, err := add(p.short, "imported", "")

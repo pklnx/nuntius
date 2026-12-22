@@ -18,7 +18,7 @@ import (
 // pklnx/nuntius#49): uid 0 with exactly five capabilities, no supplementary
 // group, no-new-privileges, a read-only root with the two tmpfs, read-only
 // mounts, the listen address from the environment and the start check
-// keepia-dovecot-start edge as the command.
+// nuntius-dovecot-start edge as the command.
 var edgeRuntime = []string{"--user", "0:0", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "KILL", "--cap-add", "SETGID", "--cap-add", "SETUID", "--cap-add", "SYS_CHROOT",
 	"--security-opt", "no-new-privileges", "--read-only", "--no-healthcheck",
 	"--tmpfs", "/run/dovecot:rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0755", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777"}
@@ -26,9 +26,9 @@ var edgeRuntime = []string{"--user", "0:0", "--cap-drop", "ALL", "--cap-add", "C
 // edgeDovecot describes one edge Dovecot under the production runtime.
 type edgeDovecot struct {
 	config   []byte // dovecot.conf (default: the production file)
-	authVol  string // keepia-edge's auth socket volume (65532:2526 0750)
+	authVol  string // nuntius-edge's auth socket volume (65532:2526 0750)
 	agentVol string // optional: the agent directory, read-only
-	apiVol   string // optional: the doveadm socket directory, read-write at /run/keepia/dovecot-api (pklnx/nuntius#44's path, root:2528 0750)
+	apiVol   string // optional: the doveadm socket directory, read-write at /run/nuntius/dovecot-api (pklnx/nuntius#44's path, root:2528 0750)
 	network  string // default none
 	ip       string // the address on network, also the listen address (default 127.0.0.1)
 	memory   string
@@ -47,7 +47,7 @@ func productionFile(t *testing.T, name string) []byte {
 
 // fixtureName is a unique Docker object name for this test process.
 func fixtureName(kind string) string {
-	return fmt.Sprintf("keepia-edge-%s-%d-%d", kind, os.Getpid(), time.Now().UnixNano())
+	return fmt.Sprintf("nuntius-edge-%s-%d-%d", kind, os.Getpid(), time.Now().UnixNano())
 }
 
 // newVolume creates a named volume that is removed after the test.
@@ -97,7 +97,7 @@ func initVolume(t *testing.T, vol, owner, mode string, files map[string]fixtureF
 		"-v", src+":/src:ro", "-v", vol+":/v", "--entrypoint", "sh", image, "-c", script)
 }
 
-// authVolume is a volume shaped like keepia-edge's auth socket directory.
+// authVolume is a volume shaped like nuntius-edge's auth socket directory.
 func authVolume(t *testing.T) string {
 	t.Helper()
 	vol := newVolume(t, "auth")
@@ -129,7 +129,7 @@ func startEdgeDovecot(t *testing.T, d edgeDovecot) *dovecotProbe {
 	if err := os.Chmod(etc, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for name, data := range map[string][]byte{"dovecot.conf": d.config, "keepia.lua": productionFile(t, "keepia.lua")} {
+	for name, data := range map[string][]byte{"dovecot.conf": d.config, "nuntius.lua": productionFile(t, "nuntius.lua")} {
 		if err := os.WriteFile(filepath.Join(etc, name), data, 0o644); err != nil { // #nosec G306 -- synthetic fixture configuration
 			t.Fatal(err)
 		}
@@ -142,16 +142,16 @@ func startEdgeDovecot(t *testing.T, d edgeDovecot) *dovecotProbe {
 		args = append(args, "--ip", d.ip)
 	}
 	args = append(args, edgeRuntime...)
-	args = append(args, "--memory", d.memory, "--memory-swap", d.memory, "--pids-limit", d.pids, "-e", "KEEPIA_DOVECOT_LISTEN="+d.ip,
-		"-v", vmail+":/srv/vmail:ro", "-v", d.authVol+":/run/keepia-edge-auth:ro", "-v", probe+":/probe:ro",
-		"-v", filepath.Join(etc, "dovecot.conf")+":/etc/dovecot/dovecot.conf:ro", "-v", filepath.Join(etc, "keepia.lua")+":/etc/dovecot/keepia.lua:ro")
+	args = append(args, "--memory", d.memory, "--memory-swap", d.memory, "--pids-limit", d.pids, "-e", "NUNTIUS_DOVECOT_LISTEN="+d.ip,
+		"-v", vmail+":/srv/vmail:ro", "-v", d.authVol+":/run/nuntius-edge-auth:ro", "-v", probe+":/probe:ro",
+		"-v", filepath.Join(etc, "dovecot.conf")+":/etc/dovecot/dovecot.conf:ro", "-v", filepath.Join(etc, "nuntius.lua")+":/etc/dovecot/nuntius.lua:ro")
 	if d.agentVol != "" {
-		args = append(args, "-v", d.agentVol+":/var/lib/keepia/edge-dovecot:ro")
+		args = append(args, "-v", d.agentVol+":/var/lib/nuntius/edge-dovecot:ro")
 	}
 	if d.apiVol != "" {
-		args = append(args, "-v", d.apiVol+":/run/keepia/dovecot-api:nocopy")
+		args = append(args, "-v", d.apiVol+":/run/nuntius/dovecot-api:nocopy")
 	}
-	must(t, append(args, image, "/usr/local/bin/keepia-dovecot-start", "edge")...)
+	must(t, append(args, image, "/usr/local/bin/nuntius-dovecot-start", "edge")...)
 	t.Cleanup(func() {
 		if t.Failed() {
 			out, _ := docker(t, "logs", p.name)

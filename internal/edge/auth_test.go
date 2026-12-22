@@ -55,7 +55,7 @@ func TestAuthCanonicalProtocolBoundary(t *testing.T) {
 			if protocol == "pop3" {
 				port++
 			}
-			if r.Proxy == nil || r.Proxy.Port != port || r.Proxy.Host != "store-one" || r.Proxy.HostIP != f.id.EdgeGateIP || r.Proxy.Master != "keepia-master" || r.Proxy.Pass != f.p.Role.MasterPassword {
+			if r.Proxy == nil || r.Proxy.Port != port || r.Proxy.Host != "store-one" || r.Proxy.HostIP != f.id.EdgeGateIP || r.Proxy.Master != "nuntius-master" || r.Proxy.Pass != f.p.Role.MasterPassword {
 				t.Fatalf("wrong proxy route: %s", b)
 			}
 		}
@@ -163,7 +163,7 @@ func rawHTTP(t *testing.T, path, raw string) int {
 func TestRouteValidation(t *testing.T) {
 	gate := "172.30.1.2"
 	good := func(port int) *edgereplica.Route {
-		return &edgereplica.Route{Host: "s1.store.keepia.internal", HostIP: gate, Port: port, MasterUser: "keepia-master", MasterPassword: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))}
+		return &edgereplica.Route{Host: "s1.store.nuntius.internal", HostIP: gate, Port: port, MasterUser: "nuntius-master", MasterPassword: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))}
 	}
 	for protocol, port := range map[string]int{"imap": 20000, "pop3": 20001, "lmtp": 20002} {
 		if !validRoute(protocol, gate, good(port)) {
@@ -174,7 +174,7 @@ func TestRouteValidation(t *testing.T) {
 		}
 	}
 	for name, change := range map[string]func(*edgereplica.Route){
-		"host-upper":       func(r *edgereplica.Route) { r.Host = "S1.store.keepia.internal" },
+		"host-upper":       func(r *edgereplica.Route) { r.Host = "S1.store.nuntius.internal" },
 		"host-numeric":     func(r *edgereplica.Route) { r.Host = "10.20.0.1" },
 		"host-empty-label": func(r *edgereplica.Route) { r.Host = "s1..internal" },
 		"host-empty":       func(r *edgereplica.Route) { r.Host = "" },

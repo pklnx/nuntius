@@ -413,7 +413,7 @@ func TestAgentProducerThroughGatesToReplica(t *testing.T) {
 	}
 	// Exercise the native stream wrapper under race without changing the real
 	// publisher's transaction deadline or the separate maximum fixture's counts.
-	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.keepia.internal", store.StoreActive))
+	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.nuntius.internal", store.StoreActive))
 	_, e = f.st.CreateGroup(f.ctx, "stream")
 	must(t, e)
 	domain := strings.Repeat("a", 59) + "." + strings.Repeat("b", 59) + "." + strings.Repeat("c", 59) + ".test"
@@ -570,7 +570,7 @@ func TestAgentChangedGenerationReportsImmediately(t *testing.T) {
 	f := newProducerFixture(t)
 	f.provision()
 	first := f.a.journal.State().HighestGeneration
-	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.keepia.internal", store.StoreActive))
+	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.nuntius.internal", store.StoreActive))
 	f.publish()
 	if e := f.a.Reconcile(f.ctx); !errors.Is(e, ErrNotReady) {
 		t.Fatal(e)

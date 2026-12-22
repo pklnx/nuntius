@@ -1,0 +1,10 @@
+#!/bin/sh
+# Fixture copy of nuntius-dovecot-start (plan of #2, designs 1 and 12; the
+# image gets its own in a later part): a random 128-bit token per
+# container start, exported for import_environment, then Dovecot.
+set -eu
+NUNTIUS_START=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+case $NUNTIUS_START in *[!0-9a-f]* | '') exit 1 ;; esac
+[ "${#NUNTIUS_START}" = 32 ] || exit 1
+export NUNTIUS_START
+exec /usr/sbin/dovecot -F -c /etc/dovecot/dovecot.conf

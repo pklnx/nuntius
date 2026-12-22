@@ -1,6 +1,6 @@
 # Provisioning an agent
 
-`keepia-mail agent` joins a server and publishes its validated role files. It needs
+`nuntius agent` joins a server and publishes its validated role files. It needs
 neither a database URL nor a KEK. It reloads edge and store Dovecot through their
 doveadm API sockets (pklnx/nuntius#40, "Dovecot apply messages" below) but does not
 activate a store; `configuration_incomplete` is expected until the subsequent
@@ -20,16 +20,16 @@ inside a0700 directory on the target server. Do not put it in argv, an environme
 variable, logs or a URL. An illustrative private-network invocation is:
 
 ```sh
-keepia-mail agent --name mail-one --roles control,edge,store \
+nuntius agent --name mail-one --roles control,edge,store \
   --gates 172.29.2.20 \
   --private-net 172.29.1.0/24,172.29.2.0/24,172.29.4.0/24 \
   --mesh-net 172.29.8.0/24 --edge-gate-ipv4 172.29.2.20 \
-  --token-file /var/lib/keepia/agent-token/token
+  --token-file /var/lib/nuntius/agent-token/token
 ```
 
 Use the installation's actual private addresses. The agent connects through its
 local gate, never directly to mesh or public endpoints. The default output roots
-are `/var/lib/keepia/{store-gate,edge-gate,edge-replica,store-dovecot,edge-dovecot}`;
+are `/var/lib/nuntius/{store-gate,edge-gate,edge-replica,store-dovecot,edge-dovecot}`;
 identity, journal and staging use `agent-identity`, `agent-journal` and
 `agent-staging`. Each root has a corresponding `--<name>-dir` flag. Gate status
 roots use `--store-gate-status-dir` and `--edge-gate-status-dir`.
@@ -95,16 +95,16 @@ waits.
 - ERROR `who refused by the doveadm API …`, `process status refused …` or
   `reload refused by the doveadm API …`: the allowlist lacks a command the
   agent needs, or (`the key is not loaded`) Dovecot has not loaded the
-  agent's key, typically after `keepia.conf` was lost while the agent was
+  agent's key, typically after `nuntius.conf` was lost while the agent was
   down. Fix the allowlist or restart that Dovecot; the role stays unhealthy
   until Dovecot's next start (a new start clears the cause until it is seen
-  again). A refused reload leaves the previous `keepia.conf` in place.
+  again). A refused reload leaves the previous `nuntius.conf` in place.
 - ERROR `the new set was refused; the previous configuration stays`: Dovecot
-  did not load the new set; the agent restored `keepia.conf` byte for byte
+  did not load the new set; the agent restored `nuntius.conf` byte for byte
   without a reload and retries only with a new G or after its own restart.
   Dovecot's log names the reason (`Failed to read configuration`).
 - WARN `late acceptance of the rolled-back set`: a delayed reload loaded the
-  set the agent had rolled back; the agent moved `keepia.conf` forward to it.
+  set the agent had rolled back; the agent moved `nuntius.conf` forward to it.
   Nothing to do.
 - ERROR `the first set was not loaded`: the first set on a new volume did not
   load; check Dovecot's log. The agent does not reload it again until G

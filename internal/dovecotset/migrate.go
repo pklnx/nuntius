@@ -9,11 +9,11 @@ import (
 	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
-// The two keepia.conf renderings of the flat writer before pklnx/nuntius#40
+// The two nuntius.conf renderings of the flat writer before pklnx/nuntius#40
 // (main at e997dd4, internal/agent/render.go: edge-config and store-config).
 // Only a byte-identical file is the agent's own old file.
 var oldRenderings = [][]byte{
-	[]byte("# Agent material interface; service activation is incomplete.\nssl_client_cert_file = /var/lib/keepia/edge-dovecot/client.pem\nssl_client_key_file = /var/lib/keepia/edge-dovecot/client.pem\nssl_client_ca_file = /var/lib/keepia/edge-dovecot/trust.pem\n"),
+	[]byte("# Agent material interface; service activation is incomplete.\nssl_client_cert_file = /var/lib/nuntius/edge-dovecot/client.pem\nssl_client_key_file = /var/lib/nuntius/edge-dovecot/client.pem\nssl_client_ca_file = /var/lib/nuntius/edge-dovecot/trust.pem\n"),
 	[]byte("# Agent material interface; full mail policy belongs to role configuration.\nmail_uid = 1000\nmail_gid = 1000\n"),
 }
 
@@ -33,7 +33,7 @@ func flatNames(r Role) []string {
 
 // MigrateFlat removes the flat writer's files from a role's volume (plan of
 // pklnx/nuntius#40, design 11): edge client.pem and trust.pem, store
-// mail-crypt-*.pem and trust.pem, their temporary files, and keepia.conf only
+// mail-crypt-*.pem and trust.pem, their temporary files, and nuntius.conf only
 // if it is byte for byte one of the two old renderings. users and master stay.
 // Each removed file must be the agent's regular 0440 file; the removal is
 // fsynced and idempotent. Any other root entry is ErrRefused. A volume without
@@ -53,23 +53,23 @@ func migrateFlat(path string, r Role, group int) error {
 	if err := d.CheckNames(allowed); err != nil {
 		return refused("volume entries", err)
 	}
-	// keepia.conf first: a crash after it leaves only flat names that Open
-	// refuses, so the next start migrates again; never a flat keepia.conf
+	// nuntius.conf first: a crash after it leaves only flat names that Open
+	// refuses, so the next start migrates again; never a flat nuntius.conf
 	// beside migrated material.
-	raw, err := d.Read("keepia.conf", maxPointer, fileMode)
+	raw, err := d.Read("nuntius.conf", maxPointer, fileMode)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
-		return refused("read keepia.conf", err)
+		return refused("read nuntius.conf", err)
 	case slices.ContainsFunc(oldRenderings, func(o []byte) bool { return bytes.Equal(o, raw) }):
-		if err := d.Remove("keepia.conf", fileMode); err != nil {
-			return refused("remove old keepia.conf", err)
+		if err := d.Remove("nuntius.conf", fileMode); err != nil {
+			return refused("remove old nuntius.conf", err)
 		}
 	default:
 		// Not an old rendering: it must be the closed template, or the
 		// volume holds a foreign write and nothing is removed.
 		if _, err := ParsePointer(r, raw); err != nil {
-			return refused("keepia.conf is neither a pointer nor an old rendering", err)
+			return refused("nuntius.conf is neither a pointer nor an old rendering", err)
 		}
 	}
 	for _, n := range flatNames(r) {

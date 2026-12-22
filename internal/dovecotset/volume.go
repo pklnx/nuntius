@@ -38,7 +38,7 @@ type Volume struct {
 // rootNames is the closed name set of the volume root: the pointer, the sets
 // directory and, on the store, the data files of design 3 (written by part 4).
 func rootNames(r Role) []string {
-	n := []string{"keepia.conf", "keepia.conf.tmp", "sets"}
+	n := []string{"nuntius.conf", "nuntius.conf.tmp", "sets"}
 	if r == Store {
 		n = append(n, "users", "users.tmp", "master", "master.tmp")
 	}
@@ -250,7 +250,7 @@ func (v *Volume) ReadSet(seq uint64) (Material, error) {
 	return m, nil
 }
 
-// WritePointer writes keepia.conf last (temporary file, fsync, rename,
+// WritePointer writes nuntius.conf last (temporary file, fsync, rename,
 // directory fsync), only for a complete set. The rename is the commit point.
 func (v *Volume) WritePointer(p Pointer) error {
 	if p.Role != v.role {
@@ -263,24 +263,24 @@ func (v *Volume) WritePointer(p Pointer) error {
 	if err := v.checkSet(p.Set); err != nil {
 		return err
 	}
-	if err := v.dir.Write("keepia.conf", raw, fileMode); err != nil {
-		return refused("write keepia.conf", err)
+	if err := v.dir.Write("nuntius.conf", raw, fileMode); err != nil {
+		return refused("write nuntius.conf", err)
 	}
 	return nil
 }
 
-// ReadPointer reads back keepia.conf; fs.ErrNotExist if there is none.
+// ReadPointer reads back nuntius.conf; fs.ErrNotExist if there is none.
 func (v *Volume) ReadPointer() (Pointer, error) {
-	raw, err := v.dir.Read("keepia.conf", maxPointer, fileMode)
+	raw, err := v.dir.Read("nuntius.conf", maxPointer, fileMode)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Pointer{}, fs.ErrNotExist
 	}
 	if err != nil {
-		return Pointer{}, refused("read keepia.conf", err)
+		return Pointer{}, refused("read nuntius.conf", err)
 	}
 	p, err := ParsePointer(v.role, raw)
 	if err != nil {
-		return Pointer{}, refused("keepia.conf", err)
+		return Pointer{}, refused("nuntius.conf", err)
 	}
 	return p, nil
 }

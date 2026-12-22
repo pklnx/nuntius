@@ -12,9 +12,9 @@ Configure the one deployment profile with one to ten DNS A-label names and one
 to 64 existing joined edge server IDs:
 
 ```sh
-keepia-mail tls configure --mode imported --dns-name mail.example.org --edge 1
-keepia-mail tls import --bundle-file /private/mail-bundle.pem
-keepia-mail tls status
+nuntius tls configure --mode imported --dns-name mail.example.org --edge 1
+nuntius tls import --bundle-file /private/mail-bundle.pem
+nuntius tls status
 ```
 
 The file must be a regular, owned, private file (no group/other access, symlink,

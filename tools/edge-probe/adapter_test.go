@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// adapterPeer stands in for keepia-edge: it checks the fixed request
+// adapterPeer stands in for nuntius-edge: it checks the fixed request
 // contract and answers with a scripted verdict, raw body or status.
 type adapterPeer struct {
 	mu           sync.Mutex
@@ -57,7 +57,7 @@ func (s *adapterPeer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		path = "/v1/lookup"
 		fields = 3
 	}
-	if r.Method != "POST" || r.Host != "keepia-edge.invalid" || r.URL.Path != path || r.Header.Get("Content-Type") != "application/json" || body["version"] != float64(1) || len(body) != fields {
+	if r.Method != "POST" || r.Host != "nuntius-edge.invalid" || r.URL.Path != path || r.Header.Get("Content-Type") != "application/json" || body["version"] != float64(1) || len(body) != fields {
 		s.err = "wrong fixed request contract"
 	}
 	good := lookup
@@ -75,7 +75,7 @@ func (s *adapterPeer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		response["user"] = strings.ToLower(body["user"].(string))
 		if body["protocol"] != "smtp" {
 			offset := map[string]int{"imap": 0, "pop3": 1, "lmtp": 2}[body["protocol"].(string)]
-			response["proxy"] = map[string]any{"host": "s1.store.keepia.internal", "hostip": "172.30.1.2", "port": 20000 + offset, "master": "keepia-master", "pass": base64.RawURLEncoding.EncodeToString(make([]byte, 32))}
+			response["proxy"] = map[string]any{"host": "s1.store.nuntius.internal", "hostip": "172.30.1.2", "port": 20000 + offset, "master": "nuntius-master", "pass": base64.RawURLEncoding.EncodeToString(make([]byte, 32))}
 		}
 	}
 	if s.raw != nil {
@@ -182,7 +182,7 @@ end
 		p := &dovecotProbe{t: t, name: p.name}
 		out := p.auth("lookup", "lmtp", "probe@example.test", "", 0)
 		f := fields(out)
-		if _, bad := f["nopassword"]; bad || f["fixture_credential"] != "plain-master" || f["port"] != "20002" || f["proxy"] == "" || f["master"] != "keepia-master" || len(f["pass"]) != 43 {
+		if _, bad := f["nopassword"]; bad || f["fixture_credential"] != "plain-master" || f["port"] != "20002" || f["proxy"] == "" || f["master"] != "nuntius-master" || len(f["pass"]) != 43 {
 			t.Fatalf("incomplete LMTP lookup: %s", out)
 		}
 	})
@@ -227,7 +227,7 @@ end
 			(&dovecotProbe{t: t, name: p.name}).auth("test", "smtp", "probe@example.test", "short", 75)
 		})
 	}
-	route := map[string]any{"host": "s1.store.keepia.internal", "hostip": "172.30.1.2", "port": 20000, "master": "keepia-master", "pass": base64.RawURLEncoding.EncodeToString(make([]byte, 32))}
+	route := map[string]any{"host": "s1.store.nuntius.internal", "hostip": "172.30.1.2", "port": 20000, "master": "nuntius-master", "pass": base64.RawURLEncoding.EncodeToString(make([]byte, 32))}
 	for name, change := range map[string]func(map[string]any){
 		"host":               func(p map[string]any) { p["host"] = "UPPER.invalid" },
 		"public-ip":          func(p map[string]any) { p["hostip"] = "8.8.8.8" },
@@ -300,12 +300,12 @@ end
 	// payload.
 	logs := must(t, "logs", p.name)
 	for _, class := range []string{"schema", "verdict", "http503"} {
-		if !strings.Contains(logs, "keepia: temporarily unavailable ("+class+")") {
+		if !strings.Contains(logs, "nuntius: temporarily unavailable ("+class+")") {
 			t.Errorf("no %s failure class logged", class)
 		}
 	}
 	for _, line := range strings.Split(logs, "\n") {
-		if _, detail, ok := strings.Cut(line, "keepia: temporarily unavailable ("); ok {
+		if _, detail, ok := strings.Cut(line, "nuntius: temporarily unavailable ("); ok {
 			if class, _, _ := strings.Cut(detail, ")"); strings.ContainsAny(class, "@ =") || len(class) > 12 {
 				t.Errorf("failure class carries data: %q", line)
 			}
@@ -318,7 +318,7 @@ end
 	}
 }
 
-// Without keepia-edge (no socket), every login and lookup is a temporary
+// Without nuntius-edge (no socket), every login and lookup is a temporary
 // failure (http9xxx), never a refusal or a success.
 func TestDovecotAdapterWithoutService(t *testing.T) {
 	dovecotImage(t)
@@ -335,7 +335,7 @@ func TestDovecotAdapterWithoutService(t *testing.T) {
 	if out, code := docker(t, "exec", p.name, "/probe", "-mode", "sasl", "-phase", "tempfail"); code != 0 {
 		t.Fatal(out)
 	}
-	if logs := must(t, "logs", p.name); !strings.Contains(logs, "keepia: temporarily unavailable (http900") {
+	if logs := must(t, "logs", p.name); !strings.Contains(logs, "nuntius: temporarily unavailable (http900") {
 		t.Fatalf("missing transport failure class: %s", logs)
 	}
 }

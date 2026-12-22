@@ -10,7 +10,7 @@ rehash, transfer credentials, create a network listener or add privileges.
 
 ## Applied gate status
 
-Each gate owns `/var/lib/keepia/gate-status/status.sock` in its separate
+Each gate owns `/var/lib/nuntius/gate-status/status.sock` in its separate
 `control-gate-status`, `store-gate-status` or `edge-gate-status` volume. The image
 creates the mountpoint as uid 65532, mode 0700; the gate creates the socket as
 mode 0600. The gate mounts only its own status volume RW. The future local agent

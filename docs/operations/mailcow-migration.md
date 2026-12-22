@@ -69,7 +69,7 @@ maintainer fills the placeholders in a local copy that is never committed.
 | `<mail-host>` | public host name of the mail service |
 | `<mailcow-dir>` | the mailcow-dockerized checkout |
 | `<export-dir>` | the export bundle (part 2) |
-| `<keepia-dir>` | the Keepia Compose project |
+| `<nuntius-dir>` | the Keepia Compose project |
 | `<old-ipv4>`, `<old-ipv6>` | mailcow's public addresses |
 | `<edge-ipv4>`, `<edge-ipv6>` | the Keepia edge's public addresses (`EDGE_IPV4`, `EDGE_IPV6`) |
 | `<selector>` | a DKIM selector |
@@ -115,7 +115,7 @@ agents never see.
 
 ## 1. Inventory
 
-**Status:** Facts only. Part 3 adds `keepia-mail import mailcow --dry-run`
+**Status:** Facts only. Part 3 adds `nuntius import mailcow --dry-run`
 as the full inventory.
 
 Read-only, run locally on the mailcow host. Only "yes" or "no" ever goes onto

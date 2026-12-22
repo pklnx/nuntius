@@ -10,7 +10,7 @@ func storeArgs(extra ...string) []string {
 	return append([]string{
 		"--role", "store", "--mesh", "10.20.8.40,fd00:20:8::40", "--private", "10.20.4.20,fd00:20:4::20",
 		"--target", "10.20.4.10", "--control", "10.20.8.10", "--mesh-net", "10.20.8.0/24,fd00:20:8::/64",
-		"--dir", "/var/lib/keepia/gate",
+		"--dir", "/var/lib/nuntius/gate",
 	}, extra...)
 }
 
@@ -50,11 +50,11 @@ func TestParseFlags(t *testing.T) {
 		t.Fatalf("parsed %+v", c)
 	}
 	if _, err := ParseFlags([]string{"--role", "control", "--mesh", "10.20.8.10", "--private", "10.20.1.20",
-		"--target", "10.20.1.10", "--dir", "/var/lib/keepia/control-gate", "--max-conns", "64"}); err != nil {
+		"--target", "10.20.1.10", "--dir", "/var/lib/nuntius/control-gate", "--max-conns", "64"}); err != nil {
 		t.Fatalf("control: %v", err)
 	}
 	if c, err := ParseFlags([]string{"--role", "edge", "--private", "10.20.2.20", "--control", "10.20.8.10",
-		"--mesh-net", "10.20.8.0/24", "--dir", "/var/lib/keepia/gate"}); err != nil || c.MaxConns != 512 {
+		"--mesh-net", "10.20.8.0/24", "--dir", "/var/lib/nuntius/gate"}); err != nil || c.MaxConns != 512 {
 		t.Fatalf("edge: %v %+v", err, c)
 	}
 

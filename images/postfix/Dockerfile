@@ -13,19 +13,19 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 
 # Fixed ids, created before the package would pick its own (Debian picked
 # uid 100; coordinator decision C7): postfix 10025, postdrop 10026, and
-# 2525 (named keepia-auth for history), the group of keepia-edge's map
+# 2525 (named nuntius-auth for history), the group of nuntius-edge's map
 # socket, which only Postfix gets (pklnx/nuntius#35). Edge Dovecot's auth
-# socket has its own group 2526 (keepia-edge-auth, held there only by the
+# socket has its own group 2526 (nuntius-edge-auth, held there only by the
 # auth workers, pklnx/nuntius#49); a socket between Dovecot and Postfix
 # (pklnx/nuntius#5) must not reuse 2525, or edge Dovecot would reach the maps.
-RUN --network=none groupadd --system --gid 2525 keepia-auth \
+RUN --network=none groupadd --system --gid 2525 nuntius-auth \
  && groupadd --system --gid 10025 postfix \
  && groupadd --system --gid 10026 postdrop \
- && useradd --system --uid 10025 --gid postfix --groups keepia-auth \
+ && useradd --system --uid 10025 --gid postfix --groups nuntius-auth \
       --home-dir /var/spool/postfix --no-create-home --shell /usr/sbin/nologin postfix
 
-RUN --mount=type=bind,source=common/keepia-apt-install,target=/tmp/keepia-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
-    sh /tmp/keepia-apt-install postfix tini inotify-tools
+RUN --mount=type=bind,source=common/nuntius-apt-install,target=/tmp/nuntius-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
+    sh /tmp/nuntius-apt-install postfix tini inotify-tools
 
 # chroot = n for every service (C14; Debian ships chroot = y, which fails
 # without SYS_CHROOT while `postfix status` still says running). Logs go
@@ -45,17 +45,17 @@ RUN --network=none postconf -F '*/*/chroot = n' \
 # Keepia's own licence and the notices of what it contains (#16). The build
 # context is images/, so images/common/ holds the copies of the repository's
 # LICENSE and NOTICE (scripts/notice-copies-test.sh keeps them equal).
-COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/keepia-mail/
-COPY --chmod=0755 common/keepia-reload-watch /usr/local/bin/keepia-reload-watch
-COPY --chmod=0755 postfix/keepia-health /usr/local/bin/keepia-health
-COPY --chmod=0755 postfix/keepia-reload-ready /usr/local/bin/keepia-reload-ready
+COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/nuntius/
+COPY --chmod=0755 common/nuntius-watch-reload /usr/local/bin/nuntius-watch-reload
+COPY --chmod=0755 postfix/nuntius-health /usr/local/bin/nuntius-health
+COPY --chmod=0755 postfix/nuntius-reload-ready /usr/local/bin/nuntius-reload-ready
 
 # The reload watcher (C15): a new generation file runs `postfix reload`,
 # the first time only once the master handles SIGHUP (#45).
-ENV KEEPIA_RELOAD_COMMAND="postfix reload"
-ENV KEEPIA_READY_COMMAND=/usr/local/bin/keepia-reload-ready
+ENV NUNTIUS_RELOAD_COMMAND="postfix reload"
+ENV NUNTIUS_READY_COMMAND=/usr/local/bin/nuntius-reload-ready
 EXPOSE 25
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/keepia-reload-watch"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/nuntius-watch-reload"]
 CMD ["postfix", "start-fg"]
 HEALTHCHECK --interval=60s --timeout=5s --start-period=60s --start-interval=1s --retries=2 \
-  CMD ["/usr/local/bin/keepia-health"]
+  CMD ["/usr/local/bin/nuntius-health"]

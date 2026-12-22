@@ -279,7 +279,7 @@ func (q *Queries) MarkJoinTokenUsed(ctx context.Context, arg MarkJoinTokenUsedPa
 }
 
 const notifyCRL = `-- name: NotifyCRL :exec
-SELECT pg_notify('keepia_crl', '')
+SELECT pg_notify('nuntius_crl', '')
 `
 
 // Delivered at the commit, and only then (CD34).

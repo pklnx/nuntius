@@ -115,7 +115,7 @@ func seed(t *testing.T, d *testDB) fixture {
 		must(err)
 		*s.id = sv.ID
 	}
-	f.activeGate, f.joiningGate, f.remGate = "srv1.store.keepia.internal", "srv1b.store.keepia.internal", "srv3.store.keepia.internal"
+	f.activeGate, f.joiningGate, f.remGate = "srv1.store.nuntius.internal", "srv1b.store.nuntius.internal", "srv3.store.nuntius.internal"
 	ms, err := d.st.CreateStore(ctx, store.NewStore{Server: "srv1", GateName: f.activeGate, GateIPv4: netip.MustParseAddr("192.0.2.10"), EgressPort: 2000})
 	must(err)
 	f.active = ms.ID
@@ -445,17 +445,17 @@ func TestCheckConstraints(t *testing.T) {
 func TestPlacementWeight(t *testing.T) {
 	d := newTestDB(t)
 	var unlimited, five int64
-	if err := d.conn.QueryRow(context.Background(), "SELECT keepia_placement_weight(0), keepia_placement_weight(5)").Scan(&unlimited, &five); err != nil {
+	if err := d.conn.QueryRow(context.Background(), "SELECT nuntius_placement_weight(0), nuntius_placement_weight(5)").Scan(&unlimited, &five); err != nil {
 		t.Fatal(err)
 	}
 	if unlimited != store.UnlimitedPlacementWeight {
-		t.Errorf("keepia_placement_weight(0) = %d, UnlimitedPlacementWeight = %d, want them equal", unlimited, store.UnlimitedPlacementWeight)
+		t.Errorf("nuntius_placement_weight(0) = %d, UnlimitedPlacementWeight = %d, want them equal", unlimited, store.UnlimitedPlacementWeight)
 	}
 	if want := int64(10737418240); unlimited != want {
-		t.Errorf("keepia_placement_weight(0) = %d, want 10 GiB, %d", unlimited, want)
+		t.Errorf("nuntius_placement_weight(0) = %d, want 10 GiB, %d", unlimited, want)
 	}
 	if five != 5 {
-		t.Errorf("keepia_placement_weight(5) = %d, want 5", five)
+		t.Errorf("nuntius_placement_weight(5) = %d, want 5", five)
 	}
 }
 
@@ -528,7 +528,7 @@ func TestTriggers(t *testing.T) {
 		return one("INSERT INTO mailboxes (domain_id, local_part, password_hash, quota_bytes, store_id) VALUES (%d, 'frank', '%s', 0, %d)", f.org, testHash, store)
 	}
 	storeOn := func(server int64) []string {
-		return one("INSERT INTO stores (server_id, gate_name) VALUES (%d, 'new.store.keepia.internal')", server)
+		return one("INSERT INTO stores (server_id, gate_name) VALUES (%d, 'new.store.nuntius.internal')", server)
 	}
 	runRuleCases(t, d.conn, []ruleCase{
 		// T1: a name is a domain or an alias domain, in both orders.
@@ -708,7 +708,7 @@ func doneOrLockWait(t *testing.T, obs *pgx.Conn, done <-chan error) (err error, 
 // The sequence is Review A's: A takes advisory lock (1, 42), inserts the
 // referenced row and stays open. B's statement writes its first row
 // against A's uncommitted row, then waits for lock (1, 42) in a second
-// row through keepia_test_probe_wait(), so its foreign key check runs
+// row through nuntius_test_probe_wait(), so its foreign key check runs
 // only after A's commit. With the fix B fails at its first row and never
 // waits; without it B waits (pg_stat_activity shows it), A commits, and
 // B's write commits past the rule, which the test reports.
@@ -716,9 +716,9 @@ func TestTriggersRefuseInvisibleRows(t *testing.T) {
 	ctx := context.Background()
 	d := newTestDB(t)
 	f := seed(t, d)
-	exec(t, d.conn, `CREATE FUNCTION keepia_test_probe_wait() RETURNS boolean LANGUAGE plpgsql AS $$
+	exec(t, d.conn, `CREATE FUNCTION nuntius_test_probe_wait() RETURNS boolean LANGUAGE plpgsql AS $$
 		BEGIN PERFORM pg_advisory_xact_lock(1, 42); RETURN false; END $$`)
-	const second = " UNION ALL SELECT %s FROM (VALUES (1)) v WHERE keepia_test_probe_wait()"
+	const second = " UNION ALL SELECT %s FROM (VALUES (1)) v WHERE nuntius_test_probe_wait()"
 	for _, c := range []struct {
 		name string
 		// a inserts A's row and returns its id; then is A's next statement
@@ -807,7 +807,7 @@ func TestTriggersRefuseInvisibleRows(t *testing.T) {
 				// An UPDATE has no second row to wait in; a data-modifying CTE
 				// runs its row (and T2) first, the outer query then waits,
 				// and the foreign key is checked at the end of the statement.
-				return fmt.Sprintf("WITH u AS (UPDATE alias_domains SET domain_id = %d WHERE name = 'example.info' RETURNING 1) SELECT count(*) FROM u WHERE keepia_test_probe_wait()", id)
+				return fmt.Sprintf("WITH u AS (UPDATE alias_domains SET domain_id = %d WHERE name = 'example.info' RETURNING 1) SELECT count(*) FROM u WHERE nuntius_test_probe_wait()", id)
 			},
 			constraint: "alias_domains_domain_id_fkey",
 			bad:        fmt.Sprintf("SELECT count(*) FROM alias_domains a JOIN domains d ON d.id = a.domain_id WHERE a.name = 'example.info' AND d.group_id <> %d", f.acme),

@@ -1,12 +1,12 @@
 #!/bin/sh
 # Builds the release bundle of Keepia Mail (#27 plan section 4):
-# keepia-mail/ in OUTDIR/keepia-mail-VERSION.tar.gz (owner 0/0), plus
+# nuntius/ in OUTDIR/nuntius-VERSION.tar.gz (owner 0/0), plus
 # OUTDIR/SHA256SUMS. The bundle holds:
 #   - docker-compose.yml with every own image pinned by digest:
-#     ${KEEPIA_<NAME>_IMAGE:-ghcr.io/keepia/mail-<name>:VERSION@sha256:<index>}
+#     ${NUNTIUS_<NAME>_IMAGE:-ghcr.io/keepia/mail-<name>:VERSION@sha256:<index>}
 #     (the override variable stays, so a verified local image ID still
 #     works), and no build: section;
-#   - .env.example without KEEPIA_REGISTRY and KEEPIA_VERSION;
+#   - .env.example without NUNTIUS_REGISTRY and NUNTIUS_VERSION;
 #   - deploy/, km (mode 0755, unchanged), LICENSE, NOTICE, README.txt and,
 #     when given, SOURCES.md;
 #   - images.txt: canonical rows "<name> sha256:<index>", all six artifacts.
@@ -14,7 +14,7 @@
 # rewritten, the image: lines of the three Dovecot consumers
 # (edge-addresses, edge-dovecot, store-dovecot; pklnx/nuntius#38) name this
 # release's mail-dovecot and no other service's image: line names Dovecot,
-# and no build:, KEEPIA_REGISTRY or KEEPIA_VERSION is left.
+# and no build:, NUNTIUS_REGISTRY or NUNTIUS_VERSION is left.
 #
 # Usage: scripts/release-bundle.sh VERSION OUTDIR DIGESTS [SOURCES_MD]
 #   VERSION     X.Y.Z
@@ -23,7 +23,7 @@
 #               mail-sogo and mail-dovecot (the index digests -publish-index put out)
 #   SOURCES_MD  the release's SOURCES.md (tools/release-sources)
 #
-# KEEPIA_BUNDLE_SOURCE (tests only): the directory to read
+# NUNTIUS_BUNDLE_SOURCE (tests only): the directory to read
 # docker-compose.yml, .env.example, km, LICENSE, NOTICE and deploy/ from;
 # default the repository.
 set -eu
@@ -86,12 +86,12 @@ for n in $names; do
 	fi
 done
 
-src=${KEEPIA_BUNDLE_SOURCE:-$(cd "$(dirname "$0")/.." && pwd)}
+src=${NUNTIUS_BUNDLE_SOURCE:-$(cd "$(dirname "$0")/.." && pwd)}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-dir=$stage/keepia-mail
+dir=$stage/nuntius
 mkdir "$dir"
 
 # Canonical artifact inventory: the six own images.
@@ -107,7 +107,7 @@ sed_args=
 for n in $names; do
 	var=digest_$(echo "$n" | tr - _)
 	d=$(eval "echo \"\$$var\"")
-	sed_args="$sed_args -e s|\${KEEPIA_REGISTRY:-ghcr.io/keepia}/$n:\${KEEPIA_VERSION:-dev}}|ghcr.io/keepia/$n:$version@$d}|"
+	sed_args="$sed_args -e s|\${NUNTIUS_REGISTRY:-ghcr.io/keepia}/$n:\${NUNTIUS_VERSION:-dev}}|ghcr.io/keepia/$n:$version@$d}|"
 done
 {
 	echo "# Keepia Mail $version: https://github.com/pklnx/nuntius/releases/tag/v$version"
@@ -117,7 +117,7 @@ done
 			print "# Copy .env.example to .env and fill it in first. The own images"
 			print "# (ghcr.io/keepia/mail*) are pinned by digest: `docker compose pull`"
 			print "# fetches them, then start with `docker compose up -d --no-build` and"
-			print "# run commands with ./km."
+			print "# run commands with ./nuntius."
 			header = 1
 			next
 		}
@@ -138,9 +138,9 @@ for n in $names; do
 		exit 1
 	fi
 done
-if grep -Eq '^[[:space:]]+build:|KEEPIA_REGISTRY|KEEPIA_VERSION|nothing here builds or pulls them' "$dir/docker-compose.yml"; then
-	echo "release-bundle: docker-compose.yml still has a build:, KEEPIA_REGISTRY or KEEPIA_VERSION:" >&2
-	grep -En '^[[:space:]]+build:|KEEPIA_REGISTRY|KEEPIA_VERSION|nothing here builds or pulls them' "$dir/docker-compose.yml" >&2
+if grep -Eq '^[[:space:]]+build:|NUNTIUS_REGISTRY|NUNTIUS_VERSION|nothing here builds or pulls them' "$dir/docker-compose.yml"; then
+	echo "release-bundle: docker-compose.yml still has a build:, NUNTIUS_REGISTRY or NUNTIUS_VERSION:" >&2
+	grep -En '^[[:space:]]+build:|NUNTIUS_REGISTRY|NUNTIUS_VERSION|nothing here builds or pulls them' "$dir/docker-compose.yml" >&2
 	exit 1
 fi
 
@@ -151,7 +151,7 @@ fi
 # scalar or through a merge key is not seen here. tools/check-image-pins
 # (rule 4) parses the Compose file and reports those forms; it runs on
 # every pull request and on main, from which a release is built.
-dovecot_image="    image: \${KEEPIA_DOVECOT_IMAGE:-ghcr.io/keepia/mail-dovecot:$version@$digest_mail_dovecot}"
+dovecot_image="    image: \${NUNTIUS_DOVECOT_IMAGE:-ghcr.io/keepia/mail-dovecot:$version@$digest_mail_dovecot}"
 if ! awk -v want="$dovecot_image" '
 	/^  [a-z][a-z0-9-]*:/ { service = $1; sub(/:$/, "", service) }
 	/^    image:/ {
@@ -167,20 +167,20 @@ fi
 
 # .env.example: no registry and version; the overrides instead.
 awk '
-	/^# The own images: \$\{KEEPIA_REGISTRY\}/ {
+	/^# The own images: \$\{NUNTIUS_REGISTRY\}/ {
 		print "# The own images are pinned by digest in docker-compose.yml. To run"
-		print "# another build of one, set KEEPIA_IMAGE, KEEPIA_POSTFIX_IMAGE,"
-		print "# KEEPIA_UNBOUND_IMAGE, KEEPIA_OLEFY_IMAGE, KEEPIA_SOGO_IMAGE or"
-		print "# KEEPIA_DOVECOT_IMAGE to its image name or ID."
+		print "# another build of one, set NUNTIUS_IMAGE, NUNTIUS_POSTFIX_IMAGE,"
+		print "# NUNTIUS_UNBOUND_IMAGE, NUNTIUS_OLEFY_IMAGE, NUNTIUS_SOGO_IMAGE or"
+		print "# NUNTIUS_DOVECOT_IMAGE to its image name or ID."
 		skip = 1
 		next
 	}
-	skip && /^KEEPIA_VERSION=/ { skip = 0; next }
+	skip && /^NUNTIUS_VERSION=/ { skip = 0; next }
 	skip { next }
 	{ print }
 ' "$src/.env.example" > "$dir/.env.example"
-if grep -q 'KEEPIA_REGISTRY\|KEEPIA_VERSION' "$dir/.env.example"; then
-	echo "release-bundle: .env.example still has KEEPIA_REGISTRY or KEEPIA_VERSION" >&2
+if grep -q 'NUNTIUS_REGISTRY\|NUNTIUS_VERSION' "$dir/.env.example"; then
+	echo "release-bundle: .env.example still has NUNTIUS_REGISTRY or NUNTIUS_VERSION" >&2
 	exit 1
 fi
 
@@ -215,16 +215,16 @@ https://github.com/pklnx/nuntius/blob/v$version/docs/development/architecture.md
 shows.
 
 First start:
-  cp .env.example .env            # fill it in (KEEPIA_POSTGRES_PASSWORD, edge addresses)
+  cp .env.example .env            # fill it in (NUNTIUS_POSTGRES_PASSWORD, edge addresses)
   docker compose pull
-  ./km migrate
+  ./nuntius migrate
   docker compose up -d --no-build
 
-Upgrade: back up first, then extract the newer keepia-mail-X.Y.Z.tar.gz in
+Upgrade: back up first, then extract the newer nuntius-X.Y.Z.tar.gz in
 the directory above this one, so that it replaces these files and keeps
 .env and the volumes:
   docker compose pull
-  ./km migrate
+  ./nuntius migrate
   docker compose up -d --no-build
 
 Tags: X.Y.Z never changes. The bundle pins every image by digest.
@@ -240,8 +240,8 @@ EOF
 	fi
 } > "$dir/README.txt"
 
-file=keepia-mail-$version.tar.gz
+file=nuntius-$version.tar.gz
 # Numeric owner 0/0, not the build machine's user.
-tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$file" keepia-mail
+tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$file" nuntius
 (cd "$out" && sha256sum "$file" > SHA256SUMS)
 echo "$out/$file"

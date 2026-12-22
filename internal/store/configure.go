@@ -92,7 +92,7 @@ func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfi
 			if len(rows) > 1 {
 				return a, ErrRefused
 			}
-			gateName := name + ".store.keepia.internal"
+			gateName := name + ".store.nuntius.internal"
 			if len(rows) == 0 {
 				port, err := q.AllocateEgressPort(ctx)
 				if err != nil {

@@ -76,7 +76,7 @@ var ErrNotP256 = errors.New("the key is not ECDSA P-256")
 //     really encoded and no intermediate can exist),
 //   - KeyUsage keyCertSign and cRLSign (critical),
 //   - a SubjectKeyId and a 128-bit random serial,
-//   - the subject CN=Keepia Mail <name> anchor, O=<deployment id in hex>,
+//   - the subject CN=Nuntius <name> anchor, O=<deployment id in hex>,
 //   - a validity of 10 years from now − 1 h.
 func NewAnchor(name AnchorName, deploymentID []byte, now time.Time) (*Anchor, error) {
 	if !knownAnchor(name) {
@@ -99,7 +99,7 @@ func NewAnchor(name AnchorName, deploymentID []byte, now time.Time) (*Anchor, er
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
 		Subject: pkix.Name{
-			CommonName:   "Keepia Mail " + string(name) + " anchor",
+			CommonName:   "Nuntius " + string(name) + " anchor",
 			Organization: []string{hex.EncodeToString(deploymentID)},
 		},
 		NotBefore:             now.Add(-AnchorBackdate),

@@ -11,7 +11,7 @@ import (
 )
 
 // Purpose is what a leaf certificate is for (CD13). It is the middle part
-// of a client certificate's URI SAN, keepia:<purpose>:<server-id>.
+// of a client certificate's URI SAN, nuntius:<purpose>:<server-id>.
 type Purpose string
 
 // The purposes of CD13. Only those marked "issued in 0.2.0" may be issued
@@ -20,9 +20,9 @@ const (
 	// PurposeEdgeDovecot is the edge Dovecot's client certificate towards
 	// the store gates (store-client anchor; issued in 0.2.0).
 	PurposeEdgeDovecot Purpose = "edge-dovecot"
-	// PurposeKeepiaEdge is keepia-edge's client certificate towards the
+	// PurposeNuntiusEdge is nuntius-edge's client certificate towards the
 	// groupware gate (groupware-client anchor; 0.5.0).
-	PurposeKeepiaEdge Purpose = "keepia-edge"
+	PurposeNuntiusEdge Purpose = "nuntius-edge"
 	// PurposeAgent is a server's agent certificate towards the control
 	// gate (agent anchor; issued at the join in 0.2.0).
 	PurposeAgent Purpose = "agent"
@@ -50,7 +50,7 @@ type profile struct {
 
 var profiles = map[Purpose]profile{
 	PurposeEdgeDovecot: {anchor: AnchorStoreClient, issuedNow: true},
-	PurposeKeepiaEdge:  {anchor: AnchorGroupwareClient},
+	PurposeNuntiusEdge: {anchor: AnchorGroupwareClient},
 	PurposeAgent:       {anchor: AnchorAgent, issuedNow: true},
 	PurposeGate:        {anchor: AnchorService, server: true, issuedNow: true},
 	PurposeEdge:        {anchor: AnchorService},
@@ -82,12 +82,12 @@ var Roles = []string{RoleControl, RoleEdge, RoleStore, RoleFilter, RoleGroupware
 // Gate names (CD14). ICANN reserves .internal for private use.
 const (
 	// InternalDomain is the parent of every gate name.
-	InternalDomain = "keepia.internal"
+	InternalDomain = "nuntius.internal"
 	// ControlGateName is the control gate's DNS name: there is one control
 	// until 1.2.0, so a joining agent knows it without being told.
 	ControlGateName = "control." + InternalDomain
 	// controlGateCN is the control gate certificate's CN (C7).
-	controlGateCN = "keepia:gate:control"
+	controlGateCN = "nuntius:gate:control"
 )
 
 // serverName is a lowercase DNS label (CD14).
@@ -99,7 +99,7 @@ var serverName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 func ValidServerName(name string) bool { return serverName.MatchString(name) }
 
 // GateName is the DNS name of the gate of role on the server serverName:
-// <server-name>.<role>.keepia.internal (CD14), the value of
+// <server-name>.<role>.nuntius.internal (CD14), the value of
 // stores.gate_name for a store.
 func GateName(serverName, role string) (string, error) {
 	if !ValidServerName(serverName) {
@@ -119,7 +119,7 @@ type Leaf struct {
 	ServerID int64
 	// Role is the gate's role (PurposeGate only).
 	Role string
-	// URI is a client certificate's only SAN, keepia:<purpose>:<id>.
+	// URI is a client certificate's only SAN, nuntius:<purpose>:<id>.
 	URI *url.URL
 	// DNSName is a server certificate's only SAN.
 	DNSName string
@@ -132,7 +132,7 @@ type Leaf struct {
 }
 
 // ClientLeaf is the client certificate of purpose for the server
-// serverID: the URI SAN keepia:<purpose>:<server-id> and the same string
+// serverID: the URI SAN nuntius:<purpose>:<server-id> and the same string
 // as CN.
 func ClientLeaf(purpose Purpose, serverID int64) (Leaf, error) {
 	pr, ok := profiles[purpose]
@@ -142,7 +142,7 @@ func ClientLeaf(purpose Purpose, serverID int64) (Leaf, error) {
 	if serverID < 1 {
 		return Leaf{}, fmt.Errorf("server id %d: want a positive id", serverID)
 	}
-	s := "keepia:" + string(purpose) + ":" + strconv.FormatInt(serverID, 10)
+	s := "nuntius:" + string(purpose) + ":" + strconv.FormatInt(serverID, 10)
 	u, err := url.Parse(s)
 	if err != nil {
 		return Leaf{}, err
@@ -152,7 +152,7 @@ func ClientLeaf(purpose Purpose, serverID int64) (Leaf, error) {
 
 // GateLeaf is the server certificate of the gate of role on the server
 // serverName (id serverID): the DNS SAN GateName(serverName, role) and the
-// CN keepia:gate:<role>:<server-id>.
+// CN nuntius:gate:<role>:<server-id>.
 func GateLeaf(role, serverName string, serverID int64) (Leaf, error) {
 	if serverID < 1 {
 		return Leaf{}, fmt.Errorf("server id %d: want a positive id", serverID)
@@ -163,12 +163,12 @@ func GateLeaf(role, serverName string, serverID int64) (Leaf, error) {
 	}
 	return Leaf{
 		Purpose: PurposeGate, ServerID: serverID, Role: role, DNSName: name,
-		CommonName: "keepia:gate:" + role + ":" + strconv.FormatInt(serverID, 10),
+		CommonName: "nuntius:gate:" + role + ":" + strconv.FormatInt(serverID, 10),
 	}, nil
 }
 
 // ControlGateLeaf is the control gate's server certificate (CD34): the DNS
-// SAN control.keepia.internal and the CN keepia:gate:control. Only serve
+// SAN control.nuntius.internal and the CN nuntius:gate:control. Only serve
 // issues it, without a join.
 func ControlGateLeaf() Leaf {
 	return Leaf{
@@ -218,15 +218,15 @@ func CheckPolicy(l Leaf, roles []string) error {
 	return fmt.Errorf("%w: %s", ErrPolicy, l.Purpose)
 }
 
-// parseClientURI parses keepia:<purpose>:<server-id>: a known client
+// parseClientURI parses nuntius:<purpose>:<server-id>: a known client
 // purpose and a positive decimal id without a leading zero.
 func parseClientURI(u *url.URL) (Purpose, int64, error) {
-	if u == nil || u.Scheme != "keepia" || u.Opaque == "" || u.Host != "" || u.RawQuery != "" || u.Fragment != "" {
-		return "", 0, errors.New("the URI SAN is not keepia:<purpose>:<server-id>")
+	if u == nil || u.Scheme != "nuntius" || u.Opaque == "" || u.Host != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", 0, errors.New("the URI SAN is not nuntius:<purpose>:<server-id>")
 	}
 	p, id, ok := strings.Cut(u.Opaque, ":")
 	if !ok {
-		return "", 0, errors.New("the URI SAN is not keepia:<purpose>:<server-id>")
+		return "", 0, errors.New("the URI SAN is not nuntius:<purpose>:<server-id>")
 	}
 	pr, known := profiles[Purpose(p)]
 	if !known || pr.server {

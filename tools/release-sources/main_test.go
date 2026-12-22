@@ -15,7 +15,7 @@ import (
 )
 
 // Test 21 (#27): release-sources on fixtures shaped like syft v1.57.1's
-// output (measured on the keepia and unbound images in part 4a).
+// output (measured on the nuntius and unbound images in part 4a).
 
 const (
 	cfgA   = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -91,8 +91,8 @@ func labels(version string) map[string]string {
 const unboundDockerfile = `# syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 RUN --network=none groupadd --system unbound
-RUN --mount=type=bind,source=common/keepia-apt-install,target=/tmp/keepia-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
-    sh /tmp/keepia-apt-install unbound dns-root-data \
+RUN --mount=type=bind,source=common/nuntius-apt-install,target=/tmp/nuntius-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
+    sh /tmp/nuntius-apt-install unbound dns-root-data \
       tini inotify-tools
 `
 
@@ -224,7 +224,7 @@ func TestRowRefused(t *testing.T) {
 			in.dockerfile = []byte(strings.Replace(unboundDockerfile, "dns-root-data", "$(curl example.org)", 1))
 		}, "a RUN without --network=none must be exactly"},
 		{"the mount with another command", func(in *rowInput) {
-			in.dockerfile = []byte(strings.Replace(unboundDockerfile, "sh /tmp/keepia-apt-install unbound", "pip install unbound", 1))
+			in.dockerfile = []byte(strings.Replace(unboundDockerfile, "sh /tmp/nuntius-apt-install unbound", "pip install unbound", 1))
 		}, "a RUN without --network=none must be exactly"},
 		{"a RUN with network and no mount", func(in *rowInput) {
 			in.dockerfile = append(in.dockerfile, []byte("RUN apt-get update\n")...)
@@ -385,7 +385,7 @@ func TestInstructions(t *testing.T) {
 		text string
 	}
 	type in = instruction
-	const apt = "RUN --mount=type=bind,source=common/keepia-apt-install,target=/tmp/keepia-apt-install sh /tmp/keepia-apt-install"
+	const apt = "RUN --mount=type=bind,source=common/nuntius-apt-install,target=/tmp/nuntius-apt-install sh /tmp/nuntius-apt-install"
 	cases := []struct {
 		name, src string
 		want      []instruction
@@ -557,15 +557,15 @@ func TestBuildKitR1(t *testing.T) {
 		{"standalone network", "RUN --mount=type=tmpfs,target=/a\\ b --network=none curl x\n", "", 0},
 		{"duplicate network", "RUN --network=none --network=host curl x\n", "without --network=none", 2},
 		{"reverse duplicate", "RUN --network=host --network=none curl x\n", "without --network=none", 2},
-		{"json apt", "RUN " + aptMount + " [\"sh\",\"/tmp/keepia-apt-install\",\"curl\"]\n", "without --network=none", 2},
+		{"json apt", "RUN " + aptMount + " [\"sh\",\"/tmp/nuntius-apt-install\",\"curl\"]\n", "without --network=none", 2},
 		{"json offline", "RUN --network=none [\"true\"]\n", "", 0},
-		{"apt exact", "RUN " + aptMount + " sh /tmp/keepia-apt-install curl\n", "", 0},
-		{"quoted package", "RUN " + aptMount + " sh /tmp/keepia-apt-install 'curl'\n", "without --network=none", 2},
-		{"escaped package", "RUN " + aptMount + " sh /tmp/keepia-apt-install c\\url\n", "without --network=none", 2},
-		{"variable package", "RUN " + aptMount + " sh /tmp/keepia-apt-install $PKG\n", "without --network=none", 2},
-		{"default package", "RUN " + aptMount + " sh /tmp/keepia-apt-install ${PKG:-curl}\n", "without --network=none", 2},
-		{"substitution package", "RUN " + aptMount + " sh /tmp/keepia-apt-install $(echo curl)\n", "without --network=none", 2},
-		{"unmatched quote", "RUN " + aptMount + " sh /tmp/keepia-apt-install 'curl\n", "command does not parse", 2},
+		{"apt exact", "RUN " + aptMount + " sh /tmp/nuntius-apt-install curl\n", "", 0},
+		{"quoted package", "RUN " + aptMount + " sh /tmp/nuntius-apt-install 'curl'\n", "without --network=none", 2},
+		{"escaped package", "RUN " + aptMount + " sh /tmp/nuntius-apt-install c\\url\n", "without --network=none", 2},
+		{"variable package", "RUN " + aptMount + " sh /tmp/nuntius-apt-install $PKG\n", "without --network=none", 2},
+		{"default package", "RUN " + aptMount + " sh /tmp/nuntius-apt-install ${PKG:-curl}\n", "without --network=none", 2},
+		{"substitution package", "RUN " + aptMount + " sh /tmp/nuntius-apt-install $(echo curl)\n", "without --network=none", 2},
+		{"unmatched quote", "RUN " + aptMount + " sh /tmp/nuntius-apt-install 'curl\n", "command does not parse", 2},
 		{"digit heredoc boundary", "RUN --network=none <<'9\\'\nbody\n9\\\nRUN curl x\n", "without --network=none", 5},
 		{"escaped heredoc boundary", "RUN --network=none <<\\EOF\nbody\nEOF\nRUN curl x\n", "without --network=none", 5},
 		{"heredoc policy", "RUN --network=none <<EOF\nbody\nEOF\n", "here-document", 2},

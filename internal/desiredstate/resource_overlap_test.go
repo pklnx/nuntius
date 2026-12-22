@@ -80,7 +80,7 @@ func BenchmarkPublicationOverlap(b *testing.B) {
 			if b.N != 1 {
 				b.Fatal("bounded overlap requires -benchtime=1x")
 			}
-			if os.Getenv("CI") != "" && os.Getenv("KEEPIA_PUBLICATION_RESOURCE_NATIVE") != "1" {
+			if os.Getenv("CI") != "" && os.Getenv("NUNTIUS_PUBLICATION_RESOURCE_NATIVE") != "1" {
 				b.Fatal("CI overlap requires the native control-budget cgroup")
 			}
 			if runtime.GOMAXPROCS(0) != 2 {
@@ -143,7 +143,7 @@ func BenchmarkPublicationOverlap(b *testing.B) {
 			b.ReportMetric(float64(measured.releaseLower.Sub(measured.grant.after).Nanoseconds())/1e6, "source-lock-lower-ms")
 			b.ReportMetric(float64(measured.release.after.Sub(measured.grantLower).Nanoseconds())/1e6, "source-lock-upper-ms")
 			reportOverlapOperations(b, measured)
-			if os.Getenv("KEEPIA_PUBLICATION_RESOURCE_NATIVE") == "1" {
+			if os.Getenv("NUNTIUS_PUBLICATION_RESOURCE_NATIVE") == "1" {
 				reportPublicationCgroup(b, edges)
 			}
 			if measured.err != nil {

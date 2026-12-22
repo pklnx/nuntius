@@ -144,7 +144,7 @@ func TestAnchorProfile(t *testing.T) {
 	if len(c.SubjectKeyId) == 0 {
 		t.Error("no SubjectKeyId")
 	}
-	if c.Subject.CommonName != "Keepia Mail service anchor" || len(c.Subject.Organization) != 1 ||
+	if c.Subject.CommonName != "Nuntius service anchor" || len(c.Subject.Organization) != 1 ||
 		c.Subject.Organization[0] != "30313233343536373839616263646566" {
 		t.Errorf("subject %v", c.Subject)
 	}
@@ -178,10 +178,10 @@ func TestLeafCommonNames(t *testing.T) {
 		l      pki.Leaf
 		wantCN string
 	}{
-		{agent, clientLeaf(t, pki.PurposeAgent, 7), "keepia:agent:7"},
-		{store, clientLeaf(t, pki.PurposeEdgeDovecot, 7), "keepia:edge-dovecot:7"},
-		{service, gate, "keepia:gate:store:7"},
-		{service, pki.ControlGateLeaf(), "keepia:gate:control"},
+		{agent, clientLeaf(t, pki.PurposeAgent, 7), "nuntius:agent:7"},
+		{store, clientLeaf(t, pki.PurposeEdgeDovecot, 7), "nuntius:edge-dovecot:7"},
+		{service, gate, "nuntius:gate:store:7"},
+		{service, pki.ControlGateLeaf(), "nuntius:gate:control"},
 	} {
 		c := issue(t, tc.a, tc.l)
 		cn := c.Subject.CommonName
@@ -217,18 +217,18 @@ func TestVerifyClient(t *testing.T) {
 		t.Errorf("P2: agent certificate at a store-client listener: %v", err)
 	}
 
-	// P5: the store-client anchor signed a keepia-edge certificate (a test
+	// P5: the store-client anchor signed a nuntius-edge certificate (a test
 	// profile: Issue refuses it).
-	if _, err := pki.Issue(store, clientLeaf(t, pki.PurposeKeepiaEdge, 42), newKey(t).Public(), now); err == nil {
-		t.Error("Issue signed keepia-edge with the store-client anchor")
+	if _, err := pki.Issue(store, clientLeaf(t, pki.PurposeNuntiusEdge, 42), newKey(t).Public(), now); err == nil {
+		t.Error("Issue signed nuntius-edge with the store-client anchor")
 	}
 	ke := craft(t, store, &x509.Certificate{
-		Subject: pkix.Name{CommonName: "keepia:keepia-edge:42"}, KeyUsage: x509.KeyUsageDigitalSignature,
+		Subject: pkix.Name{CommonName: "nuntius:nuntius-edge:42"}, KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, BasicConstraintsValid: true,
-		URIs: []*url.URL{mustURL(t, "keepia:keepia-edge:42")},
+		URIs: []*url.URL{mustURL(t, "nuntius:nuntius-edge:42")},
 	})
 	if _, err := pki.VerifyClient([]*x509.Certificate{ke}, store.Cert, []pki.Purpose{pki.PurposeEdgeDovecot}, list, now); !errors.Is(err, pki.ErrPeer) {
-		t.Errorf("P5: keepia-edge at an edge-dovecot listener: %v", err)
+		t.Errorf("P5: nuntius-edge at an edge-dovecot listener: %v", err)
 	}
 	// A listener configured with purposes of two anchors is refused.
 	if _, err := pki.VerifyClient([]*x509.Certificate{edge}, store.Cert, []pki.Purpose{pki.PurposeEdgeDovecot, pki.PurposeAgent}, list, now); err == nil {
@@ -301,10 +301,10 @@ func TestVerifyClientShape(t *testing.T) {
 	if _, err := pki.VerifyClient([]*x509.Certificate{server}, service.Cert, purposes, list, now); !errors.Is(err, pki.ErrPeer) {
 		t.Errorf("server certificate as a client: %v", err)
 	}
-	uri := mustURL(t, "keepia:store:3")
+	uri := mustURL(t, "nuntius:store:3")
 	base := func() *x509.Certificate {
 		return &x509.Certificate{
-			Subject: pkix.Name{CommonName: "keepia:store:3"}, KeyUsage: x509.KeyUsageDigitalSignature,
+			Subject: pkix.Name{CommonName: "nuntius:store:3"}, KeyUsage: x509.KeyUsageDigitalSignature,
 			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, BasicConstraintsValid: true,
 			URIs: []*url.URL{uri},
 		}
@@ -317,10 +317,10 @@ func TestVerifyClientShape(t *testing.T) {
 		"no EKU":       func(c *x509.Certificate) { c.ExtKeyUsage = nil },
 		"two EKUs":     func(c *x509.Certificate) { c.ExtKeyUsage = append(c.ExtKeyUsage, x509.ExtKeyUsageServerAuth) },
 		"any EKU":      func(c *x509.Certificate) { c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageAny} },
-		"two URI SANs": func(c *x509.Certificate) { c.URIs = append(c.URIs, mustURL(t, "keepia:store:4")) },
-		"a DNS SAN":    func(c *x509.Certificate) { c.DNSNames = []string{"s1.store.keepia.internal"} },
+		"two URI SANs": func(c *x509.Certificate) { c.URIs = append(c.URIs, mustURL(t, "nuntius:store:4")) },
+		"a DNS SAN":    func(c *x509.Certificate) { c.DNSNames = []string{"s1.store.nuntius.internal"} },
 		"CA:TRUE":      func(c *x509.Certificate) { c.IsCA = true },
-		"bad URI":      func(c *x509.Certificate) { c.URIs = []*url.URL{mustURL(t, "keepia:store:03")} },
+		"bad URI":      func(c *x509.Certificate) { c.URIs = []*url.URL{mustURL(t, "nuntius:store:03")} },
 	}
 	for name, change := range cases {
 		tmpl := base()
@@ -350,11 +350,11 @@ func TestVerifyClientIntermediate(t *testing.T) {
 		t.Fatal(err)
 	}
 	ltmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(100), Subject: pkix.Name{CommonName: "keepia:edge-dovecot:1"},
+		SerialNumber: big.NewInt(100), Subject: pkix.Name{CommonName: "nuntius:edge-dovecot:1"},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, BasicConstraintsValid: true,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-		URIs:        []*url.URL{mustURL(t, "keepia:edge-dovecot:1")},
+		URIs:        []*url.URL{mustURL(t, "nuntius:edge-dovecot:1")},
 	}
 	lder, err := x509.CreateCertificate(rand.Reader, ltmpl, inter, newKey(t).Public(), ikey)
 	if err != nil {
@@ -448,11 +448,11 @@ func TestVerifyServer(t *testing.T) {
 	revoked := issue(t, service, gate)
 	client := issue(t, service, clientLeaf(t, pki.PurposeStore, 3))
 	list := crl(t, service, 1, now, revoked)
-	name := "s1.store.keepia.internal"
+	name := "s1.store.nuntius.internal"
 	if err := pki.VerifyServer([]*x509.Certificate{c}, service.Cert, name, list, now); err != nil {
 		t.Errorf("right name: %v", err)
 	}
-	if err := pki.VerifyServer([]*x509.Certificate{c}, service.Cert, "s2.store.keepia.internal", list, now); !errors.Is(err, pki.ErrPeer) {
+	if err := pki.VerifyServer([]*x509.Certificate{c}, service.Cert, "s2.store.nuntius.internal", list, now); !errors.Is(err, pki.ErrPeer) {
 		t.Errorf("wrong name: %v", err)
 	}
 	if err := pki.VerifyServer([]*x509.Certificate{c}, service.Cert, pki.ControlGateName, list, now); !errors.Is(err, pki.ErrPeer) {
@@ -505,9 +505,9 @@ func TestLifetimes(t *testing.T) {
 func TestCSR(t *testing.T) {
 	key := newKey(t)
 	req := &x509.CertificateRequest{
-		Subject:  pkix.Name{CommonName: "control.keepia.internal"},
-		DNSNames: []string{"control.keepia.internal"},
-		URIs:     []*url.URL{mustURL(t, "keepia:agent:1")},
+		Subject:  pkix.Name{CommonName: "control.nuntius.internal"},
+		DNSNames: []string{"control.nuntius.internal"},
+		URIs:     []*url.URL{mustURL(t, "nuntius:agent:1")},
 		ExtraExtensions: []pkix.Extension{{
 			Id: oidBasicConstraints, Critical: true, Value: []byte{0x30, 0x03, 0x01, 0x01, 0xff},
 		}},
@@ -525,8 +525,8 @@ func TestCSR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.IsCA || len(c.DNSNames) != 0 || len(c.URIs) != 1 || c.URIs[0].String() != "keepia:agent:9" ||
-		c.Subject.CommonName != "keepia:agent:9" {
+	if c.IsCA || len(c.DNSNames) != 0 || len(c.URIs) != 1 || c.URIs[0].String() != "nuntius:agent:9" ||
+		c.Subject.CommonName != "nuntius:agent:9" {
 		t.Errorf("issued certificate took the request's fields: CA %v, DNS %v, URIs %v, CN %q", c.IsCA, c.DNSNames, c.URIs, c.Subject.CommonName)
 	}
 	if len(c.ExtKeyUsage) != 1 || c.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth || c.KeyUsage != x509.KeyUsageDigitalSignature ||
@@ -589,7 +589,7 @@ func TestPolicyAndNames(t *testing.T) {
 		roles []string
 	}{
 		{clientLeaf(t, pki.PurposeEdgeDovecot, 1), []string{"store"}},
-		{clientLeaf(t, pki.PurposeKeepiaEdge, 1), []string{"edge", "groupware"}},
+		{clientLeaf(t, pki.PurposeNuntiusEdge, 1), []string{"edge", "groupware"}},
 		{clientLeaf(t, pki.PurposeStore, 1), []string{"store"}},
 		{storeGate, []string{"edge"}},
 		{edgeGate, []string{"edge"}},
@@ -603,7 +603,7 @@ func TestPolicyAndNames(t *testing.T) {
 			t.Errorf("%s for %v: %v, want ErrPolicy", r.l.CommonName, r.roles, err)
 		}
 	}
-	if storeGate.DNSName != "s1.store.keepia.internal" {
+	if storeGate.DNSName != "s1.store.nuntius.internal" {
 		t.Errorf("gate name %q", storeGate.DNSName)
 	}
 	for _, ok := range []string{"a", "s1", "mail-2", strings.Repeat("a", 63)} {

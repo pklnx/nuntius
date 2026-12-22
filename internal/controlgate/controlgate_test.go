@@ -155,7 +155,7 @@ func (e *env) run(t *testing.T, ticks <-chan time.Time) {
 // K1: the first start, with no servers row, writes bundle.pem (0400) and
 // generation 1; Read accepts it, and a token from server add then makes
 // the agent's join check pass on the bundle's leaf and anchor, with the
-// token's pin and the name control.keepia.internal, and its list.
+// token's pin and the name control.nuntius.internal, and its list.
 func TestFirstStartWritesTheBundle(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -250,7 +250,7 @@ func TestRenewal(t *testing.T) {
 
 // K3: a Reissue in this process, and a removal committed on another
 // connection (a CLI process), each lead to a bundle with the new list
-// numbers and generation + 1, through NOTIFY keepia_crl.
+// numbers and generation + 1, through NOTIFY nuntius_crl.
 func TestNewListsReachTheBundle(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

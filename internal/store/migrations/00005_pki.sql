@@ -21,7 +21,7 @@ CREATE TABLE certificates (
 		CONSTRAINT certificates_server_id_fkey REFERENCES servers ON DELETE RESTRICT,
 	purpose text NOT NULL
 		CONSTRAINT certificates_purpose_valid CHECK (purpose IN (
-			'edge-dovecot', 'keepia-edge', 'agent', 'gate', 'control-gate',
+			'edge-dovecot', 'nuntius-edge', 'agent', 'gate', 'control-gate',
 			'edge', 'filter', 'store', 'control', 'groupware')),
 	-- The only DNS SAN of a server certificate; NULL for a client one.
 	dns_name text NULL,

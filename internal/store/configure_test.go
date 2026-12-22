@@ -114,7 +114,7 @@ func TestConfigureStoreAllocationAndRefusals(t *testing.T) {
 			t.Fatalf("allocation must precede activation: %+v", row)
 		}
 	}
-	must(t, d.st.SetStoreState(ctx, "store-one.store.keepia.internal", store.StoreActive))
+	must(t, d.st.SetStoreState(ctx, "store-one.store.nuntius.internal", store.StoreActive))
 	changed := config
 	changed.StoreIPv4 = netip.MustParseAddr("10.20.0.4")
 	refuse("store-one", changed, store.ErrRefused)

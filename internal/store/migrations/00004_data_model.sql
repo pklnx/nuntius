@@ -16,7 +16,7 @@
 
 -- Name patterns, used by the CHECK constraints below.
 -- +goose StatementBegin
-CREATE FUNCTION keepia_is_label(s text) RETURNS boolean
+CREATE FUNCTION nuntius_is_label(s text) RETURNS boolean
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
 	SELECT s ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
 $$;
@@ -24,7 +24,7 @@ $$;
 
 -- Two or more labels, at most 253 characters, not only digits and dots.
 -- +goose StatementBegin
-CREATE FUNCTION keepia_is_domain(s text) RETURNS boolean
+CREATE FUNCTION nuntius_is_domain(s text) RETURNS boolean
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
 	SELECT char_length(s) <= 253
 		AND s ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
@@ -34,7 +34,7 @@ $$;
 
 -- One or more labels, at most 253 characters, not only digits and dots.
 -- +goose StatementBegin
-CREATE FUNCTION keepia_is_host(s text) RETURNS boolean
+CREATE FUNCTION nuntius_is_host(s text) RETURNS boolean
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
 	SELECT char_length(s) <= 253
 		AND s ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
@@ -46,7 +46,7 @@ $$;
 -- or digit, without "..". No '+' (a later recipient delimiter) and no '*'
 -- (Dovecot's master-user separator).
 -- +goose StatementBegin
-CREATE FUNCTION keepia_is_local_part(s text) RETURNS boolean
+CREATE FUNCTION nuntius_is_local_part(s text) RETURNS boolean
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
 	SELECT s ~ '^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$' AND strpos(s, '..') = 0
 $$;
@@ -54,7 +54,7 @@ $$;
 
 -- No element twice. A CHECK cannot hold a subquery, but it can call this.
 -- +goose StatementBegin
-CREATE FUNCTION keepia_distinct(a text[]) RETURNS boolean
+CREATE FUNCTION nuntius_distinct(a text[]) RETURNS boolean
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
 	SELECT cardinality(a) = (SELECT count(DISTINCT x) FROM unnest(a) AS x)
 $$;
@@ -63,7 +63,7 @@ $$;
 -- The weight of a mailbox in placement: its quota, and for an unlimited
 -- mailbox (0) a fixed 10 GiB, store.UnlimitedPlacementWeight (CD13).
 -- +goose StatementBegin
-CREATE FUNCTION keepia_placement_weight(quota_bytes bigint) RETURNS bigint
+CREATE FUNCTION nuntius_placement_weight(quota_bytes bigint) RETURNS bigint
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
 	SELECT CASE WHEN quota_bytes = 0 THEN 10737418240 ELSE quota_bytes END
 $$;
@@ -73,7 +73,7 @@ CREATE TABLE customer_groups (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	name text NOT NULL
 		CONSTRAINT customer_groups_name_key UNIQUE
-		CONSTRAINT customer_groups_name_format CHECK (keepia_is_label(name)),
+		CONSTRAINT customer_groups_name_format CHECK (nuntius_is_label(name)),
 	created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -83,7 +83,7 @@ CREATE TABLE domains (
 		CONSTRAINT domains_group_id_fkey REFERENCES customer_groups ON DELETE RESTRICT,
 	name text NOT NULL
 		CONSTRAINT domains_name_key UNIQUE
-		CONSTRAINT domains_name_format CHECK (keepia_is_domain(name)),
+		CONSTRAINT domains_name_format CHECK (nuntius_is_domain(name)),
 	active boolean NOT NULL DEFAULT true,
 	created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -93,7 +93,7 @@ CREATE TABLE alias_domains (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	name text NOT NULL
 		CONSTRAINT alias_domains_name_key UNIQUE
-		CONSTRAINT alias_domains_name_format CHECK (keepia_is_domain(name)),
+		CONSTRAINT alias_domains_name_format CHECK (nuntius_is_domain(name)),
 	domain_id bigint NOT NULL
 		CONSTRAINT alias_domains_domain_id_fkey REFERENCES domains ON DELETE RESTRICT,
 	active boolean NOT NULL DEFAULT true,
@@ -107,12 +107,12 @@ CREATE TABLE servers (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	name text NOT NULL
 		CONSTRAINT servers_name_key UNIQUE
-		CONSTRAINT servers_name_format CHECK (keepia_is_label(name)),
+		CONSTRAINT servers_name_format CHECK (nuntius_is_label(name)),
 	roles text[] NOT NULL
 		CONSTRAINT servers_roles_valid CHECK (
 			cardinality(roles) >= 1
 			AND roles <@ '{control,edge,store,filter,groupware}'::text[]
-			AND keepia_distinct(roles)),
+			AND nuntius_distinct(roles)),
 	joined_at timestamptz NULL,
 	removed_at timestamptz NULL,
 	created_at timestamptz NOT NULL DEFAULT now()
@@ -124,7 +124,7 @@ CREATE TABLE stores (
 		CONSTRAINT stores_server_id_fkey REFERENCES servers ON DELETE RESTRICT,
 	gate_name text NOT NULL
 		CONSTRAINT stores_gate_name_key UNIQUE
-		CONSTRAINT stores_gate_name_format CHECK (keepia_is_host(gate_name)),
+		CONSTRAINT stores_gate_name_format CHECK (nuntius_is_host(gate_name)),
 	gate_ipv4 inet NULL
 		CONSTRAINT stores_gate_ipv4_host CHECK (family(gate_ipv4) = 4 AND masklen(gate_ipv4) = 32),
 	gate_ipv6 inet NULL
@@ -147,7 +147,7 @@ CREATE TABLE mailboxes (
 	domain_id bigint NOT NULL
 		CONSTRAINT mailboxes_domain_id_fkey REFERENCES domains ON DELETE RESTRICT,
 	local_part text NOT NULL
-		CONSTRAINT mailboxes_local_part_format CHECK (keepia_is_local_part(local_part)),
+		CONSTRAINT mailboxes_local_part_format CHECK (nuntius_is_local_part(local_part)),
 	-- A known scheme prefix and printable ASCII without spaces; the full
 	-- format is checked in Go.
 	password_hash text NOT NULL
@@ -176,7 +176,7 @@ CREATE TABLE aliases (
 	domain_id bigint NOT NULL
 		CONSTRAINT aliases_domain_id_fkey REFERENCES domains ON DELETE RESTRICT,
 	local_part text NULL
-		CONSTRAINT aliases_local_part_format CHECK (keepia_is_local_part(local_part)),
+		CONSTRAINT aliases_local_part_format CHECK (nuntius_is_local_part(local_part)),
 	active boolean NOT NULL DEFAULT true,
 	created_at timestamptz NOT NULL DEFAULT now(),
 	CONSTRAINT aliases_address_key UNIQUE NULLS NOT DISTINCT (domain_id, local_part)
@@ -201,7 +201,7 @@ CREATE TABLE send_as (
 	domain_id bigint NOT NULL
 		CONSTRAINT send_as_domain_id_fkey REFERENCES domains ON DELETE RESTRICT,
 	local_part text NULL
-		CONSTRAINT send_as_local_part_format CHECK (keepia_is_local_part(local_part)),
+		CONSTRAINT send_as_local_part_format CHECK (nuntius_is_local_part(local_part)),
 	active boolean NOT NULL DEFAULT true,
 	created_at timestamptz NOT NULL DEFAULT now(),
 	CONSTRAINT send_as_grant_key UNIQUE NULLS NOT DISTINCT (mailbox_id, domain_id, local_part)
@@ -226,7 +226,7 @@ CREATE INDEX audit_log_at_idx ON audit_log (at);
 -- checks rely on a fresh snapshot per statement after a lock, which only
 -- READ COMMITTED gives.
 -- +goose StatementBegin
-CREATE FUNCTION keepia_require_read_committed() RETURNS void
+CREATE FUNCTION nuntius_require_read_committed() RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
 	IF current_setting('transaction_isolation') <> 'read committed' THEN
@@ -241,10 +241,10 @@ $$;
 -- (names, hashtext(name)) serializes inserts of the same name across both
 -- tables; a hash collision only serializes, it never refuses wrongly.
 -- +goose StatementBegin
-CREATE FUNCTION keepia_t1_domain_name() RETURNS trigger
+CREATE FUNCTION nuntius_t1_domain_name() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-	PERFORM keepia_require_read_committed();
+	PERFORM nuntius_require_read_committed();
 	PERFORM pg_advisory_xact_lock(950201, hashtext(NEW.name));
 	IF TG_TABLE_NAME = 'domains' THEN
 		PERFORM 1 FROM alias_domains WHERE name = NEW.name;
@@ -260,9 +260,9 @@ END
 $$;
 -- +goose StatementEnd
 CREATE TRIGGER domains_t1_name BEFORE INSERT ON domains
-	FOR EACH ROW EXECUTE FUNCTION keepia_t1_domain_name();
+	FOR EACH ROW EXECUTE FUNCTION nuntius_t1_domain_name();
 CREATE TRIGGER alias_domains_t1_name BEFORE INSERT ON alias_domains
-	FOR EACH ROW EXECUTE FUNCTION keepia_t1_domain_name();
+	FOR EACH ROW EXECUTE FUNCTION nuntius_t1_domain_name();
 
 -- A row that T2, T3, T4, T5, T7 or T8 looks up and does not see is refused
 -- with the foreign key's SQLSTATE and name, never left to the foreign key:
@@ -271,7 +271,7 @@ CREATE TRIGGER alias_domains_t1_name BEFORE INSERT ON alias_domains
 
 -- T2: an alias domain moves only within its group.
 -- +goose StatementBegin
-CREATE FUNCTION keepia_t2_alias_domain_group() RETURNS trigger
+CREATE FUNCTION nuntius_t2_alias_domain_group() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
 	new_group bigint;
@@ -293,12 +293,12 @@ END
 $$;
 -- +goose StatementEnd
 CREATE TRIGGER alias_domains_t2_group BEFORE UPDATE OF domain_id ON alias_domains
-	FOR EACH ROW EXECUTE FUNCTION keepia_t2_alias_domain_group();
+	FOR EACH ROW EXECUTE FUNCTION nuntius_t2_alias_domain_group();
 
 -- T3: a send-as grant stays inside the mailbox's group. With a local part,
 -- the address is at most 254 characters (T5's rule for send_as).
 -- +goose StatementBegin
-CREATE FUNCTION keepia_t3_send_as() RETURNS trigger
+CREATE FUNCTION nuntius_t3_send_as() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
 	mailbox_group bigint;
@@ -328,12 +328,12 @@ END
 $$;
 -- +goose StatementEnd
 CREATE TRIGGER send_as_t3_group BEFORE INSERT ON send_as
-	FOR EACH ROW EXECUTE FUNCTION keepia_t3_send_as();
+	FOR EACH ROW EXECUTE FUNCTION nuntius_t3_send_as();
 
 -- T4: an alias (catch-alls included) delivers only to mailboxes of its
 -- own group.
 -- +goose StatementBegin
-CREATE FUNCTION keepia_t4_alias_target_group() RETURNS trigger
+CREATE FUNCTION nuntius_t4_alias_target_group() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
 	alias_group bigint;
@@ -358,16 +358,16 @@ END
 $$;
 -- +goose StatementEnd
 CREATE TRIGGER alias_targets_t4_group BEFORE INSERT ON alias_targets
-	FOR EACH ROW EXECUTE FUNCTION keepia_t4_alias_target_group();
+	FOR EACH ROW EXECUTE FUNCTION nuntius_t4_alias_target_group();
 
 -- T5: an address is a mailbox or an alias, never both, and at most 254
 -- characters. The lock (addresses, hashtext(domain_id || '/' ||
 -- local_part)) serializes inserts of the same address across both tables.
 -- +goose StatementBegin
-CREATE FUNCTION keepia_t5_address() RETURNS trigger
+CREATE FUNCTION nuntius_t5_address() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-	PERFORM keepia_require_read_committed();
+	PERFORM nuntius_require_read_committed();
 	IF NEW.local_part IS NULL THEN
 		RETURN NEW;
 	END IF;
@@ -398,21 +398,21 @@ END
 $$;
 -- +goose StatementEnd
 CREATE TRIGGER mailboxes_t5_address BEFORE INSERT ON mailboxes
-	FOR EACH ROW EXECUTE FUNCTION keepia_t5_address();
+	FOR EACH ROW EXECUTE FUNCTION nuntius_t5_address();
 CREATE TRIGGER aliases_t5_address BEFORE INSERT ON aliases
-	FOR EACH ROW EXECUTE FUNCTION keepia_t5_address();
+	FOR EACH ROW EXECUTE FUNCTION nuntius_t5_address();
 
 -- T6: at commit, every alias has at least one target. The alias row is
 -- locked FOR UPDATE in a statement of its own before the count, so a
 -- concurrent removal of another target waits and then sees this
 -- transaction's committed delete (revision 2, B1).
 -- +goose StatementBegin
-CREATE FUNCTION keepia_t6_alias_has_target() RETURNS trigger
+CREATE FUNCTION nuntius_t6_alias_has_target() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
 	checked bigint;
 BEGIN
-	PERFORM keepia_require_read_committed();
+	PERFORM nuntius_require_read_committed();
 	IF TG_TABLE_NAME = 'aliases' THEN
 		checked := NEW.id;
 	ELSE
@@ -433,10 +433,10 @@ $$;
 -- +goose StatementEnd
 CREATE CONSTRAINT TRIGGER alias_without_target AFTER INSERT ON aliases
 	DEFERRABLE INITIALLY DEFERRED
-	FOR EACH ROW EXECUTE FUNCTION keepia_t6_alias_has_target();
+	FOR EACH ROW EXECUTE FUNCTION nuntius_t6_alias_has_target();
 CREATE CONSTRAINT TRIGGER alias_without_target AFTER DELETE ON alias_targets
 	DEFERRABLE INITIALLY DEFERRED
-	FOR EACH ROW EXECUTE FUNCTION keepia_t6_alias_has_target();
+	FOR EACH ROW EXECUTE FUNCTION nuntius_t6_alias_has_target();
 
 -- T7: a mailbox is placed only on an active store whose server is not
 -- removed. The server row is read FOR SHARE first, then the store row,
@@ -444,7 +444,7 @@ CREATE CONSTRAINT TRIGGER alias_without_target AFTER DELETE ON alias_targets
 -- change wait for this insert to commit. stores.server_id is immutable
 -- (T9), so it is read without a lock.
 -- +goose StatementBegin
-CREATE FUNCTION keepia_t7_mailbox_store() RETURNS trigger
+CREATE FUNCTION nuntius_t7_mailbox_store() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
 	store_server bigint;
@@ -471,14 +471,14 @@ END
 $$;
 -- +goose StatementEnd
 CREATE TRIGGER mailboxes_t7_store BEFORE INSERT ON mailboxes
-	FOR EACH ROW EXECUTE FUNCTION keepia_t7_mailbox_store();
+	FOR EACH ROW EXECUTE FUNCTION nuntius_t7_mailbox_store();
 
 -- T8: a store's server has the role store and is not removed, read FOR
 -- SHARE; a server keeps the role store while it has stores. A roles
 -- update runs after its row lock, so it waits for an uncommitted store
 -- insert and then sees it (READ COMMITTED, C2).
 -- +goose StatementBegin
-CREATE FUNCTION keepia_t8_store_server() RETURNS trigger
+CREATE FUNCTION nuntius_t8_store_server() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
 	server_roles text[];
@@ -500,7 +500,7 @@ BEGIN
 		END IF;
 		RETURN NEW;
 	END IF;
-	PERFORM keepia_require_read_committed();
+	PERFORM nuntius_require_read_committed();
 	IF 'store' = ANY (OLD.roles) AND NOT 'store' = ANY (NEW.roles) THEN
 		PERFORM 1 FROM stores WHERE server_id = NEW.id;
 		IF FOUND THEN
@@ -513,16 +513,16 @@ END
 $$;
 -- +goose StatementEnd
 CREATE TRIGGER stores_t8_server BEFORE INSERT ON stores
-	FOR EACH ROW EXECUTE FUNCTION keepia_t8_store_server();
+	FOR EACH ROW EXECUTE FUNCTION nuntius_t8_store_server();
 CREATE TRIGGER servers_t8_roles BEFORE UPDATE OF roles ON servers
-	FOR EACH ROW EXECUTE FUNCTION keepia_t8_store_server();
+	FOR EACH ROW EXECUTE FUNCTION nuntius_t8_store_server();
 
 -- T9: immutable columns, named in TG_ARGV; without arguments every update
 -- is refused. The constraint is <table>_<column>_immutable, or
 -- <table>_immutable. Every id is frozen too: UPDATE ... SET id = DEFAULT
 -- would otherwise move a row to a fresh id (Review A, N4).
 -- +goose StatementBegin
-CREATE FUNCTION keepia_refuse_change() RETURNS trigger
+CREATE FUNCTION nuntius_refuse_change() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
 	col text;
@@ -542,23 +542,23 @@ END
 $$;
 -- +goose StatementEnd
 CREATE TRIGGER customer_groups_t9_immutable BEFORE UPDATE ON customer_groups
-	FOR EACH ROW EXECUTE FUNCTION keepia_refuse_change('id');
+	FOR EACH ROW EXECUTE FUNCTION nuntius_refuse_change('id');
 CREATE TRIGGER domains_t9_immutable BEFORE UPDATE ON domains
-	FOR EACH ROW EXECUTE FUNCTION keepia_refuse_change('id', 'group_id', 'name');
+	FOR EACH ROW EXECUTE FUNCTION nuntius_refuse_change('id', 'group_id', 'name');
 CREATE TRIGGER alias_domains_t9_immutable BEFORE UPDATE ON alias_domains
-	FOR EACH ROW EXECUTE FUNCTION keepia_refuse_change('id', 'name');
+	FOR EACH ROW EXECUTE FUNCTION nuntius_refuse_change('id', 'name');
 CREATE TRIGGER servers_t9_immutable BEFORE UPDATE ON servers
-	FOR EACH ROW EXECUTE FUNCTION keepia_refuse_change('id', 'name');
+	FOR EACH ROW EXECUTE FUNCTION nuntius_refuse_change('id', 'name');
 CREATE TRIGGER stores_t9_immutable BEFORE UPDATE ON stores
-	FOR EACH ROW EXECUTE FUNCTION keepia_refuse_change('id', 'server_id', 'gate_name');
+	FOR EACH ROW EXECUTE FUNCTION nuntius_refuse_change('id', 'server_id', 'gate_name');
 CREATE TRIGGER mailboxes_t9_immutable BEFORE UPDATE ON mailboxes
-	FOR EACH ROW EXECUTE FUNCTION keepia_refuse_change('id', 'domain_id', 'local_part', 'store_id');
+	FOR EACH ROW EXECUTE FUNCTION nuntius_refuse_change('id', 'domain_id', 'local_part', 'store_id');
 CREATE TRIGGER aliases_t9_immutable BEFORE UPDATE ON aliases
-	FOR EACH ROW EXECUTE FUNCTION keepia_refuse_change('id', 'domain_id', 'local_part');
+	FOR EACH ROW EXECUTE FUNCTION nuntius_refuse_change('id', 'domain_id', 'local_part');
 CREATE TRIGGER send_as_t9_immutable BEFORE UPDATE ON send_as
-	FOR EACH ROW EXECUTE FUNCTION keepia_refuse_change('id', 'mailbox_id', 'domain_id', 'local_part');
+	FOR EACH ROW EXECUTE FUNCTION nuntius_refuse_change('id', 'mailbox_id', 'domain_id', 'local_part');
 CREATE TRIGGER alias_targets_t9_immutable BEFORE UPDATE ON alias_targets
-	FOR EACH ROW EXECUTE FUNCTION keepia_refuse_change();
+	FOR EACH ROW EXECUTE FUNCTION nuntius_refuse_change();
 
 -- +goose Down
 -- Dropping a table drops its triggers. The functions go after the tables
@@ -573,19 +573,19 @@ DROP TABLE servers;
 DROP TABLE alias_domains;
 DROP TABLE domains;
 DROP TABLE customer_groups;
-DROP FUNCTION keepia_refuse_change();
-DROP FUNCTION keepia_t8_store_server();
-DROP FUNCTION keepia_t7_mailbox_store();
-DROP FUNCTION keepia_t6_alias_has_target();
-DROP FUNCTION keepia_t5_address();
-DROP FUNCTION keepia_t4_alias_target_group();
-DROP FUNCTION keepia_t3_send_as();
-DROP FUNCTION keepia_t2_alias_domain_group();
-DROP FUNCTION keepia_t1_domain_name();
-DROP FUNCTION keepia_require_read_committed();
-DROP FUNCTION keepia_placement_weight(bigint);
-DROP FUNCTION keepia_distinct(text[]);
-DROP FUNCTION keepia_is_local_part(text);
-DROP FUNCTION keepia_is_host(text);
-DROP FUNCTION keepia_is_domain(text);
-DROP FUNCTION keepia_is_label(text);
+DROP FUNCTION nuntius_refuse_change();
+DROP FUNCTION nuntius_t8_store_server();
+DROP FUNCTION nuntius_t7_mailbox_store();
+DROP FUNCTION nuntius_t6_alias_has_target();
+DROP FUNCTION nuntius_t5_address();
+DROP FUNCTION nuntius_t4_alias_target_group();
+DROP FUNCTION nuntius_t3_send_as();
+DROP FUNCTION nuntius_t2_alias_domain_group();
+DROP FUNCTION nuntius_t1_domain_name();
+DROP FUNCTION nuntius_require_read_committed();
+DROP FUNCTION nuntius_placement_weight(bigint);
+DROP FUNCTION nuntius_distinct(text[]);
+DROP FUNCTION nuntius_is_local_part(text);
+DROP FUNCTION nuntius_is_host(text);
+DROP FUNCTION nuntius_is_domain(text);
+DROP FUNCTION nuntius_is_label(text);

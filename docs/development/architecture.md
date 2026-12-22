@@ -51,7 +51,7 @@ decisions.
 |---|---|---|---|
 | M1 | Trust boundaries: who holds which secret and who verifies passwords | Approved as recommended; all listed risks accepted, including the two added in PR #36 | sections [4](#4-authentication-who-verifies-passwords), [4a](#4a-groupware-logins-webmail-and-dav), [5](#5-agent-and-control-plane) |
 | M2 | Refined security properties and ban behaviour on Valkey loss | The refined five properties are binding; bans fail open with the per-edge counter | sections [6](#6-shared-state-postgres-and-valkey-only), [13](#13-security-properties) |
-| M3 | MTA-STS in 1.0: publish only, or also enforce outbound | 1.0 publishes and also enforces receivers' policies outbound, in `keepia-edge`'s TLS-policy socketmap; no new component | sections [12](#12-the-10-feature-scope-mapped-to-roles), [14](#14-external-services-the-architecture-implies) |
+| M3 | MTA-STS in 1.0: publish only, or also enforce outbound | 1.0 publishes and also enforces receivers' policies outbound, in `nuntius-edge`'s TLS-policy socketmap; no new component | sections [12](#12-the-10-feature-scope-mapped-to-roles), [14](#14-external-services-the-architecture-implies) |
 | M4 | Does the reference server meet the all-roles minimum (answered in chat only, no values on GitHub) | Confirmed (for #2's 8 GiB minimum) | section [9](#9-resource-budget) |
 | M5 | Write method for new mail | Crypt only, for new mail | section [8](#8-dovecot-24-constraints) |
 
@@ -101,14 +101,14 @@ Prototype files are cited by their path in this repository's `prototypes/`.
 
 | Role | Containers | Purpose |
 |---|---|---|
-| **control** | `keepia` (`keepia-mail serve`: API, admin UI, the internal anchors (section 5a), the key-encryption key and the sealed secrets (section 5), ACME client, desired-state API for agents), `postgres`, `valkey` | The only authoritative state. |
-| **edge** | `postfix` (MX 25, submission 587/465), `dovecot` (proxy only: IMAP, POP3, ManageSieve, LMTP proxy), `keepia-edge` (`keepia-mail edge`: Postfix socketmap, Dovecot auth backend, Dovecot auth-policy server, HTTPS front for autoconfig/autodiscover, MTA-STS, the ACME TLS-ALPN-01 challenge on 443 (0.2.0; #102 decides which edge container answers it), reverse proxy to admin UI and webmail), `rspamd-proxy` (milter) | Internet-facing; stateless apart from the Postfix queue. |
+| **control** | `nuntius` (`nuntius serve`: API, admin UI, the internal anchors (section 5a), the key-encryption key and the sealed secrets (section 5), ACME client, desired-state API for agents), `postgres`, `valkey` | The only authoritative state. |
+| **edge** | `postfix` (MX 25, submission 587/465), `dovecot` (proxy only: IMAP, POP3, ManageSieve, LMTP proxy), `nuntius-edge` (`nuntius edge`: Postfix socketmap, Dovecot auth backend, Dovecot auth-policy server, HTTPS front for autoconfig/autodiscover, MTA-STS, the ACME TLS-ALPN-01 challenge on 443 (0.2.0; #102 decides which edge container answers it), reverse proxy to admin UI and webmail), `rspamd-proxy` (milter) | Internet-facing; stateless apart from the Postfix queue. |
 | **store** | `dovecot` (mail storage, LMTP, Sieve/Pigeonhole, mail_crypt and mail_compress) | Holds the mailboxes placed on it. |
 | **filter** | `rspamd` (normal workers), `clamd` (with freshclam), `olefy` | Scanning, DKIM signing, Bayes, greylisting, rate limits. |
 | **groupware** | `sogo`, `memcached`, `groupware-web` (static files, in front of `sogod`) | Webmail, CalDAV/CardDAV, vacation and filters through ManageSieve. Reached only through the edge's HTTPS front, which authenticates (section 4a). |
-| every role | `gate` (`keepia-mail gate`, section 5a) | The role's only listener for other roles: mTLS with per-purpose anchors. |
+| every role | `gate` (`nuntius gate`, section 5a) | The role's only listener for other roles: mTLS with per-purpose anchors. |
 | edge, filter, control | `unbound` (one per role, validating resolver) | DNSSEC and DNSBL resolution for that role only (section 5a). |
-| every server | `agent` (`keepia-mail agent`) | Configuration, keys, certificates. |
+| every server | `agent` (`nuntius agent`) | Configuration, keys, certificates. |
 
 - **Start configuration:** all roles on one server, with the same images and
   the same Compose file as a multi-server deployment (section 7).
@@ -134,7 +134,7 @@ flowchart LR
   subgraph edge["edge role"]
     postfix["postfix"]
     edovecot["dovecot proxy"]
-    kedge["keepia-edge"]
+    kedge["nuntius-edge"]
     rproxy["rspamd-proxy"]
     egate["gate"]
   end
@@ -150,7 +150,7 @@ flowchart LR
   end
   subgraph control["control role"]
     cgate["gate"]
-    keepia["keepia"]
+    nuntius["nuntius"]
     postgres[("postgres")]
     valkey[("valkey")]
   end
@@ -181,7 +181,7 @@ flowchart LR
   ggate -->|"Postgres"| cgate
   cgate --> valkey
   cgate --> postgres
-  cgate --> keepia
+  cgate --> nuntius
   agent -->|"desired state (agent key, via its role's gate)"| cgate
 ```
 
@@ -231,7 +231,7 @@ their source and the milestone test that proves them.
   user without both. **Test:** one unit test per path in 0.2.0.
 - **R-PROXY-FIELDS-SCOPE** (review 1, B2, measured: passdb extra
   fields, `master=` and `pass=` included, are returned over the auth-client
-  socket): `keepia-edge` returns the proxy fields `proxy`, `host`, `master`,
+  socket): `nuntius-edge` returns the proxy fields `proxy`, `host`, `master`,
   `pass` **only** when `req.protocol` is `imap`, `pop3`, `sieve` or `lmtp`
   (`req.service` is `nil` on 2.4, review 2, measured). For `smtp` and
   every other protocol it returns only the verdict. **Test (0.2.0):** the SASL
@@ -256,16 +256,16 @@ their source and the milestone test that proves them.
 - **R-STORE-KEY-EDGE-DOVECOT** (review 2, B4): the edge's client key for
   the stores' listeners (section 4) is mounted **only** into the edge Dovecot
   container (the agent writes it into a volume no other container mounts),
-  not into Postfix, `keepia-edge` or any other container. A leaked master
+  not into Postfix, `nuntius-edge` or any other container. A leaked master
   credential without that key opens no store. **Test (0.2.0):** the key file
-  is absent from the Postfix and `keepia-edge` containers, and a store refuses
+  is absent from the Postfix and `nuntius-edge` containers, and a store refuses
   a connection without it.
 - **R-TRUST-ANCHORS** (review 3, B6, measured on 2.4.5: a CA check
   admits every clientAuth or no-EKU certificate that CA issued; an
   intermediate under a shared root does not narrow it): one dedicated
   self-signed anchor per purpose, the narrowest EKUs, and two distinct client
   certificates per edge (`edge-dovecot → store`, key only in the edge Dovecot
-  container; `keepia-edge → groupware`, key only in `keepia-edge`).
+  container; `nuntius-edge → groupware`, key only in `nuntius-edge`).
   **Enforced only by the gates of section 5a**, never by an application's own
   client-certificate check: Dovecot enforced it for logins (review 4,
   probe 1, measured), but its LMTP accepted mail with no certificate and with
@@ -307,7 +307,7 @@ their source and the milestone test that proves them.
   moves.
 - **R-TEMPFAIL** (#3 F4, predicted): when the lookup backend fails,
   Dovecot answers IMAP `[UNAVAILABLE]` and LMTP 4xx, and Postfix defers; never
-  5xx. **Test (0.2.0):** stop `keepia-edge`; counter-proof: a really unknown
+  5xx. **Test (0.2.0):** stop `nuntius-edge`; counter-proof: a really unknown
   recipient still gets 550 at Postfix RCPT once the service is back.
 - **R-RCPT-5XX-ONLY** (#93; 6875672751). This rule covers
   only one question: whether a recipient exists and can take mail.
@@ -326,13 +326,13 @@ their source and the milestone test that proves them.
   **4xx.** Every failure on that path gets a 4xx:
   - a store that is unreachable, stopped or paused;
   - a missing, stale, partial or invalid replica or route;
-  - `keepia-edge` down;
+  - `nuntius-edge` down;
   - a lookup tempfail;
   - an expired revocation list;
   - a full mailbox (R-QUOTA-4XX);
   - an external recipient in 0.2.0.
 
-  The edge Dovecot, `keepia-edge`, the gates and the stores never answer 5xx
+  The edge Dovecot, `nuntius-edge`, the gates and the stores never answer 5xx
   for a recipient.
 
   **Outside this rule** are refusals about the sender or the message. In
@@ -345,8 +345,8 @@ their source and the milestone test that proves them.
   disabled-mailbox case of 6875770384).
 - **R-EDGE-UNKNOWN-4XX** (#18 review, N1, measured: an empty or partial
   routing table gave `550 5.1.1` for existing users, and Postfix bounced):
-  **the edge Dovecot and `keepia-edge` never give a 5xx for a recipient**
-  (R-RCPT-5XX-ONLY). For LMTP, `keepia-edge` answers a user missing from its
+  **the edge Dovecot and `nuntius-edge` never give a 5xx for a recipient**
+  (R-RCPT-5XX-ONLY). For LMTP, `nuntius-edge` answers a user missing from its
   replica with an internal failure (4xx). It answers a disabled mailbox with
   its route, so mail accepted in flight is delivered. The only 5xx for a
   recipient comes from Postfix's own RCPT check against the same replica.
@@ -383,7 +383,7 @@ their source and the milestone test that proves them.
   whole (load the new snapshot, validate, swap the pointer), never edited in
   place. A snapshot that is incomplete (checksum or count mismatch with its
   generation header), or empty while the previous one was not, is refused and
-  the old one stays. Before the first valid snapshot, `keepia-edge` is "not
+  the old one stays. Before the first valid snapshot, `nuntius-edge` is "not
   ready" and every lookup tempfails. **Test:** 0.2.0.
 - **R-ROUTE-VALID** (#18 review, N2, measured: an empty `host=` aborts
   the edge's auth process, signal 6, on every lookup for that user; review 7,
@@ -395,7 +395,7 @@ their source and the milestone test that proves them.
   `stores`; `hostip` is validated against the edge's own configuration in its
   bundle (its gate's fixed private address), which `stores` does not hold. The
   control plane validates when it builds the bundle, the agent validates again
-  before writing, and `keepia-edge` validates before answering. An invalid
+  before writing, and `nuntius-edge` validates before answering. An invalid
   entry is answered as an internal failure (4xx), never passed through.
   **Test:** 0.2.0, one case per field.
 
@@ -417,7 +417,7 @@ sequenceDiagram
   participant S as Sender or client
   participant P as edge postfix
   participant D as edge dovecot proxy
-  participant K as keepia-edge
+  participant K as nuntius-edge
   participant F as filter rspamd (via gates)
   participant T as store dovecot (via gates)
 
@@ -454,7 +454,7 @@ sequenceDiagram
 
 ## 3. Lookups: Go service, local to each edge
 
-**Decision:** Postfix and Dovecot ask the **local `keepia-edge` service**,
+**Decision:** Postfix and Dovecot ask the **local `nuntius-edge` service**,
 which answers from an in-memory replica that the agent pulls from the control
 plane (coordinator decision T1).
 
@@ -465,8 +465,8 @@ plane (coordinator decision T1).
   R-DISABLED-AS-UNKNOWN). A lookup failure is a temporary lookup failure, and
   Postfix defers.
 - Dovecot uses **`passdb lua`** with the `dovecot.http` client calling
-  `keepia-edge` (upstream: Dovecot 2.4.2 documentation, `lua.md` and
-  `lib_lua.md`), plus `auth_policy_server_url` pointing at `keepia-edge` for
+  `nuntius-edge` (upstream: Dovecot 2.4.2 documentation, `lua.md` and
+  `lib_lua.md`), plus `auth_policy_server_url` pointing at `nuntius-edge` for
   bans (section 6).
 
 **Lua facts** (measured on 2.4.5, review 1, N3 and review 2):
@@ -491,7 +491,7 @@ which Dovecot turns into a tempfail; Postfix treats a failed socketmap lookup
 as a temporary lookup failure and defers. The Dovecot side is measured
 (review 1: SASL `temp_fail`, IMAP `[UNAVAILABLE]`, LMTP `451 4.3.0` at
 RCPT, `451 4.4.0 Proxy failed` for an unreachable store); the Postfix side is
-predicted. All are 0.2.0 tests (R-TEMPFAIL). `keepia-edge` answers "not
+predicted. All are 0.2.0 tests (R-TEMPFAIL). `nuntius-edge` answers "not
 ready" until it has loaded a valid replica (R-REPLICA-ATOMIC), so a fresh
 edge defers instead of rejecting.
 
@@ -519,7 +519,7 @@ image has it (review 1, measured).
 
 The bounded version1 replica and read-only lookup primitives are specified in
 [Edge contracts](edge-contracts.md) (#99 part1). The service is
-`keepia-mail edge` ([Edge service](edge-service.md), pklnx/nuntius#4): its core,
+`nuntius edge` ([Edge service](edge-service.md), pklnx/nuntius#4): its core,
 socketmaps and status socket are part 1 (pklnx/nuntius#33), Dovecot
 authentication over the Lua passdb part 2 (pklnx/nuntius#34); the Compose role
 (pklnx/nuntius#35), real agent publication (pklnx/nuntius#2) and production
@@ -530,7 +530,7 @@ Postfix wiring (pklnx/nuntius#5) remain separate acceptance work.
 Decided by the maintainer (M1, 6816994463): approved as recommended.
 
 - **Decision (M1): the edge verifies every password once**, in
-  `keepia-edge` (Lua `auth_password_verify` mode), against the mailbox
+  `nuntius-edge` (Lua `auth_password_verify` mode), against the mailbox
   password or an app password allowed for that protocol (app passwords from
   0.4.0, #93), with the schemes below. Postfix submission uses Dovecot
   SASL on the edge, so the same check covers SMTP.
@@ -543,7 +543,7 @@ Decided by the maintainer (M1, 6816994463): approved as recommended.
     `{SSHA512}`, each within #95's cost bounds. These are the schemes the
     mailcow import brings (#13).
   - **Rehash on login:** after a successful login with any other hash,
-    `keepia-edge` hashes the password as a new Argon2id hash. "Any other
+    `nuntius-edge` hashes the password as a new Argon2id hash. "Any other
     hash" includes Argon2id with other parameters.
     - #98 and #99 decide the path (proposed: the agent and the agent API;
       section 14, Known gaps).
@@ -588,7 +588,7 @@ These risks are accepted by the maintainer: M1 (comment
 - A compromised edge **Postfix** can obtain the master credential from the
   auth socket and assert any client address; without the store key, held only
   by the edge Dovecot container, it opens no store.
-- The `keepia-edge` front key can act as any user towards SOGo; it opens no
+- The `nuntius-edge` front key can act as any user towards SOGo; it opens no
   store, and the `edge-dovecot` key opens no SOGo.
 - The SOGo per-session token (section 4a) is a bearer credential on the
   public edge ports. It cannot be bound to `req.cert` or `req.local_port`,
@@ -617,7 +617,7 @@ These risks are accepted by the maintainer: M1 (comment
   service](edge-service.md#privileges)): they cannot open the auth socket,
   the agent's files or the doveadm socket. What remains of N18 there:
   every login process maps the whole configuration Dovecot parsed
-  (`dovecot.conf` with `keepia.conf`: the store-client key and
+  (`dovecot.conf` with `nuntius.conf`: the store-client key and
   `doveadm_api_key` are in its memory), so with the master credential
   from any session it serves it has what R-STORE-KEY-EDGE-DOVECOT says
   opens a store, and only the doveadm socket's group keeps it from using
@@ -722,26 +722,26 @@ every webmail and DAV request through the same Go auth path, and SOGo never
 sees a password hash.
 
 - **DAV** (CalDAV and CardDAV clients): HTTP Basic on every request, checked
-  by `keepia-edge` against the mailbox password or an app password of
+  by `nuntius-edge` against the mailbox password or an app password of
   protocol `dav`, and the mailbox's DAV access flag. A successful check is
   cached in memory for a short time (keyed by a hash of the credentials), so
   a sync burst does not hash the password on every request. The cache is
   dropped whenever a new replica generation is loaded, so a changed password
   or a revoked app password stops working at once (review 2, N10).
-- **Webmail:** `keepia-edge` serves the login form and its own session cookie
+- **Webmail:** `nuntius-edge` serves the login form and its own session cookie
   (main password only, no app passwords), checks the mailbox's webmail access
   flag (`mailboxes.webmail_access`, section 10), and proxies to SOGo.
 - **Towards SOGo:** the front sets SOGo's trusted-proxy user
   (`SOGoTrustProxyAuthentication`, the user in `x-webobjects-remote-user`) and
   an `Authorization: Basic` header whose password is a **per-session token**
-  minted by `keepia-edge`. SOGo uses that password for its IMAP, ManageSieve
-  and submission logins through the edge, and `keepia-edge` verifies the token
+  minted by `nuntius-edge`. SOGo uses that password for its IMAP, ManageSieve
+  and submission logins through the edge, and `nuntius-edge` verifies the token
   there instead of a password. This is mailcow's single-sign-on pattern. That
   SOGo passes the Basic password on to IMAP is **predicted** (the upstream
   guide names the parameter; not run) and is the first check of 0.5.0's
   prototype.
 - **Token binding** (predicted, 0.5.0): the token is bound by what
-  `keepia-edge` itself knows, not by `req.cert` or `req.local_port`, which the
+  `nuntius-edge` itself knows, not by `req.cert` or `req.local_port`, which the
   auth-socket client asserts (review 2, probe 3, measured). It is random,
   minted for one user and one front session, short-lived, revoked at logout
   or session expiry, and travels only over the front's mTLS connection to the
@@ -752,7 +752,7 @@ sees a password hash.
   `x-webobjects-remote-user` names, and `sogod` speaks plain HTTP. So `sogod`
   and `groupware-web` listen only on the groupware role's private network;
   the only way in from another role is the groupware's gate, which admits
-  only the `keepia-edge` certificate of the groupware-client anchor (section
+  only the `nuntius-edge` certificate of the groupware-client anchor (section
   5a). **Test (0.5.0, part of section 5a's listener test):** a request with a
   forged header from another container, and requests without that
   certificate or with another anchor's valid certificate, get no data;
@@ -781,7 +781,7 @@ sees a password hash.
 Secrets and their distribution are as the plan recommends, approved by the
 maintainer (M1, 6816994463).
 
-- **One agent per server**, `keepia-mail agent`, **pulls** desired state over
+- **One agent per server**, `nuntius agent`, **pulls** desired state over
   mutual TLS from the control plane: rendered config per role, the routing
   and user replica, certificates and keys. Per role it receives:
   - edge: all mailboxes, hashes and routes;
@@ -792,13 +792,13 @@ maintainer (M1, 6816994463).
 
   It writes them into volumes that the role containers mount read-only, each
   file by write-and-rename (R-REPLICA-ATOMIC).
-- **Bootstrap:** `keepia-mail server add <name> --roles …` prints a one-time
+- **Bootstrap:** `nuntius server add <name> --roles …` prints a one-time
   join token. Its default lifetime is 1 h, from 5 min to 24 h. It carries the
   SHA-256 of the **service anchor's SubjectPublicKeyInfo** (#96 CD20,
   CD31). The agent creates its key locally and then works in this order (#96
   CD22):
   1. It checks that the join listener's server certificate chains to the
-     pinned anchor, names `control.keepia.internal` and is valid.
+     pinned anchor, names `control.nuntius.internal` and is valid.
   2. It fetches the service anchor's revocation list there and checks the
      certificate against it.
   3. Only then does it send the token with a CSR.
@@ -817,11 +817,11 @@ maintainer (M1, 6816994463).
   control gate's server certificate itself, without a join, because that
   gate must serve the join listener before any agent exists.
   - **The certificate:** service anchor, purpose `control-gate`, serverAuth,
-    DNS SAN `control.keepia.internal`.
+    DNS SAN `control.nuntius.internal`.
   - **Renewal:** like every leaf, from day 10.
   - **The volume:** `serve` writes the leaf, its key, and the agent and
     service anchors with their current lists into `control-gate-pki`. That
-    volume is mounted read-write only in `keepia` and read-only only in
+    volume is mounted read-write only in `nuntius` and read-only only in
     `control-gate`.
   - **The files:** one `bundle.pem` and one `generation` file, under #45's
     contract: write, fsync, rename. The writer always writes a generation
@@ -846,7 +846,7 @@ maintainer (M1, 6816994463).
   keys, TOTP secrets, and the store master
   credential) sealed in Postgres with AES-256-GCM, under a key derived from a
   key-encryption key (KEK; #96 CD1–CD4). The KEK is a file on the volume
-  `keepia-kek`, which is mounted only into `keepia`. A database dump alone
+  `nuntius-kek`, which is mounted only into `nuntius`. A database dump alone
   therefore reveals none. Backup and loss: section 8, "Key loss". The
   quarantine key is not stored: control derives it from the key-encryption
   key (section 12).
@@ -881,9 +881,9 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   generation lives while any of its sessions does.
 - **Marker and per-start token:** `doveadm reload` exits OK even when Dovecot
   refuses the new configuration (measured), so the agent proves a reload by
-  its marker. `keepia.conf` sets `login_greeting = Keepia ready <T>
-  %{env:KEEPIA_START}`: T is a random 128-bit marker kept in the agent's
-  journal, and `KEEPIA_START` is a random 128-bit token S that the image's
+  its marker. `nuntius.conf` sets `login_greeting = Nuntius ready <T>
+  %{env:NUNTIUS_START}`: T is a random 128-bit marker kept in the agent's
+  journal, and `NUNTIUS_START` is a random 128-bit token S that the image's
   start script exports at every container start and the role's static
   configuration imports (`import_environment`). "Applied" means a new
   connection on the role's private plain IMAP listener greets with T; the
@@ -897,14 +897,14 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   private key matches its public key.
 - **Material sets and one pointer:** each Dovecot volume holds
   `sets/<seq>/` (edge: `client.pem`, `trust.pem`; store: the mail_crypt pair)
-  and the typed `keepia.conf`, written last (temporary file, fsync, rename,
+  and the typed `nuntius.conf`, written last (temporary file, fsync, rename,
   directory fsync); its rename is the commit point. It is a closed template
   per role: global keys only, no filter block, no passdb or userdb, and on
   the store the one fixed `crypt_global_private_key main` block. The volume
   keeps the current set, the previous set and at most one in progress.
 - **No reload for data:** `users`, `master` and the edge replica are reread
   by their consumers. Dovecot reloads only when the role's set digest
-  (material bytes and `keepia.conf` without marker, set number and API key)
+  (material bytes and `nuntius.conf` without marker, set number and API key)
   changes. The digest leaves the key out, so no reported value derives from
   it.
 - **The doveadm HTTP API is an agent-only Unix socket**
@@ -917,11 +917,11 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   #48). The agent sends one HTTP/1.1 request per connection without
   `Connection: close`, reads one exact answer and closes the connection.
   `authTest` and `authLookup` answer `unknownMethod` there.
-  On the edge the listener is `user = root`, `group = keepia-dovecot-api`
+  On the edge the listener is `user = root`, `group = nuntius-dovecot-api`
   (2528), `mode = 0660`, in a volume directory root:2528 0750 that only
   the agent (`group_add: ["2528"]`) shares; `service doveadm` stays root
   (`reload` needs it). The login processes (uid 2527, chrooted) and the
-  vmail processes get `EACCES` (pklnx/nuntius#49). The agent's volume with `keepia.conf` and the
+  vmail processes get `EACCES` (pklnx/nuntius#49). The agent's volume with `nuntius.conf` and the
   client key is 65532:1000 0750 with files 0640, read-only in edge
   Dovecot, read there by the root `config` process through its vmail
   group. A kick reaches proxied sessions over each login process's own
@@ -932,7 +932,7 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   a revocation that must hold (a disabled mailbox, a changed password)
   uses the forced close unconditionally: login processes report kicks
   themselves (N18). On
-  the edge `keepia.conf` is as privileged as `dovecot.conf`: from the
+  the edge `nuntius.conf` is as privileged as `dovecot.conf`: from the
   first reload on the master takes its settings from the `config`
   process, which reads it (measured: a `service imap-login` block there
   changed the login processes' groups after a reload). The closed edge
@@ -950,7 +950,7 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   kick (Q1 (c)).
 - **Revocation kicks:** users whose password hash, status, protocol flags,
   domain state or route changed, and removed or renamed users, lose their
-  proxied sessions after `keepia-edge` applies the new replica. The agent
+  proxied sessions after `nuntius-edge` applies the new replica. The agent
   keeps a durable index of the applied replica and the set of users still to
   kick in its journal directory; a lost baseline ends every proxied session
   once and is logged, never skipped (plan revision 2, design 9).
@@ -981,7 +981,7 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
   raises the file's mtime to at least the previous one plus 1 s.
 - **Rollback by the pointer, never by a reload:** a reload whose marker does
   not appear while Dovecot keeps the previous marker with the same S was
-  refused; the agent writes the previous `keepia.conf` byte for byte and
+  refused; the agent writes the previous `nuntius.conf` byte for byte and
   keeps the refused set until its next set write. If that refused set's
   marker appears later (a delayed reload), the pointer moves forward to it
   (late acceptance). The previous configuration is always the last one
@@ -995,7 +995,7 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
   never loaded, so it cannot trigger the key promotion early. A probe that
   login processes do not serve is a handoff to part 4b and #44. No greeting
   means no decision (`pending`): S, the anvil baseline and the persistent
-  causes need it. A greeting without the Keepia marker (no set of ours
+  causes need it. A greeting without the Nuntius marker (no set of ours
   loaded) has no S; the decision then skips the anvil guard.
 - **Normal reloads** (a new set without a need) wait for a known edge
   state: `who`, then `processStatus` (`imap-login`, `pop3-login`, `anvil`);
@@ -1010,7 +1010,7 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
   until G changes or the agent restarts. The store has no kick and no
   budget.
 - **The doveadm API key is immutable per volume:** it is read back from
-  `keepia.conf`, kept in memory, and replaced only when neither exists (a
+  `nuntius.conf`, kept in memory, and replaced only when neither exists (a
   pointer lost while the agent was down: Dovecot answers 401 until it
   restarts, logged at ERROR). The edge allowlist gains `"process status"`:
   `reload who "proxy kick" "process status"`; the store's is `reload`.
@@ -1050,7 +1050,7 @@ internal hop"), as revised by the plan in Revision 4 to one gate per role.
 
 ### Gates and networks
 
-- **Decision: every role runs one `gate`** (`keepia-mail gate`, the same Go
+- **Decision: every role runs one `gate`** (`nuntius gate`, the same Go
   image). Applications listen only on the role's **private** Compose network
   (`internal: true`, joined only by that role's containers and the server's
   agent) or on unix sockets. The gate is the role's only container on the
@@ -1113,10 +1113,10 @@ their own role's gate:
   `edge-dovecot` key, agent → control with its agent key) the egress listener
   is **layer-4 passthrough without keys**: the mTLS session runs end to end
   between the caller and the remote gate;
-- for the other callers (`rspamd`, `keepia-edge` to Valkey, SOGo to Postgres,
+- for the other callers (`rspamd`, `nuntius-edge` to Valkey, SOGo to Postgres,
   quarantine intake, internal submission) the egress listener terminates
   locally and originates mTLS with the role's **service** key, which the gate
-  holds. `keepia-edge` presents its front key natively to the groupware gate
+  holds. `nuntius-edge` presents its front key natively to the groupware gate
   over passthrough;
 - **routing by name and port** (review 7, B10, measured on 2.4.5 through
   a keyless relay): a routing entry is
@@ -1129,7 +1129,7 @@ their own role's gate:
   `NO [SERVERBUG] Account is temporarily unavailable.`, not `[UNAVAILABLE]`,
   measured on 2.4.5 in review 7). Store gate certificates carry their
   name as a DNS SAN. The agent → control and
-  `keepia-edge` → groupware passthroughs follow the same rule (the remote
+  `nuntius-edge` → groupware passthroughs follow the same rule (the remote
   gate's name for verification, the local egress address to connect). A move
   changes the name, the port or both;
 - **SNI routing on one port** (review 7, N23): with `host` a
@@ -1159,7 +1159,7 @@ refused.
 |---|---|---|---|---|
 | store | IMAP, POP3, LMTP | store-client | `edge-dovecot` | 0.2.0 |
 | store | ManageSieve | store-client | `edge-dovecot` | 0.4.0 |
-| groupware | `groupware-web`, `sogod` | groupware-client | `keepia-edge` | 0.5.0 |
+| groupware | `groupware-web`, `sogod` | groupware-client | `nuntius-edge` | 0.5.0 |
 | control | agent API | agent | `agent` (certificate bound to a server id) | 0.2.0 |
 | control | join endpoint and its lists endpoint | none (join handler only) | none | 0.2.0 |
 | control | Postgres | service | `groupware` only | 0.5.0 |
@@ -1179,8 +1179,8 @@ closing the gap of section 14).
 
 **Names:**
 
-- the control gate is `control.keepia.internal`;
-- every other gate is `<server-name>.<role>.keepia.internal`, which is
+- the control gate is `control.nuntius.internal`;
+- every other gate is `<server-name>.<role>.nuntius.internal`, which is
   `stores.gate_name` for a store. ICANN reserves `.internal`, so no public
   name collides.
 
@@ -1225,8 +1225,8 @@ names. Control also binds its two ingress ports on control-private.
 
 | Role | Bind network | Port | Destination |
 |---|---|---|---|
-| control | mesh and control-private | 7400 | agent mTLS, then keepia:8081 with PROXY v2 identity |
-| control | mesh and control-private | 7401 | join TLS without client authentication, keepia:8082 |
+| control | mesh and control-private | 7400 | agent mTLS, then nuntius:8081 with PROXY v2 identity |
+| control | mesh and control-private | 7401 | join TLS without client authentication, nuntius:8082 |
 | store | mesh | 7143 / 7110 / 7024 | verified edge-dovecot mTLS to store:143 / :110 / :24 |
 | store, edge | own private network | 7400 / 7401 | keyless passthrough to control mesh:7400 / :7401 |
 | edge | edge-private | P / P+1 / P+2 | keyless passthrough to store mesh:7143 / :7110 / :7024 |
@@ -1234,7 +1234,7 @@ names. Control also binds its two ingress ports on control-private.
 POP3 reaches a closed backend until role configuration enables it in #100.
 The edge's routes are `egress.json`, published before `generation`; its
 material contains no leaf or private key. Gate volumes are read-only in
-readers, with mode 0700 roots owned by 65532. Only keepia writes
+readers, with mode 0700 roots owned by 65532. Only nuntius writes
 `control-gate-pki`; the agent supplies the other writers in #98. No release
 falls between gate integration and that agent integration.
 
@@ -1267,7 +1267,7 @@ From review 4, N14 to N16 and review 5, N20.
   bundle, under the listeners' rules. Without a valid list there is no
   connection, and the caller sees a tempfail. The Go callers are:
   - the agent, towards the control gate;
-  - `keepia-edge`, towards the groupware gate (0.5.0);
+  - `nuntius-edge`, towards the groupware gate (0.5.0);
   - the gates' terminating egress (from 0.3.0).
 
   **The one exception** lets agents recover after a control outage longer
@@ -1285,7 +1285,7 @@ From review 4, N14 to N16 and review 5, N20.
   **The edge Dovecot does not check** in 0.2.0. This is an accepted risk
   (section 4).
 - A gate whose list is older than its validity (7 days) **stops listening**.
-  One day before that, `keepia-edge` treats every store as not ready (it holds
+  One day before that, `nuntius-edge` treats every store as not ready (it holds
   the store-client list of the same generation, so this needs no control
   plane) and answers lookups for it with an internal failure. Callers
   therefore see a refused connection or a lookup tempfail: IMAP
@@ -1346,7 +1346,7 @@ the groupware listeners to the same test.
 ## 6. Shared state: Postgres and Valkey only
 
 - **Postgres** on the control role holds all authoritative data. Only
-  `keepia` (control) and SOGo (own database and role) connect to it; edges,
+  `nuntius` (control) and SOGo (own database and role) connect to it; edges,
   stores and filters never do.
 - **Valkey** on the control role holds rspamd state (Bayes, greylisting, rate
   limits per domain, fuzzy) and ban counters. Filters and edges reach it only
@@ -1360,7 +1360,7 @@ the groupware listeners to the same test.
 
 ### Bans
 
-- `keepia-edge` sees every authentication result itself (it verifies,
+- `nuntius-edge` sees every authentication result itself (it verifies,
   section 4), so it counts failures per client IP in Valkey without log
   parsing. This answers #3 F6's open point: the
   `proxy_dest_auth_failed` log line is not used.
@@ -1447,7 +1447,7 @@ the groupware listeners to the same test.
     reaches memcached. That fails open. Treat any Engine below 28 as
     unsupported.
 
-  The check, with the default subnets (`KEEPIA_SUBNET4`/`KEEPIA_SUBNET6`).
+  The check, with the default subnets (`NUNTIUS_SUBNET4`/`NUNTIUS_SUBNET6`).
   The version line works at any time. The other two are meaningful only
   while the template is running (its networks exist): before the first
   start and after `docker compose down` the last line prints nothing on
@@ -1455,7 +1455,7 @@ the groupware listeners to the same test.
 
   ```sh
   docker version --format '{{.Server.Version}}'    # 28.0.0 or later
-  docker network inspect -f '{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}} {{index .Options "com.docker.network.bridge.gateway_mode_ipv6"}}' keepia-mail_filter-private    # isolated isolated
+  docker network inspect -f '{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}} {{index .Options "com.docker.network.bridge.gateway_mode_ipv6"}}' nuntius_filter-private    # isolated isolated
   ip -o addr show | grep -E ' (172\.29\.[1245678]\.|fd7c:3b9e:5a21:[1245678]::)'    # nothing
   ```
 
@@ -1475,8 +1475,8 @@ the groupware listeners to the same test.
   older it prints the internal bridges' gateway addresses (for example
   `172.29.6.1/24` and `fd7c:3b9e:5a21:6::1/64`), so it is the line that
   decides: such an Engine passes the second line. Neither Compose nor the
-  template can check the Engine version at run time, and `km` starts only
-  `postgres` and `keepia`, never the template, so there is no run-time
+  template can check the Engine version at run time, and `./nuntius` starts only
+  `postgres` and `nuntius`, never the template, so there is no run-time
   refusal. The CI `compose` job checks all three conditions (test 9; its
   host-address check covers the internal networks and skips
   edge-public). Test 9 also runs the subnet line above, read from this
@@ -1530,15 +1530,15 @@ From #3 and #4.
   file without an export loses **all encrypted mail on every store**, which
   is all mail (M5; migrated mail is encrypted too), and every certificate. A
   database dump does not contain the KEK.
-  - **`keepia-mail secrets export`** writes the KEK, the deployment id and
+  - **`nuntius secrets export`** writes the KEK, the deployment id and
     every sealed secret as one PEM block on stdout.
     - It is encrypted under an operator passphrase read from stdin (Argon2id
       m=64 MiB, t=3, p=4; AES-256-GCM).
     - The passphrase is never read from an argument, the environment or a
       terminal.
-    - Usage: `./km secrets export < <passphrase-file> > <export-file>`.
-  - **`keepia-mail secrets restore`**
-    (`cat <passphrase-file> <export-file> | ./km secrets restore`) writes
+    - Usage: `./nuntius secrets export < <passphrase-file> > <export-file>`.
+  - **`nuntius secrets restore`**
+    (`cat <passphrase-file> <export-file> | ./nuntius secrets restore`) writes
     only the KEK file.
     - It does so only when the file is missing, the database's keyring has
       the export's KEK id, and one sealed row opens under it.
@@ -1550,9 +1550,9 @@ From #3 and #4.
   - **The warning.** At first start, `serve` logs at WARN:
 
     > control secrets created: the key-encryption key is
-    > `/var/lib/keepia/kek/kek` on the volume `keepia-kek`. Losing it loses
+    > `/var/lib/nuntius/kek/kek` on the volume `nuntius-kek`. Losing it loses
     > all mail (the mail_crypt key is sealed under it) and every certificate.
-    > It is not in a database dump. Run `./km secrets export` now and keep
+    > It is not in a database dump. Run `./nuntius secrets export` now and keep
     > the export and its passphrase apart from this server.
 
     Until the first export, every start of `serve` repeats it, and every
@@ -1612,12 +1612,12 @@ cached yet).
 
 | Role | Container | Basis | Limit |
 |---|---|---|---:|
-| control | keepia | measured idle 3.9 MiB (#26). The CLI runs in the same cgroup, with one Argon2id (64 MiB array, about 75 MiB) at a time under the hash lock. The peak with `serve` is about 90 MiB, and about 154 MiB if a release lags (predicted; #95's test 7b measures `memory.peak`; CD-C4 of #95 and #96). | 256 MiB |
+| control | nuntius | measured idle 3.9 MiB (#26). The CLI runs in the same cgroup, with one Argon2id (64 MiB array, about 75 MiB) at a time under the hash lock. The peak with `serve` is about 90 MiB, and about 154 MiB if a release lags (predicted; #95's test 7b measures `memory.peak`; CD-C4 of #95 and #96). | 256 MiB |
 | control | postgres | measured idle 31 MiB (#26); upstream default `shared_buffers` 128 MB | 384 MiB |
 | control | valkey | measured idle 4.0 MiB (#26); predicted: Bayes tokens dominate | 256 MiB |
 | edge | postfix | measured idle 7.0 MiB (#26), 9.7–9.8 MiB (#3 F7) | 128 MiB |
 | edge | dovecot proxy | measured idle 9.3 MiB (#26), 9.7–11.0 MiB (#3 F7), plus login processes per connection | 256 MiB |
-| edge | keepia-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak. | 384 MiB |
+| edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak. | 384 MiB |
 | edge | rspamd-proxy | predicted | 128 MiB |
 | store | dovecot | measured idle 7.4 MiB (#26), 9.8–10.3 MiB (#3 F7), peak 13–19 MiB for one session in another configuration (#4 F6); per session about 9.2 MiB (19 − 9.8, predicted until 0.2.0 measures it; an upper bound: the peak includes the fetch of a 2 MB message) | 128 MiB + about 9.2 MiB × concurrent sessions; 512 MiB covers about 41 (predicted) |
 | filter | rspamd | measured idle 104 MiB (#26) | 512 MiB |
@@ -1680,8 +1680,8 @@ control 896 MiB, edge 896 MiB, store 512 MiB, filter 3840 MiB, groupware
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
-    plus 128 MiB since `keepia` went to 256 MiB.
-  - 0.2.0 adds three gates (96 MiB), the agent (64 MiB) and `keepia-edge`
+    plus 128 MiB since `nuntius` went to 256 MiB.
+  - 0.2.0 adds three gates (96 MiB), the agent (64 MiB) and `nuntius-edge`
     (384 MiB), so the 0.2.0 template totals **7008 MiB**.
   - The filter and groupware gates (64 MiB), rspamd-proxy (128 MiB),
     groupware-web (64 MiB) and freshclam (128 MiB) add 384 MiB in later
@@ -1729,13 +1729,13 @@ control 896 MiB, edge 896 MiB, store 512 MiB, filter 3840 MiB, groupware
   #3 F7). Load comes from ClamAV, rspamd, password hashing (one
   Argon2id at m=64 MiB, t=3, p=1 takes about 0.2–0.4 s of one core on amd64
   and 2–3 times that on arm64, predicted. #95's `BenchmarkHash` measures it.
-  `keepia-edge` pays it once per password login, and the CLI once per new
+  `nuntius-edge` pays it once per password login, and the CLI once per new
   password), and decrypt on the store (about 15–20 MB/s per session for
   decrypt, lz4 and IMAP together, measured on one host, not a benchmark,
   #4 F6). 0.2.0 has no bans (0.3.0) and no auth cache, so every
   password login costs one Argon2id, wrong passwords included. Measured
   (#34, [Edge service](edge-service.md), "Throughput tuning"): with two
-  workers in keepia-edge's 2-CPU, 384 MiB budget 13.85 logins per second
+  workers in nuntius-edge's 2-CPU, 384 MiB budget 13.85 logins per second
   on GitHub's amd64 runner and 11.42 on its arm64 runner (17–18 on a
   faster arm64 host), without Dovecot and Postfix competing for the CPUs.
   A wrong-password flood fills the two workers and the queue of eight;
@@ -1802,8 +1802,8 @@ out of scope for 1.0. Nothing in this design blocks them.
 | Feature (from #2) | Role and component | Milestone |
 |---|---|---|
 | Domains, alias domains, mailboxes with quota, aliases, catch-all, send-as rules | control (data), edge socketmap (Postfix), store userdb (quota) | 0.2.0 |
-| Per-protocol access (IMAP, POP3, SMTP submission, ManageSieve, DAV), app passwords limited to single protocols | edge `keepia-edge`: Lua verify and SASL for IMAP, POP3, SMTP, ManageSieve; HTTPS front for DAV (section 4a) | 0.2.0 (IMAP, POP3, SMTP submission) / 0.4.0 (ManageSieve, app passwords) / 0.5.0 (DAV) |
-| Inbound SMTP, submission to Keepia mailboxes, IMAP and POP3 through the edge to the mailbox's store | edge (Postfix, Dovecot proxy, `keepia-edge`), gates, store | 0.2.0 |
+| Per-protocol access (IMAP, POP3, SMTP submission, ManageSieve, DAV), app passwords limited to single protocols | edge `nuntius-edge`: Lua verify and SASL for IMAP, POP3, SMTP, ManageSieve; HTTPS front for DAV (section 4a) | 0.2.0 (IMAP, POP3, SMTP submission) / 0.4.0 (ManageSieve, app passwords) / 0.5.0 (DAV) |
+| Inbound SMTP, submission to Keepia mailboxes, IMAP and POP3 through the edge to the mailbox's store | edge (Postfix, Dovecot proxy, `nuntius-edge`), gates, store | 0.2.0 |
 | Automatic placement | control (section 2) | 0.2.0 |
 | Public certificates from Let's Encrypt (TLS-ALPN-01 on 443) | control (ACME client), edge (challenge, certificates) | 0.2.0 |
 | KEK export and restore, and the first-start warning | control (section 8) | 0.2.0 |
@@ -1815,7 +1815,7 @@ out of scope for 1.0. Nothing in this design blocks them.
 | Quarantine with notifications | filter → control (`quarantine`): rspamd's metadata exporter posts the message through the filter's egress gate to the control gate (section 5a; predicted, 0.3.0), and control encrypts the body under a quarantine key derived from the key-encryption key; control sends the notifications via the internal submission relay (internal submission comes in 0.4.0; see section 14, Known gaps) | 0.3.0 |
 | A validating resolver | `unbound` per role (edge, filter, control) | 0.3.0 |
 | Journaling copies (BCC maps per sender and recipient, also for alias domains) to an archive over a transport map | edge socketmap | 0.6.0 |
-| MTA-STS policies per domain | edge HTTPS front publishes each domain's policy; outbound, `keepia-edge`'s TLS-policy socketmap (`smtp_tls_policy_maps`) enforces receivers' MTA-STS policies, with no new component (M3, 6816994463) | 0.4.0 |
+| MTA-STS policies per domain | edge HTTPS front publishes each domain's policy; outbound, `nuntius-edge`'s TLS-policy socketmap (`smtp_tls_policy_maps`) enforces receivers' MTA-STS policies, with no new component (M3, 6816994463) | 0.4.0 |
 | Autodiscover and autoconfig | edge HTTPS front | 0.4.0 |
 | Outbound TLS policy | edge socketmap `smtp_tls_policy_maps`, DANE through `unbound` | 0.4.0 |
 | Admin login with TOTP and passkeys | control | 0.4.0 |
@@ -1887,7 +1887,7 @@ the maintainer's OK):
 - GHCR and the upstream image registries (#5).
 
 1.0 enforces receivers' MTA-STS policies outbound (M3, 6816994463),
-so `keepia-edge` fetches their policies over HTTPS from the recipients' own
+so `nuntius-edge` fetches their policies over HTTPS from the recipients' own
 domains, through the edge's egress network, like SMTP itself (0.4.0). This
 adds no third-party service.
 
@@ -1909,10 +1909,10 @@ Closed: the gate server certificate gap, by #96 (sections 4, 5 and 5a).
   0.5.0's plan must add a path and must not route SOGo's submission through
   the unauthenticated internal relay, which would let any groupware container
   send with any sender (security property 1).
-- **`keepia-edge` has no gated path to the control admin UI** (0.4.0, which
+- **`nuntius-edge` has no gated path to the control admin UI** (0.4.0, which
   builds the admin login). Section 1 has the edge's HTTPS front reverse-proxy
   the admin UI, but control's gate lists no admin UI listener (section 5a).
-- **Rehash write-back** (0.2.0, #98 and #99). Section 4 has `keepia-edge`
+- **Rehash write-back** (0.2.0, #98 and #99). Section 4 has `nuntius-edge`
   rehash a password on login, but no endpoint carries a hash from an edge to
   control (section 5). Those plans design that
   path with section 4's compare-and-swap. They state what a compromised edge

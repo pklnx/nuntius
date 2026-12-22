@@ -24,11 +24,11 @@ import (
 const (
 	maxAuthBody     = 4096
 	maxAuthResponse = 8192
-	authAuthority   = "keepia-edge.invalid"
+	authAuthority   = "nuntius-edge.invalid"
 	verdictOK       = "ok"
 	verdictFailed   = "auth_failed"
 	verdictTempfail = "tempfail"
-	masterUser      = "keepia-master"
+	masterUser      = "nuntius-master"
 )
 
 type authRequest struct {

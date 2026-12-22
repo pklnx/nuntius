@@ -15,32 +15,32 @@ import (
 const (
 	// EnvDatabaseURL is the PostgreSQL URL, required by serve and migrate.
 	// It holds the database password: it is never logged.
-	EnvDatabaseURL = "KEEPIA_DATABASE_URL"
+	EnvDatabaseURL = "NUNTIUS_DATABASE_URL"
 	// EnvListen is the HTTP listen address (host:port), default
 	// DefaultListen.
-	EnvListen = "KEEPIA_LISTEN"
+	EnvListen = "NUNTIUS_LISTEN"
 	// EnvLogLevel is the log level (debug, info, warn, error), default
 	// DefaultLogLevel.
-	EnvLogLevel = "KEEPIA_LOG_LEVEL"
+	EnvLogLevel = "NUNTIUS_LOG_LEVEL"
 	// EnvKEKFile is the key-encryption key's file (#96, CD1), default
 	// DefaultKEKFile. serve creates it at its first start; its kek.new
 	// lives next to it.
-	EnvKEKFile = "KEEPIA_KEK_FILE"
+	EnvKEKFile = "NUNTIUS_KEK_FILE"
 	// EnvControlGateDir is the control gate's material directory (#96,
 	// CD34), default DefaultControlGateDir: serve writes bundle.pem and
 	// generation there.
-	EnvControlGateDir = "KEEPIA_CONTROL_GATE_DIR"
+	EnvControlGateDir = "NUNTIUS_CONTROL_GATE_DIR"
 )
 
 // Defaults.
 const (
 	DefaultListen   = "127.0.0.1:8080"
 	DefaultLogLevel = "info"
-	// DefaultKEKFile is the KEK file on the volume keepia-kek.
-	DefaultKEKFile = "/var/lib/keepia/kek/kek"
+	// DefaultKEKFile is the KEK file on the volume nuntius-kek.
+	DefaultKEKFile = "/var/lib/nuntius/kek/kek"
 	// DefaultControlGateDir is the mount point of the volume
 	// control-gate-pki.
-	DefaultControlGateDir = "/var/lib/keepia/control-gate"
+	DefaultControlGateDir = "/var/lib/nuntius/control-gate"
 )
 
 // Config is Keepia Mail's configuration.
@@ -68,8 +68,8 @@ func Load(getenv func(string) string) Config {
 		LogLevel:            getenv(EnvLogLevel),
 		KEKFile:             getenv(EnvKEKFile),
 		ControlGateDir:      getenv(EnvControlGateDir),
-		MeshPrefixes:        getenv("KEEPIA_MESH_PREFIXES"),
-		EdgePrivatePrefixes: getenv("KEEPIA_EDGE_PRIVATE_PREFIXES"),
+		MeshPrefixes:        getenv("NUNTIUS_MESH_PREFIXES"),
+		EdgePrivatePrefixes: getenv("NUNTIUS_EDGE_PRIVATE_PREFIXES"),
 	}
 	if c.KEKFile == "" {
 		c.KEKFile = DefaultKEKFile

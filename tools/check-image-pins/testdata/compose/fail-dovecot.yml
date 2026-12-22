@@ -5,12 +5,12 @@ services:
   edge-addresses:
     image: dovecot/dovecot:2.4.5@sha256:43c14def08a57f25107593cbcf64a0a6fbae84a7b9de7aa038513c9b21e91914
   edge-dovecot:
-    image: ${KEEPIA_POSTFIX_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-postfix:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_POSTFIX_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-postfix:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: postfix/Dockerfile
   store-dovecot:
-    image: ${KEEPIA_DOVECOT_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecotx:dev}
+    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecotx:dev}
     build:
       context: images
       dockerfile: dovecot/Dockerfile

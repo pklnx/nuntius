@@ -318,7 +318,7 @@ func direct(ctx context.Context, address string) error {
 	if err = c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		return err
 	}
-	_, _ = io.WriteString(c, "GET /join/v1/lists HTTP/1.1\r\nHost: control.keepia.internal\r\nConnection: close\r\n\r\n")
+	_, _ = io.WriteString(c, "GET /join/v1/lists HTTP/1.1\r\nHost: control.nuntius.internal\r\nConnection: close\r\n\r\n")
 	var b [1]byte
 	n, err := c.Read(b[:])
 	if n != 0 || err == nil {

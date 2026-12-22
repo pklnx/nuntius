@@ -12,7 +12,7 @@ import (
 // built from main 83e4f1d with the release's bake settings, saved by
 // check-image-pins -verify-built -save and scanned as release.yml does.
 // testdata/<image>-amd64.packages.txt is the image's own
-// /usr/share/keepia/packages.txt. The syft-json is trimmed to what
+// /usr/share/nuntius/packages.txt. The syft-json is trimmed to what
 // release-sources reads, with this jq filter (written one artifact per
 // line):
 //

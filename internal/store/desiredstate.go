@@ -11,7 +11,7 @@ import (
 )
 
 // DesiredStateChannel carries wake-up hints; the durable head is authoritative.
-const DesiredStateChannel = "keepia_desired_state"
+const DesiredStateChannel = "nuntius_desired_state"
 
 // ErrDesiredStateOverflow refuses advancement beyond the signed counter range.
 var ErrDesiredStateOverflow = errors.New("desired state counter exhausted")

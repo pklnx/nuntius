@@ -12,8 +12,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 W="$HERE/work"
 IMG23=dovecot/dovecot:2.3.21.1@sha256:547d28f9a893c93a1d2f6dc164880cd7bfa74009106dfa46b36a6a2ee636d921
 IMG24=dovecot/dovecot:2.4.5@sha256:43c14def08a57f25107593cbcf64a0a6fbae84a7b9de7aa038513c9b21e91914
-C23=keepia-proto4-d23
-C24=keepia-proto4-d24
+C23=nuntius-proto4-d23
+C24=nuntius-proto4-d24
 U=alice@example.test
 PY=(python3 -I)
 IH="$HERE/imap-hashes.py"
@@ -34,7 +34,7 @@ fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 finding() { echo "EXPECTED FINDING: $*"; }
 csort() { LC_ALL=C sort "$@"; }
 
-cleanup() { docker rm -f -v "$C23" "$C24" keepia-proto4-conf keepia-proto4-keys >/dev/null 2>&1 || true; }
+cleanup() { docker rm -f -v "$C23" "$C24" nuntius-proto4-conf nuntius-proto4-keys >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 step "check 9 (start): docker volumes before the run"
@@ -220,7 +220,7 @@ cat "$SRC"
 mkdir -p "$W/mail_crypt" "$W/mail_crypt-other"
 for k in mail_crypt mail_crypt-other; do
   echo "+ (2.3 container) openssl ecparam -name prime256v1 -genkey | openssl pkey -out /mail_crypt/ecprivkey.pem; openssl pkey -in /mail_crypt/ecprivkey.pem -pubout -out /mail_crypt/ecpubkey.pem  [work/$k]"
-  docker run --rm --network none --name keepia-proto4-keys \
+  docker run --rm --network none --name nuntius-proto4-keys \
     --mount type=tmpfs,dst=/etc/dovecot --mount type=tmpfs,dst=/srv/mail \
     --mount "type=bind,src=$W/$k,dst=/mail_crypt" --entrypoint /bin/sh "$IMG23" -c \
     'openssl ecparam -name prime256v1 -genkey | openssl pkey -out /mail_crypt/ecprivkey.pem &&
@@ -237,7 +237,7 @@ for v in 23 24; do
   if [ $v = 23 ]; then img=$IMG23 vol=/srv/mail bin=/usr/bin; else img=$IMG24 vol=/srv/vmail bin=/dovecot/bin; fi
   for conf in dovecot.conf $( [ $v = 24 ] && echo cp-no-compress.conf cp-visible-escape.conf ); do
     echo "+ doveconf -n -c /etc/dovecot/$conf ($v)"
-    if docker run --rm --network none --name keepia-proto4-conf --entrypoint "$bin/doveconf" \
+    if docker run --rm --network none --name nuntius-proto4-conf --entrypoint "$bin/doveconf" \
         --mount "type=bind,src=$HERE/conf$v,dst=/etc/dovecot,readonly" \
         --mount "type=bind,src=$W/mail_crypt,dst=/mail_crypt,readonly" \
         --mount "type=tmpfs,dst=$vol" \
@@ -252,7 +252,7 @@ echo "--- doveconf -n (2.4, dovecot.conf)"
 cat "$W/out/doveconf-24-dovecot.conf.txt"
 for v in 23 24; do
   if [ $v = 23 ]; then img=$IMG23 dov=/usr/sbin/dovecot vol=/srv/mail; else img=$IMG24 dov=/dovecot/sbin/dovecot vol=/srv/vmail; fi
-  echo "dovecot --version ($v): $(docker run --rm --network none --name keepia-proto4-conf --mount "type=tmpfs,dst=$vol" \
+  echo "dovecot --version ($v): $(docker run --rm --network none --name nuntius-proto4-conf --mount "type=tmpfs,dst=$vol" \
     $( [ $v = 23 ] && echo --mount type=tmpfs,dst=/etc/dovecot ) --entrypoint "$dov" "$img" --version)"
 done
 
@@ -497,12 +497,12 @@ if diff -q "$W/out/list-B.txt" "$W/out/list-CP3.txt" > /dev/null; then fail "CP3
 
 # ------------------------------------------------------------------ check 9
 step "check 9: hygiene"
-if docker ps -a --filter name=keepia-proto4 -q | grep -q .; then fail "containers left: $(docker ps -a --filter name=keepia-proto4)"; else ok "no keepia-proto4 container left"; fi
+if docker ps -a --filter name=nuntius-proto4 -q | grep -q .; then fail "containers left: $(docker ps -a --filter name=nuntius-proto4)"; else ok "no nuntius-proto4 container left"; fi
 docker volume ls -q | csort > "$W/out/volumes-after.txt"
 newvols=$(comm -13 "$W/out/volumes-before.txt" "$W/out/volumes-after.txt")
 if [ -z "$newvols" ]; then ok "docker volume list unchanged"
 elif grep -qE '^[0-9a-f]{64}$' <<< "$newvols"; then fail "new anonymous docker volume(s): $newvols"
-else echo "recorded: named volumes created during the run by something else (not keepia-proto4): $(tr '\n' ' ' <<< "$newvols")"; fi
+else echo "recorded: named volumes created during the run by something else (not nuntius-proto4): $(tr '\n' ' ' <<< "$newvols")"; fi
 pem=$(git -C "$HERE" ls-files . | grep -c '\.pem$' || true)
 [ "$pem" = 0 ] && ok "git ls-files: 0 .pem files" || fail "git ls-files: $pem .pem files"
 st=$(git -C "$HERE" status --porcelain --untracked-files=all -- . | grep -E 'work/|\.pem' || true)

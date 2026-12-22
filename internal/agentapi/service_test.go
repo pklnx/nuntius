@@ -141,11 +141,11 @@ func (f *fixture) dial(t *testing.T, agent bool, leaf *x509.Certificate) *client
 func (c *client) request(method, path, body, extra string) (*http.Response, []byte) {
 	c.t.Helper()
 	must(c.t, c.c.SetDeadline(time.Now().Add(testwait.Limit(c.t))))
-	headers := "Keepia-Agent-Release: dev\r\nKeepia-Agent-Schema: 1\r\n" + extra
+	headers := "Nuntius-Agent-Release: dev\r\nNuntius-Agent-Schema: 1\r\n" + extra
 	if body != "" {
 		headers += "Content-Type: application/json\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n"
 	}
-	_, err := fmt.Fprintf(c.c, "%s %s HTTP/1.1\r\nHost: control.keepia.internal\r\n%s\r\n%s", method, path, headers, body)
+	_, err := fmt.Fprintf(c.c, "%s %s HTTP/1.1\r\nHost: control.nuntius.internal\r\n%s\r\n%s", method, path, headers, body)
 	must(c.t, err)
 	r, err := http.ReadResponse(c.r, nil)
 	must(c.t, err)
@@ -275,7 +275,7 @@ func TestCertificateIdempotenceRenewalAndStatusObservation(t *testing.T) {
 	must(t, err)
 	spki, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 	must(t, err)
-	if string(cert.RawSubjectPublicKeyInfo) != string(spki) || len(cert.DNSNames) != 1 || cert.DNSNames[0] != "edge-one.store.keepia.internal" {
+	if string(cert.RawSubjectPublicKeyInfo) != string(spki) || len(cert.DNSNames) != 1 || cert.DNSNames[0] != "edge-one.store.nuntius.internal" {
 		t.Fatal("CSR supplied identity or wrong key")
 	}
 	after := f.counts(t)
@@ -348,13 +348,13 @@ func TestTCPBoundaryWrongPurposeAndStrictHTTP(t *testing.T) {
 	must(t, conn.SetDeadline(time.Now().Add(testwait.Limit(t))))
 	h, err := proxyproto.Encode(proxyproto.Header{Source: netip.MustParseAddrPort("127.0.0.2:1234"), Destination: netip.MustParseAddrPort("127.0.0.1:8081"), LeafDER: f.leaf.Raw})
 	must(t, err)
-	_, _ = conn.Write(append(h, []byte("GET /agent/v1/manifest HTTP/1.1\r\nHost: control.keepia.internal\r\nKeepia-Agent-Release: dev\r\nKeepia-Agent-Schema: 1\r\nX-Forwarded-For: 127.0.0.2\r\n\r\n")...))
+	_, _ = conn.Write(append(h, []byte("GET /agent/v1/manifest HTTP/1.1\r\nHost: control.nuntius.internal\r\nNuntius-Agent-Release: dev\r\nNuntius-Agent-Schema: 1\r\nX-Forwarded-For: 127.0.0.2\r\n\r\n")...))
 	var one [1]byte
 	if _, err = conn.Read(one[:]); err == nil {
 		t.Fatal("untrusted actual peer reached HTTP")
 	}
 	c := f.dial(t, true, nil)
-	_, err = fmt.Fprint(c.c, "GET /agent/v1/manifest HTTP/1.1\r\nHost: control.keepia.internal\r\n\r\n")
+	_, err = fmt.Fprint(c.c, "GET /agent/v1/manifest HTTP/1.1\r\nHost: control.nuntius.internal\r\n\r\n")
 	must(t, err)
 	if _, err = c.c.Read(one[:]); err == nil {
 		t.Fatal("headerless fallback")
@@ -381,7 +381,7 @@ func TestTCPBoundaryWrongPurposeAndStrictHTTP(t *testing.T) {
 	r, b = c.request("GET", "/agent/v1/manifest", "", "")
 	status(t, r, 403, b)
 	c = f.dial(t, true, f.leaf)
-	r, b = c.request("GET", "/agent/v1/manifest", "", "Keepia-Agent-Release: 0.1.0\r\n")
+	r, b = c.request("GET", "/agent/v1/manifest", "", "Nuntius-Agent-Release: 0.1.0\r\n")
 	status(t, r, 426, b)
 	r, b = c.request("GET", "/agent/v1/bundles/agent?generation=01", "", "")
 	status(t, r, 400, b)
@@ -398,7 +398,7 @@ func TestTCPBoundaryWrongPurposeAndStrictHTTP(t *testing.T) {
 	status(t, r, 404, b)
 	// The exact raw header cap includes keepalive; net/http's own extra read
 	// allowance cannot turn a >4KiB second request into an accepted request.
-	_, err = fmt.Fprintf(c.c, "GET /agent/v1/manifest HTTP/1.1\r\nHost: control.keepia.internal\r\nX-Padding: %s\r\n\r\n", strings.Repeat("a", 4096))
+	_, err = fmt.Fprintf(c.c, "GET /agent/v1/manifest HTTP/1.1\r\nHost: control.nuntius.internal\r\nX-Padding: %s\r\n\r\n", strings.Repeat("a", 4096))
 	must(t, err)
 	if _, err = http.ReadResponse(c.r, nil); err == nil {
 		t.Fatal("oversize keepalive header accepted")

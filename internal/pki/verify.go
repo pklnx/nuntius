@@ -33,7 +33,7 @@ type Identity struct {
 //   - is an ECDSA P-256 end-entity certificate (CA:FALSE);
 //   - has exactly one EKU, clientAuth (Go and OpenSSL read a missing EKU
 //     as any use);
-//   - has exactly one SAN, the URI keepia:<purpose>:<server-id>, with a
+//   - has exactly one SAN, the URI nuntius:<purpose>:<server-id>, with a
 //     purpose of anchor's that is in purposes;
 //   - is not on crl, which must be anchor's and valid at now: without a
 //     valid list there is no connection.

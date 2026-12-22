@@ -1,20 +1,20 @@
 #!/bin/bash
-# Sourced by compose-test.sh: keepia-edge in the template (pklnx/nuntius#35),
+# Sourced by compose-test.sh: nuntius-edge in the template (pklnx/nuntius#35),
 # tests 12 and 22. Needs compose-test.sh's config, project, container,
 # client, smtp_talk, imap_login, pass and fail. All records are synthetic.
 #
-# 12  edge tempfail, before provisioning: keepia-edge runs and waits (status
+# 12  edge tempfail, before provisioning: nuntius-edge runs and waits (status
 #     `waiting`; its healthcheck exits 1, health is readiness); LMTP RCPT to
 #     edge-dovecot gets 451 4.3.0 and IMAP LOGIN NO [UNAVAILABLE]. Then the
 #     test-only provisioning (scripts/edge-bootstrap-test.sh) makes it ready.
-# 22  keepia-edge's boundary: which containers mount edge-replica,
+# 22  nuntius-edge's boundary: which containers mount edge-replica,
 #     edge-auth-http, edge-socketmaps and edge-status, where and how
-#     (exactly keepia-edge, and edge Dovecot and Postfix read-only for
+#     (exactly nuntius-edge, and edge Dovecot and Postfix read-only for
 #     their one socket; no other container mounts any of them, and with
 #     network_mode none and no shared namespace (test 10) a volume is the
-#     only way in); keepia-edge's runtime (uid, groups 2525 and 2526, no
+#     only way in); nuntius-edge's runtime (uid, groups 2525 and 2526, no
 #     network, read-only, no capability, 384 MiB without swap, 2 CPUs at
-#     weight 256, pids 128, GOMAXPROCS, GOMEMLIMIT); inside keepia-edge, edge Dovecot
+#     weight 256, pids 128, GOMAXPROCS, GOMEMLIMIT); inside nuntius-edge, edge Dovecot
 #     and edge Postfix (as root, as postfix and as nobody), with each
 #     container's own uid, groups, capabilities and mounts, which sockets
 #     connect, their owners and modes, read-only consumer mounts, and edge
@@ -23,17 +23,17 @@
 #     identity of edge Dovecot's processes replayed (edge-probe -mode
 #     identities: only the auth worker reaches the auth socket, the login
 #     processes get no userdb answer); a wrong password through edge Dovecot
-#     is refused by keepia-edge (AUTHENTICATIONFAILED) and a valid one
+#     is refused by nuntius-edge (AUTHENTICATIONFAILED) and a valid one
 #     verified there (the proxy then cannot start without pklnx/nuntius#2's
 #     TLS material: NO [SERVERBUG] Account is temporarily unavailable.);
 #     Postfix's user reads the maps; after a doveadm reload
 #     edge Dovecot listens exactly as in test 8 and its identities are
-#     replayed again (the reloaded master takes keepia.conf's settings);
+#     replayed again (the reloaded master takes nuntius.conf's settings);
 #     a replica past its store
 #     deadline turns health red, a fresh one green again.
 #
 # The probe (tools/edge-probe -mode boundary) is bind-mounted read-only into
-# keepia-edge, edge-dovecot and edge-postfix only, by a test-only Compose
+# nuntius-edge, edge-dovecot and edge-postfix only, by a test-only Compose
 # file (COMPOSE_FILE); no other setting of the template changes.
 
 source scripts/edge-bootstrap-test.sh
@@ -43,15 +43,15 @@ edge_prepare() {
 	trap 'rc=$?; edge_bootstrap_cleanup; exit "$rc"' EXIT
 	edge_bootstrap_prepare "$PWD" "$project" || return 1
 	jq -n --arg probe "$edge_tmp/edge-probe" '{services: ({} |
-		.["keepia-edge"] = {volumes: [{type: "bind", source: $probe, target: "/edge-probe", read_only: true}]} |
-		.["edge-dovecot"] = .["keepia-edge"] | .["edge-postfix"] = .["keepia-edge"])}' >"$edge_tmp/probe.json"
+		.["nuntius-edge"] = {volumes: [{type: "bind", source: $probe, target: "/edge-probe", read_only: true}]} |
+		.["edge-dovecot"] = .["nuntius-edge"] | .["edge-postfix"] = .["nuntius-edge"])}' >"$edge_tmp/probe.json"
 	export COMPOSE_FILE="docker-compose.yml:$edge_tmp/probe.json"
 }
 
-# edge_health_exit: the exit status of keepia-edge's own healthcheck command.
+# edge_health_exit: the exit status of nuntius-edge's own healthcheck command.
 edge_health_exit() {
 	local rc=0
-	timeout 20 docker exec "$(container keepia-edge)" /usr/local/bin/keepia-mail healthcheck --listen 127.0.0.1:8083 >/dev/null 2>&1 || rc=$?
+	timeout 20 docker exec "$(container nuntius-edge)" /usr/local/bin/nuntius healthcheck --listen 127.0.0.1:8083 >/dev/null 2>&1 || rc=$?
 	echo "$rc"
 }
 
@@ -60,10 +60,10 @@ edge_health_exit() {
 edge_unprovisioned() {
 	local edge_addr out rcpt login rc
 	echo "---- test 12: edge tempfail before provisioning"
-	edge_status waiting 0 || fail "test 12: keepia-edge does not report waiting"
+	edge_status waiting 0 || fail "test 12: nuntius-edge does not report waiting"
 	rc=$(edge_health_exit)
-	[ "$rc" = 1 ] && pass "test 12: keepia-edge waits; its healthcheck exits 1 (health is readiness)" ||
-		fail "test 12: keepia-edge's healthcheck exits $rc without a replica, want 1"
+	[ "$rc" = 1 ] && pass "test 12: nuntius-edge waits; its healthcheck exits 1 (health is readiness)" ||
+		fail "test 12: nuntius-edge's healthcheck exits $rc without a replica, want 1"
 	edge_healthy "$(container edge-dovecot)" || fail "test 12: edge-dovecot did not become healthy"
 	edge_addr=$(jq -r '.services["edge-dovecot"].networks["edge-private"].ipv4_address' <<<"$config")
 	out=$(client edge-private smtp_talk "$edge_addr" 24 "LHLO probe.example.org" \
@@ -79,8 +79,8 @@ edge_unprovisioned() {
 	else
 		fail "test 12: IMAP LOGIN to edge-dovecot did not get NO [UNAVAILABLE]: $(tr '\n' ' ' <<<"$out" | cut -c1-300)"
 	fi
-	edge_provision 1 && edge_status ready 1 && edge_healthy "$(container keepia-edge)" ||
-		fail "test 12: the test-only provisioning did not make keepia-edge ready and healthy"
+	edge_provision 1 && edge_status ready 1 && edge_healthy "$(container nuntius-edge)" ||
+		fail "test 12: the test-only provisioning did not make nuntius-edge ready and healthy"
 }
 
 # edge_counter <name>: one status counter, read with the agent's access.
@@ -90,12 +90,12 @@ edge_counter() {
 
 edge_checks() {
 	local v s c got want mounts before edge_addr out ok since failed_before=$failed
-	echo "---- test 22: keepia-edge's boundary"
+	echo "---- test 22: nuntius-edge's boundary"
 	declare -A want_mounts=(
-		[edge-replica]="keepia-edge:/var/lib/keepia-edge:false"
-		[edge-auth-http]="edge-dovecot:/run/keepia-edge-auth:false keepia-edge:/run/keepia-edge-auth:true"
-		[edge-socketmaps]="edge-postfix:/run/keepia-edge-maps:false keepia-edge:/run/keepia-edge-maps:true"
-		[edge-status]="keepia-edge:/run/keepia-edge-status:true"
+		[edge-replica]="nuntius-edge:/var/lib/nuntius-edge:false"
+		[edge-auth-http]="edge-dovecot:/run/nuntius-edge-auth:false nuntius-edge:/run/nuntius-edge-auth:true"
+		[edge-socketmaps]="edge-postfix:/run/nuntius-edge-maps:false nuntius-edge:/run/nuntius-edge-maps:true"
+		[edge-status]="nuntius-edge:/run/nuntius-edge-status:true"
 	)
 	for v in edge-replica edge-auth-http edge-socketmaps edge-status; do
 		mounts=""
@@ -108,22 +108,22 @@ edge_checks() {
 		[ "$got" = "${want_mounts[$v]}" ] && pass "test 22: $v is mounted only as [$got]" ||
 			fail "test 22: $v is mounted as [$got], want [${want_mounts[$v]}]"
 	done
-	# keepia-edge mounts nothing else (never the store-client key of
+	# nuntius-edge mounts nothing else (never the store-client key of
 	# pklnx/nuntius#2), apart from the test's probe.
-	c=$(container keepia-edge)
+	c=$(container nuntius-edge)
 	got=$(docker inspect "$c" | jq -r '[.[0].Mounts[] | select(.Destination != "/edge-probe") | .Destination] | sort | join(" ")')
-	want="/run/keepia-edge-auth /run/keepia-edge-maps /run/keepia-edge-status /var/lib/keepia-edge"
-	[ "$got" = "$want" ] && pass "test 22: keepia-edge mounts exactly [$got]" || fail "test 22: keepia-edge mounts [$got], want [$want]"
+	want="/run/nuntius-edge-auth /run/nuntius-edge-maps /run/nuntius-edge-status /var/lib/nuntius-edge"
+	[ "$got" = "$want" ] && pass "test 22: nuntius-edge mounts exactly [$got]" || fail "test 22: nuntius-edge mounts [$got], want [$want]"
 	got=$(docker inspect "$c" | jq -c '.[0] | [.Config.User, (.HostConfig.GroupAdd | sort), .HostConfig.NetworkMode, (.NetworkSettings.Networks | keys),
 		.HostConfig.ReadonlyRootfs, .HostConfig.CapDrop, .HostConfig.CapAdd, .HostConfig.SecurityOpt, .HostConfig.Memory, .HostConfig.MemorySwap,
 		.HostConfig.NanoCpus, .HostConfig.CpuShares, .HostConfig.PidsLimit, ([.Config.Env[] | select(startswith("GOMAXPROCS=") or startswith("GOMEMLIMIT="))] | sort)]')
 	want='["65532:65532",["2525","2526"],"none",["none"],true,["ALL"],null,["no-new-privileges:true"],402653184,402653184,2000000000,256,128,["GOMAXPROCS=2","GOMEMLIMIT=256MiB"]]'
-	[ "$got" = "$want" ] && pass "test 22: keepia-edge runtime $got" || fail "test 22: keepia-edge runtime $got, want $want"
+	[ "$got" = "$want" ] && pass "test 22: nuntius-edge runtime $got" || fail "test 22: nuntius-edge runtime $got, want $want"
 	# Edge Dovecot's master runs as root without a Compose group; only its
 	# auth worker gets 2526 (pklnx/nuntius#49). Its two volumes are read-only.
 	got=$(docker inspect "$(container edge-dovecot)" | jq -c --arg p "$project" '.[0] | [.HostConfig.GroupAdd,
 		([.Mounts[] | select(.Name == "\($p)_edge-vmail" or .Name == "\($p)_edge-auth-http") | "\(.Destination):\(.RW)"] | sort)]')
-	want='[null,["/run/keepia-edge-auth:false","/srv/vmail:false"]]'
+	want='[null,["/run/nuntius-edge-auth:false","/srv/vmail:false"]]'
 	[ "$got" = "$want" ] && pass "test 22: edge-dovecot has no Compose group and read-only edge-vmail and auth mounts: $got" ||
 		fail "test 22: edge-dovecot GroupAdd and mounts $got, want $want"
 	# Through the real chain first, so edge Dovecot's auth workers exist for
@@ -132,7 +132,7 @@ edge_checks() {
 	before=$(edge_counter auth_failed)
 	out=$(client edge-private imap_login "$edge_addr" 143 one@example.test wrong-password) || true
 	if grep -q '^a NO \[AUTHENTICATIONFAILED\]' <<<"$out" && [ "$(edge_counter auth_failed)" = $((before + 1)) ]; then
-		pass "test 22: a wrong password through edge-dovecot is refused by keepia-edge: $(grep -m1 '^a ' <<<"$out")"
+		pass "test 22: a wrong password through edge-dovecot is refused by nuntius-edge: $(grep -m1 '^a ' <<<"$out")"
 	else
 		fail "test 22: a wrong password through edge-dovecot: $(tr '\n' ' ' <<<"$out" | cut -c1-300) (auth_failed $before -> $(edge_counter auth_failed))"
 	fi
@@ -144,14 +144,14 @@ edge_checks() {
 	# answer for a proxy it cannot start; the same on main before
 	# pklnx/nuntius#49, both architectures), never OK.
 	if [ "$(edge_counter auth_ok)" = $((before + 1)) ] && grep -q '^a NO \[SERVERBUG\] Account is temporarily unavailable\.' <<<"$out"; then
-		pass "test 22: a valid password through edge-dovecot is verified by keepia-edge; without pklnx/nuntius#2's store TLS material the proxy cannot start: $(grep -m1 '^a ' <<<"$out")"
+		pass "test 22: a valid password through edge-dovecot is verified by nuntius-edge; without pklnx/nuntius#2's store TLS material the proxy cannot start: $(grep -m1 '^a ' <<<"$out")"
 	else
 		fail "test 22: a valid password through edge-dovecot: $(tr '\n' ' ' <<<"$out" | cut -c1-300) (auth_ok $before -> $(edge_counter auth_ok))"
 	fi
-	out=$(timeout 20 docker exec -u postfix "$(container edge-postfix)" postmap -q one@example.test socketmap:unix:/run/keepia-edge-maps/maps.sock:mailboxes 2>&1) || true
+	out=$(timeout 20 docker exec -u postfix "$(container edge-postfix)" postmap -q one@example.test socketmap:unix:/run/nuntius-edge-maps/maps.sock:mailboxes 2>&1) || true
 	[ "$out" = 1 ] && pass "test 22: Postfix's user reads the maps (mailboxes one@example.test: $out)" || fail "test 22: postmap as postfix: [$out]"
 	# Inside the real containers, each with its own credentials.
-	for s in keepia-edge edge-dovecot edge-postfix "edge-postfix -u postfix" "edge-postfix -u 65534:65534"; do
+	for s in nuntius-edge edge-dovecot edge-postfix "edge-postfix -u postfix" "edge-postfix -u 65534:65534"; do
 		read -r c want <<<"$s"
 		case $want in
 		"") want=$c ;;
@@ -188,7 +188,7 @@ edge_checks() {
 		fi
 		check_listeners "test 22 (after doveadm reload)" edge-dovecot
 		# On a reload the master takes its settings from the config process,
-		# which reads the agent's keepia.conf: the identity audit again.
+		# which reads the agent's nuntius.conf: the identity audit again.
 		if out=$(timeout 60 docker exec "$c" /edge-probe -mode identities -user one@example.test 2>&1); then
 			pass "test 22: edge-dovecot identities after doveadm reload: $out"
 		else
@@ -204,11 +204,11 @@ edge_checks() {
 	[ "$(edge_health_exit)" = 1 ] || ok=false
 	edge_provision 3 >/dev/null && edge_status ready 3 >/dev/null || ok=false
 	[ "$(edge_health_exit)" = 0 ] || ok=false
-	$ok && pass "test 22: a stale replica turns keepia-edge's healthcheck red, a fresh one green" || fail "test 22: stale and fresh replica readiness"
-	for s in keepia-edge edge-dovecot edge-postfix; do
+	$ok && pass "test 22: a stale replica turns nuntius-edge's healthcheck red, a fresh one green" || fail "test 22: stale and fresh replica readiness"
+	for s in nuntius-edge edge-dovecot edge-postfix; do
 		got=$(docker inspect -f '{{.RestartCount}} {{.State.OOMKilled}} {{.State.Running}}' "$(container "$s")")
 		[ "$got" = "0 false true" ] || fail "test 22: $s restarted, was OOM-killed or stopped: $got"
 	done
-	[ "$failed" = "$failed_before" ] && pass "test 22: keepia-edge's sockets reach only their consumers"
+	[ "$failed" = "$failed_before" ] && pass "test 22: nuntius-edge's sockets reach only their consumers"
 	return 0
 }

@@ -38,8 +38,8 @@ RUN --network=none groupadd --system --gid 10055 olefy \
 
 # oletools' requirements from Debian: olefile, pyparsing, colorclass,
 # easygui and msoffcrypto-tool; python3-magic for olefy itself.
-RUN --mount=type=bind,source=common/keepia-apt-install,target=/tmp/keepia-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
-    sh /tmp/keepia-apt-install python3 python3-pip python3-magic python3-olefile python3-pyparsing \
+RUN --mount=type=bind,source=common/nuntius-apt-install,target=/tmp/nuntius-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
+    sh /tmp/nuntius-apt-install python3 python3-pip python3-magic python3-olefile python3-pyparsing \
       python3-colorclass python3-easygui python3-msoffcrypto-tool tini
 
 # Only the two pinned wheels, from the local files: no index and no
@@ -55,12 +55,12 @@ COPY --from=source --chmod=u=rwX,go=rX /src/olefy/LICENSE /usr/share/doc/olefy/L
 # Keepia's own licence and the notices of what it contains (#16). The build
 # context is images/, so images/common/ holds the copies of the repository's
 # LICENSE and NOTICE (scripts/notice-copies-test.sh keeps them equal).
-COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/keepia-mail/
-COPY --chmod=0755 olefy/keepia-health /usr/local/bin/keepia-health
+COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/nuntius/
+COPY --chmod=0755 olefy/nuntius-health /usr/local/bin/nuntius-health
 
 # olefy reads its settings from the environment. It listens on loopback
 # only by default; Compose sets the container's private address
-# (R-BIND-PRIVATE) and KEEPIA_HEALTH_ADDR to match.
+# (R-BIND-PRIVATE) and NUNTIUS_HEALTH_ADDR to match.
 ENV OLEFY_BINDADDRESS=127.0.0.1 \
     OLEFY_BINDPORT=10050 \
     OLEFY_TMPDIR=/tmp \
@@ -74,6 +74,6 @@ EXPOSE 10050
 STOPSIGNAL SIGINT
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["python3", "/usr/local/bin/olefy.py"]
-# olefy's own ping: "PING" gets "PONG" (keepia-health).
+# olefy's own ping: "PING" gets "PONG" (nuntius-health).
 HEALTHCHECK --interval=60s --timeout=5s --start-period=60s --start-interval=1s --retries=2 \
-  CMD ["/usr/local/bin/keepia-health"]
+  CMD ["/usr/local/bin/nuntius-health"]

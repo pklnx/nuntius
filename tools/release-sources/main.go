@@ -18,7 +18,7 @@
 // packages.txt) must have at least distrolessBase; every ADD --checksum
 // of the target's Dockerfile must match one URL form of addForms and have
 // a licence in addLicences; every RUN of an image Dockerfile without
-// --network=none must be exactly `sh /tmp/keepia-apt-install
+// --network=none must be exactly `sh /tmp/nuntius-apt-install
 // <package>...` with the helper's bind mount (and the optional ca
 // secret), read as the instruction joined over its continuation lines as
 // BuildKit joins them, comment and empty lines inside skipped (R1; the one
@@ -38,8 +38,8 @@
 //     relationship from that deb, and every location in the deb's file
 //     list (only a deb's file list is read: syft gives other package
 //     types' files in other shapes). This is by path, not by content: it
-//     holds because nothing but keepia-apt-install writes under
-//     /usr/lib/python3. The only networked RUN is keepia-apt-install, pip
+//     holds because nothing but nuntius-apt-install writes under
+//     /usr/lib/python3. The only networked RUN is nuntius-apt-install, pip
 //     installs only the pinned wheels, into /usr/local, and the COPYs from
 //     build stages write nothing there (olefy's script and licence go to
 //     /usr/local/bin and /usr/share/doc; SOGo's build tree, SOPE and SOGo
@@ -97,7 +97,7 @@ func main() {
 const (
 	registry   = "ghcr.io/keepia"
 	syftTool   = "Tool: syft-v1.57.1"
-	ownTool    = "Tool: keepia-release-sources"
+	ownTool    = "Tool: nuntius-release-sources"
 	repoURL    = "https://github.com/pklnx/nuntius"
 	licenceKey = "org.opencontainers.image.licenses"
 	sourcesKey = "io.github.keepia.sources"
@@ -190,7 +190,7 @@ var distrolessBase = []string{"base-files", "ca-certificates", "media-types", "n
 
 // component is one entry of a source list.
 type component struct {
-	Kind          string   `json:"kind"` // debian, download, go-module, go-toolchain, keepia
+	Kind          string   `json:"kind"` // debian, download, go-module, go-toolchain, nuntius
 	Name          string   `json:"name"`
 	Version       string   `json:"version"`
 	Arch          string   `json:"arch,omitempty"`
@@ -332,7 +332,7 @@ func runRow(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&meta, "metadata", "", "the build row's bake metadata")
 	fs.StringVar(&syft, "syft", "", "syft's syft-json of the saved tar")
 	fs.StringVar(&spdx, "spdx", "", "syft's spdx-json of the saved tar")
-	fs.StringVar(&pkgs, "packages", "", "the image's /usr/share/keepia/packages.txt (none for keepia)")
+	fs.StringVar(&pkgs, "packages", "", "the image's /usr/share/nuntius/packages.txt (none for keepia)")
 	fs.StringVar(&out, "out", "", "the output directory")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || out == "" || meta == "" || syft == "" || spdx == "" {
 		fmt.Fprintln(stderr, "usage: release-sources row -target T -platform linux/A -version X.Y.Z -commit SHA -metadata F -syft F -spdx F [-packages F] -out DIR")
@@ -614,7 +614,7 @@ func buildRowWith(in rowInput, table map[string][]vendoredPath) ([]byte, rowSour
 	adds, df := checkDockerfile(in.dockerfilePath, in.dockerfile)
 	findings = append(findings, df...)
 	comps = append(comps, adds...)
-	own := component{Kind: "keepia", Name: "pklnx/nuntius", Version: in.commit, URL: repoURL + "/tree/" + in.commit, License: "LicenseRef-PolyForm-Strict-1.0.0"}
+	own := component{Kind: "nuntius", Name: "pklnx/nuntius", Version: in.commit, URL: repoURL + "/tree/" + in.commit, License: "LicenseRef-PolyForm-Strict-1.0.0"}
 	comps = append(comps, own)
 
 	have := map[string]bool{}
@@ -830,7 +830,7 @@ func moduleEscape(s string) string {
 	return b.String()
 }
 
-const aptMount = "--mount=type=bind,source=common/keepia-apt-install,target=/tmp/keepia-apt-install"
+const aptMount = "--mount=type=bind,source=common/nuntius-apt-install,target=/tmp/nuntius-apt-install"
 const caMount = "--mount=type=secret,id=ca,required=false,mode=0444"
 
 // goModDownload is the one networked RUN of the root Dockerfile's Go build
@@ -925,7 +925,7 @@ func checkDockerfile(rel string, src []byte) ([]component, []string) {
 }
 
 // runProblem checks a RUN's flags and command: --network=none, or exactly
-// the keepia-apt-install form.
+// the nuntius-apt-install form.
 func runProblem(flags, cmd []string) string {
 	networks, none := 0, false
 	for _, f := range flags {
@@ -939,14 +939,14 @@ func runProblem(flags, cmd []string) string {
 		return ""
 	}
 	okFlags := len(flags) >= 1 && flags[0] == aptMount && (len(flags) == 1 || (len(flags) == 2 && flags[1] == caMount))
-	okCmd := len(cmd) >= 3 && cmd[0] == "sh" && cmd[1] == "/tmp/keepia-apt-install"
+	okCmd := len(cmd) >= 3 && cmd[0] == "sh" && cmd[1] == "/tmp/nuntius-apt-install"
 	for _, p := range cmd[min(2, len(cmd)):] {
 		okCmd = okCmd && aptPkgRE.MatchString(p)
 	}
 	if okFlags && okCmd {
 		return ""
 	}
-	return fmt.Sprintf("a RUN without --network=none must be exactly `RUN %s [%s] sh /tmp/keepia-apt-install <package>...` (package names [a-z0-9][a-z0-9+.-]*, nothing else): %q", aptMount, caMount, strings.Join(append(append([]string{}, flags...), cmd...), " "))
+	return fmt.Sprintf("a RUN without --network=none must be exactly `RUN %s [%s] sh /tmp/nuntius-apt-install <package>...` (package names [a-z0-9][a-z0-9+.-]*, nothing else): %q", aptMount, caMount, strings.Join(append(append([]string{}, flags...), cmd...), " "))
 }
 
 // addComponent turns an ADD URL into its component, or fails for a URL of
@@ -1040,7 +1040,7 @@ func finishSPDX(raw []byte, in rowInput, image, arch, config string, adds []comp
 	}
 	rels := asList(doc["relationships"])
 	for i, c := range append(append([]component{}, adds...), own) {
-		id := fmt.Sprintf("SPDXRef-Package-keepia-source-%d", i+1)
+		id := fmt.Sprintf("SPDXRef-Package-nuntius-source-%d", i+1)
 		p := map[string]any{
 			"name": c.Name, "SPDXID": id, "versionInfo": c.Version, "supplier": "NOASSERTION",
 			"downloadLocation": c.URL, "filesAnalyzed": false, "licenseConcluded": "NOASSERTION",
@@ -1049,7 +1049,7 @@ func finishSPDX(raw []byte, in rowInput, image, arch, config string, adds []comp
 		if c.SHA256 != "" {
 			p["checksums"] = []any{map[string]any{"algorithm": "SHA256", "checksumValue": strings.TrimPrefix(c.SHA256, "sha256:")}}
 		}
-		if c.Kind == "keepia" {
+		if c.Kind == "nuntius" {
 			p["downloadLocation"] = "git+" + repoURL + "@" + c.Version
 			p["comment"] = "Keepia's own files, copied from the repository at the release commit."
 		} else {
@@ -1314,12 +1314,12 @@ func renderSources(version string, rows []rowSources, list []component, attribut
 		}
 	}
 	b.WriteString("\nThe per-package licences of the Debian packages are in the SBOMs.\n\n")
-	b.WriteString("**Dovecot:** `mail-dovecot` is a coherent source build and the Dovecot that edge and store run. Its pinned core, release auxiliary data and rxi JSON provider are listed below. The Keepia source commit supplies `images/dovecot/patches`, the closed auxiliary manifest (18 Unicode inputs plus manuals/version/stamp), bootstrap/configure recipe and adapter. Reconstruct with that commit’s checked bake target; every non-download build step is offline. Build package versions, applied patch/result manifests and installed native byte inventory are retained under `/usr/share/doc/keepia-dovecot/build`; runtime Debian packages remain independently listed. The image retains upstream COPYING/AUTHORS and JSON-LICENSE; Unicode source notices are available in the exact auxiliary archive. The foundation ABI grants no native lifetime capability.\n\n")
+	b.WriteString("**Dovecot:** `mail-dovecot` is a coherent source build and the Dovecot that edge and store run. Its pinned core, release auxiliary data and rxi JSON provider are listed below. The Keepia source commit supplies `images/dovecot/patches`, the closed auxiliary manifest (18 Unicode inputs plus manuals/version/stamp), bootstrap/configure recipe and adapter. Reconstruct with that commit’s checked bake target; every non-download build step is offline. Build package versions, applied patch/result manifests and installed native byte inventory are retained under `/usr/share/doc/nuntius-dovecot/build`; runtime Debian packages remain independently listed. The image retains upstream COPYING/AUTHORS and JSON-LICENSE; Unicode source notices are available in the exact auxiliary archive. The foundation ABI grants no native lifetime capability.\n\n")
 	b.WriteString("The GPL-3.0-only parts of `mail-olefy` (pcodedmp, and xxxswf in oletools' `thirdparty/`) ship with their Python sources and licence files in the image; the wheels are listed below with their sha256.\n\n")
 	b.WriteString("**CC-BY-SA-3.0 attribution:** `IterStream` in oletools' `oletools/ppt_record_parser.py` (in `mail-olefy`) is, as its docstring says, \"Copied from stackoverflow answer by Mechanical snail from Nov 18th 2013 https://stackoverflow.com/a/20260030/4405656 and extended.\"\n\n")
 	b.WriteString("Verify an image's SBOM attestation with `gh attestation verify oci://ghcr.io/keepia/<image>@<platform digest> --owner keepia --predicate-type https://spdx.dev/Document/v2.3`.\n")
 	sections := []struct{ kind, title, head string }{
-		{"keepia", "Keepia Mail", "| Component | Commit | Licence |\n|---|---|---|\n"},
+		{"nuntius", "Keepia Mail", "| Component | Commit | Licence |\n|---|---|---|\n"},
 		{"download", "Downloads (`ADD --checksum`)", "| Component | Version | Source | sha256 | Licence | Images |\n|---|---|---|---|---|---|\n"},
 		{"go-toolchain", "Go toolchain", "| Version | Source | Images |\n|---|---|---|\n"},
 		{"go-module", "Go modules", "| Module | Version | Hash | Source |\n|---|---|---|---|\n"},
@@ -1333,7 +1333,7 @@ func renderSources(version string, rows []rowSources, list []component, attribut
 			}
 			imgs := strings.Join(c.Images, ", ")
 			switch s.kind {
-			case "keepia":
+			case "nuntius":
 				fmt.Fprintf(&b, "| [%s](%s) | `%s` | %s |\n", c.Name, c.URL, c.Version, c.License)
 			case "download":
 				fmt.Fprintf(&b, "| %s | `%s` | %s | `%s` | `%s` | %s |\n", c.Name, c.Version, c.URL, c.SHA256, c.License, imgs)

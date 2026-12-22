@@ -34,7 +34,7 @@ func TestPublicationValidatesSourceBeforeAnyEdgeJoins(t *testing.T) {
 	if _, err := st.CreateServer(ctx, "store-one", []string{"store"}); err != nil {
 		t.Fatal(err)
 	}
-	const gateName = "store-one.store.keepia.internal"
+	const gateName = "store-one.store.nuntius.internal"
 	if _, err := st.CreateStore(ctx, store.NewStore{Server: "store-one", GateName: gateName, EgressPort: 2000}); err != nil {
 		t.Fatal(err)
 	}

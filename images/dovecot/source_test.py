@@ -142,8 +142,8 @@ class Sources(unittest.TestCase):
         fake.chmod(0o755)
         env = dict(os.environ, PATH=str(self.root), IMAP="* OK fixture\\r\\na OK Logout completed.", LMTP="220 fixture")
         def check(addr, expected, **banners):
-            invocation = dict(env, KEEPIA_HEALTH_ADDR=addr, **banners)
-            result = subprocess.run(["/bin/sh", str(HERE / "keepia-health")], env=invocation,
+            invocation = dict(env, NUNTIUS_HEALTH_ADDR=addr, **banners)
+            result = subprocess.run(["/bin/sh", str(HERE / "nuntius-health")], env=invocation,
                                     capture_output=True)
             self.assertEqual(result.returncode == 0, expected, (addr, result.stderr))
         check("127.0.0.1", True)

@@ -57,7 +57,7 @@ const (
 	// key is 0.
 	LockClassPlacement int32 = 950203
 	// LockClassHash lets one Argon2id computation run at a time across
-	// every keepia-mail process on the database (WithHashLock); the key
+	// every nuntius process on the database (WithHashLock); the key
 	// is 0.
 	LockClassHash int32 = 950204
 	// LockClassBootstrap serializes the control secrets' bootstrap (#96,

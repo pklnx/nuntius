@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Throwaway prototype for #3: runs checks 0-8 of the plan against the Compose
-# project keepia-proto3 and prints a transcript (command, output, PASS/FAIL).
+# project nuntius-proto3 and prints a transcript (command, output, PASS/FAIL).
 # Exits non-zero on the first FAIL. On exit (also on failure) it runs
 # `docker compose down -v --rmi local`, removes the Postfix image and the
 # untracked .run/ copies, unless --keep is given.
@@ -22,7 +22,7 @@ for a in "$@"; do
 	esac
 done
 
-P=keepia-proto3
+P=nuntius-proto3
 SESS_LOG=.run/session.log
 C() { docker compose -p "$P" "$@"; }
 X() { local s=$1; shift; docker compose -p "$P" exec -T "$s" "$@"; }
@@ -137,7 +137,7 @@ pop3_login() {
 # mail <rcpt> <message-id>: a synthetic message through Postfix's sendmail.
 mail() {
 	step "printf 'From: sender@example.test ... Message-ID: <$2>' | E sendmail -f sender@example.test $1"
-	printf 'From: sender@example.test\nTo: %s\nSubject: keepia-proto3 %s\nMessage-ID: <%s>\n\nSynthetic test message.\n' \
+	printf 'From: sender@example.test\nTo: %s\nSubject: nuntius-proto3 %s\nMessage-ID: <%s>\n\nSynthetic test message.\n' \
 		"$1" "$2" "$2" | E sendmail -f sender@example.test "$1"
 }
 # msgid_on <store> <user> <message-id>: number of messages with that id.
@@ -162,12 +162,12 @@ cleanup() {
 	[ -n "${SESS_PID_SAVED:-}" ] && kill "$SESS_PID_SAVED" 2>/dev/null
 	if [ "$KEEP" = 1 ]; then
 		printf '\n--keep: project %s left running; clean up with ./run.sh after\n' "$P"
-		printf 'docker compose -p %s down -v --rmi local; docker image rm keepia-proto3-postfix\n' "$P"
+		printf 'docker compose -p %s down -v --rmi local; docker image rm nuntius-proto3-postfix\n' "$P"
 		exit "$rc"
 	fi
 	printf '\n=== Cleanup\n'
-	run docker compose -p keepia-proto3 down -v --rmi local
-	run docker image rm keepia-proto3-postfix
+	run docker compose -p nuntius-proto3 down -v --rmi local
+	run docker image rm nuntius-proto3-postfix
 	rm -f .run/session.log
 	rm -f .run/routing/routing.passwd .run/store/users.passwd .run/edge.d/cache.conf .run/edge.d/storage.conf
 	rmdir .run/routing .run/store .run/edge.d .run
@@ -182,10 +182,10 @@ cp edge/routing/routing.passwd .run/routing/routing.passwd
 cp store/users.passwd .run/store/users.passwd
 if [ -n "${PROTO3_CA_BUNDLE:-}" ]; then
 	run docker build -q --network host --build-arg HTTPS_PROXY \
-		--secret id=ca,src="$PROTO3_CA_BUNDLE" -t keepia-proto3-postfix ./postfix ||
+		--secret id=ca,src="$PROTO3_CA_BUNDLE" -t nuntius-proto3-postfix ./postfix ||
 		fail "Postfix image build"
 else
-	run docker build -q -t keepia-proto3-postfix ./postfix || fail "Postfix image build"
+	run docker build -q -t nuntius-proto3-postfix ./postfix || fail "Postfix image build"
 fi
 run C up -d --wait || fail "compose up --wait"
 pass "docker compose up -d --wait returned 0"
@@ -501,14 +501,14 @@ has edge "$mE" "carol.*Failed to initialize user" || fail "no 'Failed to initial
 has edge "$mE" "Saved" && fail "the edge saved mail"
 [ "$(count postfix "$mP" 'status=bounced|postfix/bounce')" = 0 ] || fail "Postfix bounced carol"
 pass "carol: 451 4.3.0 after DATA, deferred, no bounce; edge: Failed to initialize user, no Saved"
-run docker run --rm --network none --entrypoint find -v keepia-proto3_edge-vmail:/v:ro keepia-proto3-postfix /v -type f
-[ -z "$(docker run --rm --network none --entrypoint find -v keepia-proto3_edge-vmail:/v:ro keepia-proto3-postfix /v -type f)" ] ||
+run docker run --rm --network none --entrypoint find -v nuntius-proto3_edge-vmail:/v:ro nuntius-proto3-postfix /v -type f
+[ -z "$(docker run --rm --network none --entrypoint find -v nuntius-proto3_edge-vmail:/v:ro nuntius-proto3-postfix /v -type f)" ] ||
 	fail "files on the edge's /srv/vmail"
 pass "the edge's /srv/vmail volume has no file"
-run docker diff keepia-proto3-edge-1
+run docker diff nuntius-proto3-edge-1
 # Allowed: /run, /tmp, and the mount points Docker creates for the edge's two
 # bind-mounted directories (/etc/dovecot/routing, /etc/dovecot/edge.d).
-d=$(docker diff keepia-proto3-edge-1 | grep -vE '^[ACD] /(run|tmp)(/|$)|^C /etc$|^C /etc/dovecot$|^A /etc/dovecot/(routing|edge\.d)$')
+d=$(docker diff nuntius-proto3-edge-1 | grep -vE '^[ACD] /(run|tmp)(/|$)|^C /etc$|^C /etc/dovecot$|^A /etc/dovecot/(routing|edge\.d)$')
 [ -z "$d" ] || { echo "$d" | show; fail "docker diff shows changes outside /run, /tmp and the mount points"; }
 pass "docker diff: no change outside /run, /tmp and the two mount points"
 echo "--- counter-proof 7: the same edge WITH mail storage stores carol's mail on the edge"
@@ -519,8 +519,8 @@ mP=$(mark postfix)
 run E postqueue -f
 wait_until 60 "carol delivered" has postfix "$mP" "to=<carol@example.test>.*status=sent"
 lines postfix "$mP" "to=<carol@example.test>"
-run docker run --rm --network none --entrypoint find -v keepia-proto3_edge-vmail:/v:ro keepia-proto3-postfix /v -path '*/new/*' -type f
-[ -n "$(docker run --rm --network none --entrypoint find -v keepia-proto3_edge-vmail:/v:ro keepia-proto3-postfix /v -path '*/new/*' -type f)" ] ||
+run docker run --rm --network none --entrypoint find -v nuntius-proto3_edge-vmail:/v:ro nuntius-proto3-postfix /v -path '*/new/*' -type f
+[ -n "$(docker run --rm --network none --entrypoint find -v nuntius-proto3_edge-vmail:/v:ro nuntius-proto3-postfix /v -path '*/new/*' -type f)" ] ||
 	fail "counter-proof 7: nothing stored on the edge"
 pass "counter-proof 7: with storage settings the edge answers 250 Saved and stores carol's mail on itself (finding F3)"
 run rm -f .run/edge.d/storage.conf
@@ -576,7 +576,7 @@ cp store/users.passwd .run/store/users.passwd
 ###########################################################################
 check "Resources (F7)"
 run docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}' \
-	keepia-proto3-edge-1 keepia-proto3-store-a-1 keepia-proto3-store-b-1 keepia-proto3-postfix-1
-run docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' keepia-proto3-postfix
+	nuntius-proto3-edge-1 nuntius-proto3-store-a-1 nuntius-proto3-store-b-1 nuntius-proto3-postfix-1
+run docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' nuntius-proto3-postfix
 
 printf '\nALL CHECKS PASSED\n'

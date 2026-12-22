@@ -12,18 +12,18 @@ func env(m map[string]string) func(string) string {
 
 func TestLoadDefaults(t *testing.T) {
 	c := Load(env(nil))
-	if c.Listen != DefaultListen || c.LogLevel != DefaultLogLevel || c.DatabaseURL != "" || c.KEKFile != "/var/lib/keepia/kek/kek" ||
-		c.ControlGateDir != "/var/lib/keepia/control-gate" {
+	if c.Listen != DefaultListen || c.LogLevel != DefaultLogLevel || c.DatabaseURL != "" || c.KEKFile != "/var/lib/nuntius/kek/kek" ||
+		c.ControlGateDir != "/var/lib/nuntius/control-gate" {
 		t.Errorf("defaults: %+v", c)
 	}
 	c = Load(env(map[string]string{
-		EnvDatabaseURL:    "postgres://db/keepia",
+		EnvDatabaseURL:    "postgres://db/nuntius",
 		EnvListen:         "0.0.0.0:9000",
 		EnvLogLevel:       "debug",
 		EnvKEKFile:        "/k/kek",
 		EnvControlGateDir: "/k/gate",
 	}))
-	if c.Listen != "0.0.0.0:9000" || c.LogLevel != "debug" || c.DatabaseURL != "postgres://db/keepia" || c.KEKFile != "/k/kek" ||
+	if c.Listen != "0.0.0.0:9000" || c.LogLevel != "debug" || c.DatabaseURL != "postgres://db/nuntius" || c.KEKFile != "/k/kek" ||
 		c.ControlGateDir != "/k/gate" {
 		t.Errorf("from the environment: %+v", c)
 	}
@@ -34,8 +34,8 @@ func TestRequireDatabaseURL(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), EnvDatabaseURL) {
 		t.Errorf("missing URL: %v, want an error naming %s", err, EnvDatabaseURL)
 	}
-	u, err := Load(env(map[string]string{EnvDatabaseURL: "postgres://db/keepia"})).RequireDatabaseURL()
-	if err != nil || u != "postgres://db/keepia" {
+	u, err := Load(env(map[string]string{EnvDatabaseURL: "postgres://db/nuntius"})).RequireDatabaseURL()
+	if err != nil || u != "postgres://db/nuntius" {
 		t.Errorf("set URL: %q, %v", u, err)
 	}
 }
@@ -72,7 +72,7 @@ func TestLoadGateAllocations(t *testing.T) {
 		{"", "172.20.0.0/24"},
 		{"10.20.0.1/24,bad", " 172.20.0.0/24"},
 	} {
-		cfg := Load(env(map[string]string{"KEEPIA_MESH_PREFIXES": tc.mesh, "KEEPIA_EDGE_PRIVATE_PREFIXES": tc.edge}))
+		cfg := Load(env(map[string]string{"NUNTIUS_MESH_PREFIXES": tc.mesh, "NUNTIUS_EDGE_PRIVATE_PREFIXES": tc.edge}))
 		if cfg.MeshPrefixes != tc.mesh || cfg.EdgePrivatePrefixes != tc.edge {
 			t.Fatalf("allocation environment mapping: mesh=%q edge=%q, want %q / %q", cfg.MeshPrefixes, cfg.EdgePrivatePrefixes, tc.mesh, tc.edge)
 		}

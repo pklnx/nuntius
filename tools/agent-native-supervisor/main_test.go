@@ -279,13 +279,13 @@ func TestSupervisorHardDeadline(t *testing.T) {
 
 func TestNativeInvocationValidation(t *testing.T) {
 	for _, tc := range []struct{ name, key, value, want string }{
-		{"dedicated", "KEEPIA_AGENT_NATIVE", "0", "dedicated invocation"},
+		{"dedicated", "NUNTIUS_AGENT_NATIVE", "0", "dedicated invocation"},
 		{"phase", "AGENT_NATIVE_PHASE", "other", "invalid fixture phase"},
 		{"address", "AGENT_EDGE_PRIVATE", "192.0.2.1", "invalid private edge address"},
 		{"prefix", "AGENT_MESH_PREFIX", "10.40.0.0/16", "invalid private fixture prefix"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for k, v := range map[string]string{"KEEPIA_AGENT_NATIVE": "1", "AGENT_NATIVE_PHASE": "refusal", "AGENT_EDGE_PRIVATE": "10.20.0.2", "AGENT_CONTROL_PREFIX": "10.10.0.0/24", "AGENT_EDGE_PREFIX": "10.20.0.0/24", "AGENT_STORE_PREFIX": "10.30.0.0/24", "AGENT_MESH_PREFIX": "10.40.0.0/24"} {
+			for k, v := range map[string]string{"NUNTIUS_AGENT_NATIVE": "1", "AGENT_NATIVE_PHASE": "refusal", "AGENT_EDGE_PRIVATE": "10.20.0.2", "AGENT_CONTROL_PREFIX": "10.10.0.0/24", "AGENT_EDGE_PREFIX": "10.20.0.0/24", "AGENT_STORE_PREFIX": "10.30.0.0/24", "AGENT_MESH_PREFIX": "10.40.0.0/24"} {
 				t.Setenv(k, v)
 			}
 			t.Setenv(tc.key, tc.value)

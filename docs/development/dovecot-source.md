@@ -22,20 +22,20 @@ core commit `0cbb641`):
   on the edge, C13 ends: a root master with CHOWN KILL SETGID SETUID
   SYS_CHROOT chroots the login processes ([edge
   service](edge-service.md#privileges));
-- no Lua module path: `deploy/edge/dovecot/keepia.lua` loads rxi/json.lua and
+- no Lua module path: `deploy/edge/dovecot/nuntius.lua` loads rxi/json.lua and
   the adapter below from their fixed image paths, as the provider fixture
   does;
 - the same uid and gid 1000 (`vmail`) and `VOLUME /srv/vmail`, and
   `/var/lib/dovecot` owned by 1000, so existing `store-mail`, `store-index`,
   `store-users` and `edge-vmail` volumes keep working unchanged;
   pklnx/nuntius#49 adds the user `dovenull` (2527) and the groups
-  `keepia-edge-auth` (2526) and `keepia-dovecot-api` (2528), and
+  `nuntius-edge-auth` (2526) and `nuntius-dovecot-api` (2528), and
   `/run/dovecot` is 1000:1000 0755 (with 0700 a root master would repair
   it at start);
 - store Dovecot runs every process as uid 1000 (a rootless master cannot
   give login processes another uid, drop a group for them or chroot them);
   edge Dovecot separates them with a root master and the start check
-  `keepia-dovecot-start edge` (pklnx/nuntius#49). What that rests on in
+  `nuntius-dovecot-start edge` (pklnx/nuntius#49). What that rests on in
   2.4.5, measured: anvil kicks a proxied session over the login process's
   own anvil connection (`anvil-connect-limit`, kick type A; not the
   `srv.*-login/<pid>` admin socket) only with `client_limit > 1` and
@@ -80,10 +80,10 @@ fail before writes. Release configure scripts, Makefiles and generated C files
 are never copied over the Git tree.
 
 The reviewed patch series removes mutable Unicode/manual download recipes and
-sets the distinct **`2.4.ABIv5-keepia-foundation-v1`** ABI. Zero fuzz and zero
+sets the distinct **`2.4.ABIv5-nuntius-foundation-v1`** ABI. Zero fuzz and zero
 offset are required. Its patch digests and resulting source listing are recorded
 before bootstrap. This ABI intentionally has **no lifetime capability**. #157
-owns the different final `2.4.ABIv5-keepia-lifetime-v1` ABI, inherited descriptors,
+owns the different final `2.4.ABIv5-nuntius-lifetime-v1` ABI, inherited descriptors,
 ledger, DRAIN and complete final role profiles; A's image must not masquerade as
 that output. No upstream version, config/storage version or protocol is changed.
 
@@ -92,7 +92,7 @@ CI bake step. Non-download steps have `--network=none`. Autoreconf and the exact
 `configure.args` use Lua5.4, OpenSSL3, sodium, zlib/LZ4/ZSTD, cap, ICU and PCRE2;
 the pinned Git Unicode generator processes the released data. `WGET`/`RPCGEN`
 are `/bin/false`. No networked bootstrap or automatic feature fallback is
-allowed. The selected Debian packages use unchanged `keepia-apt-install`;
+allowed. The selected Debian packages use unchanged `nuntius-apt-install`;
 versions are recorded, not independently pinned. This is not a claim of
 time-independent byte-for-byte reproducibility of Debian resolution.
 
@@ -104,8 +104,8 @@ Development headers, archives, libtool and pkg-config material are excluded.
 Debug symbols are retained in their corresponding binaries; no untracked debug
 artifact is needed. The installed byte inventory, configure output/header,
 hardening evidence, patch/source manifests and separate build-package inventory
-are under `/usr/share/doc/keepia-dovecot/build`. Runtime package provenance stays
-in `/usr/share/keepia/packages.txt`. The install check resolves every installed
+are under `/usr/share/doc/nuntius-dovecot/build`. Runtime package provenance stays
+in `/usr/share/nuntius/packages.txt`. The install check resolves every installed
 ELF and requires every selected program/module; dlopen/plugin initialization is
 also exercised by the isolated native fixture.
 
@@ -113,7 +113,7 @@ also exercised by the isolated native fixture.
 
 The entrypoint is `tini -- dovecot -F`, uid/gid1000, with pre-owned mail, index
 and run directories; edge Dovecot replaces the command with
-`keepia-dovecot-start edge` and runs as 0:0 (pklnx/nuntius#49). There is no runtime chown, setuid helper, file capability,
+`nuntius-dovecot-start edge` and runs as 0:0 (pklnx/nuntius#49). There is no runtime chown, setuid helper, file capability,
 wrapper supervisor or generic active config. Root-owned loader configuration
 names only `/usr/lib/dovecot`. The role mounts and hard caps of the Compose
 template did not change with the switch.
@@ -144,7 +144,7 @@ all admitted raw non-NUL byte classes are preserved, including invalid UTF-8.
 Username bytes are escaped without normalization; the existing Go receiver
 retains its UTF-8 refusal. The native fixture checks escaped ASCII, malformed
 escapes/Unicode/type/size/shape refusals, and base64 round-trips at1/72/1024 bytes.
-`keepia.lua` (pklnx/nuntius#34) does the strict outer response parsing itself and
+`nuntius.lua` (pklnx/nuntius#34) does the strict outer response parsing itself and
 uses the adapter for string decoding and request encoding; production password
 compatibility is `scripts/edge-password-test.sh` on this image.
 
@@ -161,7 +161,7 @@ python3 images/dovecot/source_test.py
 go test ./tools/release-sources
 go vet ./tools/release-sources
 bash -n scripts/image-test.sh
-sh -n images/dovecot/build.sh images/dovecot/check-install images/dovecot/keepia-health
+sh -n images/dovecot/build.sh images/dovecot/check-install images/dovecot/nuntius-health
 ```
 
 Deliberate wrong-source, wrong-mode, unsafe auxiliary entry, patch-drift and

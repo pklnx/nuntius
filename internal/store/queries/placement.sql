@@ -3,7 +3,7 @@
 -- (CD5, CD-C2); every check below uses that same predicate.
 
 -- The ranking (#93): the lowest sum of placement weights (an unlimited
--- mailbox weighs keepia_placement_weight(0), 10 GiB), then the fewest
+-- mailbox weighs nuntius_placement_weight(0), 10 GiB), then the fewest
 -- mailboxes, then the gate name in byte order; the id breaks any tie.
 -- Disabled mailboxes count: they still occupy the store.
 -- name: ChooseStore :one
@@ -13,7 +13,7 @@ JOIN servers sv ON sv.id = s.server_id
 LEFT JOIN mailboxes m ON m.store_id = s.id
 WHERE s.state = 'active' AND sv.removed_at IS NULL
 GROUP BY s.id
-ORDER BY coalesce(sum(keepia_placement_weight(m.quota_bytes)), 0), count(m.id), s.gate_name COLLATE "C", s.id
+ORDER BY coalesce(sum(nuntius_placement_weight(m.quota_bytes)), 0), count(m.id), s.gate_name COLLATE "C", s.id
 LIMIT 1;
 
 -- The store that --store names, and whether it is eligible.

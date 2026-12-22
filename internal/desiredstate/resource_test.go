@@ -22,7 +22,7 @@ import (
 func BenchmarkPublicationMaximum(b *testing.B) {
 	for _, edges := range []int{1, 64} {
 		b.Run(fmt.Sprintf("edges-%d", edges), func(b *testing.B) {
-			if os.Getenv("CI") != "" && os.Getenv("KEEPIA_PUBLICATION_RESOURCE_NATIVE") != "1" {
+			if os.Getenv("CI") != "" && os.Getenv("NUNTIUS_PUBLICATION_RESOURCE_NATIVE") != "1" {
 				b.Fatal("CI publication benchmark requires the native control-budget cgroup")
 			}
 			if b.N != 1 {
@@ -58,7 +58,7 @@ func BenchmarkPublicationMaximum(b *testing.B) {
 			cpu := usage.Utime.Nano() + usage.Stime.Nano() - usageBefore.Utime.Nano() - usageBefore.Stime.Nano()
 			b.ReportMetric(float64(cpu)/1e6, "publish-cpu-ms")
 			b.Logf("edges=%d rendered=%d db_bytes=%d elapsed=%s process_peak_RSS_bytes=%d wrote=%v err=%v", edges, renderedEdges.Load(), size, elapsed, usage.Maxrss*1024, wrote, err)
-			if os.Getenv("KEEPIA_PUBLICATION_RESOURCE_NATIVE") == "1" {
+			if os.Getenv("NUNTIUS_PUBLICATION_RESOURCE_NATIVE") == "1" {
 				reportPublicationCgroup(b, edges)
 			}
 			if err != nil || !wrote {

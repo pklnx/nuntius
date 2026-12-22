@@ -95,7 +95,7 @@ func (q *Queries) LockServerStores(ctx context.Context, serverID int64) ([]Store
 }
 
 const notifyDesiredState = `-- name: NotifyDesiredState :exec
-NOTIFY keepia_desired_state
+NOTIFY nuntius_desired_state
 `
 
 func (q *Queries) NotifyDesiredState(ctx context.Context) error {

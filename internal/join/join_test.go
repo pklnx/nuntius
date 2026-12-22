@@ -112,7 +112,7 @@ func TestTokenFormat(t *testing.T) {
 	body := s[len(join.TokenPrefix):]
 	for name, bad := range map[string]string{
 		"no prefix":      body,
-		"version 2":      "keepia-join-v2." + body,
+		"version 2":      "nuntius-join-v2." + body,
 		"short":          s[:len(s)-1],
 		"long":           s + "A",
 		"bad base64":     s[:len(s)-1] + "*",
@@ -185,7 +185,7 @@ func TestRedeem(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := e.scalar(t, "SELECT id FROM servers WHERE name = 's1'")
-	if len(cert.URIs) != 1 || cert.URIs[0].String() != "keepia:agent:"+strconv.FormatInt(id, 10) || !key.PublicKey.Equal(cert.PublicKey) {
+	if len(cert.URIs) != 1 || cert.URIs[0].String() != "nuntius:agent:"+strconv.FormatInt(id, 10) || !key.PublicKey.Equal(cert.PublicKey) {
 		t.Errorf("agent certificate URI %v", cert.URIs)
 	}
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: pool(e.keys.Anchor(pki.AnchorAgent).Cert), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, CurrentTime: now}); err != nil {

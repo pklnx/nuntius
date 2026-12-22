@@ -31,7 +31,7 @@ func storeViewFixture(t *testing.T, users int, generation int64) ([]byte, StoreP
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := StorePayload{GateName: "store-one.store.keepia.internal", Users: []User{}, MasterUser: "keepia-master", MasterHash: "{ARGON2ID}$argon2id$v=19$m=65536,t=3,p=1$" + base64.RawStdEncoding.EncodeToString(make([]byte, 16)) + "$" + base64.RawStdEncoding.EncodeToString(make([]byte, 32)), MailCryptPrivate: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})), MailCryptPublic: string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: public})), Certificates: []Certificate{}, Trust: []Trust{}}
+	p := StorePayload{GateName: "store-one.store.nuntius.internal", Users: []User{}, MasterUser: "nuntius-master", MasterHash: "{ARGON2ID}$argon2id$v=19$m=65536,t=3,p=1$" + base64.RawStdEncoding.EncodeToString(make([]byte, 16)) + "$" + base64.RawStdEncoding.EncodeToString(make([]byte, 32)), MailCryptPrivate: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})), MailCryptPublic: string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: public})), Certificates: []Certificate{}, Trust: []Trust{}}
 	domain := strings.Repeat("a", 59) + "." + strings.Repeat("b", 59) + "." + strings.Repeat("c", 59) + ".test"
 	for i := 1; i <= users; i++ {
 		p.Users = append(p.Users, User{ID: int64(i), Address: fmt.Sprintf("u%060d@%s", i, domain), Quota: 1024 + generation, State: "active", DomainActive: false})

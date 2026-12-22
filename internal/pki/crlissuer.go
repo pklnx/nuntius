@@ -25,7 +25,7 @@ const ReissueAge = 23 * time.Hour
 //  3. the numbers and the revoked, unexpired certificates of each anchor;
 //  4. sign each list with number = old + 1 (1 for the first);
 //  5. store them;
-//  6. NOTIFY keepia_crl;
+//  6. NOTIFY nuntius_crl;
 //  7. COMMIT.
 //
 // Step 3 starts after the lock is granted, so it sees every revocation

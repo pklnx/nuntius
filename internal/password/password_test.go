@@ -267,7 +267,7 @@ func TestValidateStoredRefuses(t *testing.T) {
 }
 
 // The password rule (CD6), in Go; the CLI cases of test 10 run through
-// keepia-mail.
+// nuntius.
 func TestCheck(t *testing.T) {
 	for _, ok := range []string{
 		strings.Repeat("a", 12), strings.Repeat("ä", 12), strings.Repeat("a", 256), strings.Repeat("ß", 256), "with a space 1",

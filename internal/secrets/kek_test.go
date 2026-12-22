@@ -108,7 +108,7 @@ func TestLoadKEKRefuses(t *testing.T) {
 		"mode 0440":      func(p string) { writeFile(t, p, good, 0o440) },
 		"mode 0404":      func(p string) { writeFile(t, p, good, 0o404) },
 		"mode 0644":      func(p string) { writeFile(t, p, good, 0o644) },
-		"wrong prefix":   func(p string) { writeFile(t, p, "keepia-kek-v2 "+key+"\n", 0o400) },
+		"wrong prefix":   func(p string) { writeFile(t, p, "nuntius-kek-v2 "+key+"\n", 0o400) },
 		"31 key bytes":   func(p string) { writeFile(t, p, b64(31), 0o400) },
 		"33 key bytes":   func(p string) { writeFile(t, p, b64(33), 0o400) },
 		"trailing data":  func(p string) { writeFile(t, p, good+"x", 0o400) },

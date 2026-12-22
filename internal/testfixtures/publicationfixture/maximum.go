@@ -103,7 +103,7 @@ func maximum(tb testing.TB, edges int, longNames bool, databaseURL string, issue
 			tb.Fatal(err)
 		}
 	}
-	if err := st.SetStoreState(ctx, "store-one.store.keepia.internal", store.StoreActive); err != nil {
+	if err := st.SetStoreState(ctx, "store-one.store.nuntius.internal", store.StoreActive); err != nil {
 		tb.Fatal(err)
 	}
 	if _, err := st.CreateGroup(ctx, "customer"); err != nil {

@@ -6,20 +6,20 @@
 # M2, M2-CPU, M3 a–e, M4 and N5, then every counter-proof of the plan's
 # table in place (mutation → named check fails → restore → passes).
 #
-#   KEEPIA_DOVECOT_TEST_IMAGE  verified mail-dovecot image ID
-#   KEEPIA_GATE_TEST_IMAGE     verified Keepia image ID (the gates; the
+#   NUNTIUS_DOVECOT_TEST_IMAGE  verified mail-dovecot image ID
+#   NUNTIUS_GATE_TEST_IMAGE     verified Keepia image ID (the gates; the
 #                              probe runs in it as a static binary)
 #
 # Synthetic users, keys and certificates only. Every container, network
 # and volume is created by this run and removed at its end. Results:
 # docs/development/dovecot-reload.md.
 set -euo pipefail
-: "${KEEPIA_DOVECOT_TEST_IMAGE:?set the verified mail-dovecot image ID}"
-: "${KEEPIA_GATE_TEST_IMAGE:?set the verified Keepia image ID}"
+: "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified mail-dovecot image ID}"
+: "${NUNTIUS_GATE_TEST_IMAGE:?set the verified Keepia image ID}"
 cd "$(dirname "$0")/.."
 # Both images by their verified ID (sha256:<64 hex>), never a tag: the
 # source-built mail-dovecot and the Keepia image (#50).
-for id in "$KEEPIA_DOVECOT_TEST_IMAGE" "$KEEPIA_GATE_TEST_IMAGE"; do
+for id in "$NUNTIUS_DOVECOT_TEST_IMAGE" "$NUNTIUS_GATE_TEST_IMAGE"; do
 	id_hex=${id#sha256:}
 	case "$id ${#id_hex}" in
 	sha256:*' 64') ;;
@@ -29,8 +29,8 @@ for id in "$KEEPIA_DOVECOT_TEST_IMAGE" "$KEEPIA_GATE_TEST_IMAGE"; do
 	*[!0-9a-f]*) echo "expected a verified image ID (sha256:<64 hex>), got $id" >&2; exit 1 ;;
 	esac
 done
-dimg=$KEEPIA_DOVECOT_TEST_IMAGE
-gimg=$KEEPIA_GATE_TEST_IMAGE
+dimg=$NUNTIUS_DOVECOT_TEST_IMAGE
+gimg=$NUNTIUS_GATE_TEST_IMAGE
 fixture=scripts/testdata/dovecot-reload
 # Edge limits (maintainer, #2, 2026-12-06): 384 MiB, pids 200, and a
 # 32 MiB base_dir tmpfs, where every generation keeps a configuration dump.
@@ -45,7 +45,7 @@ base_dir_size=32m
 # override it while developing.
 gate_mem=${RELOAD_GATE_MEM:-256m}
 gate_gomemlimit=${RELOAD_GATE_GOMEMLIMIT:-192MiB}
-p="keepia-reload-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+p="nuntius-reload-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 failures=0
 containers=()
 volumes=()
@@ -165,8 +165,8 @@ setup() {
 	for g in edge-gate store-gate sink-gate; do new_volume "$g-pki"; new_volume "$g-status"; done
 	containers+=("$p-init")
 	for g in edge-gate store-gate sink-gate; do
-		docker create --name "$p-init" --pull never --network none -v "$p-$g-pki:/var/lib/keepia/gate" \
-			-v "$p-$g-status:/var/lib/keepia/gate-status" "$gimg" >/dev/null
+		docker create --name "$p-init" --pull never --network none -v "$p-$g-pki:/var/lib/nuntius/gate" \
+			-v "$p-$g-status:/var/lib/nuntius/gate-status" "$gimg" >/dev/null
 		docker rm "$p-init" >/dev/null
 	done
 	for v in state edge-agent store-agent sink-agent; do own "$v" 65532:1000 0750; done
@@ -201,31 +201,31 @@ setup() {
 			for u in "${store_users[@]}" "${sink_users[@]}"; do
 				base=20000
 				[[ $u == k* ]] && base=20004
-				printf '%s:%s::::::proxy=y host=s1.store.keepia.internal hostip=%s port=%d ssl=yes master=keepia-proxy pass=%s\n' \
+				printf '%s:%s::::::proxy=y host=s1.store.nuntius.internal hostip=%s port=%d ssl=yes master=nuntius-proxy pass=%s\n' \
 					"$u" "$edge_hash" "$edge_gate" $((base + port)) "$master_password"
 			done
 		} | put "$p-edge-static" "passdb-$proto" 0:0 0444
 	done
 	helper --user 0:0 -v "$p-edge-static:/v" --entrypoint sh "$dimg" -c 'mkdir -p /v/fixture && mv /v/passdb-* /v/fixture/'
 	users_file=$(for u in "${store_users[@]}" "${sink_users[@]}"; do printf '%s:%s::::::\n' "$u" "$store_hash"; done)
-	master_file=$(printf 'keepia-proxy:%s::::::\nkeepia-probe:%s::::::\n' "$master_hash" "$master_hash")
+	master_file=$(printf 'nuntius-proxy:%s::::::\nnuntius-probe:%s::::::\n' "$master_hash" "$master_hash")
 	for r in store sink; do
 		printf '%s\n' "$users_file" | put "$p-$r-agent" users 65532:1000 0440
 		printf '%s\n' "$master_file" | put "$p-$r-agent" master 65532:1000 0440
 	done
-	put "$p-edge-static" keepia-dovecot-start 0:0 0555 <"$fixture/keepia-dovecot-start"
-	for r in store sink; do put "$p-$r-static" keepia-dovecot-start 0:0 0555 <"$fixture/keepia-dovecot-start"; done
+	put "$p-edge-static" nuntius-dovecot-start 0:0 0555 <"$fixture/nuntius-dovecot-start"
+	for r in store sink; do put "$p-$r-static" nuntius-dovecot-start 0:0 0555 <"$fixture/nuntius-dovecot-start"; done
 
 	# Gate material: bundle 1 on both store gates, routes on the edge gate.
 	publish store-gate 1 both
 	publish sink-gate 1 both
 	jq -nc --arg s "$store_gate_mesh" --arg k "$sink_gate_mesh" '{version: 1, listeners: [
-		{port: 20000, remote: ($s + ":7143"), store: "s1.store.keepia.internal"},
-		{port: 20001, remote: ($s + ":7110"), store: "s1.store.keepia.internal"},
-		{port: 20002, remote: ($s + ":7024"), store: "s1.store.keepia.internal"},
-		{port: 20004, remote: ($k + ":7143"), store: "s2.store.keepia.internal"},
-		{port: 20005, remote: ($k + ":7110"), store: "s2.store.keepia.internal"},
-		{port: 20006, remote: ($k + ":7024"), store: "s2.store.keepia.internal"}]}' |
+		{port: 20000, remote: ($s + ":7143"), store: "s1.store.nuntius.internal"},
+		{port: 20001, remote: ($s + ":7110"), store: "s1.store.nuntius.internal"},
+		{port: 20002, remote: ($s + ":7024"), store: "s1.store.nuntius.internal"},
+		{port: 20004, remote: ($k + ":7143"), store: "s2.store.nuntius.internal"},
+		{port: 20005, remote: ($k + ":7110"), store: "s2.store.nuntius.internal"},
+		{port: 20006, remote: ($k + ":7024"), store: "s2.store.nuntius.internal"}]}' |
 		put "$p-edge-gate-pki" egress.json 65532:65532 0444
 	printf '1\n' | put "$p-edge-gate-pki" generation 65532:65532 0444
 
@@ -287,14 +287,14 @@ publish() {
 
 # gate <name> <role> <private prefix> <private ip> <mesh ip> <target> <max-conns>
 gate() {
-	local args=(gate --role "$2" --private "$4" --dir /var/lib/keepia/gate --control "$control_mesh" --mesh-net "$mesh_subnet" --max-conns "$7")
+	local args=(gate --role "$2" --private "$4" --dir /var/lib/nuntius/gate --control "$control_mesh" --mesh-net "$mesh_subnet" --max-conns "$7")
 	[ "$2" != store ] || args+=(--mesh "$5" --target "$6")
 	local mem=$gate_mem
 	[ "$1" != edge-gate ] || mem=${RELOAD_EDGE_GATE_MEM:-$gate_mem}
 	docker create --name "$p-$1" --pull never --network "$p-${1%-gate}" --ip "$4" --user 65532:65532 --cap-drop ALL \
 		--security-opt no-new-privileges:true --read-only --memory "$mem" --memory-swap "$mem" --pids-limit 64 \
-		-e GOMEMLIMIT="$gate_gomemlimit" -e GOMAXPROCS=2 -v "$p-$1-pki:/var/lib/keepia/gate:ro" \
-		-v "$p-$1-status:/var/lib/keepia/gate-status" "$gimg" "${args[@]}" >/dev/null
+		-e GOMEMLIMIT="$gate_gomemlimit" -e GOMAXPROCS=2 -v "$p-$1-pki:/var/lib/nuntius/gate:ro" \
+		-v "$p-$1-status:/var/lib/nuntius/gate-status" "$gimg" "${args[@]}" >/dev/null
 	containers+=("$p-$1")
 	docker network connect --ip "$5" "$p-mesh" "$p-$1"
 	docker start "$p-$1" >/dev/null
@@ -330,19 +330,19 @@ new_edge_set() {
 		chmod 0750 "$d"' _ "$edge_set" "$1" "$2"
 }
 
-# The agent-shaped pointer keepia.conf (plan, design 2), written last.
+# The agent-shaped pointer nuntius.conf (plan, design 2), written last.
 # edge_greeting_token overrides the per-start token (counter-proof).
 write_edge_conf() {
-	local set=${1:-$edge_set} d=/var/lib/keepia/edge-dovecot/sets
-	local token=${edge_greeting_token:-'%{env:KEEPIA_START}'}
+	local set=${1:-$edge_set} d=/var/lib/nuntius/edge-dovecot/sets
+	local token=${edge_greeting_token:-'%{env:NUNTIUS_START}'}
 	printf '%s\n' "ssl_client_cert_file = $d/$set/client.pem" "ssl_client_key_file = $d/$set/client.pem" \
 		"ssl_client_ca_file = $d/$set/trust.pem" "ssl_server_cert_file = $d/$set/public.pem" \
 		"ssl_server_key_file = $d/$set/public.pem" "doveadm_api_key = $api_key" \
-		"login_greeting = Keepia ready $edge_t $token" | put "$p-edge-agent" keepia.conf 65532:1000 0440
+		"login_greeting = Nuntius ready $edge_t $token" | put "$p-edge-agent" nuntius.conf 65532:1000 0440
 }
 write_store_conf() {
-	printf '%s\n' "doveadm_api_key = $api_key" "login_greeting = Keepia ready $2 %{env:KEEPIA_START}" |
-		put "$p-$1-agent" keepia.conf 65532:1000 0440
+	printf '%s\n' "doveadm_api_key = $api_key" "login_greeting = Nuntius ready $2 %{env:NUNTIUS_START}" |
+		put "$p-$1-agent" nuntius.conf 65532:1000 0440
 }
 # dovecot_static <yes|no>: the static dovecot.conf with shutdown_clients.
 dovecot_static() {
@@ -354,7 +354,7 @@ dovecot_static() {
 }
 # dovecot_create <role> <prefix> <ip> <memory> <pids>: production limits
 # (plan, step 1): cpus 2, no capabilities but SYS_CHROOT, uid 1000,
-# read-only root, no swap; started through keepia-dovecot-start.
+# read-only root, no swap; started through nuntius-dovecot-start.
 dovecot_create() {
 	local role=$1 dir=store-dovecot
 	[ "$role" != edge ] || dir=edge-dovecot
@@ -364,8 +364,8 @@ dovecot_create() {
 		--cap-drop ALL --cap-add SYS_CHROOT --security-opt no-new-privileges:true --read-only \
 		--memory "$4" --memory-swap "$4" --pids-limit "$5" --cpus 2 \
 		--tmpfs /run/dovecot:uid=1000,gid=1000,mode=0700,size="$base_dir_size" --tmpfs /tmp:uid=1000,gid=1000,mode=0700,size=16m \
-		-v "$p-$role-static:/etc/dovecot:ro" -v "$p-$role-agent:/var/lib/keepia/$dir:ro" "${mail[@]}" \
-		"$dimg" sh /etc/dovecot/keepia-dovecot-start >/dev/null
+		-v "$p-$role-static:/etc/dovecot:ro" -v "$p-$role-agent:/var/lib/nuntius/$dir:ro" "${mail[@]}" \
+		"$dimg" sh /etc/dovecot/nuntius-dovecot-start >/dev/null
 	containers+=("$p-$role")
 }
 
@@ -1252,12 +1252,12 @@ m3d() {
 		fail "M3d: new password refused for $login_s s (last answer: $login_answer)"
 	fi
 	result "M3d: new user password took $login_s s"
-	# Master data: a new master password for keepia-probe.
+	# Master data: a new master password for nuntius-probe.
 	m2=$(rand_hex)
 	local mh
 	mh=$(docker run --rm --pull never --network none --entrypoint doveadm "$dimg" -O pw -s SSHA256 -p "$m2")
-	printf 'keepia-proxy:%s::::::\nkeepia-probe:%s::::::\n' "$master_hash" "$mh" | put "$p-store-agent" master 65532:1000 0440
-	if login_poll 's000@example.org*keepia-probe' "$m2"; then
+	printf 'nuntius-proxy:%s::::::\nnuntius-probe:%s::::::\n' "$master_hash" "$mh" | put "$p-store-agent" master 65532:1000 0440
+	if login_poll 's000@example.org*nuntius-probe' "$m2"; then
 		pass "M3d: new master password used without a reload (after $login_s s)"
 	else
 		fail "M3d: new master password refused for $login_s s (last answer: $login_answer)"
@@ -1352,7 +1352,7 @@ phase_m4() {
 	s1=$(val "$r" .s)
 	if [ "$s0" = "$s1" ]; then pass "M4 token check restored: S $s0 kept"; else fail "M4 restored token changed: $s0 → $s1"; fi
 	r=$(docker exec "$p-edge" doveconf import_environment 2>&1 || true)
-	if grep -q KEEPIA_START <<<"$r" && grep -q TZ <<<"$r" && grep -q CORE_OUTOFMEM <<<"$r"; then
+	if grep -q NUNTIUS_START <<<"$r" && grep -q TZ <<<"$r" && grep -q CORE_OUTOFMEM <<<"$r"; then
 		pass "M4 import_environment keeps the defaults: $(tr '\n' ' ' <<<"$r" | tr -s ' ' | head -c 300)"
 	else
 		fail "M4 import_environment: $r"

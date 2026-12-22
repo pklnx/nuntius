@@ -18,7 +18,7 @@ var ErrServer = errors.New("the join listener is not control")
 // CheckServer is the first step of a join on the agent (CD22, C5): among
 // the certificates the join listener presents after its leaf, one must be
 // the anchor the token pins (SHA-256 of its SPKI), and the leaf must chain
-// to it with serverAuth, the DNS name control.keepia.internal and a
+// to it with serverAuth, the DNS name control.nuntius.internal and a
 // current validity. Revocation is checked next, against the fetched list
 // (VerifyFetchedLists, CheckLeaf). It returns the leaf and the pinned
 // anchor.
@@ -71,7 +71,7 @@ type Joined struct {
 //  3. only then are the token and the CSR sent;
 //  4. the response must carry the pinned anchor, a service list that
 //     passes CD37 against the fetched one and still clears the leaf, and
-//     an agent certificate for key with the URI keepia:agent:<id>.
+//     an agent certificate for key with the URI nuntius:agent:<id>.
 func Join(ctx context.Context, c Conn, t Token, csrDER []byte, key *ecdsa.PublicKey, now time.Time) (*Joined, error) {
 	leaf, anchor, err := CheckServer(c.PeerCertificates(), t.Pin, now)
 	if err != nil {
@@ -110,7 +110,7 @@ func Join(ctx context.Context, c Conn, t Token, csrDER []byte, key *ecdsa.Public
 	if pub, ok := cert.PublicKey.(*ecdsa.PublicKey); !ok || !pub.Equal(key) {
 		return nil, errors.New("the response's agent certificate is not for this key")
 	}
-	if len(cert.URIs) != 1 || cert.URIs[0].Scheme != "keepia" || !bytes.HasPrefix([]byte(cert.URIs[0].Opaque), []byte(string(pki.PurposeAgent)+":")) {
+	if len(cert.URIs) != 1 || cert.URIs[0].Scheme != "nuntius" || !bytes.HasPrefix([]byte(cert.URIs[0].Opaque), []byte(string(pki.PurposeAgent)+":")) {
 		return nil, errors.New("the response's certificate is not an agent certificate")
 	}
 	return &Joined{AgentCert: cert, ServiceAnchor: anchor, ServiceCRL: crl}, nil

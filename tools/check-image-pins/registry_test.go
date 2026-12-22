@@ -467,7 +467,7 @@ func TestLsRemoteCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("GIT_DIR", "/nonexistent/keepia-git-dir")
+	t.Setenv("GIT_DIR", "/nonexistent/nuntius-git-dir")
 	t.Setenv("GIT_CONFIG_PARAMETERS", "'url.https://example.org/.insteadOf=https://github.com/'")
 	t.Setenv("HOME", t.TempDir())
 	t.Chdir(t.TempDir())

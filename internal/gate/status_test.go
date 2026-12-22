@@ -366,13 +366,13 @@ func BenchmarkStatusReceipt(b *testing.B) {
 }
 
 func TestStatusDirectoryFlags(t *testing.T) {
-	for _, path := range []string{"", "relative", "/var/lib/keepia/gate", "/tmp/../status"} {
+	for _, path := range []string{"", "relative", "/var/lib/nuntius/gate", "/tmp/../status"} {
 		if _, e := ParseFlags(append(storeArgs(), "--status-dir", path)); e == nil {
 			t.Fatalf("unsafe status path accepted: %q", path)
 		}
 	}
 	c, e := ParseFlags(storeArgs())
-	if e != nil || c.StatusDir != "/var/lib/keepia/gate-status" {
+	if e != nil || c.StatusDir != "/var/lib/nuntius/gate-status" {
 		t.Fatalf("status default: %+v %v", c, e)
 	}
 }

@@ -95,7 +95,7 @@ target "unbound" {
   }
 }
 
-# olefy and the two wheels (#44). Keepia's own keepia-health is
+# olefy and the two wheels (#44). Keepia's own nuntius-health is
 # LicenseRef-PolyForm-Strict-1.0.0; the licences of olefy and the wheels
 # apply to the rest of the image's content (#55), read from the pinned
 # wheels' files (#59):
@@ -123,7 +123,7 @@ target "olefy" {
 
 # SOGo and SOPE built from Alinto's release tags (#25). Their licences
 # apply to the image's content; LicenseRef-PolyForm-Strict-1.0.0 covers
-# Keepia's own keepia-health and keepia-sogod (#72 review B, N3).
+# Keepia's own nuntius-health and nuntius-sogod (#72 review B, N3).
 target "sogo" {
   inherits   = ["_common"]
   context    = "images"
@@ -139,7 +139,7 @@ target "sogo" {
 # Coherent source image (#156): edge and store Dovecot and edge-addresses
 # run it (pklnx/nuntius#38). Their own licences apply to Dovecot, to rxi/json.lua and to the build
 # patches in dovecot/patches/ (they modify Dovecot's files);
-# LicenseRef-PolyForm-Strict-1.0.0 to Keepia's own files (keepia-health,
+# LicenseRef-PolyForm-Strict-1.0.0 to Keepia's own files (nuntius-health,
 # loader.conf, json-adapter.lua and the recipe files).
 target "dovecot" {
   inherits   = ["_common"]

@@ -73,8 +73,8 @@ func NativeFiles(a *Active, slot int) (combined, postfix, dovecot []byte, err er
 		return
 	}
 	combined = []byte(a.Key + a.Chain)
-	postfix = fmt.Appendf(nil, "smtpd_tls_chain_files = /var/lib/keepia/public-tls/slot%d.pem\n", slot)
-	dovecot = fmt.Appendf(nil, "ssl_server_cert_file = /var/lib/keepia/public-tls/slot%d-chain.pem\nssl_server_key_file = /var/lib/keepia/public-tls/slot%d-key.pem\n", slot, slot)
+	postfix = fmt.Appendf(nil, "smtpd_tls_chain_files = /var/lib/nuntius/public-tls/slot%d.pem\n", slot)
+	dovecot = fmt.Appendf(nil, "ssl_server_cert_file = /var/lib/nuntius/public-tls/slot%d-chain.pem\nssl_server_key_file = /var/lib/nuntius/public-tls/slot%d-key.pem\n", slot, slot)
 	err = CheckLengths(len(a.Chain), len(a.Key), len(combined), max(len(postfix), len(dovecot)), 0)
 	return
 }
