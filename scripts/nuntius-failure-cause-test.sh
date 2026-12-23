@@ -26,9 +26,9 @@ id=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 trace="+ cd .
 + docker version --format {{.Server.Version}}
 + docker compose --progress quiet config --images postgres nuntius
-+ images=ghcr.io/keepia/mail:dev
++ images=ghcr.io/pklnx/nuntius:dev
 + set -f
-+ docker image inspect -- ghcr.io/keepia/mail:dev
++ docker image inspect -- ghcr.io/pklnx/nuntius:dev
 + set +f
 + docker compose --progress quiet up -d --wait --no-build --pull never postgres
 + docker compose --progress quiet up -d --no-build --pull never nuntius
@@ -110,8 +110,8 @@ check fail 1 "+ cd .
 + docker version --format {{.Server.Version}}
 Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?
 nuntius: the Docker daemon is not reachable (see docker's error above)." "daemon not reachable"
-check fail 1 "+ docker image inspect -- ghcr.io/keepia/mail:dev
-nuntius: the image ghcr.io/keepia/mail:dev (Compose service postgres or nuntius, or a service they depend on) is missing." "image missing"
+check fail 1 "+ docker image inspect -- ghcr.io/pklnx/nuntius:dev
+nuntius: the image ghcr.io/pklnx/nuntius:dev (Compose service postgres or nuntius, or a service they depend on) is missing." "image missing"
 check fail 1 "+ docker compose --progress quiet up -d --wait --no-build --pull never postgres
 container nuntius-postgres-1 is restarting, wait until the container is running
 dependency failed to start: container nuntius-postgres-1 is unhealthy" "postgres up failed"

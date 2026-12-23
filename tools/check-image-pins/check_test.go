@@ -409,7 +409,7 @@ func TestVerifyBuilt(t *testing.T) {
 	const d1 = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 	const c1 = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 	const other = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
-	meta := `{"buildx.build.warnings":[],"postfix":{"image.name":"ghcr.io/keepia/mail-postfix:dev,ghcr.io/keepia/mail-postfix:x","containerimage.digest":"` + d1 + `","containerimage.config.digest":"` + c1 + `"}}`
+	meta := `{"buildx.build.warnings":[],"postfix":{"image.name":"ghcr.io/pklnx/nuntius-postfix:dev,ghcr.io/pklnx/nuntius-postfix:x","containerimage.digest":"` + d1 + `","containerimage.config.digest":"` + c1 + `"}}`
 	cases := []struct {
 		name     string
 		meta     string
@@ -417,15 +417,15 @@ func TestVerifyBuilt(t *testing.T) {
 		findings int
 		want     string
 	}{
-		{"manifest digest (containerd store)", meta, map[string]string{"ghcr.io/keepia/mail-postfix:dev": d1, "ghcr.io/keepia/mail-postfix:x": d1}, 0, ""},
-		{"config digest (classic store)", meta, map[string]string{"ghcr.io/keepia/mail-postfix:dev": c1, "ghcr.io/keepia/mail-postfix:x": c1}, 0, ""},
+		{"manifest digest (containerd store)", meta, map[string]string{"ghcr.io/pklnx/nuntius-postfix:dev": d1, "ghcr.io/pklnx/nuntius-postfix:x": d1}, 0, ""},
+		{"config digest (classic store)", meta, map[string]string{"ghcr.io/pklnx/nuntius-postfix:dev": c1, "ghcr.io/pklnx/nuntius-postfix:x": c1}, 0, ""},
 		// W1: another build or a docker tag replaced one name.
-		{"replaced", meta, map[string]string{"ghcr.io/keepia/mail-postfix:dev": other, "ghcr.io/keepia/mail-postfix:x": d1}, 1, "it was replaced after the build"},
-		{"missing", meta, map[string]string{"ghcr.io/keepia/mail-postfix:x": d1}, 1, "is not in the local store"},
+		{"replaced", meta, map[string]string{"ghcr.io/pklnx/nuntius-postfix:dev": other, "ghcr.io/pklnx/nuntius-postfix:x": d1}, 1, "it was replaced after the build"},
+		{"missing", meta, map[string]string{"ghcr.io/pklnx/nuntius-postfix:x": d1}, 1, "is not in the local store"},
 		{"no image", `{"postfix":{}}`, nil, 1, "names no image or digest"},
 		// #27 B1 (b), test 22: the tested config is the build's config
 		// digest; without it there is nothing to compare a push with.
-		{"no config digest", `{"postfix":{"image.name":"ghcr.io/keepia/mail-postfix:dev","containerimage.digest":"` + d1 + `"}}`, map[string]string{"ghcr.io/keepia/mail-postfix:dev": d1}, 1, "has no containerimage.config.digest"},
+		{"no config digest", `{"postfix":{"image.name":"ghcr.io/pklnx/nuntius-postfix:dev","containerimage.digest":"` + d1 + `"}}`, map[string]string{"ghcr.io/pklnx/nuntius-postfix:dev": d1}, 1, "has no containerimage.config.digest"},
 		{"empty", `{}`, nil, 1, "names no image"},
 		{"not JSON", `nope`, nil, 1, "does not parse"},
 	}

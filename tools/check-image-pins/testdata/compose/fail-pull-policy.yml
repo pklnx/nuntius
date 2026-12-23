@@ -6,10 +6,10 @@ services:
     image: memcached:1.6@sha256:1111111111111111111111111111111111111111111111111111111111111111
     pull_policy: never
   nuntius:
-    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
     build: .
     pull_policy: build
   postfix:
-    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-postfix:${NUNTIUS_VERSION:-dev}
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-postfix:${NUNTIUS_VERSION:-dev}
     build: images/postfix
 # want-lines: 2 5 8

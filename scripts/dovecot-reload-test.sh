@@ -6,7 +6,7 @@
 # M2, M2-CPU, M3 a–e, M4 and N5, then every counter-proof of the plan's
 # table in place (mutation → named check fails → restore → passes).
 #
-#   NUNTIUS_DOVECOT_TEST_IMAGE  verified mail-dovecot image ID
+#   NUNTIUS_DOVECOT_TEST_IMAGE  verified nuntius-dovecot image ID
 #   NUNTIUS_GATE_TEST_IMAGE     verified Keepia image ID (the gates; the
 #                              probe runs in it as a static binary)
 #
@@ -14,11 +14,11 @@
 # and volume is created by this run and removed at its end. Results:
 # docs/development/dovecot-reload.md.
 set -euo pipefail
-: "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified mail-dovecot image ID}"
+: "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified nuntius-dovecot image ID}"
 : "${NUNTIUS_GATE_TEST_IMAGE:?set the verified Keepia image ID}"
 cd "$(dirname "$0")/.."
 # Both images by their verified ID (sha256:<64 hex>), never a tag: the
-# source-built mail-dovecot and the Keepia image (#50).
+# source-built nuntius-dovecot and the Keepia image (#50).
 for id in "$NUNTIUS_DOVECOT_TEST_IMAGE" "$NUNTIUS_GATE_TEST_IMAGE"; do
 	id_hex=${id#sha256:}
 	case "$id ${#id_hex}" in

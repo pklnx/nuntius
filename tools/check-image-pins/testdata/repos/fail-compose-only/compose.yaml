@@ -4,7 +4,7 @@
 # what they do.
 services:
   app:
-    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-app:dev
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-app:dev
     build:
       context: .
       args:

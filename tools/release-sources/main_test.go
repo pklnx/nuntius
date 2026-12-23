@@ -113,7 +113,7 @@ func TestRow(t *testing.T) {
 	if len(f) > 0 {
 		t.Fatal(f)
 	}
-	if src.Image != "mail-unbound" || src.Config != cfgA || src.Packages != 3 {
+	if src.Image != "nuntius-unbound" || src.Config != cfgA || src.Packages != 3 {
 		t.Fatalf("source list %+v", src)
 	}
 	var doc map[string]any
@@ -185,7 +185,7 @@ func TestRowRefused(t *testing.T) {
 		{"an SBOM for the wrong ID", func(in *rowInput) { in.syft = syftJSON(t, cfgB, unboundDebs) }, "the SBOM is of the image \"" + cfgB + "\", not the tested config"},
 		{"metadata without config digest", func(in *rowInput) { in.tested = []byte(`{"unbound":{"containerimage.digest":"` + cfgA + `"}}`) }, "has no containerimage.config.digest"},
 		{"a target without a licences label", func(in *rowInput) { delete(in.labels, licenceKey) }, "has no org.opencontainers.image.licenses label"},
-		{"a sources label of another version", func(in *rowInput) { in.labels = labels("0.0.9") }, "io.github.keepia.sources label"},
+		{"a sources label of another version", func(in *rowInput) { in.labels = labels("0.0.9") }, "io.github.pklnx.nuntius.sources label"},
 		{"an ADD of unknown form", func(in *rowInput) {
 			in.dockerfile = append(in.dockerfile, []byte("ADD --checksum=sha256:"+strings.Repeat("1", 64)+" https://example.org/x.tar.gz /tmp/x.tar.gz\n")...)
 		}, "matches no known URL form"},
@@ -255,8 +255,8 @@ func TestKeepiaRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := rowInput{target: "keepia", platform: "linux/arm64", version: "0.1.0", commit: commit,
-		tested: []byte(`{"keepia":{"containerimage.config.digest":"` + cfgA + `"}}`),
+	in := rowInput{target: "nuntius", platform: "linux/arm64", version: "0.1.0", commit: commit,
+		tested: []byte(`{"nuntius":{"containerimage.config.digest":"` + cfgA + `"}}`),
 		syft:   syftJSON(t, cfgA, base, "github.com/jackc/pgx/v5@v5.11.0", "github.com/BurntSushi/toml@v1.5.0", "stdlib@go1.27.4", "github.com/pklnx/nuntius@UNKNOWN"),
 		spdx:   spdxJSON(t), dockerfile: root, dockerfilePath: "Dockerfile", labels: labels("0.1.0")}
 	_, src, f := buildRow(in)
@@ -476,7 +476,7 @@ func TestRelease(t *testing.T) {
 			t.Fatal(f)
 		}
 		md := string(files["SOURCES.md"])
-		for _, w := range []string{"Mechanical snail", "https://stackoverflow.com/a/20260030/4405656", "| `ghcr.io/keepia/mail-postfix:0.1.0` | `LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause` |", "[glibc](https://snapshot.debian.org/package/glibc/2.41-12%2Bdeb13u4/)", "GPL-3.0-only",
+		for _, w := range []string{"Mechanical snail", "https://stackoverflow.com/a/20260030/4405656", "| `ghcr.io/pklnx/nuntius-postfix:0.1.0` | `LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause` |", "[glibc](https://snapshot.debian.org/package/glibc/2.41-12%2Bdeb13u4/)", "GPL-3.0-only",
 			"## Python and npm packages in the SBOMs\n\nThese packages are part of a component listed above, which links to their source.\n\nNone.\n"} {
 			if !strings.Contains(md, w) {
 				t.Errorf("SOURCES.md lacks %q", w)
@@ -493,7 +493,7 @@ func TestRelease(t *testing.T) {
 		if !strings.Contains(string(files["sources.json"]), "\"attributed\": []") {
 			t.Errorf("sources.json has no empty attributed list:\n%s", files["sources.json"])
 		}
-		if string(files["licences.txt"]) != "mail-postfix LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause\nmail-unbound LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause\n" {
+		if string(files["licences.txt"]) != "nuntius-postfix LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause\nmail-unbound LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause\n" {
 			t.Errorf("licences.txt %q", files["licences.txt"])
 		}
 		var sj struct {
@@ -507,16 +507,16 @@ func TestRelease(t *testing.T) {
 				t.Errorf("bash is in %v, want the 4 rows", c.Images)
 			}
 		}
-		if !strings.Contains(string(files["summary"]), "| mail-postfix | 3 packages, 5 sources | 3 packages, 5 sources |") {
+		if !strings.Contains(string(files["summary"]), "| nuntius-postfix | 3 packages, 5 sources | 3 packages, 5 sources |") {
 			t.Errorf("summary %s", files["summary"])
 		}
 	})
 	t.Run("9 of 10 SBOMs", func(t *testing.T) {
 		in, dg := setup(t, targets)
-		if err := os.Remove(filepath.Join(in, "sbom-mail-unbound-arm64.spdx.json")); err != nil {
+		if err := os.Remove(filepath.Join(in, "sbom-nuntius-unbound-arm64.spdx.json")); err != nil {
 			t.Fatal(err)
 		}
-		if _, f := mergeRelease("0.1.0", targets, in, dg); !strings.Contains(strings.Join(f, "\n"), "no SBOM for mail-unbound linux/arm64") {
+		if _, f := mergeRelease("0.1.0", targets, in, dg); !strings.Contains(strings.Join(f, "\n"), "no SBOM for nuntius-unbound linux/arm64") {
 			t.Fatalf("findings %q", f)
 		}
 	})

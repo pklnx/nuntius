@@ -37,10 +37,10 @@ import (
 //
 // The push step's metadata names exactly <R>/<repo>:latest (#75, D5):
 // the target's tags are the bare repository and buildx reports the OCI
-// output's name normalised; R is ghcr.io/keepia (push) or
-// localhost:5000/keepia (push-rehearsal's own registry). Any other name
+// output's name normalised; R is ghcr.io/pklnx (push) or
+// localhost:5000/pklnx (push-rehearsal's own registry). Any other name
 // fails closed, so a buildx change shows in the next dry run. The build
-// row's metadata still names ghcr.io/keepia/<repo>:VERSION.
+// row's metadata still names ghcr.io/pklnx/<repo>:VERSION.
 //
 // It checks that every blob of the tar has its digest; that index.json
 // names exactly one manifest, the metadata's containerimage.digest; that

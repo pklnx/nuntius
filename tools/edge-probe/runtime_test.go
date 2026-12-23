@@ -105,7 +105,7 @@ func authVolume(t *testing.T) string {
 	return vol
 }
 
-// startEdgeDovecot runs mail-dovecot under the production runtime and waits
+// startEdgeDovecot runs nuntius-dovecot under the production runtime and waits
 // until the master has started.
 func startEdgeDovecot(t *testing.T, d edgeDovecot) *dovecotProbe {
 	t.Helper()

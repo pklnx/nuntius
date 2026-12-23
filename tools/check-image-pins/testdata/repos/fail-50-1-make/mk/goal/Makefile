@@ -4,4 +4,4 @@ images:
 	go run ./tools/check-image-pins -bake-local
 
 publish:
-	docker push ghcr.io/keepia/mail-root:dev
+	docker push ghcr.io/pklnx/nuntius-root:dev

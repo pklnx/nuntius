@@ -18,7 +18,7 @@ jobs:
       BAKE_SET: |
         app.cache-from=type=gha,scope=app
         app.contexts.base=docker-image://busybox:latest
-        app.tags=ghcr.io/keepia/mail
+        app.tags=ghcr.io/pklnx/nuntius
         ${{ matrix.attr }}=x
     steps:
       - run: docker buildx bake -f ci-alt.hcl --print app

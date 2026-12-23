@@ -5,6 +5,6 @@ services:
   b:
     build: .
   c:
-    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-c:dev
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-c:dev
     build: 7
 # want-lines: 2 5 7

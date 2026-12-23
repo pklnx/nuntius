@@ -3,7 +3,7 @@
 # nuntius/ in OUTDIR/nuntius-VERSION.tar.gz (owner 0/0), plus
 # OUTDIR/SHA256SUMS. The bundle holds:
 #   - docker-compose.yml with every own image pinned by digest:
-#     ${NUNTIUS_<NAME>_IMAGE:-ghcr.io/keepia/mail-<name>:VERSION@sha256:<index>}
+#     ${NUNTIUS_<NAME>_IMAGE:-ghcr.io/pklnx/nuntius-<name>:VERSION@sha256:<index>}
 #     (the override variable stays, so a verified local image ID still
 #     works), and no build: section;
 #   - .env.example without NUNTIUS_REGISTRY and NUNTIUS_VERSION;
@@ -13,14 +13,14 @@
 # It fails unless all six artifacts have digests, all six own images were
 # rewritten, the image: lines of the three Dovecot consumers
 # (edge-addresses, edge-dovecot, store-dovecot; pklnx/nuntius#38) name this
-# release's mail-dovecot and no other service's image: line names Dovecot,
+# release's nuntius-dovecot and no other service's image: line names Dovecot,
 # and no build:, NUNTIUS_REGISTRY or NUNTIUS_VERSION is left.
 #
 # Usage: scripts/release-bundle.sh VERSION OUTDIR DIGESTS [SOURCES_MD]
 #   VERSION     X.Y.Z
 #   DIGESTS     a file of lines "<name> sha256:<64 hex>", exactly one for
-#               each of mail, mail-postfix, mail-unbound, mail-olefy,
-#               mail-sogo and mail-dovecot (the index digests -publish-index put out)
+#               each of mail, nuntius-postfix, nuntius-unbound, nuntius-olefy,
+#               nuntius-sogo and nuntius-dovecot (the index digests -publish-index put out)
 #   SOURCES_MD  the release's SOURCES.md (tools/release-sources)
 #
 # NUNTIUS_BUNDLE_SOURCE (tests only): the directory to read
@@ -52,7 +52,7 @@ if [ -n "$sources" ] && [ ! -f "$sources" ]; then
 	exit 2
 fi
 
-names="mail mail-postfix mail-unbound mail-olefy mail-sogo mail-dovecot"
+names="nuntius nuntius-postfix nuntius-unbound nuntius-olefy nuntius-sogo nuntius-dovecot"
 # The digest of each artifact, checked: exactly the six names, once each.
 for n in $names; do
 	eval "digest_$(echo "$n" | tr - _)="
@@ -107,7 +107,7 @@ sed_args=
 for n in $names; do
 	var=digest_$(echo "$n" | tr - _)
 	d=$(eval "echo \"\$$var\"")
-	sed_args="$sed_args -e s|\${NUNTIUS_REGISTRY:-ghcr.io/keepia}/$n:\${NUNTIUS_VERSION:-dev}}|ghcr.io/keepia/$n:$version@$d}|"
+	sed_args="$sed_args -e s|\${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/$n:\${NUNTIUS_VERSION:-dev}}|ghcr.io/pklnx/$n:$version@$d}|"
 done
 {
 	echo "# Keepia Mail $version: https://github.com/pklnx/nuntius/releases/tag/v$version"
@@ -115,7 +115,7 @@ done
 	awk '
 		/^# Copy \.env\.example to \.env and fill it in first\. The own images$/ {
 			print "# Copy .env.example to .env and fill it in first. The own images"
-			print "# (ghcr.io/keepia/mail*) are pinned by digest: `docker compose pull`"
+			print "# (ghcr.io/pklnx/nuntius*) are pinned by digest: `docker compose pull`"
 			print "# fetches them, then start with `docker compose up -d --no-build` and"
 			print "# run commands with ./nuntius."
 			header = 1
@@ -133,7 +133,7 @@ done
 } > "$dir/docker-compose.yml"
 for n in $names; do
 	var=digest_$(echo "$n" | tr - _)
-	if ! grep -qF "ghcr.io/keepia/$n:$version@$(eval "echo \"\$$var\"")}" "$dir/docker-compose.yml"; then
+	if ! grep -qF "ghcr.io/pklnx/$n:$version@$(eval "echo \"\$$var\"")}" "$dir/docker-compose.yml"; then
 		echo "release-bundle: docker-compose.yml has no pinned $n" >&2
 		exit 1
 	fi
@@ -145,13 +145,13 @@ if grep -Eq '^[[:space:]]+build:|NUNTIUS_REGISTRY|NUNTIUS_VERSION|nothing here b
 fi
 
 # The image: lines of the three Dovecot consumers name exactly this
-# release's mail-dovecot (pklnx/nuntius#38), and no other service's image:
+# release's nuntius-dovecot (pklnx/nuntius#38), and no other service's image:
 # line names Dovecot (a vendor image would bypass the source build and its
 # checks). The guard reads lines, not YAML: an image given as a folded
 # scalar or through a merge key is not seen here. tools/check-image-pins
 # (rule 4) parses the Compose file and reports those forms; it runs on
 # every pull request and on main, from which a release is built.
-dovecot_image="    image: \${NUNTIUS_DOVECOT_IMAGE:-ghcr.io/keepia/mail-dovecot:$version@$digest_mail_dovecot}"
+dovecot_image="    image: \${NUNTIUS_DOVECOT_IMAGE:-ghcr.io/pklnx/nuntius-dovecot:$version@$digest_mail_dovecot}"
 if ! awk -v want="$dovecot_image" '
 	/^  [a-z][a-z0-9-]*:/ { service = $1; sub(/:$/, "", service) }
 	/^    image:/ {
@@ -161,7 +161,7 @@ if ! awk -v want="$dovecot_image" '
 	}
 	END { if (seen["edge-addresses"] != 1 || seen["edge-dovecot"] != 1 || seen["store-dovecot"] != 1) exit 1 }
 ' "$dir/docker-compose.yml"; then
-	echo "release-bundle: edge-addresses, edge-dovecot and store-dovecot must run this release's mail-dovecot, and no other service a Dovecot image" >&2
+	echo "release-bundle: edge-addresses, edge-dovecot and store-dovecot must run this release's nuntius-dovecot, and no other service a Dovecot image" >&2
 	exit 1
 fi
 
@@ -199,8 +199,8 @@ fi
 	cat << EOF
 Keepia Mail $version
 
-Images:  ghcr.io/keepia/mail, mail-postfix, mail-unbound, mail-olefy,
-         mail-sogo and mail-dovecot, $version (linux/amd64, linux/arm64),
+Images:  ghcr.io/pklnx/nuntius, nuntius-postfix, nuntius-unbound, nuntius-olefy,
+         nuntius-sogo and nuntius-dovecot, $version (linux/amd64, linux/arm64),
          pinned by digest in docker-compose.yml; images.txt lists their
          index digests
 Release: https://github.com/pklnx/nuntius/releases/tag/v$version

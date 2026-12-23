@@ -2,4 +2,4 @@ publish-pattern: root.pushed
 	@echo done
 
 %.pushed:
-	docker push ghcr.io/keepia/mail-$*:dev
+	docker push ghcr.io/pklnx/nuntius-$*:dev

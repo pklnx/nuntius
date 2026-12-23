@@ -40,7 +40,7 @@ for v in "$version" ${last:+"$last"}; do
 		exit 2
 	fi
 done
-names="mail mail-postfix mail-unbound mail-olefy mail-sogo mail-dovecot"
+names="nuntius nuntius-postfix nuntius-unbound nuntius-olefy nuntius-sogo nuntius-dovecot"
 for n in $names; do
 	if [ "$(grep -c "^$n sha256:[0-9a-f]\{64\}\$" "$digests")" != 1 ]; then
 		echo "release-notes: $digests has no single digest line for $n" >&2
@@ -59,11 +59,11 @@ echo "| Image | Tags | Index digest | Platforms |"
 echo "|---|---|---|---|"
 for n in $names; do
 	d=$(grep "^$n " "$digests" | cut -d' ' -f2)
-	echo "| \`ghcr.io/keepia/$n\` | \`$version\`, \`latest\` | \`$d\` | linux/amd64, linux/arm64 |"
+	echo "| \`ghcr.io/pklnx/$n\` | \`$version\`, \`latest\` | \`$d\` | linux/amd64, linux/arm64 |"
 done
 echo
 echo "\`$version\` never changes. The bundle records all six index digests in \`images.txt\`."
-echo "Edge and store Dovecot run \`mail-dovecot\`, Dovecot 2.4.5 built from source in this release; no vendor Dovecot image is used."
+echo "Edge and store Dovecot run \`nuntius-dovecot\`, Dovecot 2.4.5 built from source in this release; no vendor Dovecot image is used."
 if [ "${version%%.*}" = 0 ]; then
 	cat << EOF
 Before 1.0, \`latest\` follows every 0.x release and **can include breaking changes**: pin \`$version\` or a digest.
@@ -91,8 +91,8 @@ cat << EOF
 **Verify** the provenance of an image and the SBOM of a platform image:
 
 \`\`\`
-gh attestation verify oci://ghcr.io/keepia/mail-postfix:$version --owner keepia
-gh attestation verify oci://ghcr.io/keepia/mail-postfix@<platform digest> --owner keepia --predicate-type https://spdx.dev/Document/v2.3
+gh attestation verify oci://ghcr.io/pklnx/nuntius-postfix:$version --owner pklnx
+gh attestation verify oci://ghcr.io/pklnx/nuntius-postfix@<platform digest> --owner pklnx --predicate-type https://spdx.dev/Document/v2.3
 \`\`\`
 
 ## Licences and sources
@@ -102,11 +102,11 @@ gh attestation verify oci://ghcr.io/keepia/mail-postfix@<platform digest> --owne
 EOF
 for n in $names; do
 	l=$(grep "^$n " "$licences" | cut -d' ' -f2-)
-	echo "| \`ghcr.io/keepia/$n\` | \`$l\` |"
+	echo "| \`ghcr.io/pklnx/$n\` | \`$l\` |"
 done
 cat << EOF
 
-Every source of every image is listed in [SOURCES.md]($base/SOURCES.md) and \`sources.json\`, and per image and architecture in the SBOMs \`sbom-<image>-<arch>.spdx.json\` (SPDX 2.3), also as attestations. The GPL-3.0-only parts of \`mail-olefy\` (pcodedmp, and xxxswf in oletools) ship with their Python sources and licence files in the image and are listed with their wheels' sha256.
+Every source of every image is listed in [SOURCES.md]($base/SOURCES.md) and \`sources.json\`, and per image and architecture in the SBOMs \`sbom-<image>-<arch>.spdx.json\` (SPDX 2.3), also as attestations. The GPL-3.0-only parts of \`nuntius-olefy\` (pcodedmp, and xxxswf in oletools) ship with their Python sources and licence files in the image and are listed with their wheels' sha256.
 
-CC-BY-SA-3.0 attribution: \`IterStream\` in oletools' \`ppt_record_parser.py\` (in \`mail-olefy\`) is, as its docstring says, "Copied from stackoverflow answer by Mechanical snail from Nov 18th 2013 https://stackoverflow.com/a/20260030/4405656 and extended."
+CC-BY-SA-3.0 attribution: \`IterStream\` in oletools' \`ppt_record_parser.py\` (in \`nuntius-olefy\`) is, as its docstring says, "Copied from stackoverflow answer by Mechanical snail from Nov 18th 2013 https://stackoverflow.com/a/20260030/4405656 and extended."
 EOF

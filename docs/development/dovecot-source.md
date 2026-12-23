@@ -1,6 +1,6 @@
 # Dovecot source foundation (#156)
 
-`mail-dovecot` is the sixth checked own image and, since pklnx/nuntius#38
+`nuntius-dovecot` is the sixth checked own image and, since pklnx/nuntius#38
 (part 2 of pklnx/nuntius#2), the only Dovecot: `edge-dovecot`, `store-dovecot`
 and the one-shot `edge-addresses` run it in Compose, and the password
 interoperability, the edge Dovecot matrix and soak and the Postfix SASL
@@ -8,7 +8,7 @@ checks run against it, each by the image ID that `check-image-pins
 -verify-built` put out in the same job. `check-image-pins` refuses any other
 Dovecot image in Compose (rule 4), and the release bundle pins all six own
 images by digest and refuses a bundle whose three Dovecot consumers do not
-run that release's `mail-dovecot`.
+run that release's `nuntius-dovecot`.
 
 What changed with the switch from the vendor `dovecot/dovecot:2.4.5` (same
 core commit `0cbb641`):

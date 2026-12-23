@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes a release of Keepia Mail from main, started by hand (Actions ->
+# Publishes a release of Nuntius from main, started by hand (Actions ->
 # Release -> Run workflow on main; #27, plan revisions 1-5). The default is
 # a dry run: it builds and tests every own image for linux/amd64 and
 # linux/arm64, scans it (syft), rehearses the push without a token
@@ -12,7 +12,7 @@ name: Release
 # allows) pushes every row by digest, the amd64 rows first (push) and the
 # arm64 rows after them (push-arm64), so the two architectures of a
 # package never push at once (#77), publishes the image
-# indexes ghcr.io/keepia/mail[-<name>]:X.Y.Z (index), attests them and the
+# indexes ghcr.io/pklnx/nuntius[-<name>]:X.Y.Z (index), attests them and the
 # release assets, creates the tag vX.Y.Z and the GitHub release, and moves
 # `latest` last, forward only (latest). X.Y.Z never changes.
 #
@@ -75,7 +75,7 @@ name: Release
 #   are idempotent and only go forward.
 # - To abandon a published release, the maintainer moves `latest` back by
 #   hand (docker buildx imagetools create -t
-#   ghcr.io/keepia/mail-<name>:latest ghcr.io/keepia/mail-<name>:<previous
+#   ghcr.io/pklnx/nuntius-<name>:latest ghcr.io/pklnx/nuntius-<name>:<previous
 #   X.Y.Z>), then deletes the release, the tag and the package versions.
 
 on:
@@ -222,13 +222,13 @@ jobs:
             echo
             echo "| Image | Tags | Platforms |"
             echo "|---|---|---|"
-            for n in mail mail-postfix mail-unbound mail-olefy mail-sogo mail-dovecot; do
-              echo "| \`ghcr.io/keepia/$n\` | \`$NEXT\`, \`latest\` | linux/amd64, linux/arm64 |"
+            for n in nuntius nuntius-postfix nuntius-unbound nuntius-olefy nuntius-sogo nuntius-dovecot; do
+              echo "| \`ghcr.io/pklnx/$n\` | \`$NEXT\`, \`latest\` | linux/amd64, linux/arm64 |"
             done
             echo
             echo "A dry run publishes no tag. A real run publishes \`$NEXT\` in the job index and moves \`latest\` in the last job, after the release."
             echo
-            echo "### Upstream images (docker-compose.yml, by digest, not published by Keepia)"
+            echo "### Upstream images (docker-compose.yml, by digest, not published by Nuntius)"
             echo
             grep -E '^[[:space:]]+image:[[:space:]]+[a-z]' docker-compose.yml | awk '{ print "- `" $2 "`" }' | sort -u
           } >>"$GITHUB_STEP_SUMMARY"
@@ -247,7 +247,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [keepia, postfix, unbound, olefy, sogo, dovecot]
+        image: [nuntius, postfix, unbound, olefy, sogo, dovecot]
         arch: [amd64, arm64]
     env:
       BAKE_TARGET: ${{ matrix.image }}
@@ -306,14 +306,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/tested"
           printf '%s\n' "$BAKE_METADATA" >"$RUNNER_TEMP/tested/metadata.json"
       # The package list of a Debian-based image, read from the verified
-      # image ID (the distroless Keepia image has none).
+      # image ID (the distroless Nuntius image has none).
       - id: verify2
-        if: matrix.image != 'keepia'
+        if: matrix.image != 'nuntius'
         env:
           BAKE_METADATA: ${{ steps.build.outputs.metadata }}
         run: GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
       - name: Package list
-        if: matrix.image != 'keepia'
+        if: matrix.image != 'nuntius'
         env:
           VERIFIED_IMAGE: ${{ steps.verify2.outputs.image }}
         run: docker run --rm --entrypoint cat "$VERIFIED_IMAGE" /usr/share/nuntius/packages.txt >"$RUNNER_TEMP/tested/packages.txt"
@@ -355,7 +355,7 @@ jobs:
   # host network to reach it; push keeps the bridge builder. The pushed
   # config must equal the tested one, from the release cache alone, and
   # -verify-pushed reads the row back from that registry. Its digest files
-  # name localhost:5000/keepia/…, which -publish-index and attest refuse.
+  # name localhost:5000/pklnx/…, which -publish-index and attest refuse.
   push-rehearsal:
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
@@ -366,7 +366,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [keepia, postfix, unbound, olefy, sogo, dovecot]
+        image: [nuntius, postfix, unbound, olefy, sogo, dovecot]
         arch: [amd64, arm64]
     services:
       registry:
@@ -381,7 +381,7 @@ jobs:
       DOCKER_BUILD_RECORD_UPLOAD: "false"
       BAKE_SET: |
         ${{ matrix.image }}.cache-from=type=gha,scope=release-${{ matrix.image }}-${{ matrix.arch }}
-        ${{ matrix.image }}.tags=localhost:5000/keepia/${{ matrix.image == 'keepia' && 'mail' || format('mail-{0}', matrix.image) }}
+        ${{ matrix.image }}.tags=localhost:5000/pklnx/${{ matrix.image == 'nuntius' && 'mail' || format('mail-{0}', matrix.image) }}
         ${{ matrix.image }}.output=type=image,push-by-digest=true,name-canonical=true,push=true
         ${{ matrix.image }}.output=type=oci,dest=pushed.tar
         ${{ matrix.image }}.attest=type=provenance,mode=max
@@ -432,7 +432,7 @@ jobs:
   # (runbook above). The tags line names the bare repository: BuildKit
   # refuses push-by-digest of a tagged name (run 43401448419, #75), and
   # with push-by-digest it writes no tag. The provenance's subject then
-  # reads pkg:docker/ghcr.io/keepia/mail[-<name>]@latest?platform=…: that
+  # reads pkg:docker/ghcr.io/pklnx/nuntius[-<name>]@latest?platform=…: that
   # is BuildKit's name for an untagged repository, it moves no tag, and
   # the subject's digest is the binding part.
   #
@@ -451,7 +451,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [keepia, postfix, unbound, olefy, sogo, dovecot]
+        image: [nuntius, postfix, unbound, olefy, sogo, dovecot]
         arch: [amd64]
     env:
       BAKE_TARGET: ${{ matrix.image }}
@@ -462,7 +462,7 @@ jobs:
       DOCKER_BUILD_RECORD_UPLOAD: "false"
       BAKE_SET: |
         ${{ matrix.image }}.cache-from=type=gha,scope=release-${{ matrix.image }}-${{ matrix.arch }}
-        ${{ matrix.image }}.tags=ghcr.io/keepia/${{ matrix.image == 'keepia' && 'mail' || format('mail-{0}', matrix.image) }}
+        ${{ matrix.image }}.tags=ghcr.io/pklnx/${{ matrix.image == 'nuntius' && 'mail' || format('mail-{0}', matrix.image) }}
         ${{ matrix.image }}.output=type=image,push-by-digest=true,name-canonical=true,push=true
         ${{ matrix.image }}.output=type=oci,dest=pushed.tar
         ${{ matrix.image }}.attest=type=provenance,mode=max
@@ -520,7 +520,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [keepia, postfix, unbound, olefy, sogo, dovecot]
+        image: [nuntius, postfix, unbound, olefy, sogo, dovecot]
         arch: [arm64]
     env:
       BAKE_TARGET: ${{ matrix.image }}
@@ -531,7 +531,7 @@ jobs:
       DOCKER_BUILD_RECORD_UPLOAD: "false"
       BAKE_SET: |
         ${{ matrix.image }}.cache-from=type=gha,scope=release-${{ matrix.image }}-${{ matrix.arch }}
-        ${{ matrix.image }}.tags=ghcr.io/keepia/${{ matrix.image == 'keepia' && 'mail' || format('mail-{0}', matrix.image) }}
+        ${{ matrix.image }}.tags=ghcr.io/pklnx/${{ matrix.image == 'nuntius' && 'mail' || format('mail-{0}', matrix.image) }}
         ${{ matrix.image }}.output=type=image,push-by-digest=true,name-canonical=true,push=true
         ${{ matrix.image }}.output=type=oci,dest=pushed.tar
         ${{ matrix.image }}.attest=type=provenance,mode=max
@@ -659,7 +659,7 @@ jobs:
         run: |
           set -euo pipefail
           zero=sha256:0000000000000000000000000000000000000000000000000000000000000000
-          names="mail mail-postfix mail-unbound mail-olefy mail-sogo mail-dovecot"
+          names="nuntius nuntius-postfix nuntius-unbound nuntius-olefy nuntius-sogo nuntius-dovecot"
           out="$RUNNER_TEMP/digests.txt"
           if [ "$DRY_RUN" != false ]; then
             if [ -n "$INDEX_DIGESTS" ]; then
@@ -672,7 +672,7 @@ jobs:
             echo "::notice::dry run: the bundle and the notes pin the placeholder digest $zero"
             echo "**Dry run:** the bundle and the notes pin the placeholder digest \`$zero\`; a real run pins the published index digests." >>"$GITHUB_STEP_SUMMARY"
           else
-            jq -er 'to_entries[] | "\(.key | ltrimstr("ghcr.io/keepia/")) \(.value)"' <<<"$INDEX_DIGESTS" | sort >"$out"
+            jq -er 'to_entries[] | "\(.key | ltrimstr("ghcr.io/pklnx/")) \(.value)"' <<<"$INDEX_DIGESTS" | sort >"$out"
             want=$(for n in $names; do echo "$n"; done | sort)
             if [ "$(cut -d' ' -f1 "$out")" != "$want" ]; then
               echo "::error::the index job's digests are not exactly the six images: $INDEX_DIGESTS"
@@ -737,7 +737,7 @@ jobs:
             echo notes.md
             echo SOURCES.md
             echo sources.json
-            for n in mail mail-postfix mail-unbound mail-olefy mail-sogo mail-dovecot; do
+            for n in nuntius nuntius-postfix nuntius-unbound nuntius-olefy nuntius-sogo nuntius-dovecot; do
               for a in amd64 arm64; do
                 echo "sbom-$n-$a.spdx.json"
               done
@@ -819,10 +819,10 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           INDEX_DIGESTS: ${{ needs.index.outputs.digests }}
         run: |
-          for target in keepia postfix unbound olefy sogo dovecot; do
-            repo=ghcr.io/keepia/mail-$target
-            if [ "$target" = keepia ]; then
-              repo=ghcr.io/keepia/mail
+          for target in nuntius postfix unbound olefy sogo dovecot; do
+            repo=ghcr.io/pklnx/nuntius-$target
+            if [ "$target" = nuntius ]; then
+              repo=ghcr.io/pklnx/nuntius
             fi
             index=$(jq -er --arg r "$repo" '.[$r]' <<<"$INDEX_DIGESTS")
             if [[ ! "$index" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -841,108 +841,108 @@ jobs:
               echo "$target-$arch=$manifest" >>"$GITHUB_OUTPUT"
             done
           done
-      - name: Provenance of ghcr.io/keepia/mail
+      - name: Provenance of ghcr.io/pklnx/nuntius
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail
-          subject-digest: ${{ steps.subjects.outputs.keepia }}
-      - name: SBOM of ghcr.io/keepia/mail linux/amd64
+          subject-name: ghcr.io/pklnx/nuntius
+          subject-digest: ${{ steps.subjects.outputs.nuntius }}
+      - name: SBOM of ghcr.io/pklnx/nuntius linux/amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail
-          subject-digest: ${{ steps.subjects.outputs.keepia-amd64 }}
-          sbom-path: dist/sbom-mail-amd64.spdx.json
-      - name: SBOM of ghcr.io/keepia/mail linux/arm64
+          subject-name: ghcr.io/pklnx/nuntius
+          subject-digest: ${{ steps.subjects.outputs.nuntius-amd64 }}
+          sbom-path: dist/sbom-nuntius-amd64.spdx.json
+      - name: SBOM of ghcr.io/pklnx/nuntius linux/arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail
-          subject-digest: ${{ steps.subjects.outputs.keepia-arm64 }}
-          sbom-path: dist/sbom-mail-arm64.spdx.json
-      - name: Provenance of ghcr.io/keepia/mail-postfix
+          subject-name: ghcr.io/pklnx/nuntius
+          subject-digest: ${{ steps.subjects.outputs.nuntius-arm64 }}
+          sbom-path: dist/sbom-nuntius-arm64.spdx.json
+      - name: Provenance of ghcr.io/pklnx/nuntius-postfix
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-postfix
+          subject-name: ghcr.io/pklnx/nuntius-postfix
           subject-digest: ${{ steps.subjects.outputs.postfix }}
-      - name: SBOM of ghcr.io/keepia/mail-postfix linux/amd64
+      - name: SBOM of ghcr.io/pklnx/nuntius-postfix linux/amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-postfix
+          subject-name: ghcr.io/pklnx/nuntius-postfix
           subject-digest: ${{ steps.subjects.outputs.postfix-amd64 }}
-          sbom-path: dist/sbom-mail-postfix-amd64.spdx.json
-      - name: SBOM of ghcr.io/keepia/mail-postfix linux/arm64
+          sbom-path: dist/sbom-nuntius-postfix-amd64.spdx.json
+      - name: SBOM of ghcr.io/pklnx/nuntius-postfix linux/arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-postfix
+          subject-name: ghcr.io/pklnx/nuntius-postfix
           subject-digest: ${{ steps.subjects.outputs.postfix-arm64 }}
-          sbom-path: dist/sbom-mail-postfix-arm64.spdx.json
-      - name: Provenance of ghcr.io/keepia/mail-unbound
+          sbom-path: dist/sbom-nuntius-postfix-arm64.spdx.json
+      - name: Provenance of ghcr.io/pklnx/nuntius-unbound
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-unbound
+          subject-name: ghcr.io/pklnx/nuntius-unbound
           subject-digest: ${{ steps.subjects.outputs.unbound }}
-      - name: SBOM of ghcr.io/keepia/mail-unbound linux/amd64
+      - name: SBOM of ghcr.io/pklnx/nuntius-unbound linux/amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-unbound
+          subject-name: ghcr.io/pklnx/nuntius-unbound
           subject-digest: ${{ steps.subjects.outputs.unbound-amd64 }}
-          sbom-path: dist/sbom-mail-unbound-amd64.spdx.json
-      - name: SBOM of ghcr.io/keepia/mail-unbound linux/arm64
+          sbom-path: dist/sbom-nuntius-unbound-amd64.spdx.json
+      - name: SBOM of ghcr.io/pklnx/nuntius-unbound linux/arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-unbound
+          subject-name: ghcr.io/pklnx/nuntius-unbound
           subject-digest: ${{ steps.subjects.outputs.unbound-arm64 }}
-          sbom-path: dist/sbom-mail-unbound-arm64.spdx.json
-      - name: Provenance of ghcr.io/keepia/mail-olefy
+          sbom-path: dist/sbom-nuntius-unbound-arm64.spdx.json
+      - name: Provenance of ghcr.io/pklnx/nuntius-olefy
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-olefy
+          subject-name: ghcr.io/pklnx/nuntius-olefy
           subject-digest: ${{ steps.subjects.outputs.olefy }}
-      - name: SBOM of ghcr.io/keepia/mail-olefy linux/amd64
+      - name: SBOM of ghcr.io/pklnx/nuntius-olefy linux/amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-olefy
+          subject-name: ghcr.io/pklnx/nuntius-olefy
           subject-digest: ${{ steps.subjects.outputs.olefy-amd64 }}
-          sbom-path: dist/sbom-mail-olefy-amd64.spdx.json
-      - name: SBOM of ghcr.io/keepia/mail-olefy linux/arm64
+          sbom-path: dist/sbom-nuntius-olefy-amd64.spdx.json
+      - name: SBOM of ghcr.io/pklnx/nuntius-olefy linux/arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-olefy
+          subject-name: ghcr.io/pklnx/nuntius-olefy
           subject-digest: ${{ steps.subjects.outputs.olefy-arm64 }}
-          sbom-path: dist/sbom-mail-olefy-arm64.spdx.json
-      - name: Provenance of ghcr.io/keepia/mail-sogo
+          sbom-path: dist/sbom-nuntius-olefy-arm64.spdx.json
+      - name: Provenance of ghcr.io/pklnx/nuntius-sogo
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-sogo
+          subject-name: ghcr.io/pklnx/nuntius-sogo
           subject-digest: ${{ steps.subjects.outputs.sogo }}
-      - name: SBOM of ghcr.io/keepia/mail-sogo linux/amd64
+      - name: SBOM of ghcr.io/pklnx/nuntius-sogo linux/amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-sogo
+          subject-name: ghcr.io/pklnx/nuntius-sogo
           subject-digest: ${{ steps.subjects.outputs.sogo-amd64 }}
-          sbom-path: dist/sbom-mail-sogo-amd64.spdx.json
-      - name: SBOM of ghcr.io/keepia/mail-sogo linux/arm64
+          sbom-path: dist/sbom-nuntius-sogo-amd64.spdx.json
+      - name: SBOM of ghcr.io/pklnx/nuntius-sogo linux/arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-sogo
+          subject-name: ghcr.io/pklnx/nuntius-sogo
           subject-digest: ${{ steps.subjects.outputs.sogo-arm64 }}
-          sbom-path: dist/sbom-mail-sogo-arm64.spdx.json
-      - name: Provenance of ghcr.io/keepia/mail-dovecot
+          sbom-path: dist/sbom-nuntius-sogo-arm64.spdx.json
+      - name: Provenance of ghcr.io/pklnx/nuntius-dovecot
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-dovecot
+          subject-name: ghcr.io/pklnx/nuntius-dovecot
           subject-digest: ${{ steps.subjects.outputs.dovecot }}
-      - name: SBOM of ghcr.io/keepia/mail-dovecot linux/amd64
+      - name: SBOM of ghcr.io/pklnx/nuntius-dovecot linux/amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-dovecot
+          subject-name: ghcr.io/pklnx/nuntius-dovecot
           subject-digest: ${{ steps.subjects.outputs.dovecot-amd64 }}
-          sbom-path: dist/sbom-mail-dovecot-amd64.spdx.json
-      - name: SBOM of ghcr.io/keepia/mail-dovecot linux/arm64
+          sbom-path: dist/sbom-nuntius-dovecot-amd64.spdx.json
+      - name: SBOM of ghcr.io/pklnx/nuntius-dovecot linux/arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/keepia/mail-dovecot
+          subject-name: ghcr.io/pklnx/nuntius-dovecot
           subject-digest: ${{ steps.subjects.outputs.dovecot-arm64 }}
-          sbom-path: dist/sbom-mail-dovecot-arm64.spdx.json
+          sbom-path: dist/sbom-nuntius-dovecot-arm64.spdx.json
 
   # Provenance of every release asset. Runs no repository code.
   attest-assets:
@@ -1027,7 +1027,7 @@ jobs:
             start=(--notes-start-tag "$BASE")
           fi
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Keepia Mail $VERSION" --notes-file notes.md --generate-notes "${start[@]}" ./*
+            --title "Nuntius $VERSION" --notes-file notes.md --generate-notes "${start[@]}" ./*
       # Removes the tag this run created, and the draft gh leaves when an
       # upload fails, so the next run can start over; also when the job is
       # cancelled or times out. A published release and its tag stay. The

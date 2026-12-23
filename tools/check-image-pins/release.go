@@ -128,12 +128,12 @@ const (
 	// rehearsalRegistry is where push-rehearsal pushes: its own registry
 	// service on the runner's loopback (#75, D4: a fixed port, because a
 	// job env cannot read the job context for a random one).
-	rehearsalRegistry = "localhost:5000/keepia"
+	rehearsalRegistry = "localhost:5000/pklnx"
 
 	// bakeRepoExpr is the repository name of a matrix row, mail or
 	// mail-<image> (imageRepo without the registry); it reads only matrix.*
 	// and format, as exprProblem allows.
-	bakeRepoExpr = "${{ matrix.image == 'keepia' && 'mail' || format('mail-{0}', matrix.image) }}"
+	bakeRepoExpr = "${{ matrix.image == 'nuntius' && 'mail' || format('mail-{0}', matrix.image) }}"
 )
 
 // rehearsalServices is push-rehearsal's exact `services` value (#75,
@@ -156,10 +156,10 @@ const (
 	// digest of each image from the index job, and the platform manifest
 	// digest of each image and architecture from the push rows' digest
 	// files (the manifests -publish-index put into that index).
-	lineSubjects = `for target in keepia postfix unbound olefy sogo dovecot; do
-  repo=ghcr.io/keepia/mail-$target
-  if [ "$target" = keepia ]; then
-    repo=ghcr.io/keepia/mail
+	lineSubjects = `for target in nuntius postfix unbound olefy sogo dovecot; do
+  repo=ghcr.io/pklnx/nuntius-$target
+  if [ "$target" = nuntius ]; then
+    repo=ghcr.io/pklnx/nuntius
   fi
   index=$(jq -er --arg r "$repo" '.[$r]' <<<"$INDEX_DIGESTS")
   if [[ ! "$index" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -373,7 +373,7 @@ var (
 
 // releaseTargets are the own images in the order of bake's default group
 // (the bundle job checks the set against bake itself).
-var releaseTargets = []string{"keepia", "postfix", "unbound", "olefy", "sogo", "dovecot"}
+var releaseTargets = []string{"nuntius", "postfix", "unbound", "olefy", "sogo", "dovecot"}
 
 // attestJobSteps are attest's steps: the release assets and the push
 // rows' digest files, checked, the subjects, then per image the

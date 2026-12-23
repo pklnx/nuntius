@@ -1,17 +1,17 @@
 services:
   a:
-    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-a:dev
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-a:dev
     build: ../other
   b:
-    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-b:dev
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-b:dev
     build:
       context: /srv/src
   c:
-    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-c:dev
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-c:dev
     build:
       context: ${SRC}
   d:
-    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-d:dev
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-d:dev
     build:
       context: [a]
 # want-lines: 2 5 9 13

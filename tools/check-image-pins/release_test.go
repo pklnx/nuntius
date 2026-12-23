@@ -114,8 +114,8 @@ const (
 
 	// #75: the tags lines of push and push-rehearsal, the rehearsal's
 	// registry service and its host-network builder.
-	pushTagsLine      = "${{ matrix.image }}.tags=ghcr.io/keepia/" + bakeRepoExpr + "\n"
-	rehearsalTagsLine = "${{ matrix.image }}.tags=localhost:5000/keepia/" + bakeRepoExpr + "\n"
+	pushTagsLine      = "${{ matrix.image }}.tags=ghcr.io/pklnx/" + bakeRepoExpr + "\n"
+	rehearsalTagsLine = "${{ matrix.image }}.tags=localhost:5000/pklnx/" + bakeRepoExpr + "\n"
 	registryPorts     = "        ports: [\"127.0.0.1:5000:5000\"]\n"
 	registryService   = "    services:\n      registry:\n        image: " + registryImage + "\n" + registryPorts
 	bridgeDriverOpts  = "          driver-opts: image=" + buildkitImage + "\n"
@@ -209,13 +209,13 @@ var releaseCases = []releaseCase{
 	{"fail-27-p2-top-level-permissions", inWorkflow("permissions: {}\n", "permissions:\n  contents: read\n"),
 		nil, []string{"the top-level permissions must be exactly {}"}},
 	// P3: pushes only through the checked bake step, by digest.
-	{"fail-27-p3-output-name", inJob("push", pushOutputTrue, strings.TrimSuffix(pushOutputTrue, "\n")+",name=ghcr.io/keepia/mail-postfix\n"),
+	{"fail-27-p3-output-name", inJob("push", pushOutputTrue, strings.TrimSuffix(pushOutputTrue, "\n")+",name=ghcr.io/pklnx/nuntius-postfix\n"),
 		nil, []string{"job push: BAKE_SET line \"${{ matrix.image }}.output=type=image,push-by-digest=true,name-canonical=true,push=true,name=", "job push: BAKE_SET lacks the line \"${{ matrix.image }}.output=type=image"}},
 	{"fail-27-p3-bake-push-input", inJob("push", "          set: ${{ env.BAKE_SET }}\n", "          set: ${{ env.BAKE_SET }}\n          push: true\n"),
 		nil, []string{"job push: step 8 must be exactly uses docker/bake-action"}},
 	{"fail-27-p3-second-bake", inJob("push", pushedStep, "      - uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0\n        with:\n          source: .\n"+pushedStep),
 		nil, []string{"job push has 11 steps", "job push: a second docker/bake-action step", "job push: docker/bake-action targets must be", "job push: the docker/bake-action step needs id: build", "job push: the step right before docker/bake-action must be exactly"}},
-	{"fail-27-p3-third-output", inJob("push", attestLine, attestLine+"        ${{ matrix.image }}.output=type=registry,name=ghcr.io/keepia/mail-postfix:latest\n"),
+	{"fail-27-p3-third-output", inJob("push", attestLine, attestLine+"        ${{ matrix.image }}.output=type=registry,name=ghcr.io/pklnx/nuntius-postfix:latest\n"),
 		nil, []string{"job push: BAKE_SET line \"${{ matrix.image }}.output=type=registry"}},
 	{"fail-27-p3-attest-sbom", inJob("push", attestLine, "${{ matrix.image }}.attest=type=sbom\n"),
 		nil, []string{"BAKE_SET line \"${{ matrix.image }}.attest=type=sbom\" is not in the release policy", "BAKE_SET lacks the line \"${{ matrix.image }}.attest=type=provenance,mode=max\""}},
@@ -227,9 +227,9 @@ var releaseCases = []releaseCase{
 		nil, []string{"dest=out/pushed.tar\" is not in the release policy", "BAKE_SET lacks the line \"${{ matrix.image }}.output=type=oci,dest=pushed.tar\""}},
 	{"fail-27-p3-runner-temp", inJob("push", ociOutput, "${{ matrix.image }}.output=type=oci,dest=${{ runner.temp }}/pushed.tar\n"),
 		nil, []string{"dest=${{ runner.temp }}/pushed.tar\" is not in the release policy", "BAKE_SET lacks the line", "env BAKE_SET reads runner.temp"}},
-	{"fail-27-p3-docker-push-after-verify", inJob("push", "      - uses: actions/upload-artifact", "      - run: docker push ghcr.io/keepia/mail-postfix:0.1.0\n      - uses: actions/upload-artifact"),
-		nil, []string{"job push has 11 steps", "step 10 runs a text that is not one of this job's lines", "step 10 runs docker push: an image leaves a job with packages: write only through", "step 10 pushes ghcr.io/keepia/mail-postfix:0.1.0 by a name it did not tag", "step 10 tests, saves, pushes or tags the image; the step right before must be"}},
-	{"fail-27-p3-imagetools-in-index", inJob("index", "      - id: index\n", "      - run: docker buildx imagetools create -t ghcr.io/keepia/mail:0.1.0 ghcr.io/keepia/mail@sha256:"+strings.Repeat("a", 64)+"\n      - id: index\n"),
+	{"fail-27-p3-docker-push-after-verify", inJob("push", "      - uses: actions/upload-artifact", "      - run: docker push ghcr.io/pklnx/nuntius-postfix:0.1.0\n      - uses: actions/upload-artifact"),
+		nil, []string{"job push has 11 steps", "step 10 runs a text that is not one of this job's lines", "step 10 runs docker push: an image leaves a job with packages: write only through", "step 10 pushes ghcr.io/pklnx/nuntius-postfix:0.1.0 by a name it did not tag", "step 10 tests, saves, pushes or tags the image; the step right before must be"}},
+	{"fail-27-p3-imagetools-in-index", inJob("index", "      - id: index\n", "      - run: docker buildx imagetools create -t ghcr.io/pklnx/nuntius:0.1.0 ghcr.io/pklnx/nuntius@sha256:"+strings.Repeat("a", 64)+"\n      - id: index\n"),
 		nil, []string{"job index has 7 steps", "step 6 runs a text that is not one of this job's lines", "step 6 runs buildx imagetools create: an image leaves"}},
 	// P4: exact lines, nothing resolved.
 	{"fail-27-p4-stdbuf", runStepBefore("push", "stdbuf -oL make publish"), nil, []string{"job push has 11 steps", "step 9 runs a text that is not one of this job's lines; nothing is resolved, the text must equal a line exactly (P4): \"stdbuf -oL make publish\""}},
@@ -299,7 +299,7 @@ var releaseCases = []releaseCase{
 	{"fail-27-latest-elsewhere", inJob("index", "      - id: index\n", "      - env:\n          VERSION: ${{ needs.version.outputs.version }}\n          INDEX_DIGESTS: x\n        run: "+lineMoveLatest+"\n      - id: index\n"),
 		nil, []string{"job index has 7 steps", "step 6 runs a text that is not one of this job's lines"}},
 	{"fail-27-latest-in-rehearsal", runStepBefore("push-rehearsal", lineMoveLatest), nil, []string{"job push-rehearsal has 10 steps", "-move-latest\""}},
-	{"fail-27-other-tag", inJob("latest", "      - env:\n", "      - run: docker buildx imagetools create -t ghcr.io/keepia/mail:0.1 ghcr.io/keepia/mail:0.1.0\n      - env:\n"),
+	{"fail-27-other-tag", inJob("latest", "      - env:\n", "      - run: docker buildx imagetools create -t ghcr.io/pklnx/nuntius:0.1 ghcr.io/pklnx/nuntius:0.1.0\n      - env:\n"),
 		nil, []string{"job latest has 6 steps", "step 5 runs a text that is not one of this job's lines", "step 5 runs buildx imagetools create"}},
 	{"fail-27-latest-needs", inJob("latest", "    needs: [version, index, release]\n", "    needs: [version, index]\n"), nil, []string{"job latest: needs must be exactly [version index release]",
 		"job latest: rule 7 cannot evaluate its if (release is not a direct need"}},
@@ -423,14 +423,14 @@ var releaseCases = []releaseCase{
 		"job push-rehearsal: BAKE_SET lacks the line \"" + strings.TrimSuffix(rehearsalTagsLine, "\n") + "\"",
 		"job push-rehearsal: BAKE_SET lacks the line \"" + strings.TrimSuffix(pushOutputTrue, "\n") + "\""}},
 	{"fail-75-push-old-text", inJob("push", pushTagsLine+"        ", ""), nil, []string{"job push: BAKE_SET lacks the line \"" + strings.TrimSuffix(pushTagsLine, "\n") + "\" (P3)"}},
-	{"fail-75-rehearsal-ghcr", inJob("push-rehearsal", "tags=localhost:5000/keepia/", "tags=ghcr.io/keepia/"), nil, []string{
+	{"fail-75-rehearsal-ghcr", inJob("push-rehearsal", "tags=localhost:5000/pklnx/", "tags=ghcr.io/pklnx/"), nil, []string{
 		"job push-rehearsal: BAKE_SET line \"" + strings.TrimSuffix(pushTagsLine, "\n") + "\" is not in the release policy",
 		"job push-rehearsal: BAKE_SET lacks the line \"" + strings.TrimSuffix(rehearsalTagsLine, "\n") + "\""}},
-	{"fail-75-push-localhost", inJob("push", "tags=ghcr.io/keepia/", "tags=localhost:5000/keepia/"), nil, []string{
+	{"fail-75-push-localhost", inJob("push", "tags=ghcr.io/pklnx/", "tags=localhost:5000/pklnx/"), nil, []string{
 		"job push: BAKE_SET line \"" + strings.TrimSuffix(rehearsalTagsLine, "\n") + "\" is not in the release policy",
 		"job push: BAKE_SET lacks the line \"" + strings.TrimSuffix(pushTagsLine, "\n") + "\""}},
 	{"fail-75-tags-with-version", inJob("push", bakeRepoExpr+"\n", bakeRepoExpr+":${{ matrix.arch }}\n"), nil, []string{
-		"job push: BAKE_SET line \"${{ matrix.image }}.tags=ghcr.io/keepia/" + bakeRepoExpr + ":${{ matrix.arch }}\" is not in the release policy",
+		"job push: BAKE_SET line \"${{ matrix.image }}.tags=ghcr.io/pklnx/" + bakeRepoExpr + ":${{ matrix.arch }}\" is not in the release policy",
 		"job push: BAKE_SET lacks the line \"" + strings.TrimSuffix(pushTagsLine, "\n") + "\""}},
 	{"fail-75-tags-in-build", inJob("build", "scope=release-${{ matrix.image }}-${{ matrix.arch }}\n", "scope=release-${{ matrix.image }}-${{ matrix.arch }}\n        "+pushTagsLine), nil, []string{
 		"job build: BAKE_SET line \"" + strings.TrimSuffix(pushTagsLine, "\n") + "\" is not in the release policy"}},
@@ -496,8 +496,8 @@ var releaseCases = []releaseCase{
 	{"fail-77-arm64-parallel", inJob("push-arm64", "    needs: [version, build, push]\n", "    needs: [version, build]\n"), nil, []string{
 		"job push-arm64: needs must be exactly [version build push]", "job push-arm64: rule 7 cannot evaluate its if (push is not a direct need",
 		"job push-arm64: needs must include push, so every arm64 row starts after every amd64 row has created its package (P9, #77)"}},
-	{"fail-77-push-both-arches", inJob("push", "        arch: [amd64]\n", "        arch: [amd64, arm64]\n"), nil, []string{"job push: strategy must be map[fail-fast:false matrix:map[arch:[amd64] image:[keepia postfix unbound olefy sogo dovecot]]], so every tested amd64 row is pushed"}},
-	{"fail-77-arm64-other-images", inJob("push-arm64", "image: [keepia, postfix, unbound, olefy, sogo, dovecot]", "image: [keepia, postfix, unbound, olefy]"), nil, []string{"job push-arm64: strategy must be map[fail-fast:false matrix:map[arch:[arm64] image:[keepia postfix unbound olefy sogo dovecot]]], so every tested arm64 row is pushed, after push (#77)"}},
+	{"fail-77-push-both-arches", inJob("push", "        arch: [amd64]\n", "        arch: [amd64, arm64]\n"), nil, []string{"job push: strategy must be map[fail-fast:false matrix:map[arch:[amd64] image:[nuntius postfix unbound olefy sogo dovecot]]], so every tested amd64 row is pushed"}},
+	{"fail-77-arm64-other-images", inJob("push-arm64", "image: [nuntius, postfix, unbound, olefy, sogo, dovecot]", "image: [nuntius, postfix, unbound, olefy]"), nil, []string{"job push-arm64: strategy must be map[fail-fast:false matrix:map[arch:[arm64] image:[nuntius postfix unbound olefy sogo dovecot]]], so every tested arm64 row is pushed, after push (#77)"}},
 	{"fail-77-arm64-extra-step", runStepBefore("push-arm64", "echo arm64 only"), nil, []string{"job push-arm64 has 11 steps; the release policy has exactly 10", "(P4): \"echo arm64 only\""}},
 }
 
@@ -733,8 +733,8 @@ func TestReleaseBuildMode(t *testing.T) {
 	t.Setenv("PLATFORM", "linux/amd64")
 	const (
 		from      = "postfix.cache-from=type=gha,scope=release-postfix-amd64"
-		tags      = "postfix.tags=ghcr.io/keepia/mail-postfix"
-		localTags = "postfix.tags=localhost:5000/keepia/mail-postfix"
+		tags      = "postfix.tags=ghcr.io/pklnx/nuntius-postfix"
+		localTags = "postfix.tags=localhost:5000/pklnx/nuntius-postfix"
 		img       = "postfix.output=type=image,push-by-digest=true,name-canonical=true,push=true"
 		oci       = "postfix.output=type=oci,dest=pushed.tar"
 		attest    = "postfix.attest=type=provenance,mode=max"
@@ -756,16 +756,16 @@ func TestReleaseBuildMode(t *testing.T) {
 		{"push row", "postfix", push, "0.1.0", nil, 0, "build postfix resolves to pinned images"},
 		{"rehearsal row", "postfix", rehearsal, "0.1.0", nil, 0, "build postfix resolves to pinned images"},
 		// #75: the bare repository, push=true, push-by-digest=true.
-		{"old push text", "postfix", oldPush, "0.1.0", nil, 1, "a release push's tags must be exactly [ghcr.io/keepia/mail-postfix] or [localhost:5000/keepia/mail-postfix], the bare repository: BuildKit refuses push-by-digest of a tagged name (#75), got [ghcr.io/keepia/mail-postfix:0.1.0]"},
+		{"old push text", "postfix", oldPush, "0.1.0", nil, 1, "a release push's tags must be exactly [ghcr.io/pklnx/nuntius-postfix] or [localhost:5000/pklnx/nuntius-postfix], the bare repository: BuildKit refuses push-by-digest of a tagged name (#75), got [ghcr.io/pklnx/nuntius-postfix:0.1.0]"},
 		{"old rehearsal text", "postfix", oldRehearsal, "0.1.0", nil, 1, "(push=false never enters BuildKit's push path, #75)"},
 		{"rehearsal push=false", "postfix", strings.Replace(rehearsal, "push=true", "push=false", 1), "0.1.0", nil, 1, "a release build's output must be exactly [type=image,push-by-digest=true,name-canonical=true,push=true type=oci,dest=pushed.tar]"},
 		{"push-by-digest missing", "postfix", strings.Replace(push, "push-by-digest=true,", "", 1), "0.1.0", nil, 1, "needs push-by-digest=true: without it BuildKit pushes the bare repository as :latest"},
 		{"push-by-digest false", "postfix", strings.Replace(push, "push-by-digest=true", "push-by-digest=false", 1), "0.1.0", nil, 1, "needs push-by-digest=true: without it BuildKit pushes the bare repository as :latest"},
-		{"tags with the version", "postfix", strings.Replace(push, tags, tags+":0.1.0", 1), "0.1.0", nil, 1, "got [ghcr.io/keepia/mail-postfix:0.1.0]"},
-		{"tags of another registry", "postfix", strings.Replace(push, tags, "postfix.tags=ghcr.io/other/mail-postfix", 1), "0.1.0", nil, 1, "got [ghcr.io/other/mail-postfix]"},
-		{"tags of another image", "postfix", strings.Replace(push, tags, "postfix.tags=localhost:5000/keepia/mail-olefy", 1), "0.1.0", nil, 1, "got [localhost:5000/keepia/mail-olefy]"},
-		{"two names", "postfix", strings.Replace(push, tags, tags+","+strings.TrimPrefix(localTags, "postfix.tags="), 1), "0.1.0", nil, 1, "got [ghcr.io/keepia/mail-postfix,localhost:5000/keepia/mail-postfix]"},
-		{"build row with bare tags", "postfix", to + "\n" + tags, "0.1.0", nil, 1, "a release build's tags must be exactly [ghcr.io/keepia/mail-postfix:0.1.0] (the build job's tested image)"},
+		{"tags with the version", "postfix", strings.Replace(push, tags, tags+":0.1.0", 1), "0.1.0", nil, 1, "got [ghcr.io/pklnx/nuntius-postfix:0.1.0]"},
+		{"tags of another registry", "postfix", strings.Replace(push, tags, "postfix.tags=ghcr.io/other/nuntius-postfix", 1), "0.1.0", nil, 1, "got [ghcr.io/other/nuntius-postfix]"},
+		{"tags of another image", "postfix", strings.Replace(push, tags, "postfix.tags=localhost:5000/pklnx/nuntius-olefy", 1), "0.1.0", nil, 1, "got [localhost:5000/pklnx/nuntius-olefy]"},
+		{"two names", "postfix", strings.Replace(push, tags, tags+","+strings.TrimPrefix(localTags, "postfix.tags="), 1), "0.1.0", nil, 1, "got [ghcr.io/pklnx/nuntius-postfix,localhost:5000/pklnx/nuntius-postfix]"},
+		{"build row with bare tags", "postfix", to + "\n" + tags, "0.1.0", nil, 1, "a release build's tags must be exactly [ghcr.io/pklnx/nuntius-postfix:0.1.0] (the build job's tested image)"},
 		{"attest sbom", "postfix", strings.Replace(push, attest, "postfix.attest=type=sbom", 1), "0.1.0", nil, 1, "a release build's attest must be exactly"},
 		{"attest generator", "postfix", strings.Replace(push, attest, attest+",generator=docker.io/attacker/gen:latest", 1), "0.1.0", nil, 1, "a release build's attest must be exactly"},
 		{"foreign scope", "postfix", strings.Replace(push, "release-postfix-amd64", "release-olefy-amd64", 1), "0.1.0", nil, 1, "a release build's cache-from must be exactly"},
@@ -778,8 +778,8 @@ func TestReleaseBuildMode(t *testing.T) {
 		{"build with cache-from", "postfix", to + "\n" + strings.Replace(from, "cache-from", "cache-from", 1), "0.1.0", nil, 1, "a release build's cache-from must be exactly"},
 		// A target tag of another repository (the tags replace the
 		// output's name with push-by-digest; buildx build/opt.go).
-		{"foreign tag", "other", strings.ReplaceAll(oldPush, "postfix", "other"), "0.1.0", nil, 1, "a release push's tags must be exactly [ghcr.io/keepia/mail-other] or [localhost:5000/keepia/mail-other]"},
-		{"foreign tag, build row", "other", strings.ReplaceAll(to, "postfix", "other"), "0.1.0", nil, 1, "a release build's tags must be exactly [ghcr.io/keepia/mail-other:0.1.0]"},
+		{"foreign tag", "other", strings.ReplaceAll(oldPush, "postfix", "other"), "0.1.0", nil, 1, "a release push's tags must be exactly [ghcr.io/pklnx/nuntius-other] or [localhost:5000/pklnx/nuntius-other]"},
+		{"foreign tag, build row", "other", strings.ReplaceAll(to, "postfix", "other"), "0.1.0", nil, 1, "a release build's tags must be exactly [ghcr.io/pklnx/nuntius-other:0.1.0]"},
 		// Outside a release build, output and attest stay forbidden.
 		{"output in CI", "postfix", "postfix.cache-from=type=gha,scope=postfix-amd64\n" + oci, "", nil, 1, `target "postfix": output is not allowed`},
 	}

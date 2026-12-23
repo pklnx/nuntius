@@ -1,4 +1,4 @@
-REGISTRY ?= ghcr.io/keepia
+REGISTRY ?= ghcr.io/pklnx
 
 image-test:
-	bash scripts/image-test.sh $(IMAGE) $(REGISTRY)/mail-$(IMAGE):$(VERSION)
+	bash scripts/image-test.sh $(IMAGE) $(REGISTRY)/nuntius-$(IMAGE):$(VERSION)

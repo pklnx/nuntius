@@ -1,5 +1,5 @@
 // Command dovecot-primitives-probe drives the Dovecot apply primitives of
-// pklnx/nuntius#39 (part 3 of #2) against the real mail-dovecot image:
+// pklnx/nuntius#39 (part 3 of #2) against the real nuntius-dovecot image:
 // internal/dovecotset writes the sets and nuntius.conf, internal/dovecotapi
 // talks to the doveadm HTTP API on its Unix socket and reads the greeting.
 // scripts/dovecot-primitives-test.sh builds it and runs it in fixture

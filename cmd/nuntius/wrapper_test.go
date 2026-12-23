@@ -24,8 +24,8 @@ const callEnd = "--end-of-call--"
 // postgres nuntius`: Compose lists the services' own images and those of
 // the services they depend on (#57, B1, B3).
 const (
-	testImage = "registry.example.org/keepia/mail:dev"
-	testDep   = "registry.example.org/keepia/mail-dep:dev"
+	testImage = "registry.example.org/pklnx/nuntius:dev"
+	testDep   = "registry.example.org/pklnx/nuntius-dep:dev"
 	// testPinned is an upstream image pinned by digest, which the wrapper
 	// pulls by that digest when it is missing.
 	testPinned = "registry.example.org/library/postgres:18@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

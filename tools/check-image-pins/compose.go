@@ -14,14 +14,14 @@ import (
 
 // ownImageForm is how an own image is named in the Compose file, so the
 // release bundle can pin it (part 4): under the registry variable with
-// exactly the default ghcr.io/keepia, as mail or mail-<name>, with an
+// exactly the default ghcr.io/pklnx, as mail or mail-<name>, with an
 // optional literal tag or ${NUNTIUS_VERSION:-<tag>}. The whole name must
 // match: a check of only the prefix ${NUNTIUS_REGISTRY let
 // ${NUNTIUS_REGISTRY:-docker.io/evil} and ${NUNTIUS_REGISTRYX:-busybox}
 // through (#61). The values set at run time are not checked here.
-const ownImageForm = "${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail[-<name>][:<tag>|:${NUNTIUS_VERSION:-<tag>}]"
+const ownImageForm = "${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius[-<name>][:<tag>|:${NUNTIUS_VERSION:-<tag>}]"
 
-var ownImageNameRE = regexp.MustCompile(`^\$\{NUNTIUS_REGISTRY:-ghcr\.io/keepia\}/mail(?:-[a-z0-9]+)?` +
+var ownImageNameRE = regexp.MustCompile(`^\$\{NUNTIUS_REGISTRY:-ghcr\.io/pklnx\}/nuntius(?:-[a-z0-9]+)?` +
 	`(?::(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|\$\{NUNTIUS_VERSION:-[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\}))?$`)
 
 // parseYAML parses every document of src. It returns the document nodes,
@@ -210,16 +210,16 @@ func checkService(line int, name string, svc map[string]any, add func(int, strin
 
 // dovecotConsumers are the template's services that run Dovecot (its
 // binaries or its image's shell): since pklnx/nuntius#38 all of them run the
-// source-built mail-dovecot, never a vendor image.
+// source-built nuntius-dovecot, never a vendor image.
 var dovecotConsumers = map[string]bool{"edge-addresses": true, "edge-dovecot": true, "store-dovecot": true}
 
-// mailDovecotRE is the own mail-dovecot name (ownImageForm with the name
+// mailDovecotRE is the own nuntius-dovecot name (ownImageForm with the name
 // dovecot); rule 4 checks the rest of the name.
-var mailDovecotRE = regexp.MustCompile(`^\$\{NUNTIUS_REGISTRY:-ghcr\.io/keepia\}/mail-dovecot(?::|$)`)
+var mailDovecotRE = regexp.MustCompile(`^\$\{NUNTIUS_REGISTRY:-ghcr\.io/pklnx\}/nuntius-dovecot(?::|$)`)
 
-// isMailDovecot reports whether image is the own mail-dovecot, by itself or
+// isMailDovecot reports whether image is the own nuntius-dovecot, by itself or
 // behind exactly its own override, ${NUNTIUS_DOVECOT_IMAGE:-<name>}: another
-// image's variable (${NUNTIUS_SOGO_IMAGE:-…mail-dovecot…}) would give the
+// image's variable (${NUNTIUS_SOGO_IMAGE:-…nuntius-dovecot…}) would give the
 // consumer that image's verified ID in CI.
 func isMailDovecot(image string) bool {
 	if m := ownImageOverride.FindStringSubmatch(image); m != nil {
@@ -229,8 +229,8 @@ func isMailDovecot(image string) bool {
 }
 
 // checkDovecot applies rule 4b: Dovecot runs only from the source-built
-// mail-dovecot (pklnx/nuntius#38). A Dovecot consumer whose image is not
-// mail-dovecot (by itself or behind ${NUNTIUS_DOVECOT_IMAGE:-…}), and any
+// nuntius-dovecot (pklnx/nuntius#38). A Dovecot consumer whose image is not
+// nuntius-dovecot (by itself or behind ${NUNTIUS_DOVECOT_IMAGE:-…}), and any
 // service whose image names Dovecot otherwise (such as the vendor
 // dovecot/dovecot, pinned or not), is reported. Whether it builds and how
 // it is pinned is rule 4's.
@@ -239,9 +239,9 @@ func checkDovecot(line int, name string, svc map[string]any, add func(int, strin
 	own := isMailDovecot(image)
 	switch {
 	case dovecotConsumers[name] && !own:
-		add(line, "service %s runs Dovecot: its image must be the source-built mail-dovecot, ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-<tag>}} (pklnx/nuntius#38), not %q", name, image)
+		add(line, "service %s runs Dovecot: its image must be the source-built nuntius-dovecot, ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-dovecot:${NUNTIUS_VERSION:-<tag>}} (pklnx/nuntius#38), not %q", name, image)
 	case !own && strings.Contains(strings.ToLower(image), "dovecot"):
-		add(line, "service %s: image %q names Dovecot; Dovecot runs only from the source-built mail-dovecot (pklnx/nuntius#38)", name, image)
+		add(line, "service %s: image %q names Dovecot; Dovecot runs only from the source-built nuntius-dovecot (pklnx/nuntius#38)", name, image)
 	}
 }
 

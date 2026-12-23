@@ -18,18 +18,18 @@ import (
 var verifiedImageID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // TestDovecotInterop runs only in the explicit image harness: the source-built
-// mail-dovecot that Compose runs, by its verified image ID. Ordinary unit tests
+// nuntius-dovecot that Compose runs, by its verified image ID. Ordinary unit tests
 // have no Docker dependency; CI calls scripts/edge-password-test.sh. Every
 // invocation is network-none with synthetic inputs and bounded memory.
 func TestDovecotInterop(t *testing.T) {
 	image := os.Getenv("NUNTIUS_DOVECOT_TEST_IMAGE")
 	if image == "" {
-		t.Skip("run scripts/edge-password-test.sh for mail-dovecot interoperability")
+		t.Skip("run scripts/edge-password-test.sh for nuntius-dovecot interoperability")
 	}
 	if !verifiedImageID.MatchString(image) {
-		t.Fatal("the verified mail-dovecot image ID (sha256:<64 hex>) is required")
+		t.Fatal("the verified nuntius-dovecot image ID (sha256:<64 hex>) is required")
 	}
-	// mail-dovecot ships no dovecot.conf (the roles mount theirs): -O runs
+	// nuntius-dovecot ships no dovecot.conf (the roles mount theirs): -O runs
 	// doveadm on the built-in defaults instead of a configuration file.
 	run := func(t *testing.T, args ...string) (string, error) {
 		t.Helper()
@@ -54,7 +54,7 @@ func TestDovecotInterop(t *testing.T) {
 					t.Fatalf("Dovecot fixture generation failed: %v", err)
 				}
 				if good, err := Verify(stored, []byte(pw)); err != nil || !good {
-					t.Fatalf("actual mail-dovecot hash mismatch: %v", err)
+					t.Fatalf("actual nuntius-dovecot hash mismatch: %v", err)
 				}
 				if good, err := Verify(stored, []byte("wrong")); err != nil || good {
 					t.Fatal("wrong password accepted")

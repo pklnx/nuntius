@@ -2,23 +2,23 @@
 # Real Postfix against the real edge service (nuntius edge, built from
 # this checkout), synthetic signed replicas only: postmap, unauthenticated
 # RCPT and relay checks (pklnx/nuntius#33), and SMTP SASL through the
-# source-built Dovecot (mail-dovecot) with the shipped nuntius.lua, sender ownership, cross-group 553,
+# source-built Dovecot (nuntius-dovecot) with the shipped nuntius.lua, sender ownership, cross-group 553,
 # null sender and authenticated external deferral (pklnx/nuntius#34). The
 # Keepia, Postfix and Dovecot images must be verified IDs
 # (tools/check-image-pins -verify-built); nothing is pulled.
 set -eu
 : "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Keepia image ID}"
-: "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified mail-dovecot image ID}"
+: "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified nuntius-dovecot image ID}"
 : "${NUNTIUS_POSTFIX_TEST_IMAGE:?set the verified Postfix image ID}"
 cd "$(dirname "$0")/.."
-# The verified mail-dovecot image ID (sha256:<64 hex>), never a tag.
+# The verified nuntius-dovecot image ID (sha256:<64 hex>), never a tag.
 id_hex=${NUNTIUS_DOVECOT_TEST_IMAGE#sha256:}
 case "$NUNTIUS_DOVECOT_TEST_IMAGE ${#id_hex}" in
   sha256:*' 64') ;;
   *) id_hex=x ;;
 esac
 case $id_hex in
-  *[!0-9a-f]*) echo 'expected the verified mail-dovecot image ID (sha256:<64 hex>)' >&2; exit 1 ;;
+  *[!0-9a-f]*) echo 'expected the verified nuntius-dovecot image ID (sha256:<64 hex>)' >&2; exit 1 ;;
 esac
 export NUNTIUS_EDGE_TEST_IMAGE NUNTIUS_POSTFIX_TEST_IMAGE NUNTIUS_DOVECOT_TEST_IMAGE
 docker image inspect "$NUNTIUS_EDGE_TEST_IMAGE" "$NUNTIUS_POSTFIX_TEST_IMAGE" "$NUNTIUS_DOVECOT_TEST_IMAGE" --format '{{.Architecture}} {{.Id}}'

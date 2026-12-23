@@ -53,7 +53,7 @@
 # Every wait reads a signal (docker events, a log line, docker wait), bounded
 # by a timeout. No network: the containers run with --network none.
 #
-# Usage: scripts/image-test.sh <keepia|postfix|unbound|olefy|sogo|dovecot> <image reference>
+# Usage: scripts/image-test.sh <nuntius|postfix|unbound|olefy|sogo|dovecot> <image reference>
 # Needs root or sudo for kill on the container's host processes and to read
 # their file descriptors. For local runs, IMAGE_TEST_CASES (space
 # separated: base t1 t1b t2 t3 t4 t5 t6 t7 t9 t10 t11) limits the cases of
@@ -61,7 +61,7 @@
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
-	echo "usage: $0 <keepia|postfix|unbound|olefy|sogo|dovecot> <image reference>" >&2
+	echo "usage: $0 <nuntius|postfix|unbound|olefy|sogo|dovecot> <image reference>" >&2
 	exit 2
 fi
 name=$1 ref=$2
@@ -714,7 +714,7 @@ check_notices() {
 		docker cp "$prefix-docs:/usr/share/doc/nuntius/$f" - | tar -xO | cmp -s - "$repo_root/$f" ||
 			fail "$name: /usr/share/doc/nuntius/$f is empty or differs from the repository's $f"
 	done
-	if [ "$name" != keepia ]; then
+	if [ "$name" != nuntius ]; then
 		user=$(docker image inspect -f '{{.Config.User}}' "$ref")
 		for f in LICENSE NOTICE; do
 			docker run --rm --pull never --network none --user "${user:-0}" --entrypoint cat "$ref" "/usr/share/doc/nuntius/$f" 2>/dev/null |
@@ -1025,7 +1025,7 @@ check_notices
 
 case $name in
 dovecot)
-	# The source-built mail-dovecot (pklnx/nuntius#38) with a synthetic fixture
+	# The source-built nuntius-dovecot (pklnx/nuntius#38) with a synthetic fixture
 	# configuration, then edge Dovecot's start check (pklnx/nuntius#49). Every
 	# invocation uses the verified ID.
 	check_config 1000:1000
@@ -1125,7 +1125,7 @@ dovecot)
 	pass 'coherent Dovecot source, Lua, modules, protocol health and address helper; no lifetime claim'
 	edge_matrix
 	;;
-keepia)
+nuntius)
 	out=$(docker run --rm --name "$prefix-smoke" --network none "$ref" --version)
 	# A regular expression, so that the binary's name is no word of its own:
 	# tools/check-image-pins would take it for the Compose wrapper in the

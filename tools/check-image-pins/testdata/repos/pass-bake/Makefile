@@ -1,6 +1,6 @@
 # The repository's make images shape: the tool is the only build path.
 VERSION ?= dev
-REGISTRY ?= ghcr.io/keepia
+REGISTRY ?= ghcr.io/pklnx
 NUNTIUS_BUILD_CA ?=
 LOCAL_BUILD_OPTIONS = $(if $(NUNTIUS_BUILD_CA),-ca "$(NUNTIUS_BUILD_CA)" -host-network -https-proxy "$(HTTPS_PROXY)")
 

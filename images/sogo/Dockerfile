@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-# SOGo for the groupware role: ghcr.io/keepia/mail-sogo (#5 plan,
+# SOGo for the groupware role: ghcr.io/pklnx/nuntius-sogo (#5 plan,
 # "Per-image decisions"; #25). sogod serves webmail, CalDAV and CardDAV
 # behind the edge's HTTPS front (architecture section 4a). Build context:
 # images/ (docker-bake.hcl).

@@ -27,7 +27,7 @@
 // RUN of that stage needs --network=none as well);
 // each image must have its requiredComponents; and the target must have
 // an org.opencontainers.image.licenses label and an
-// io.github.keepia.sources label naming this release's SOURCES.md.
+// io.github.pklnx.nuntius.sources label naming this release's SOURCES.md.
 //
 // Every other SBOM package (syft's python and npm packages, #73) must be
 // part of a component of the row (attribute), or it is a finding. It needs
@@ -95,12 +95,12 @@ func main() {
 }
 
 const (
-	registry   = "ghcr.io/keepia"
+	registry   = "ghcr.io/pklnx"
 	syftTool   = "Tool: syft-v1.57.1"
 	ownTool    = "Tool: nuntius-release-sources"
 	repoURL    = "https://github.com/pklnx/nuntius"
 	licenceKey = "org.opencontainers.image.licenses"
-	sourcesKey = "io.github.keepia.sources"
+	sourcesKey = "io.github.pklnx.nuntius.sources"
 )
 
 var (
@@ -178,7 +178,7 @@ var addLicences = map[string]string{
 // Debian packages (the coverage argument, revision 2 E).
 var requiredComponents = map[string][]string{
 	"dovecot": {"download:dovecot/core", "download:dovecot/auxiliary", "download:rxi/json.lua"},
-	"keepia":  {"go-toolchain:go", "go-module:*"},
+	"nuntius": {"go-toolchain:go", "go-module:*"},
 	"olefy":   {"download:HeinleinSupport/olefy", "download:oletools", "download:pcodedmp"},
 	"sogo":    {"download:Alinto/sope", "download:Alinto/sogo"},
 }
@@ -250,7 +250,7 @@ type rowSources struct {
 
 // imageName is the GHCR repository name of a target.
 func imageName(target string) string {
-	if target == "keepia" {
+	if target == "nuntius" {
 		return "mail"
 	}
 	return "mail-" + target
@@ -332,7 +332,7 @@ func runRow(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&meta, "metadata", "", "the build row's bake metadata")
 	fs.StringVar(&syft, "syft", "", "syft's syft-json of the saved tar")
 	fs.StringVar(&spdx, "spdx", "", "syft's spdx-json of the saved tar")
-	fs.StringVar(&pkgs, "packages", "", "the image's /usr/share/nuntius/packages.txt (none for keepia)")
+	fs.StringVar(&pkgs, "packages", "", "the image's /usr/share/nuntius/packages.txt (none for nuntius)")
 	fs.StringVar(&out, "out", "", "the output directory")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || out == "" || meta == "" || syft == "" || spdx == "" {
 		fmt.Fprintln(stderr, "usage: release-sources row -target T -platform linux/A -version X.Y.Z -commit SHA -metadata F -syft F -spdx F [-packages F] -out DIR")
@@ -596,7 +596,7 @@ func buildRowWith(in rowInput, table map[string][]vendoredPath) ([]byte, rowSour
 			}
 		}
 	} else {
-		if in.target != "keepia" {
+		if in.target != "nuntius" {
 			bad("no packages.txt: only the Keepia image (distroless) has none")
 		}
 		for _, n := range distrolessBase {
@@ -1314,10 +1314,10 @@ func renderSources(version string, rows []rowSources, list []component, attribut
 		}
 	}
 	b.WriteString("\nThe per-package licences of the Debian packages are in the SBOMs.\n\n")
-	b.WriteString("**Dovecot:** `mail-dovecot` is a coherent source build and the Dovecot that edge and store run. Its pinned core, release auxiliary data and rxi JSON provider are listed below. The Keepia source commit supplies `images/dovecot/patches`, the closed auxiliary manifest (18 Unicode inputs plus manuals/version/stamp), bootstrap/configure recipe and adapter. Reconstruct with that commit’s checked bake target; every non-download build step is offline. Build package versions, applied patch/result manifests and installed native byte inventory are retained under `/usr/share/doc/nuntius-dovecot/build`; runtime Debian packages remain independently listed. The image retains upstream COPYING/AUTHORS and JSON-LICENSE; Unicode source notices are available in the exact auxiliary archive. The foundation ABI grants no native lifetime capability.\n\n")
-	b.WriteString("The GPL-3.0-only parts of `mail-olefy` (pcodedmp, and xxxswf in oletools' `thirdparty/`) ship with their Python sources and licence files in the image; the wheels are listed below with their sha256.\n\n")
-	b.WriteString("**CC-BY-SA-3.0 attribution:** `IterStream` in oletools' `oletools/ppt_record_parser.py` (in `mail-olefy`) is, as its docstring says, \"Copied from stackoverflow answer by Mechanical snail from Nov 18th 2013 https://stackoverflow.com/a/20260030/4405656 and extended.\"\n\n")
-	b.WriteString("Verify an image's SBOM attestation with `gh attestation verify oci://ghcr.io/keepia/<image>@<platform digest> --owner keepia --predicate-type https://spdx.dev/Document/v2.3`.\n")
+	b.WriteString("**Dovecot:** `nuntius-dovecot` is a coherent source build and the Dovecot that edge and store run. Its pinned core, release auxiliary data and rxi JSON provider are listed below. The Keepia source commit supplies `images/dovecot/patches`, the closed auxiliary manifest (18 Unicode inputs plus manuals/version/stamp), bootstrap/configure recipe and adapter. Reconstruct with that commit’s checked bake target; every non-download build step is offline. Build package versions, applied patch/result manifests and installed native byte inventory are retained under `/usr/share/doc/nuntius-dovecot/build`; runtime Debian packages remain independently listed. The image retains upstream COPYING/AUTHORS and JSON-LICENSE; Unicode source notices are available in the exact auxiliary archive. The foundation ABI grants no native lifetime capability.\n\n")
+	b.WriteString("The GPL-3.0-only parts of `nuntius-olefy` (pcodedmp, and xxxswf in oletools' `thirdparty/`) ship with their Python sources and licence files in the image; the wheels are listed below with their sha256.\n\n")
+	b.WriteString("**CC-BY-SA-3.0 attribution:** `IterStream` in oletools' `oletools/ppt_record_parser.py` (in `nuntius-olefy`) is, as its docstring says, \"Copied from stackoverflow answer by Mechanical snail from Nov 18th 2013 https://stackoverflow.com/a/20260030/4405656 and extended.\"\n\n")
+	b.WriteString("Verify an image's SBOM attestation with `gh attestation verify oci://ghcr.io/pklnx/<image>@<platform digest> --owner pklnx --predicate-type https://spdx.dev/Document/v2.3`.\n")
 	sections := []struct{ kind, title, head string }{
 		{"nuntius", "Keepia Mail", "| Component | Commit | Licence |\n|---|---|---|\n"},
 		{"download", "Downloads (`ADD --checksum`)", "| Component | Version | Source | sha256 | Licence | Images |\n|---|---|---|---|---|---|\n"},
@@ -1359,7 +1359,7 @@ func renderSources(version string, rows []rowSources, list []component, attribut
 	}
 	// Re-check this text when the SOGo pin moves (the vendored table).
 	if ckeditor {
-		b.WriteString("\n`ckeditor5-custom-build` in `mail-sogo` is the CKEditor 5 build vendored in SOGo's `js/vendor/ckeditor` (CKEditor 5's own licence: GPL-2.0-or-later, or commercial). Its sources are pinned by its `package-lock.json` and embedded in `build/ckeditor.js.map`, both in the SOGo archive listed above.\n")
+		b.WriteString("\n`ckeditor5-custom-build` in `nuntius-sogo` is the CKEditor 5 build vendored in SOGo's `js/vendor/ckeditor` (CKEditor 5's own licence: GPL-2.0-or-later, or commercial). Its sources are pinned by its `package-lock.json` and embedded in `build/ckeditor.js.map`, both in the SOGo archive listed above.\n")
 	}
 	return []byte(b.String())
 }

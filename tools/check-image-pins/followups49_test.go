@@ -49,9 +49,9 @@ func TestImageUses49(t *testing.T) {
 	}{
 		{"docker compose push", []string{"compose push"}},
 		{"docker-compose push postfix", []string{"compose push"}},
-		{"docker buildx imagetools create -t ghcr.io/keepia/x:1 ghcr.io/keepia/x@sha256:1", []string{"buildx imagetools create"}},
-		{"crane push image.tar ghcr.io/keepia/x:1", []string{"crane"}},
-		{"skopeo copy docker-daemon:ghcr.io/keepia/mail-postfix:dev oci-archive:image.tar", []string{"skopeo"}},
+		{"docker buildx imagetools create -t ghcr.io/pklnx/x:1 ghcr.io/pklnx/x@sha256:1", []string{"buildx imagetools create"}},
+		{"crane push image.tar ghcr.io/pklnx/x:1", []string{"crane"}},
+		{"skopeo copy docker-daemon:ghcr.io/pklnx/nuntius-postfix:dev oci-archive:image.tar", []string{"skopeo"}},
 		{"docker compose ps", nil},
 	}
 	for _, c := range cases {
@@ -181,7 +181,7 @@ func blobPath(d string) string { return "blobs/sha256/" + strings.TrimPrefix(d, 
 // A (finding 1) and B (finding 3). Each passed f360066's check; a loader
 // would then give the name another image or other layers.
 func TestVerifySavedTar49(t *testing.T) {
-	const name = "ghcr.io/keepia/mail-postfix:dev"
+	const name = "ghcr.io/pklnx/nuntius-postfix:dev"
 	a, b := newFakeImage(t, "a"), newFakeImage(t, "b")
 	classic := builtImage{Name: name, Digest: "sha256:" + strings.Repeat("9", 64), ConfigDigest: a.config}
 	// Verify requires the config digest (#27): the containerd store's
@@ -268,7 +268,7 @@ func TestReferencedLimit(t *testing.T) {
 	for i := range n {
 		body := fmt.Sprintf("#!/bin/sh\nsh scripts/s%03d.sh\n", i+1)
 		if i == n-1 {
-			body = "#!/bin/sh\ndocker save ghcr.io/keepia/mail-postfix:dev -o image.tar\n"
+			body = "#!/bin/sh\ndocker save ghcr.io/pklnx/nuntius-postfix:dev -o image.tar\n"
 		}
 		write(t, root, fmt.Sprintf("scripts/s%03d.sh", i), body)
 	}

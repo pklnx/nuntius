@@ -1,5 +1,5 @@
 #!/bin/bash
-# Dovecot apply primitives against the real mail-dovecot image
+# Dovecot apply primitives against the real nuntius-dovecot image
 # (pklnx/nuntius#39, part 3 of #2; plan of #2, revision 2, part 3). The probe
 # (tools/dovecot-primitives-probe, the agent's internal/dovecotset and
 # internal/dovecotapi) writes material sets and nuntius.conf into the agent's
@@ -16,14 +16,14 @@
 #   - the marker T of a new nuntius.conf appears after a reload with the same
 #     per-start token S; after a container restart S changes.
 #
-#   NUNTIUS_DOVECOT_TEST_IMAGE  verified mail-dovecot image ID
+#   NUNTIUS_DOVECOT_TEST_IMAGE  verified nuntius-dovecot image ID
 #   NUNTIUS_GATE_TEST_IMAGE     verified Keepia image ID (the probe runs in it
 #                              as a static binary)
 #
 # Every container, network and volume is created by this run and removed at
 # its end.
 set -euo pipefail
-: "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified mail-dovecot image ID}"
+: "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified nuntius-dovecot image ID}"
 : "${NUNTIUS_GATE_TEST_IMAGE:?set the verified Keepia image ID}"
 cd "$(dirname "$0")/.."
 for id in "$NUNTIUS_DOVECOT_TEST_IMAGE" "$NUNTIUS_GATE_TEST_IMAGE"; do

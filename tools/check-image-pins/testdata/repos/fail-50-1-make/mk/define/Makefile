@@ -1,5 +1,5 @@
 define PUSH_IT
-docker push ghcr.io/keepia/mail-root:dev
+docker push ghcr.io/pklnx/nuntius-root:dev
 endef
 
 publish-define:
