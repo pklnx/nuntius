@@ -345,9 +345,11 @@ func (a *Agent) postfixRow(ctx context.Context, s State) component {
 }
 
 // dovecotDisk is what a Dovecot volume holds: the marker and digest of the set
-// the pointer names, and the digest the report carries.
+// the pointer names, the store's users and master, and the digest the report
+// carries.
 type dovecotDisk struct {
 	marker, set, digest string
+	files               [][32]byte
 }
 
 // readDovecot reads a Dovecot volume. The edge's reported digest is the set's;
@@ -381,22 +383,28 @@ func (a *Agent) readDovecot(v Volume) (dovecotDisk, error) {
 	defer func() { _ = d.Close() }()
 	h := sha256.New()
 	h.Write([]byte("nuntius-store-dovecot-v1\n" + out.set + "\n"))
-	for _, name := range []string{"users", "master"} {
-		file, _, e := d.Digest(name, 8<<20, 0o440)
+	for _, f := range renderedFiles {
+		if f.volume != StoreDovecot || f.obsolete {
+			continue
+		}
+		file, _, e := d.Digest(f.name, 8<<20, 0o440)
 		if e != nil {
 			return out, e
 		}
 		h.Write(file[:])
+		out.files = append(out.files, file)
 	}
 	out.digest = hex.EncodeToString(h.Sum(nil))
 	return out, nil
 }
 
-// dovecotRow: written is G once the data files are G's and the pointer names
-// G's set. Applied and health need the same evidence, a greeting read for this
+// dovecotRow: written is G once the data files on the volume are G's and the
+// pointer names G's set. Applied and health need the same evidence, a greeting read for this
 // report with the marker on the volume: the last apply step says nothing about
 // a Dovecot that stopped since. A deferred or rolled-back set keeps written,
-// and the digest describes what is on disk.
+// and the digest describes what is on disk. If the row already says G but the
+// volume holds something else (another set wanted at the same G, a file changed
+// from outside), written and applied cannot go back: the component is unhealthy.
 func (a *Agent) dovecotRow(ctx context.Context, c *candidate, s State, v Volume, kind string) component {
 	out, g := component{name: "dovecot"}, c.manifest.Generation
 	floor := s.Floors[kind+"/dovecot"]
@@ -429,11 +437,14 @@ func (a *Agent) dovecotRow(ctx context.Context, c *candidate, s State, v Volume,
 		return e == nil && greeting.Marker == disk.marker
 	})
 	out.row = Floor{Written: floor.Written, Applied: floor.Applied, Counter: 1, SHA256: disk.digest}
-	if disk.set == want {
+	switch {
+	case disk.set == want && slices.Equal(disk.files, c.storeFilesOf(v)):
 		out.row.Written = g
 		if floor.Applied < g && shown() {
 			out.row.Applied = g
 		}
+	case floor.Written == g:
+		out.cause = "the volume does not hold the files of the current generation"
 	}
 	out.probe = func() string {
 		switch {

@@ -81,6 +81,9 @@ type candidate struct {
 	edgeNeeds needInput
 	// postfixSet is the Postfix volume's file set, in list order.
 	postfixSet []postfixContent
+	// storeFiles are the digests of G's users and master, in renderedFiles'
+	// order; the report compares the volume with them.
+	storeFiles [][32]byte
 	// observed holds the gates observed in this pass.
 	observed map[Volume]bool
 }
@@ -93,6 +96,15 @@ func (c *candidate) bundleSHA256(kind string) string {
 		}
 	}
 	return ""
+}
+
+// storeFilesOf is what a Dovecot volume holds beside its set: nothing on the
+// edge, users and master on the store.
+func (c *candidate) storeFilesOf(v Volume) [][32]byte {
+	if v == StoreDovecot {
+		return c.storeFiles
+	}
+	return nil
 }
 
 // buildEdgeSet renders the edge set once every role is validated (design 2):

@@ -495,6 +495,104 @@ func TestEdgeContradiction(t *testing.T) {
 	}
 }
 
+// nuntius-edge has loaded G but does not serve it, or refuses: unhealthy,
+// with the role's code, and applied stays what it says.
+func TestEdgeNotReadyUnhealthy(t *testing.T) {
+	for refusal, code := range map[string]string{
+		edge.RefusalExpired: "not_ready", edge.RefusalWaiting: "not_ready", edge.RefusalStopped: "not_ready",
+		edge.RefusalCandidateRefused: "apply_failed", edge.RefusalIdentityRefused: "apply_failed",
+	} {
+		w := upWorld(t)
+		w.edge.refuse(refusal)
+		w.now = w.now.Add(reportInterval)
+		w.pass0(ErrNotReady)
+		if c := w.row("edge", "edge"); c.Healthy || c.Written != w.g || *c.Applied != w.g {
+			t.Errorf("%s: %+v", refusal, c)
+		}
+		if r := w.control["edge"]; r.Healthy || r.ErrorCode != code {
+			t.Errorf("%s: the role says %v %q, want %q", refusal, r.Healthy, r.ErrorCode, code)
+		}
+		w.edge.load()
+		w.now = w.now.Add(reportInterval)
+		w.pass0(nil)
+	}
+}
+
+// The wanted set can change while G stays (an agent release that renders
+// nuntius.conf differently). While its reload is deferred, the row cannot go
+// back from G, so the component must not be healthy.
+func TestDeferredSetAtSameGUnhealthy(t *testing.T) {
+	for v, kind := range map[Volume]string{EdgeDovecot: "edge-dovecot", StoreDovecot: "store"} {
+		w := upWorld(t)
+		change := func() {
+			if v == EdgeDovecot {
+				w.newEdgeSet()
+			} else {
+				m := storeSet(t)
+				w.cand.storeSet = &m
+			}
+		}
+		// On the edge a session of an older configuration defers the second
+		// reload; the store has none, there it is the spacing of two reloads.
+		wait := reportInterval
+		if v == EdgeDovecot {
+			w.dc[v].Open("a@example.org", "192.0.2.1")
+			wait = reloadSpacing
+		}
+		change()
+		w.pass0(nil)
+		before := w.row(kind, "dovecot")
+		change()
+		w.now = w.now.Add(wait)
+		w.pass0(ErrNotReady)
+		if s := w.a.DovecotStatus(v); s.Code != DovecotDeferred || !s.Healthy {
+			t.Fatalf("%s: the step says %+v; the test shows nothing", v, s)
+		}
+		c := w.row(kind, "dovecot")
+		if c.Healthy || w.control[kind].Healthy || w.control[kind].ErrorCode != "not_ready" || c.SHA256 != before.SHA256 {
+			t.Fatalf("%s: a deferred set at the same G is reported %+v", v, c)
+		}
+		w.dc[v].CloseAll()
+		w.now = w.now.Add(reloadSpacing)
+		w.pass0(nil)
+		if c := w.row(kind, "dovecot"); !c.Healthy || c.Counter != before.Counter+1 {
+			t.Fatalf("%s: after the reload: %+v, before %+v", v, c, before)
+		}
+	}
+}
+
+// users or master changed on the volume at the same G (a partial restore):
+// the report rests on the files, not on the journal. The next G writes them
+// again (a known limit).
+func TestChangedStoreFilesUnhealthy(t *testing.T) {
+	for _, name := range []string{"users", "master"} {
+		w := upWorld(t)
+		before := w.row("store", "dovecot")
+		replaceFile(t, w.cfg.Volumes[StoreDovecot], name, "restored", 0o440)
+		for range 3 {
+			w.now = w.now.Add(reportInterval)
+			w.pass0(ErrNotReady)
+			if c := w.row("store", "dovecot"); c.Healthy || w.control["store"].Healthy || c.Counter != before.Counter+1 {
+				t.Fatalf("a changed %s is reported %+v", name, c)
+			}
+		}
+		w.newG()
+		w.pass0(ErrNotReady) // the edge still has the old replica
+		if c := w.row("store", "dovecot"); !c.Healthy || *c.Applied != w.g || c.SHA256 != before.SHA256 {
+			t.Fatalf("%s written again: %+v", name, c)
+		}
+	}
+}
+
+// replaceFile puts another file in the place of name, as a restore does.
+func replaceFile(t *testing.T, dir, name, content string, mode os.FileMode) {
+	t.Helper()
+	tmp := filepath.Join(filepath.Dir(dir), "replacement")
+	must(t, os.WriteFile(tmp, []byte(content), 0o600))
+	must(t, os.Chmod(tmp, mode))
+	must(t, os.Rename(tmp, filepath.Join(dir, name)))
+}
+
 // An agent that ends between the replica's reservation and its rename, or
 // between the rename and the journal, leaves an open write. While a gate then
 // holds it back, the row keeps its counter and digest: control has them.
@@ -534,19 +632,25 @@ func TestReplicaDigestChecked(t *testing.T) {
 	}
 }
 
-// A wiped replica volume is unhealthy until the next G (a known limit).
+// A wiped or changed replica is unhealthy until the next G (a known limit),
+// although nuntius-edge still serves the right one.
 func TestWipedReplicaUnhealthy(t *testing.T) {
-	w := upWorld(t)
-	must(t, os.Remove(filepath.Join(w.cfg.Volumes[EdgeReplica], "replica.json")))
-	w.now = w.now.Add(reportInterval)
-	w.pass0(ErrNotReady)
-	if c := w.row("edge", "edge"); c.Healthy || *c.Applied != w.g {
-		t.Fatalf("%+v", c)
+	for _, change := range []func(dir string){
+		func(dir string) { must(t, os.Remove(filepath.Join(dir, "replica.json"))) },
+		func(dir string) { replaceFile(t, dir, "replica.json", `{"generation":7}`, 0o400) },
+	} {
+		w := upWorld(t)
+		change(w.cfg.Volumes[EdgeReplica])
+		w.now = w.now.Add(reportInterval)
+		w.pass0(ErrNotReady)
+		if c := w.row("edge", "edge"); c.Healthy || *c.Applied != w.g {
+			t.Fatalf("%+v", c)
+		}
+		w.newG()
+		w.pass0(ErrNotReady)
+		w.edge.load()
+		w.pass0(nil)
 	}
-	w.newG()
-	w.pass0(ErrNotReady)
-	w.edge.load()
-	w.pass0(nil)
 }
 
 // TestReportsAccepted runs the real control API, PostgreSQL and Observe: G

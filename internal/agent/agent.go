@@ -255,6 +255,18 @@ func (a *Agent) applyCandidate(ctx context.Context, c *candidate) error {
 	if e := a.preflightOutputs(); e != nil {
 		return e
 	}
+	// Taken before the staged files retire.
+	c.storeFiles = nil
+	for _, f := range renderedFiles {
+		if c.storeSet == nil || f.volume != StoreDovecot || f.obsolete {
+			continue
+		}
+		staged, _, e := a.staging.Digest(f.stage, 8<<20, 0600)
+		if e != nil {
+			return ErrRecovery
+		}
+		c.storeFiles = append(c.storeFiles, staged)
+	}
 	if e := a.write(ctx, c); e != nil && !errors.Is(e, ErrNotReady) {
 		return e
 	}

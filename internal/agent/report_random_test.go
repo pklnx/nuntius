@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,7 +42,8 @@ import (
 // separate statement of what each report must say: it looks at the volumes and
 // the fakes and never at report.go. fakeControl refuses what the real Observe
 // refuses (the database test runs that one). Every event must have met every
-// state, or the test fails: a sequence nobody ran proves nothing.
+// state, or the test fails: a sequence nobody ran proves nothing. The sequences
+// share nothing and run in parallel; each depends on its seed alone.
 // NUNTIUS_REPORT_SEEDS raises the number of sequences.
 func TestReportRandomInterleavings(t *testing.T) {
 	seeds := uint64(40)
@@ -50,15 +52,26 @@ func TestReportRandomInterleavings(t *testing.T) {
 		must(t, e)
 		seeds = n
 	}
+	var mu sync.Mutex
 	seen, failed := map[string]int{}, 0
-	for seed := uint64(1); seed <= seeds; seed++ {
-		if msg := randomReports(t, seed, seen); msg != "" {
-			failed++
-			if failed <= 3 {
-				t.Errorf("seed %d: %s", seed, msg)
-			}
+	t.Run("sequences", func(t *testing.T) {
+		for seed := uint64(1); seed <= seeds; seed++ {
+			t.Run(strconv.FormatUint(seed, 10), func(t *testing.T) {
+				t.Parallel()
+				own := map[string]int{}
+				msg := randomReports(t, seed, own)
+				mu.Lock()
+				defer mu.Unlock()
+				for k, n := range own {
+					seen[k] += n
+				}
+				if msg != "" {
+					failed++
+					t.Error(msg)
+				}
+			})
 		}
-	}
+	})
 	if failed > 0 {
 		t.Fatalf("%d of %d seeds failed", failed, seeds)
 	}
@@ -84,7 +97,7 @@ func TestReportRandomInterleavings(t *testing.T) {
 }
 
 var (
-	reportEvents = []string{"data G", "routes G", "edge set G", "store set G", "store gate", "edge gate", "edge loads", "edge refuses", "edge lies", "edge restart", "edge down", "dovecot restart", "dovecot stop", "dovecot refuses", "session", "banner", "postfix blocked", "postfix wiped", "replica wiped", "agent restart", "crash", "lost request", "lost answer", "tick"}
+	reportEvents = []string{"data G", "routes G", "edge set G", "store set G", "store gate", "edge gate", "edge loads", "edge refuses", "edge lies", "edge restart", "edge down", "dovecot restart", "dovecot stop", "dovecot refuses", "session", "banner", "postfix blocked", "postfix wiped", "replica wiped", "same G set", "store file", "agent restart", "crash", "lost request", "lost answer", "tick"}
 	// reportStates: G complete everywhere; G pending; the edge service, a
 	// Dovecot or the Postfix volume behind G; a gate that does not answer.
 	reportStates = []string{"complete", "pending", "edge behind", "dovecot behind", "postfix behind", "gate down"}
@@ -115,6 +128,14 @@ func (f *fakeEdge) load() {
 	f.applied, f.sha, f.refusal = r.Generation, sum(raw), ""
 }
 func (f *fakeEdge) restart() { f.applied, f.sha, f.refusal = 0, "", "" }
+
+// refuse: nuntius-edge refuses its identity only before it has a replica.
+func (f *fakeEdge) refuse(code string) {
+	if code == edge.RefusalIdentityRefused {
+		f.restart()
+	}
+	f.refusal = code
+}
 
 func (f *fakeEdge) status(context.Context, string) (edge.Status, error) {
 	if f.down {
@@ -505,7 +526,7 @@ func (m *reportModel) collect() {
 	} else if old, ok := m.rows[key]; ok && honest && int64(e.applied) <= old.Written { // #nosec G115 -- a test's small G.
 		m.next(key, old.Written, int64(e.applied), old.Counter, old.SHA256) // #nosec G115 -- a test's small G.
 	}
-	failed["edge"] = honest && e.refusal == edge.RefusalCandidateRefused
+	failed["edge"] = honest && (e.refusal == edge.RefusalCandidateRefused || e.refusal == edge.RefusalIdentityRefused)
 	// postfix: the number and the file on the volume are the last thing written
 	n, _ := strconv.ParseUint(strings.TrimSpace(string(m.file(Postfix, "generation"))), 10, 64)
 	complete := string(m.file(Postfix, "tls.pem")) == w.files && n > 0 && w.a.journal.State().Volumes[Postfix].Reserved == n
@@ -559,8 +580,9 @@ func (m *reportModel) dovecot(v Volume, key string, healthy map[string]bool) {
 		current = content == string(w.cand.edgeSet.ClientPEM)
 	} else {
 		private := m.file(v, filepath.Join(set, "mail-crypt-private.pem"))
-		current = bytes.Equal(private, w.cand.storeSet.CryptPrivatePEM)
-		content = string(private) + string(m.file(v, "users")) + string(m.file(v, "master"))
+		users, master := string(m.file(v, "users")), string(m.file(v, "master"))
+		current = bytes.Equal(private, w.cand.storeSet.CryptPrivatePEM) && users == w.users && master == "master"
+		content = string(private) + users + master
 	}
 	journaled := w.a.journal.State().Floors[key].SHA256
 	old := m.rows[key]
@@ -581,7 +603,8 @@ func (m *reportModel) dovecot(v Volume, key string, healthy map[string]bool) {
 		}
 		m.next(key, written, applied, 0, m.digests[content])
 	}
-	healthy[key] = shown && w.a.DovecotStatus(v).Healthy && w.banner[v]
+	// A row that says G while the volume does not is never healthy.
+	healthy[key] = shown && w.a.DovecotStatus(v).Healthy && w.banner[v] && (current || old.Written < w.g)
 }
 
 // report compares one request.
@@ -727,8 +750,17 @@ func randomReports(t *testing.T, seed uint64, seen map[string]int) string {
 			d.Start()
 		}
 	}
+	// Events come from shuffled decks, so each sequence has every event; the
+	// crash hooks go round over the sequences.
+	var deck []string
+	crashes := int(seed) * 2 // #nosec G115 -- a test's small number.
 	for range 45 {
-		event := reportEvents[r.IntN(len(reportEvents))]
+		if len(deck) == 0 {
+			deck = slices.Clone(reportEvents)
+			r.Shuffle(len(deck), func(i, j int) { deck[i], deck[j] = deck[j], deck[i] })
+		}
+		event := deck[0]
+		deck = deck[1:]
 		if r.IntN(12) == 0 {
 			// Back to a complete G, so events meet that state often enough.
 			settle()
@@ -776,7 +808,8 @@ func randomReports(t *testing.T, seed uint64, seen map[string]int) string {
 			w.edge.down = false
 			w.edge.load()
 		case "edge refuses":
-			w.edge.refusal = edge.RefusalCandidateRefused
+			codes := []string{edge.RefusalCandidateRefused, edge.RefusalIdentityRefused, edge.RefusalExpired, edge.RefusalWaiting, edge.RefusalStopped}
+			w.edge.refuse(codes[r.IntN(len(codes))])
 		case "edge lies":
 			if w.edge.lie = nil; r.IntN(3) > 0 {
 				lie := edgeLies[r.IntN(len(edgeLies))]
@@ -816,11 +849,23 @@ func randomReports(t *testing.T, seed uint64, seen map[string]int) string {
 					must(t, e)
 				}
 			}
+		case "same G set":
+			if v == EdgeDovecot {
+				w.newEdgeSet()
+			} else {
+				m := storeSet(t)
+				w.cand.storeSet = &m
+			}
+		case "store file":
+			if w.model.dataG > 0 {
+				replaceFile(t, w.cfg.Volumes[StoreDovecot], "users", fmt.Sprintf("foreign %d", w.g), 0o440)
+			}
 		case "agent restart":
 			w.reopen()
 		case "crash":
 			// It stays armed until a pass comes by.
-			w.crashAt = reportHooks[r.IntN(len(reportHooks))]
+			w.crashAt = reportHooks[crashes%len(reportHooks)]
+			crashes++
 		case "lost request":
 			w.lose = "request"
 		case "lost answer":
