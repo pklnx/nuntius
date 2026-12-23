@@ -3,8 +3,8 @@
 `nuntius agent` joins a server and publishes its validated role files. It needs
 neither a database URL nor a KEK. It reloads edge and store Dovecot through their
 doveadm API sockets (pklnx/nuntius#40, "Dovecot apply messages" below) but does not
-activate a store; `configuration_incomplete` is expected until the subsequent
-integration is installed. See the [agent contract](../development/agent.md) for the exact files,
+activate a store. It reports to control what each component has applied and
+whether it is healthy ("Health messages" below). See the [agent contract](../development/agent.md) for the exact files,
 permissions and resource limits.
 
 Prepare separate private identity, journal and staging volumes owned by uid65532,
@@ -33,7 +33,12 @@ are `/var/lib/nuntius/{store-gate,edge-gate,edge-replica,store-dovecot,edge-dove
 (an edge needs `postfix`, owned by 65532:65532 with mode 0700);
 identity, journal and staging use `agent-identity`, `agent-journal` and
 `agent-staging`. Each root has a corresponding `--<name>-dir` flag. Gate status
-roots use `--store-gate-status-dir` and `--edge-gate-status-dir`.
+roots use `--store-gate-status-dir` and `--edge-gate-status-dir`; the status
+directory of `nuntius-edge` is `--edge-replica-status-dir` (default
+`/run/nuntius-edge-status`). Give the agent the private addresses it asks for a
+greeting: `--edge-dovecot-imap` and `--store-dovecot-imap` (IMAP on port 143 and
+LMTP on port 24) and `--edge-postfix-smtp` (port 25). Without an address that
+component is never healthy.
 
 An absent initial token leaves the process waiting. A valid existing identity
 restarts without reading the token. The pinned server name, enabled roles, edge
@@ -74,6 +79,33 @@ After a long control outage, public-list recovery can restore strict agent TLS.
 It does not refresh an already-published consumer replica: the edge continues to
 enforce its original signed deadline independently of agent/control health.
 
+## Health messages
+
+The agent logs one line when the health of a role changes (pklnx/nuntius#41):
+INFO `report: the role is healthy` or WARN `report: the role is not healthy`
+with `role`, `component` and `cause`. The line names the first component that
+is not healthy; fix it, and the next line names the next one or says healthy. After
+a start or a new generation one such line is normal; it clears within a minute.
+Roles are `agent`, `edge`, `edge-dovecot` and `store`.
+
+| `cause` | What to do |
+| --- | --- |
+| `it has not applied anything yet`, `… has not applied the current generation yet`, `it does not have the current generation yet` | Wait a minute. If it stays, look at the component's own log |
+| `the publication is not complete` | A gate or a write holds the generation back; see the other roles' lines |
+| `the gate does not show the written files` | Check that the gate runs and that the agent mounts its status volume |
+| `the status socket gives no answer` | `nuntius-edge` is down, or the agent does not mount its status volume |
+| `its status contradicts itself or the written replica` | `nuntius-edge` gives an answer that cannot be true; the agent ignores it. Restart it. If it recurs, treat the container as compromised |
+| `nuntius-edge refused the replica or its identity` | Read its log. A new generation usually clears it |
+| `nuntius-edge is not ready` | Its replica is expired or not valid yet: check the connection to control and the clocks |
+| `the replica of the current generation is not written yet` | The edge gate holds it back, see above |
+| `the replica on the volume is not the written one`, `the replica volume cannot be read` | The volume was wiped or changed. The next generation writes the replica again |
+| `the volume is not written`, `Postfix does not greet on its private address` | See "Postfix volume messages"; check `--edge-postfix-smtp` and that Postfix runs |
+| `Dovecot does not show the set on the volume`, `the last apply step was not healthy`, `no complete set is on the volume`, `the volume cannot be read`, `users and master of the current generation are not written yet` | Dovecot is down or has not loaded the set; see "Dovecot apply messages" |
+| `LMTP does not greet on the private address` | Dovecot answers IMAP but not LMTP on port 24: read its log |
+
+WARN `report: the status of nuntius-edge contradicts itself or the written
+replica; it is ignored` comes once when that starts.
+
 ## Postfix volume messages
 
 The agent writes the Postfix volume on an edge and logs these on stderr with
@@ -94,7 +126,9 @@ The agent writes the Postfix volume on an edge and logs these on stderr with
   to it: only the agent may have it writable.
 - WARN `the volume could not be written; every pass tries again`: check that the
   volume is mounted read-write for the agent and that the disk is not full.
-  Postfix keeps its last configuration until then.
+  A running Postfix keeps the configuration it has loaded until then. With more
+  than one file in the volume, a Postfix that restarts meanwhile can load new
+  and old files together.
 - `agent journal recovery required` with a file in the volume that the agent
   does not know, or a link, a wrong owner or a wrong mode: the agent overwrites
   nothing. Preserve the volume and the journal as for every recovery error.
