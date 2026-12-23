@@ -4,11 +4,10 @@ name: Label pull requests
 # public repositories by default. It never checks out the pull request; the
 # labeler only reads the changed paths (rules in .github/labeler.yml).
 #
-# On pull_request the token can write labels only for branches of this
-# repository. Forks and Dependabot get a read-only token, so the job
-# skips them: Dependabot only updates dependencies, which no path rule covers.
-# A rule for files that Dependabot changes needs another way to label them.
-# The job is not a required check.
+# The job runs only for branches of this repository. A fork's token is
+# read-only on pull_request. Dependabot only updates dependencies, which no
+# path rule covers, and its token is read-only by default, so it is skipped
+# too. The job is not a required check.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
