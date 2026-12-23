@@ -4,10 +4,10 @@ The `nuntius agent` command implements #136,
 part 4 of #98 (plan comment 6932447448).
 It uses the accepted [agent API](agent-api.md), [publication primitives](agent-primitives.md)
 and [shared replica](edge-contracts.md). It has no database or KEK configuration.
-Actual service reload, edge-process observation and store activation remain
-#137; complete mail policy and flow remain
-#100 and #101. Every current report has `healthy:false` and
-`error_code:configuration_incomplete`. No rehash or ACME operation is added.
+Every report says what the agent observed, per component
+([Reports](#reports-pklnxnuntius41)). Store activation is pklnx/nuntius#43;
+complete mail policy and flow remain
+#100 and #101. No rehash or ACME operation is added.
 
 ## Bootstrap and local identity
 
@@ -58,8 +58,8 @@ advance its G, reset nonempty history or extend the consumer's independent deadl
 ## Candidate and publication ordering
 
 One reconcile owns the state machine. The ordinary interval is5s; bounded jitter
-and exponential failure backoff never exceed60s in total. Unchanged health reports
-are spaced30s apart. Timers, time and fixture transport are injected in tests.
+and exponential failure backoff never exceed60s in total. A report whose rows do not
+change goes out every30s ([Reports](#reports-pklnxnuntius41)). Timers, time and fixture transport are injected in tests.
 
 The exact manifest is bounded16KiB and checked against the compiled release table,
 pinned deployment/server, positive signed G and complete sorted role descriptor
@@ -105,7 +105,8 @@ recovery. Gate observation requires
 ready, exact local counter, role and applied material/routes digest. The edge
 replica is not exposed until its route target is observed. Identical complete G
 performs no new output writes; an interrupted target resumes from durable progress.
-While G stays pending after the replica step, a retry finds the staged write and
+The agent hashes the copied `replica.json` and refuses (`ErrRecovery`) unless it is
+exactly the manifest's. While G stays pending after the replica step, a retry finds the staged write and
 the same bytes on the volume and leaves the replica and its counter alone. The
 Postfix volume has its own rules ("Postfix writer" below).
 Dovecot/replica reservations also precede their writes, and staged state is recorded
@@ -130,6 +131,7 @@ Cleanup replaces only known owned derived temporary files, never mailbox data.
 | Store Dovecot | `users`, `master`, `mail-crypt-private.pem`, `mail-crypt-public.pem`, `trust.pem`, `nuntius.conf`; directory0750/group1000, files0440; only agent RW and store Dovecot RO |
 | Postfix | `generation`0444, later `tls.pem`0400 (pklnx/nuntius#6), directory0700, all 65532:65532; agent RW, only Postfix RO |
 | Gate status | Gate-owned socket0600 in separate0700 volume; agent RO |
+| Edge status | `nuntius-edge`'s `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-edge-status` (`--edge-replica-status-dir`); agent RO (mounted with pklnx/nuntius#44) |
 
 The replica identity file is exactly `{deployment_id,edge_server_id}`. This is the
 explicit #129/#137 file handoff; #129's actual file consumer is still unmerged and
@@ -150,10 +152,9 @@ mail at `/srv/vmail` and uses a domain/user layout. Resolving that interface bel
 to #100/#137 before activation; this part does not select the final mailbox layout.
 
 The small `nuntius.conf` includes are typed material interfaces, not complete mail
-service configuration. #137 must prove actual native reload/syntax and apply before
-reporting service success; #100 supplies complete policy. The Postfix volume holds
-only `generation` so far, and no Unbound configuration is written. Their eventual reports must retain the accepted
-`applied_generation:null` watcher contract, never infer application from a greeting.
+service configuration; #100 supplies complete policy. The Postfix volume holds
+only `generation` so far, and no Unbound configuration is written. A watcher's
+report row has `applied_generation:null`: a greeting never proves that it applied G.
 The ordinary full Compose template is not activated by this part.
 
 ## Dovecot apply primitives (pklnx/nuntius#39)
@@ -483,8 +484,7 @@ files (0400), then `generation` (0444), and journals the result.
 
 **The report row** `edge/postfix` (written G, no applied G, counter =
 `generation`, digest = the file set) is journaled together with the finished
-write, before any report carries it. pklnx/nuntius#41 part 2 sends it. Until
-then control does not see a Postfix component. `Floor.next` computes the row for
+write, before any report carries it ([Reports](#reports-pklnxnuntius41)). `Floor.next` computes the row for
 every component: nothing goes down, and another digest under a counter that is
 not higher takes the held counter + 1. `Journal.Update` accepts exactly the rows
 that `Floor.next` leaves unchanged. So when a later release computes the digest
@@ -495,9 +495,12 @@ differently, the Postfix step takes one new number instead of ending in
 | --- | --- |
 | Ended after the reservation or between files | Not complete: higher number, all files again. No reload has happened |
 | Ended after `generation`, before the journal | Complete: only the journal is written. No second reload |
-| A write fails (read-only volume, full disk) | One WARN. The pass goes on and still sends its report; every pass tries again under a higher number. Nothing else is written again |
+| A write fails (read-only volume, full disk) | One WARN. The pass goes on and still sends its report, with the held row and `healthy:false`; every pass tries again under a higher number. Nothing else is written again |
 | `generation` missing, above the reserved number or below the journaled one; files other than the journaled ones | One WARN with the cause, then written again under a higher number, also at the same G |
 | Foreign name, link, wrong owner or mode, unreadable `generation` | `ErrRecovery`; nothing is overwritten |
+
+The step runs in every pass, also when a gate does not show its files. Then G
+stays behind at that gate, but a wiped Postfix volume is written again.
 
 An interrupted write of the agent itself is no repair and is not logged as one:
 the journal then holds a reservation above the last row. A lost volume whose
@@ -508,7 +511,80 @@ new agent per pass against the verified `nuntius-postfix` image and its watcher:
 one reload per new value, none for a data-only G, an agent that ends before and
 after `generation`, a read-only volume and a wiped one. The agent ends itself
 by its own exit at a named step. The fixture list there and in the unit
-tests holds `tls.pem`.
+tests holds `tls.pem`. The script then runs `TestReportNative` (next section).
+
+## Reports (pklnx/nuntius#41)
+
+After every pass the agent reports to control (`internal/agent/report.go`):
+after one that ended normally, one where a gate does not show its files, and
+one with a failed Postfix write. `ErrRecovery` stops the agent without a
+report. A report is a set of rows, one per component. Each row comes from
+evidence, never from the fact that a step ran:
+
+| Component | Written | Applied | Counter | Digest | Healthy |
+| --- | --- | --- | --- | --- | --- |
+| `agent` | G | G | G | the role bundle | the publication is complete and the agent key promoted |
+| `store-gate`, `edge-gate` | G once its files are written | G once the gate showed them | the reserved number | the bundle's material; the routes | the gate showed them in this pass |
+| `dovecot` (both roles) | G once `users` and `master` on the volume are G's and `nuntius.conf` names G's set | G once a greeting read for this report shows the marker on the volume | +1 for every new digest | what is on the volume: the set; on the store the set, `users` and `master` | such a greeting, a healthy last apply step, and `220 ` from LMTP (port 24) |
+| `edge` | G once `replica.json` is written | what `nuntius-edge` says, never above written | the reserved number | SHA-256 of `replica.json` | `ready` with the written G and digest, and the file is still on the volume |
+| `postfix` | G once the volume is complete | `null` | `generation` | the file set | the volume is complete, and `220 ` from SMTP (port 25) |
+
+Without the evidence for this G a row keeps its last values. `Floor.next`
+makes every row monotone, and the journal has it before a report carries it.
+So a lost answer, a crash at any step or an agent restart never leads to a
+report that control refuses (409).
+
+- **A component that never applied anything is left out.** The protocol has no
+  row without an applied generation (Postfix, a watcher, needs none). From its first
+  row on it is always sent, if need be with `healthy:false`.
+- **Role health** (`roleHealth`): every expected component is there, healthy, and
+  has written and applied G. Otherwise the error code is `apply_failed`
+  (Dovecot refused or failed a set, or `nuntius-edge` refused the replica or
+  its identity) or `not_ready`. Reports no longer use
+  `configuration_incomplete`; the control API still answers HTTP 503 with that name.
+- **When.** At once when a row or G changed, otherwise every 30 s. The bound is
+  one report per role and pass (5 s): a stuck gate, which gets a new number on
+  every pass, and a `nuntius-edge` whose applied generation rises reach it. A
+  change of health alone waits for the 30 s, and SMTP, LMTP and Dovecot are
+  probed only when a report is due.
+- **Logs.** One line when a role's health changes: role, component and a fixed
+  cause, never a peer's text.
+
+**What the peers can do.** One reader serves the gates' and `nuntius-edge`'s
+status sockets: private directory and socket, two seconds, no redirect, 4 KiB,
+closed JSON. `validEdgeStatus` refuses an answer that cannot be true: another
+schema or an unknown code; `ready` with a code, without an applied generation
+or with an empty or past store deadline; a generation without a digest or the
+other way round; `identity_refused` with an applied generation; a generation
+above the written one; the written generation with another digest, or an older
+one with the written digest. Such an answer is unhealthy, changes no row and
+is logged once. An accepted applied generation is journaled as a floor, at
+most the written one. So a compromised `nuntius-edge` can claim to have
+applied what the agent wrote, and with that it can only lie about itself:
+it cannot change written, counter or digest, another component, or stop the
+agent. The banner probes read at most 512 bytes in at most 5 s, before they
+write anything. A probe without a configured address (`--edge-postfix-smtp`,
+`--edge-dovecot-imap`, `--store-dovecot-imap`) is unhealthy, never assumed healthy.
+
+**The volume no longer holds G's files, but the row says G.** A row never goes
+back, so `written` and `applied` stay at G and the component is unhealthy:
+
+- The wanted Dovecot set changed at the same G (an agent release that renders
+  `nuntius.conf` differently) and its reload is deferred or refused. It heals
+  when the set loads.
+- `users`, `master` or `replica.json` was lost or changed from outside, or a new
+  agent release renders `users` or `master` differently (then on every store).
+  **Known limit:** the agent does not write them again at the same G; the
+  component is unhealthy until the next G. If the file changed, the store's row names the
+  digest of what is there.
+
+**Tests.** `TestReportsAccepted` runs the real control API and database.
+`TestReportRandomInterleavings` compares every report of random passes, with a
+crash at every hook, with a second statement of this table
+(`NUNTIUS_REPORT_SEEDS` raises the number). `scripts/agent-postfix-test.sh`
+runs `TestReportNative` as a new agent per pass against the status socket of a
+real `nuntius-edge` and the SMTP greeting of the real Postfix, with agents that
+end at the replica's and the report's steps.
 
 ## Resource and verification evidence
 

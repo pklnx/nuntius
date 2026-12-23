@@ -5,13 +5,13 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
 	"math/rand/v2"
 	"net"
-	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -20,6 +20,7 @@ import (
 	"github.com/pklnx/nuntius/internal/desiredstate"
 	"github.com/pklnx/nuntius/internal/dovecotapi"
 	"github.com/pklnx/nuntius/internal/dovecotset"
+	"github.com/pklnx/nuntius/internal/edge"
 	"github.com/pklnx/nuntius/internal/gate"
 	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/pki"
@@ -33,7 +34,11 @@ type Options struct {
 	Jitter  func() time.Duration
 	Dial    func(context.Context, string, string) (net.Conn, error)
 	Observe func(context.Context, string) (gate.Status, error)
-	Result  func(error)
+	// EdgeStatus replaces the reader of nuntius-edge's status socket, Banner
+	// the SMTP (Postfix) or LMTP (a Dovecot volume) banner probe.
+	EdgeStatus func(context.Context, string) (edge.Status, error)
+	Banner     func(context.Context, Volume) error
+	Result     func(error)
 	// DovecotAPI and Greeting replace the doveadm socket client and the IMAP
 	// greeting probe of a Dovecot volume (local fixtures only).
 	DovecotAPI func(Volume, string) (DovecotAPI, error)
@@ -45,16 +50,21 @@ type Options struct {
 // Agent owns all handles and reconciles sequentially. Only Run or one caller of
 // Reconcile may operate an instance; Open takes exclusive durable writer locks.
 type Agent struct {
-	cfg        Config
-	opt        Options
-	id         *identity
-	journal    *Journal
-	staging    *privatefile.Dir
-	transport  *transport
-	now        func() time.Time
-	lastReport time.Time
-	reconcile  sync.Mutex
-	dovecot    map[Volume]*dovecotMemory
+	cfg       Config
+	opt       Options
+	id        *identity
+	journal   *Journal
+	staging   *privatefile.Dir
+	transport *transport
+	now       func() time.Time
+	reconcile sync.Mutex
+	dovecot   map[Volume]*dovecotMemory
+	// reports is what control last accepted per role; edgeWarned keeps a
+	// contradicting nuntius-edge from being logged on every pass.
+	reports    map[string]*roleMemory
+	edgeWarned bool
+	// send posts one report; tests replace it to lose requests and answers.
+	send func(context.Context, agentprotocol.StatusRequest) error
 	// pendingSeen holds, per key kind, the digest of a pending key whose leaf
 	// a validated publication carried: its CSR is not posted again until the
 	// agent restarts (pklnx/nuntius#40, design 8).
@@ -63,8 +73,8 @@ type Agent struct {
 	// put a fixture list here.
 	postfixFiles []postfixFile
 	postfix      postfixMemory
-	// hook is the unexported crash hook of the Dovecot apply and the Postfix
-	// writer; nil in production.
+	// hook is the unexported crash hook of the writers, the Dovecot apply and
+	// the report; nil in production.
 	hook func(Volume, string) error
 }
 
@@ -92,6 +102,7 @@ func Open(cfg Config, opt Options) (*Agent, error) {
 		return nil, ErrRecovery
 	}
 	a.transport = &transport{cfg: cfg, id: id, now: a.now, dial: opt.Dial}
+	a.send = a.postStatus
 	if id.state.ServerID > 0 {
 		if e = a.openJournal(); e != nil {
 			_ = a.Close()
@@ -233,42 +244,66 @@ func (a *Agent) applyStaged(ctx context.Context, manifest agentprotocol.Manifest
 	if e = a.buildPostfixSet(c); e != nil {
 		return e
 	}
-	if e = a.preflightOutputs(); e != nil {
+	return a.applyCandidate(ctx, c)
+}
+
+// applyCandidate writes a validated candidate and reports. A gate that is not
+// observed (ErrNotReady) and a failed Postfix write are reported too; every
+// other error ends the pass without a report.
+func (a *Agent) applyCandidate(ctx context.Context, c *candidate) error {
+	c.observed = map[Volume]bool{}
+	if e := a.preflightOutputs(); e != nil {
 		return e
 	}
+	// Taken before the staged files retire.
+	c.storeFiles = nil
+	for _, f := range renderedFiles {
+		if c.storeSet == nil || f.volume != StoreDovecot || f.obsolete {
+			continue
+		}
+		staged, _, e := a.staging.Digest(f.stage, 8<<20, 0600)
+		if e != nil {
+			return ErrRecovery
+		}
+		c.storeFiles = append(c.storeFiles, staged)
+	}
+	if e := a.write(ctx, c); e != nil && !errors.Is(e, ErrNotReady) {
+		return e
+	}
+	return a.report(ctx, c)
+}
+
+// write brings every output to the candidate's G.
+func (a *Agent) write(ctx context.Context, c *candidate) error {
+	manifest := c.manifest
+	var e error
 	s := a.journal.State()
 	if s.HighestGeneration == manifest.Generation && s.PendingGeneration == 0 {
 		if e = a.clearStaging(); e != nil {
 			return e
 		}
+		// Both gates are observed before the pass goes on, so the report
+		// has this pass's answer of each.
+		var stuck error
 		if c.gateBundle != nil {
-			if e = a.observe(ctx, StoreGate, gate.RoleStore, s.Volumes[StoreGate].Reserved, c.materialDigest); e != nil {
-				return e
-			}
+			stuck = a.observeGate(ctx, c, StoreGate, s.Volumes[StoreGate].Reserved)
 		}
 		if c.routes != nil {
-			if e = a.observe(ctx, EdgeGate, gate.RoleEdge, s.Volumes[EdgeGate].Reserved, c.routeDigest); e != nil {
-				return e
-			}
+			stuck = errors.Join(stuck, a.observeGate(ctx, c, EdgeGate, s.Volumes[EdgeGate].Reserved))
 		}
 		// A deferred set must apply later: same-G passes re-run the Dovecot
-		// steps (pklnx/nuntius#40, design 1). Data is already written. The
-		// Postfix step repeats a failed write and repairs its volume.
-		if e = a.dovecotSteps(ctx, c); e != nil {
+		// steps (pklnx/nuntius#40, design 1). Data is already written.
+		if stuck == nil {
+			if e = a.dovecotSteps(ctx, c); e != nil {
+				return e
+			}
+		}
+		// The Postfix step repeats a failed write and repairs its volume;
+		// it needs no gate.
+		if e = a.postfixStep(c); e != nil {
 			return e
 		}
-		if c.routes != nil {
-			if e = a.postfixStep(c); e != nil {
-				return e
-			}
-		}
-		if a.lastReport.IsZero() || a.now().Sub(a.lastReport) >= 30*time.Second {
-			if e = a.report(ctx, c); e != nil {
-				return e
-			}
-			a.lastReport = a.now()
-		}
-		return ErrNotReady
+		return stuck
 	}
 	if s.HighestGeneration != manifest.Generation {
 		for v, p := range s.Volumes {
@@ -307,26 +342,19 @@ func (a *Agent) applyStaged(ctx context.Context, manifest agentprotocol.Manifest
 	if e = a.id.save(); e != nil {
 		return e
 	}
-	if e = a.publish(ctx, c); e != nil {
+	if e = a.publish(ctx, c); errors.Is(e, ErrNotReady) {
+		// A stuck gate holds G back, not the Postfix volume.
+		if e := a.postfixStep(c); e != nil {
+			return e
+		}
+	}
+	if e != nil {
 		return e
 	}
 	s = a.journal.State()
 	s.PendingGeneration = 0
 	s.ErrorCode = "waiting"
-	if e = a.journal.Update(s); e != nil {
-		return e
-	}
-	// A completed changed publication is reported immediately; only repeated
-	// observations of the same complete G use the thirty-second interval.
-	a.lastReport = time.Time{}
-	if a.lastReport.IsZero() || a.now().Sub(a.lastReport) >= 30*time.Second {
-		if e = a.report(ctx, c); e != nil {
-			return e
-		}
-		a.lastReport = a.now()
-	}
-	// Part 5 supplies actual Dovecot/edge apply and full service readiness.
-	return ErrNotReady
+	return a.journal.Update(s)
 }
 func (a *Agent) validateStaged(c *candidate, b agentprotocol.Bundle) error {
 	raw, e := readStage(a.staging, b.Kind)
@@ -545,7 +573,7 @@ func (a *Agent) publish(ctx context.Context, c *candidate) error {
 			return e
 		}
 		if match {
-			if e := a.publishReplica(); e != nil {
+			if e := a.publishReplica(c.bundleSHA256("edge")); e != nil {
 				return e
 			}
 		}
@@ -553,13 +581,13 @@ func (a *Agent) publish(ctx context.Context, c *candidate) error {
 			return e
 		}
 		if !match {
-			if e := a.publishReplica(); e != nil {
+			if e := a.publishReplica(c.bundleSHA256("edge")); e != nil {
 				return e
 			}
 		}
-		if e := a.postfixStep(c); e != nil {
-			return e
-		}
+	}
+	if e := a.postfixStep(c); e != nil {
+		return e
 	}
 	return a.promoteKey("agent", c.certificates["agent"])
 }
@@ -622,19 +650,24 @@ func (a *Agent) edgeAnchorsMatch(c *candidate) (bool, error) {
 	return bytes.Equal(bytes.TrimSpace(loaded.TrustPEM), bytes.TrimSpace(want.TrustPEM)), nil
 }
 
+// observeGate compares the gate's status with the candidate and number n.
+func (a *Agent) observeGate(ctx context.Context, c *candidate, v Volume, n uint64) error {
+	want, role := c.routeDigest, gate.RoleEdge
+	if v == StoreGate {
+		want, role = c.materialDigest, gate.RoleStore
+	}
+	e := a.observe(ctx, v, role, n, want)
+	c.observed[v] = e == nil
+	return e
+}
+
 func (a *Agent) publishGate(ctx context.Context, c *candidate, v Volume) error {
 	s := a.journal.State()
 	p := s.Volumes[v]
-	want := c.routeDigest
-	role := gate.RoleEdge
-	if v == StoreGate {
-		want = c.materialDigest
-		role = gate.RoleStore
-	}
 	// An already written target is checked before any retry. A different G always
 	// reserves a new N; restarting the same target can finish its observation.
 	if p.Staged {
-		if e := a.observe(ctx, v, role, p.Reserved, want); e == nil {
+		if e := a.observeGate(ctx, c, v, p.Reserved); e == nil {
 			p.Applied = true
 			s.Volumes[v] = p
 			return a.journal.Update(s)
@@ -651,12 +684,15 @@ func (a *Agent) publishGate(ctx context.Context, c *candidate, v Volume) error {
 	if e != nil {
 		return ErrRecovery
 	}
+	if e = a.step(v, "gate-written"); e != nil {
+		return e
+	}
 	s = a.journal.State()
 	s.Volumes[v] = Progress{Reserved: n, Staged: true, Published: true}
 	if a.journal.Update(s) != nil {
 		return ErrRecovery
 	}
-	if e = a.observe(ctx, v, role, n, want); e != nil {
+	if e = a.observeGate(ctx, c, v, n); e != nil {
 		return e
 	}
 	s = a.journal.State()
@@ -705,6 +741,9 @@ func (a *Agent) publishStoreData() error {
 		if e := a.retireStage(f.stage); e != nil {
 			return e
 		}
+		if e := a.step(StoreDovecot, "data-written"); e != nil {
+			return e
+		}
 	}
 	return a.finishWritten(StoreDovecot)
 }
@@ -730,8 +769,10 @@ func (a *Agent) finishWritten(v Volume) error {
 
 // publishReplica writes G's replica once. While G stays pending (a crash or a
 // failure after this step), a retry finds the staged write and the same bytes
-// on the volume and changes neither the file nor its counter.
-func (a *Agent) publishReplica() error {
+// on the volume and changes neither the file nor its counter. want is the
+// manifest's digest: the bytes on the volume must be exactly those, because the
+// report names them.
+func (a *Agent) publishReplica(want string) error {
 	d, e := a.outputDir(EdgeReplica)
 	if e != nil {
 		return ErrRecovery
@@ -747,12 +788,15 @@ func (a *Agent) publishReplica() error {
 		if stageErr != nil {
 			return ErrRecovery
 		}
-		if current, _, readErr := d.Digest("replica.json", 8<<20, 0400); readErr == nil && current == staged {
+		if current, _, readErr := d.Digest("replica.json", 8<<20, 0400); readErr == nil && current == staged && hex.EncodeToString(current[:]) == want {
 			return a.retireStage("edge.json")
 		}
 	}
 	if reserveErr := a.reserveWritten(EdgeReplica); reserveErr != nil {
 		return reserveErr
+	}
+	if e := a.step(EdgeReplica, "reserved"); e != nil {
+		return e
 	}
 	if errors.Is(e, fs.ErrNotExist) {
 		if d.Write("identity.json", id, 0400) != nil {
@@ -763,6 +807,12 @@ func (a *Agent) publishReplica() error {
 	}
 	if d.CopyFrom("replica.json", a.staging, "edge.json", 8<<20, 0600, 0400) != nil {
 		return ErrRecovery
+	}
+	if written, _, e := d.Digest("replica.json", 8<<20, 0400); e != nil || hex.EncodeToString(written[:]) != want {
+		return ErrRecovery
+	}
+	if e := a.step(EdgeReplica, "renamed"); e != nil {
+		return e
 	}
 	if e := a.retireStage("edge.json"); e != nil {
 		return e
@@ -794,49 +844,4 @@ func (a *Agent) promoteKey(kind string, certificate []byte) error {
 	}
 	k.Certificate = certificate
 	return a.id.save()
-}
-func (a *Agent) report(ctx context.Context, c *candidate) error {
-	s := a.journal.State()
-	for _, b := range c.manifest.Bundles {
-		var components []agentprotocol.Component
-		if b.Kind == "agent" {
-			g := c.manifest.Generation
-			components = []agentprotocol.Component{{Name: "agent", Written: g, Applied: &g, Counter: uint64(g), SHA256: b.SHA256, Healthy: false}} // #nosec G115 -- manifest validates positive signed G.
-		}
-		var v Volume
-		if b.Kind == "edge" {
-			v = EdgeGate
-		}
-		if b.Kind == "store" {
-			v = StoreGate
-		}
-		if v != "" {
-			p := s.Volumes[v]
-			if p.Applied {
-				g := c.manifest.Generation
-				hash := c.routeDigest
-				if v == StoreGate {
-					hash = c.materialDigest
-				}
-				components = []agentprotocol.Component{{Name: string(v), Written: g, Applied: &g, Counter: p.Reserved, SHA256: hash, Healthy: true}}
-			}
-		}
-		if len(components) == 0 {
-			continue
-		}
-		req := agentprotocol.StatusRequest{Version: 1, Generation: c.manifest.Generation, RoleDigest: agentprotocol.RoleDigest{Kind: b.Kind, SHA256: b.SHA256}, Components: components, Healthy: false, ErrorCode: "configuration_incomplete"}
-		if agentprotocol.ValidateStatus(req) != nil {
-			return ErrPublication
-		}
-		raw, _ := json.Marshal(req)
-		response, e := a.transport.small(ctx, false, [32]byte{}, nil, http.MethodPost, "/agent/v1/status", raw, agentprotocol.MaxRequest)
-		if e != nil {
-			return e
-		}
-		var result agentprotocol.StatusResponse
-		if desiredstate.DecodeJSON(response, &result) != nil || result.Version != 1 || result.AcceptedGeneration != c.manifest.Generation || result.DesiredGeneration < c.manifest.Generation {
-			return ErrPublication
-		}
-	}
-	return nil
 }

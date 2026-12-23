@@ -33,6 +33,10 @@ type Config struct {
 	// design 12).
 	DovecotAPI  map[Volume]string
 	DovecotIMAP map[Volume]netip.Addr
+	// PostfixSMTP is the edge Postfix's private SMTP address (port 25) for the
+	// banner probe. The LMTP probe uses DovecotIMAP with port 24. A missing
+	// address, like a missing Status[EdgeReplica], means "unhealthy".
+	PostfixSMTP netip.Addr
 }
 
 // ErrConfig refuses an unsafe operator configuration.
@@ -75,6 +79,8 @@ func ParseFlags(args []string, release string) (Config, error) {
 	for _, v := range []Volume{StoreGate, EdgeGate} {
 		status[v] = f.String(string(v)+"-status-dir", "/var/lib/nuntius/"+string(v)+"-status", "private gate status directory")
 	}
+	status[EdgeReplica] = f.String("edge-replica-status-dir", "/run/nuntius-edge-status", "private nuntius-edge status directory")
+	smtp := f.String("edge-postfix-smtp", "", "private IP literal of the edge Postfix's SMTP listener (port 25)")
 	api := map[Volume]*string{}
 	imap := map[Volume]*string{}
 	for _, v := range []Volume{EdgeDovecot, StoreDovecot} {
@@ -126,6 +132,13 @@ func ParseFlags(args []string, release string) (Config, error) {
 			c.DovecotIMAP[v] = a
 		}
 	}
+	if *smtp != "" {
+		a, e := netip.ParseAddr(*smtp)
+		if e != nil || a.String() != *smtp {
+			return c, ErrConfig
+		}
+		c.PostfixSMTP = a
+	}
 	return c, c.Check()
 }
 func inNetworks(a netip.Addr, nets []netip.Prefix) bool {
@@ -165,9 +178,12 @@ func (c Config) Check() error {
 		}
 	}
 	for v, a := range c.DovecotIMAP {
-		if (v != EdgeDovecot && v != StoreDovecot) || !a.IsPrivate() || a.Is4In6() || a.Zone() != "" || !inNetworks(a, c.Private) || inNetworks(a, c.Mesh) {
+		if (v != EdgeDovecot && v != StoreDovecot) || !c.privateProbe(a) {
 			return ErrConfig
 		}
+	}
+	if c.PostfixSMTP != (netip.Addr{}) && !c.privateProbe(c.PostfixSMTP) {
+		return ErrConfig
 	}
 	paths := []string{c.IdentityDir, c.JournalDir, c.StagingDir}
 	for _, v := range c.requiredVolumes() {
@@ -179,6 +195,9 @@ func (c Config) Check() error {
 		paths = append(paths, c.Volumes[v])
 		if v == StoreGate || v == EdgeGate {
 			paths = append(paths, c.Status[v])
+		}
+		if p, ok := c.Status[v]; ok && v == EdgeReplica {
+			paths = append(paths, p)
 		}
 	}
 	for i, p := range paths {
@@ -195,6 +214,11 @@ func (c Config) Check() error {
 		return ErrConfig
 	}
 	return nil
+}
+
+// privateProbe accepts only an address of this server's private role networks.
+func (c Config) privateProbe(a netip.Addr) bool {
+	return a.IsPrivate() && !a.Is4In6() && a.Zone() == "" && inNetworks(a, c.Private) && !inNetworks(a, c.Mesh)
 }
 func (c Config) requiredVolumes() []Volume {
 	var v []Volume

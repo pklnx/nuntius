@@ -97,7 +97,9 @@ Once observed, a component must remain in subsequent reports for that server and
 role. Omitting it refuses the entire report with HTTP 409 without changing stored
 observations. Report an unavailable component as `healthy:false`, retaining its
 last known generations, counter and digest; omission cannot reset that history.
-Part 5 must validate actual per-component evidence before any placement change.
+What each row is evidence of is in
+[agent](agent.md#reports-pklnxnuntius41); `configuration_incomplete` stays in the
+schema, but the agent no longer reports it.
 
 ## Admission and ownership
 

@@ -536,7 +536,7 @@ func TestPostfixPassReportedAndReplicaKept(t *testing.T) {
 	if got := reported(); got != g {
 		t.Fatalf("control has a report for %d, want %d", got, g)
 	}
-	if s := f.a.journal.State(); s.Volumes[Postfix].Published || len(s.Floors) != 0 || logs.count("could not be written") != 1 {
+	if s := f.a.journal.State(); s.Volumes[Postfix].Published || s.Floors[postfixFloor] != (Floor{}) || logs.count("could not be written") != 1 {
 		t.Fatalf("failed write: %+v\n%s", s.Volumes[Postfix], logs.b.String())
 	}
 	// same-G: the retry, then a repair

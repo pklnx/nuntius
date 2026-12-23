@@ -268,8 +268,10 @@ func BenchmarkAgentNativeController(b *testing.B) {
 		must(b, e)
 		var count int
 		var low, high int64
+		// The agent's own role is healthy once G is complete; edge and store are
+		// not_ready, because their services do not run here (pklnx/nuntius#41).
 		var truthful bool
-		e = db.QueryRow(ctx, `SELECT count(*),coalesce(min(generation),0),coalesce(max(generation),0),coalesce(bool_and(NOT healthy AND error_code='configuration_incomplete'),false) FROM agent_status WHERE server_id=(SELECT id FROM servers WHERE name='store-one') AND role IN ('agent','edge','store')`).Scan(&count, &low, &high, &truthful)
+		e = db.QueryRow(ctx, `SELECT count(*),coalesce(min(generation),0),coalesce(max(generation),0),coalesce(bool_and(healthy=(role='agent') AND error_code=CASE WHEN role='agent' THEN '' ELSE 'not_ready' END),false) FROM agent_status WHERE server_id=(SELECT id FROM servers WHERE name='store-one') AND role IN ('agent','edge','store')`).Scan(&count, &low, &high, &truthful)
 		must(b, e)
 		if count != 3 || low != high || !truthful {
 			continue
