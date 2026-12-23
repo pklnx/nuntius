@@ -868,7 +868,10 @@ maintainer (M1, 6816994463).
   measured in `docs/development/dovecot-reload.md`:
   [Dovecot reload and apply](#dovecot-reload-and-apply).
 - Postfix and the other images: the image's entrypoint watches a generation
-  file the agent writes and reloads its own service; #5 builds this.
+  file the agent writes and reloads its own service; #5 builds this. The agent
+  writes Postfix's volume (`65532:65532` 0700) since pklnx/nuntius#41: every file
+  first, `generation` last, and nothing for a data-only change
+  ([agent](agent.md#postfix-writer-pklnxnuntius41)).
 - Image upgrades and `docker compose up` stay operator actions on each
   server, as in pklnx/archivum.
 

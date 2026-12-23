@@ -80,7 +80,9 @@ watcher has no acknowledgement, and future reports must use applied=null.
 Logical G is 1..MaxInt64. Local writer N is an independent uint64 bounded by
 9999999999999999999. `gatebundle.NextGeneration` computes
 `max(on_volume+1, reserved_high_water+1, G)` and refuses exhaustion before
-writing. `WriteWithFloor` validates/encodes the bundle, pins/locks the output
+writing. `gatebundle.ReadCounter` is the one parser of an agent-written
+`generation`: the preflight, the gate writer and the Postfix writer use it, and
+it refuses 0. `WriteWithFloor` validates/encodes the bundle, pins/locks the output
 volume, checks its counter and calls the journal reservation callback **before
 any output change**. Only a successful durable reservation permits publication.
 `PublishWithFloor` is the same primitive for already validated `egress.json`;
@@ -88,10 +90,13 @@ its caller must use the gate's shared route validation before publication.
 Control's existing `Write` entry point and historical pending-marker recovery
 are unchanged. The agent entry point never uses a timestamp to repair a counter.
 
-Retry reserves a greater N. A missing/corrupt counter beside output or a prior
+Retry reserves a greater N. For the gates, a missing/corrupt counter beside output or a prior
 reservation explicitly refuses recovery; this includes an interrupted very
 first publication that never installed its counter. This conservative refusal
-never reuses N or guesses whether a prior write reached consumers. After an
+never reuses N or guesses whether a prior write reached consumers. The Postfix
+volume differs: its content is derived and its number stays above the reserved
+one, so a missing `generation` is written again, with a WARN
+([agent](agent.md#postfix-writer-pklnxnuntius41)). After an
 ambiguous journal write/fsync failure the current Journal is poisoned; close and
 reopen to inspect durable state before another attempt. Restoring both disks is
 not claimed rollback-proof. Reviewed recovery/rejoin remains #109.

@@ -107,14 +107,31 @@ type DovecotProgress struct {
 	Phase          string `json:"phase"`
 }
 
-// Floor is the last accepted report of one component, so reports stay
+// Floor is the last journaled report row of one component, so reports stay
 // monotone across restarts (plan, design 10). Applied 0 is null (watchers).
-// A floor's presence records that the component was reported.
+// It is journaled before a report carries it: a row control never saw does no
+// harm, but an accepted row whose answer was lost must not be forgotten
+// (pklnx/nuntius#41, M1).
 type Floor struct {
 	Written int64  `json:"written_generation"`
 	Applied int64  `json:"applied_generation"`
 	Counter uint64 `json:"counter"`
 	SHA256  string `json:"sha256"`
+}
+
+// next is the row that follows f once the evidence says row. Nothing goes
+// down, and a counter keeps its digest, as control's Observe demands: another
+// digest under a counter that is not higher takes f's counter + 1. So a changed
+// digest rule never leaves a row the journal refuses on every pass.
+func (f Floor) next(row Floor) Floor {
+	row.Written = max(f.Written, row.Written)
+	row.Applied = max(f.Applied, row.Applied)
+	if row.SHA256 == f.SHA256 {
+		row.Counter = max(f.Counter, row.Counter)
+	} else {
+		row.Counter = max(f.Counter+1, row.Counter)
+	}
+	return row
 }
 
 // Revocation phases (plan, design 9).
@@ -370,7 +387,7 @@ func (j *Journal) Update(s State) error {
 	}
 	for k, f := range o.Floors {
 		n, ok := s.Floors[k]
-		if !ok || n.Written < f.Written || n.Applied < f.Applied || n.Counter < f.Counter || (n.Counter == f.Counter && n.SHA256 != f.SHA256) {
+		if !ok || f.next(n) != n {
 			return ErrRecovery
 		}
 	}

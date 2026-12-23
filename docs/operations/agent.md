@@ -29,7 +29,8 @@ nuntius agent --name mail-one --roles control,edge,store \
 
 Use the installation's actual private addresses. The agent connects through its
 local gate, never directly to mesh or public endpoints. The default output roots
-are `/var/lib/nuntius/{store-gate,edge-gate,edge-replica,store-dovecot,edge-dovecot}`;
+are `/var/lib/nuntius/{store-gate,edge-gate,edge-replica,store-dovecot,edge-dovecot,postfix}`
+(an edge needs `postfix`, owned by 65532:65532 with mode 0700);
 identity, journal and staging use `agent-identity`, `agent-journal` and
 `agent-staging`. Each root has a corresponding `--<name>-dir` flag. Gate status
 roots use `--store-gate-status-dir` and `--edge-gate-status-dir`.
@@ -72,6 +73,31 @@ depend on the restored controller accepting a status report at the held G.
 After a long control outage, public-list recovery can restore strict agent TLS.
 It does not refresh an already-published consumer replica: the edge continues to
 enforce its original signed deadline independently of agent/control health.
+
+## Postfix volume messages
+
+The agent writes the Postfix volume on an edge and logs these on stderr with
+`volume=postfix` (pklnx/nuntius#41). Each is logged once, not on every pass.
+
+- WARN `the volume is not as the agent left it; it is written again` (with a
+  cause): something other than the agent changed the volume, or an older
+  journal was restored. The agent writes the files again under a higher
+  number, and Postfix reloads once. Mail keeps flowing. Causes:
+  - `generation is missing`: the volume was wiped or replaced;
+  - `generation is above the journal`: a foreign write or a restored journal;
+  - `generation is below the journal`: a foreign write or a restored volume;
+  - `the files are not the journaled ones`: a file was changed or removed. This
+    also appears once after an upgrade that adds a file to the volume; then
+    there is nothing to do.
+
+  If you did not restore or replace the volume or upgrade, find out what wrote
+  to it: only the agent may have it writable.
+- WARN `the volume could not be written; every pass tries again`: check that the
+  volume is mounted read-write for the agent and that the disk is not full.
+  Postfix keeps its last configuration until then.
+- `agent journal recovery required` with a file in the volume that the agent
+  does not know, or a link, a wrong owner or a wrong mode: the agent overwrites
+  nothing. Preserve the volume and the journal as for every recovery error.
 
 ## Dovecot apply messages
 
