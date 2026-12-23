@@ -840,7 +840,9 @@ maintainer (M1, 6816994463).
 - **Generations:** every bundle has a monotonic generation; the agent reports
   the generation it applied and the services' health. The control plane uses
   this to know when every edge has a new route (R-MOVE-ORDER) and when a new
-  mailbox is ready.
+  mailbox is ready. Each component's row is evidence, not a claim that a step
+  ran, and it never goes back, also across lost answers and crashes
+  (pklnx/nuntius#41, [agent](agent.md#reports-pklnxnuntius41)).
 - **Version skew:** the agent API accepts the current and the previous
   release, so a multi-server deployment upgrades server by server.
 - **Keys** (M1): the control plane stores secrets (DKIM private keys, the
@@ -1070,7 +1072,7 @@ comment 6812459586; it adds no new requirement):
 
 | Image | Reload path | When |
 |---|---|---|
-| Postfix | watcher → `postfix reload` | #5 part 1, measured there |
+| Postfix | watcher → `postfix reload`; the agent sees no acknowledgement, so it reports no applied generation, only the SMTP greeting | #5 part 1, measured there |
 | Unbound | watcher → `unbound-control reload` | #5 part 1, measured in its test |
 | Dovecot | doveadm HTTP API from the agent, as above; no watcher | 0.2.0 |
 | rspamd | data by path template needs no reload; config reload goes through the controller, decided together with rspamd's agent config | 0.3.0 |

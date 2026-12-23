@@ -484,7 +484,7 @@ func TestIdentityWaitingAndFreshnessHealth(t *testing.T) {
 	}
 	// The fixture's own loader holds one timer; the identity wait adds one per round.
 	testwait.Until(t, &f.clock.signal, "identity wait timer", timers(2))
-	if s.loader.Load() != nil || s.status().RefusalCode != refusalWaiting {
+	if s.loader.Load() != nil || s.status().RefusalCode != RefusalWaiting {
 		t.Fatal("missing identity enabled replica or did not report waiting")
 	}
 	// A present identity with a foreign field is refused, not waited for.
@@ -493,7 +493,7 @@ func TestIdentityWaitingAndFreshnessHealth(t *testing.T) {
 	}
 	f.clock.set(f.clock.Now().Add(ioTimeout))
 	testwait.Until(t, &f.clock.signal, "identity refusal round", timers(3))
-	if st := s.status(); s.loader.Load() != nil || st.RefusalCode != refusalIdentityRefused || st.Ready || st.AppliedGeneration != nil {
+	if st := s.status(); s.loader.Load() != nil || st.RefusalCode != RefusalIdentityRefused || st.Ready || st.AppliedGeneration != nil {
 		t.Fatalf("invalid identity not refused: %+v", st)
 	}
 	data := f.wire(t, 2, f.clock.Now())
@@ -513,11 +513,11 @@ func TestIdentityWaitingAndFreshnessHealth(t *testing.T) {
 		t.Fatal("valid provision did not become ready")
 	}
 	f.clock.set(f.clock.Now().Add(6 * 24 * time.Hour))
-	if l.Health().StoreReady || s.status().RefusalCode != refusalExpired {
+	if l.Health().StoreReady || s.status().RefusalCode != RefusalExpired {
 		t.Fatal("idle service failed freshness timer")
 	}
 	f.clock.set(f.clock.Now().Add(-6 * 24 * time.Hour))
-	if l.Health().StoreReady || s.status().RefusalCode != refusalExpired {
+	if l.Health().StoreReady || s.status().RefusalCode != RefusalExpired {
 		t.Fatal("backward clock resurrected service")
 	}
 }
@@ -587,7 +587,7 @@ func TestRunWaitingWithoutDatabaseAndConfiguration(t *testing.T) {
 		}
 	}
 	code, st, _ := getStatus(t, cfg.StatusSocket, "GET /status HTTP/1.1\r\nHost: x\r\n\r\n")
-	if code != 200 || st.Ready || st.RefusalCode != refusalWaiting || st.AppliedGeneration != nil || st.ReplicaSHA256 != "" || st.StoreDeadline != "" {
+	if code != 200 || st.Ready || st.RefusalCode != RefusalWaiting || st.AppliedGeneration != nil || st.ReplicaSHA256 != "" || st.StoreDeadline != "" {
 		t.Fatalf("missing replica status: %d %+v", code, st)
 	}
 	if st.Counters != (Counters{AuthRequests: 2, AuthTempfail: 2}) {

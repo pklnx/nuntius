@@ -13,7 +13,7 @@ This page covers pklnx/nuntius#4: the core, the maps and the status socket
 (part 1, pklnx/nuntius#33), Dovecot authentication over the Lua passdb
 (part 2, pklnx/nuntius#34), and the Compose service with its volumes,
 groups and workload (part 3, pklnx/nuntius#35). The agent's replica writer
-and status reader are pklnx/nuntius#2; production Postfix map and SASL
+and status reader are in [agent](agent.md#reports-pklnxnuntius41); production Postfix map and SASL
 wiring is pklnx/nuntius#5.
 
 ## Startup and private paths
@@ -744,7 +744,7 @@ pklnx/nuntius#2).
 ## Status socket
 
 The agent reads the edge's applied state from the status socket
-(pklnx/nuntius#2), as it does for the gates. Admission is the gate status
+(`--edge-replica-status-dir`, pklnx/nuntius#41), as it does for the gates. Admission is the gate status
 socket's: `GET /status` only (no query, body or other path), no keep-alive,
 at most 4 raw connections (a fifth is closed at accept), 2 handlers at a
 time, a 1 s header deadline and an absolute 2 s deadline per connection,
@@ -776,9 +776,12 @@ A refused candidate keeps `applied_generation`, `replica_sha256` and
 `store_deadline` of the applied replica and sets `ready=false`; the maps
 keep answering from the applied replica until its own deadline. An absent
 `replica.json` is no candidate. The next candidate that is applied, or that
-equals the applied one byte for byte, clears the refusal. The agent maps
-the edge component to `{applied_generation, sha256: replica_sha256,
-healthy: ready}` ([agent API](agent-api.md)).
+equals the applied one byte for byte, clears the refusal. The agent takes only
+the applied generation from here, at most up to the one it wrote; the digest it
+reports is that of the `replica.json` it wrote. The component is healthy when
+`ready` is true with exactly that generation and digest. An answer that
+contradicts itself or the written replica is unhealthy and changes nothing
+([agent](agent.md#reports-pklnxnuntius41)).
 
 | Counter | Counts |
 |---|---|

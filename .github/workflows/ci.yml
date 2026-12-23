@@ -459,12 +459,14 @@ jobs:
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: bash scripts/dovecot-apply-test.sh
-      # The agent's Postfix writer (pklnx/nuntius#41, part 1): its Postfix step
+      # The agent's Postfix writer (pklnx/nuntius#41): its Postfix step
       # as a new agent per pass against the verified nuntius-postfix image and
       # its reload watcher: one reload per new value, none for a data-only G,
       # an agent that ends before and after `generation`, a read-only and a
-      # wiped volume. The test binary runs in the verified Nuntius image.
-      - name: Native agent Postfix writer
+      # wiped volume. Then its edge report against the status socket of the
+      # verified image's `nuntius edge` and that Postfix's SMTP greeting. The
+      # test binary runs in the verified Nuntius image.
+      - name: Native agent Postfix and report
         env:
           NUNTIUS_POSTFIX_TEST_IMAGE: ${{ steps.postfix.outputs.image }}
           NUNTIUS_AGENT_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}

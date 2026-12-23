@@ -49,9 +49,11 @@ type postfixContent struct {
 }
 
 // postfixMemory keeps a repeated failure from being logged on every pass.
+// complete: this pass's step left the volume complete.
 type postfixMemory struct {
-	repair string
-	failed bool
+	repair   string
+	failed   bool
+	complete bool
 }
 
 // postfixVolume is what the volume holds. generation 0 is a missing file;
@@ -183,6 +185,10 @@ func postfixRepair(v postfixVolume, p Progress, floor Floor) string {
 // under a higher number without touching any other volume. Only an unsafe
 // volume or the journal gives ErrRecovery.
 func (a *Agent) postfixStep(c *candidate) error {
+	a.postfix.complete = false
+	if c.routes == nil {
+		return nil // no edge role
+	}
 	d, e := privatefile.Open(a.cfg.Volumes[Postfix])
 	if e != nil {
 		return ErrRecovery
@@ -238,7 +244,7 @@ func (a *Agent) postfixStep(c *candidate) error {
 // finishPostfix journals the complete volume and its report row in one write,
 // and nothing when both are already there.
 func (a *Agent) finishPostfix(generation int64, digest string) error {
-	a.postfix = postfixMemory{}
+	a.postfix = postfixMemory{complete: true}
 	s := a.journal.State()
 	p, floor := s.Volumes[Postfix], s.Floors[postfixFloor]
 	next := floor.next(Floor{Written: generation, Counter: p.Reserved, SHA256: digest})
