@@ -134,6 +134,9 @@ func runLocal(root string, o localOptions, stdout, stderr io.Writer) int {
 		for _, f := range findings {
 			r.add(label, 0, f)
 		}
+		for _, f := range composeDiff(p.b, p.sets, p.names, resolved) {
+			r.add(label, 0, f)
+		}
 		checkDockerfiles(r, root, label, refs)
 	}
 	if r.bad > 0 {
