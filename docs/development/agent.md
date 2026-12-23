@@ -525,7 +525,7 @@ evidence, never from the fact that a step ran:
 | --- | --- | --- | --- | --- | --- |
 | `agent` | G | G | G | the role bundle | the publication is complete and the agent key promoted |
 | `store-gate`, `edge-gate` | G once its files are written | G once the gate showed them | the reserved number | the bundle's material; the routes | the gate showed them in this pass |
-| `dovecot` (both roles) | G once the data files are G's and `nuntius.conf` names G's set | G once a greeting read for this report shows the marker on the volume | +1 for every new digest | what is on the volume: the set; on the store the set, `users` and `master` | such a greeting, a healthy last apply step, and `220 ` from LMTP (port 24) |
+| `dovecot` (both roles) | G once `users` and `master` on the volume are G's and `nuntius.conf` names G's set | G once a greeting read for this report shows the marker on the volume | +1 for every new digest | what is on the volume: the set; on the store the set, `users` and `master` | such a greeting, a healthy last apply step, and `220 ` from LMTP (port 24) |
 | `edge` | G once `replica.json` is written | what `nuntius-edge` says, never above written | the reserved number | SHA-256 of `replica.json` | `ready` with the written G and digest, and the file is still on the volume |
 | `postfix` | G once the volume is complete | `null` | `generation` | the file set | the volume is complete, and `220 ` from SMTP (port 25) |
 
@@ -566,8 +566,16 @@ agent. The banner probes read at most 512 bytes in at most 5 s, before they
 write anything. A probe without a configured address (`--edge-postfix-smtp`,
 `--edge-dovecot-imap`, `--store-dovecot-imap`) is unhealthy, never assumed healthy.
 
-**Known limit.** A `replica.json` lost at the same G is not written again; the
-`edge` component is unhealthy until the next G.
+**The volume no longer holds G's files, but the row says G.** A row never goes
+back, so `written` and `applied` stay at G and the component is unhealthy:
+
+- The wanted Dovecot set changed at the same G (an agent release that renders
+  `nuntius.conf` differently) and its reload is deferred or refused. It heals
+  when the set loads.
+- `users`, `master` or `replica.json` was lost or changed from outside. **Known
+  limit:** the agent does not write them again at the same G; the component is
+  unhealthy until the next G. If the file changed, the store's row names the
+  digest of what is there.
 
 **Tests.** `TestReportsAccepted` runs the real control API and database.
 `TestReportRandomInterleavings` compares every report of random passes, with a
