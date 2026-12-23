@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +19,10 @@ import (
 	"github.com/pklnx/nuntius/internal/store/db"
 )
 
+// ErrTLSDropEdge refuses to leave out an edge that still exists: without its
+// certificate it offers no login any more, so the operator must name it.
+var ErrTLSDropEdge = errors.New("an assigned edge would lose its certificate; name it with --drop-edge")
+
 // ErrTLSConflict requires preflight against a fresh complete state snapshot.
 var ErrTLSConflict = errors.New("public TLS state changed; retry with current configuration")
 
@@ -26,7 +31,8 @@ type TLSProfile struct {
 	Mode                          string
 	Revision, Epoch, Sequence     int64
 	Names                         []string
-	TermsURL, TermsHash           *string
+	ContentVersion                int
+	TermsURL                      *string
 	AgreedAt                      *time.Time
 	ActiveVersion                 *int
 	NextDue, RetryAt, AttemptedAt *time.Time
@@ -45,18 +51,20 @@ type TLSCertificate struct {
 // TLSState is one public snapshot used for preflight and a transaction fence.
 // Order is bounded public metadata only; private keys remain sealed references.
 type TLSState struct {
-	Profile      *TLSProfile
-	Edges        []int64
-	Certificate  *TLSCertificate
-	Order        json.RawMessage
-	NextVersion  int
-	DeploymentID []byte
+	Profile *TLSProfile
+	// Edges are assigned and Dropped lost their certificate by an operator's
+	// word. Removed servers are in neither.
+	Edges, Dropped []int64
+	Certificate    *TLSCertificate
+	Order          json.RawMessage
+	NextVersion    int
+	DeploymentID   []byte
 }
 
 func readTLS(ctx context.Context, tx pgx.Tx) (TLSState, error) {
 	var s TLSState
 	p := new(TLSProfile)
-	err := tx.QueryRow(ctx, `SELECT mode,revision,epoch,tls_sequence,names,terms_url,terms_sha256,agreed_at,active_version,next_due,retry_at,attempted_at,last_error FROM public_tls_profile`).Scan(&p.Mode, &p.Revision, &p.Epoch, &p.Sequence, &p.Names, &p.TermsURL, &p.TermsHash, &p.AgreedAt, &p.ActiveVersion, &p.NextDue, &p.RetryAt, &p.AttemptedAt, &p.LastError)
+	err := tx.QueryRow(ctx, `SELECT mode,revision,epoch,tls_sequence,names,content_version,terms_url,agreed_at,active_version,next_due,retry_at,attempted_at,last_error FROM public_tls_profile`).Scan(&p.Mode, &p.Revision, &p.Epoch, &p.Sequence, &p.Names, &p.ContentVersion, &p.TermsURL, &p.AgreedAt, &p.ActiveVersion, &p.NextDue, &p.RetryAt, &p.AttemptedAt, &p.LastError)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return s, err
 	}
@@ -70,10 +78,14 @@ func readTLS(ctx context.Context, tx pgx.Tx) (TLSState, error) {
 	if err != nil {
 		return s, err
 	}
-	if len(edges) > publictls.MaxEdges {
+	dropped, err := db.New(tx).PublicTLSDroppedEdges(ctx)
+	if err != nil {
+		return s, err
+	}
+	if len(edges) > publictls.MaxEdges || len(dropped) > publictls.MaxEdges {
 		return s, publictls.ErrInvalid
 	}
-	s.Edges = edges
+	s.Edges, s.Dropped = edges, dropped
 	v, err := db.New(tx).PublicTLSNextVersion(ctx, "tls/edge")
 	if err != nil {
 		return s, err
@@ -93,6 +105,73 @@ func readTLS(ctx context.Context, tx pgx.Tx) (TLSState, error) {
 	return s, nil
 }
 
+// TLSChallenge is the public part of the open order's challenge.
+type TLSChallenge struct {
+	// KeyVersion selects the sealed acme/challenge key.
+	KeyVersion int
+	publictls.Challenge
+}
+
+// Challenge is what the open order wants delivered, nil for nothing. Its
+// deadline is delivered and not judged here: an answer that changed with the
+// clock alone would change its content ID without a new T.
+func (s TLSState) Challenge() (*TLSChallenge, error) {
+	if len(s.Order) == 0 {
+		return nil, nil
+	}
+	var o struct {
+		Epoch      int64                            `json:"epoch"`
+		KeyVersion int                              `json:"challenge_version"`
+		Deadline   time.Time                        `json:"deadline"`
+		Challenges []publictls.ChallengeCertificate `json:"challenges"`
+	}
+	if err := json.Unmarshal(s.Order, &o); err != nil {
+		return nil, publictls.ErrInvalid
+	}
+	if len(o.Challenges) == 0 {
+		return nil, nil
+	}
+	return &TLSChallenge{KeyVersion: o.KeyVersion, Challenge: publictls.Challenge{Epoch: o.Epoch, Expires: o.Deadline.UTC().Format(time.RFC3339), Certificates: o.Challenges}}, nil
+}
+
+// ContentID is the ID of everything the edges are told (publictls.Content).
+func (s TLSState) ContentID() (string, error) {
+	c := publictls.Content{Edges: s.Edges, Dropped: s.Dropped}
+	if s.Profile == nil {
+		return c.ID(), nil
+	}
+	c.Mode, c.Names = s.Profile.Mode, s.Profile.Names
+	if s.Certificate != nil {
+		c.CertificateVersion, c.Fingerprint = s.Certificate.Version, s.Certificate.Fingerprint
+	}
+	ch, err := s.Challenge()
+	if err != nil {
+		return "", err
+	}
+	if ch != nil {
+		c.Challenge = &ch.Challenge
+	}
+	return c.ID(), nil
+}
+
+// Answer is the state control tells the edge id. Only a stored drop gives
+// "dropped": an edge that is merely missing, as after a restore of an older
+// database, is "not assigned" and keeps its certificate.
+func (s TLSState) Answer(id int64) string {
+	switch {
+	case s.Profile == nil:
+		return publictls.StateNone
+	case slices.Contains(s.Dropped, id):
+		return publictls.StateDropped
+	case !slices.Contains(s.Edges, id):
+		return publictls.StateNotAssigned
+	case s.Certificate == nil:
+		return publictls.StateNone
+	default:
+		return publictls.StateCertificate
+	}
+}
+
 // TLSState reads one consistent bounded snapshot without mutating it.
 func (ss *SecretsSession) TLSState(ctx context.Context) (TLSState, error) {
 	tx, err := ss.conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -109,10 +188,14 @@ func (ss *SecretsSession) TLSState(ctx context.Context) (TLSState, error) {
 
 // OptionalSecret reads exactly the referenced version, never the newest one.
 func (ss *SecretsSession) OptionalSecret(ctx context.Context, name string, version int) (SecretRow, error) {
+	return optionalSecret(ctx, db.New(ss.conn), name, version)
+}
+
+func optionalSecret(ctx context.Context, q *db.Queries, name string, version int) (SecretRow, error) {
 	if version < 1 || version > math.MaxInt32 {
 		return SecretRow{}, publictls.ErrInvalid
 	}
-	r, err := db.New(ss.conn).PublicTLSSecret(ctx, db.PublicTLSSecretParams{Name: name, Version: int32(version)})
+	r, err := q.PublicTLSSecret(ctx, db.PublicTLSSecretParams{Name: name, Version: int32(version)})
 	return SecretRow{Name: r.Name, Version: int(r.Version), Public: r.Public, KEKID: r.KekID, Sealed: r.Sealed}, err
 }
 func tlsEqual(a, b TLSState) bool {
@@ -121,8 +204,11 @@ func tlsEqual(a, b TLSState) bool {
 	return bytes.Equal(aa, bb)
 }
 
-// TLSWrite keeps bootstrap(shared) -> 9801 -> rows on this same connection.
-// The callback may perform local bounded validation only: never I/O or waits.
+// tlsWrite is the one write path of this state. It keeps bootstrap(shared) ->
+// 9801 -> rows on this same connection. The callback may perform local bounded
+// validation only: never I/O or waits. It does not touch T: tlsWrite compares
+// the content ID before and after it and raises T itself when they differ, so
+// no caller can forget it.
 func (ss *SecretsSession) tlsWrite(ctx context.Context, expected TLSState, fn func(pgx.Tx) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -148,8 +234,25 @@ func (ss *SecretsSession) tlsWrite(ctx context.Context, expected TLSState, fn fu
 	if p := current.Profile; p != nil && (p.Sequence == math.MaxInt64 || p.Revision == math.MaxInt64 || p.Epoch == math.MaxInt64) {
 		return publictls.ErrInvalid
 	}
+	// An order that cannot be read must not keep its own replacement out.
+	before, beforeErr := current.ContentID()
 	if err := fn(tx); err != nil {
 		return err
+	}
+	if current.Profile != nil {
+		next, err := readTLS(ctx, tx)
+		if err != nil {
+			return err
+		}
+		after, err := next.ContentID()
+		if err != nil {
+			return err
+		}
+		if beforeErr != nil || before != after || current.Profile.ContentVersion != publictls.ContentVersion {
+			if err := q.RaisePublicTLS(ctx, publictls.ContentVersion); err != nil {
+				return err
+			}
+		}
 	}
 	if err := q.PurgeAudit(ctx); err != nil {
 		return err
@@ -173,20 +276,64 @@ func tlsAudit(ctx context.Context, tx pgx.Tx, action string) error {
 	return db.New(tx).InsertAudit(ctx, db.InsertAuditParams{Actor: "cli", Action: action, Object: "public-tls", Details: []byte(`{}`)})
 }
 
+// validTLSDrop checks the edges to drop: joined servers that still exist and
+// are not assigned by the same request. The role is not checked, so a server
+// that lost it can be dropped. An edge that is not assigned now is allowed: that
+// is how an operator answers one that kept a certificate after a restore.
+func validTLSDrop(ctx context.Context, tx pgx.Tx, state TLSState, edges, drop []int64) error {
+	var missing []int64
+	for _, id := range state.Edges {
+		if !slices.Contains(edges, id) && !slices.Contains(drop, id) {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: %v", ErrTLSDropEdge, missing)
+	}
+	kept := 0
+	for _, id := range state.Dropped {
+		if !slices.Contains(edges, id) && !slices.Contains(drop, id) {
+			kept++
+		}
+	}
+	if len(drop) == 0 {
+		return nil
+	}
+	canonical, err := publictls.Edges(drop)
+	if err != nil || !slices.Equal(canonical, drop) || kept+len(drop) > publictls.MaxEdges {
+		return publictls.ErrInvalid
+	}
+	for _, id := range drop {
+		var valid bool
+		if slices.Contains(edges, id) {
+			return publictls.ErrInvalid
+		}
+		if err := tx.QueryRow(ctx, `SELECT joined_at IS NOT NULL AND removed_at IS NULL FROM servers WHERE id=$1 FOR SHARE`, id).Scan(&valid); err != nil || !valid {
+			return publictls.ErrInvalid
+		}
+	}
+	return nil
+}
+
 // ConfigureTLS atomically retains active material while superseding pending
-// work. A changed profile never dirties G or reissues internal CRLs.
-func (ss *SecretsSession) ConfigureTLS(ctx context.Context, expected TLSState, p TLSProfile, edges []int64) error {
+// work. A changed profile never dirties G or reissues internal CRLs. Edges in
+// drop lose their certificate; that is stored, and it stays until the edge is
+// assigned again.
+func (ss *SecretsSession) ConfigureTLS(ctx context.Context, expected TLSState, p TLSProfile, edges, drop []int64) error {
 	return ss.tlsWrite(ctx, expected, func(tx pgx.Tx) error {
 		if err := validTLSEdges(ctx, tx, edges); err != nil {
 			return err
 		}
+		if err := validTLSDrop(ctx, tx, expected, edges, drop); err != nil {
+			return err
+		}
 		if expected.Profile == nil {
-			_, err := tx.Exec(ctx, `INSERT INTO public_tls_profile(mode,revision,epoch,tls_sequence,names,terms_url,terms_sha256,agreed_at) VALUES($1,1,1,1,$2,$3,$4,$5)`, p.Mode, p.Names, p.TermsURL, p.TermsHash, p.AgreedAt)
+			_, err := tx.Exec(ctx, `INSERT INTO public_tls_profile(mode,revision,epoch,tls_sequence,content_version,names,terms_url,agreed_at) VALUES($1,1,1,1,$2,$3,$4,$5)`, p.Mode, publictls.ContentVersion, p.Names, p.TermsURL, p.AgreedAt)
 			if err != nil {
 				return err
 			}
 		} else {
-			_, err := tx.Exec(ctx, `UPDATE public_tls_profile SET mode=$1,names=$2,terms_url=$3,terms_sha256=$4,agreed_at=$5,revision=revision+1,epoch=epoch+1,tls_sequence=tls_sequence+1,last_error=NULL`, p.Mode, p.Names, p.TermsURL, p.TermsHash, p.AgreedAt)
+			_, err := tx.Exec(ctx, `UPDATE public_tls_profile SET mode=$1,names=$2,terms_url=$3,agreed_at=$4,revision=revision+1,epoch=epoch+1,failures=0,last_error=NULL,last_error_name=NULL,last_problem=NULL`, p.Mode, p.Names, p.TermsURL, p.AgreedAt)
 			if err != nil {
 				return err
 			}
@@ -194,13 +341,14 @@ func (ss *SecretsSession) ConfigureTLS(ctx context.Context, expected TLSState, p
 		if _, err := tx.Exec(ctx, `DELETE FROM acme_order`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM public_tls_edge WHERE NOT(server_id=ANY($1::bigint[]))`, edges); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM public_tls_edge e USING servers s WHERE s.id=e.server_id AND s.removed_at IS NOT NULL`); err != nil {
 			return err
 		}
-		for _, id := range edges {
-			if _, err := tx.Exec(ctx, `INSERT INTO public_tls_edge(server_id) VALUES($1) ON CONFLICT DO NOTHING`, id); err != nil {
-				return err
-			}
+		if _, err := tx.Exec(ctx, `INSERT INTO public_tls_edge(server_id) SELECT unnest($1::bigint[]) ON CONFLICT(server_id) DO UPDATE SET dropped_at=NULL`, edges); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO public_tls_edge(server_id,dropped_at) SELECT unnest($1::bigint[]),now() ON CONFLICT(server_id) DO UPDATE SET dropped_at=COALESCE(public_tls_edge.dropped_at,excluded.dropped_at)`, drop); err != nil {
+			return err
 		}
 		return tlsAudit(ctx, tx, "tls.configure")
 	})
@@ -240,7 +388,7 @@ func (ss *SecretsSession) ImportTLS(ctx context.Context, expected TLSState, c TL
 		if _, err := tx.Exec(ctx, `INSERT INTO public_tls_certificate(version,chain_pem,names,fingerprint,serial,not_before,not_after) VALUES($1,$2,$3,$4,$5,$6,$7)`, a.Version, a.Chain, a.Names, a.Fingerprint, a.Serial, a.NotBefore, a.NotAfter); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE public_tls_profile SET mode='imported',active_version=$1,epoch=epoch+1,tls_sequence=tls_sequence+1,next_due=NULL,retry_at=NULL,attempted_at=NULL,last_error=NULL`, a.Version); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE public_tls_profile SET mode='imported',active_version=$1,epoch=epoch+1,next_due=NULL,retry_at=NULL,attempted_at=NULL,failures=0,last_error=NULL,last_error_name=NULL,last_problem=NULL`, a.Version); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM acme_order`); err != nil {
@@ -250,37 +398,153 @@ func (ss *SecretsSession) ImportTLS(ctx context.Context, expected TLSState, c TL
 	})
 }
 
-// TLSObservations reads at most the configured 64 current observations, never
-// arbitrary agent log text. Status owns no state transition.
+// AlignTLSContent raises T once when the stored state was last numbered by
+// another version of the content ID's formula: the same T with the new ID would
+// be a conflict on every edge. serve calls it before the agent API listens.
+func (s *Store) AlignTLSContent(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	tx, err := s.pool.BeginTx(ctx, readCommitted)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := db.New(tx)
+	if err := q.SetLockTimeout(ctx, "10000ms"); err != nil {
+		return mapError(err)
+	}
+	if err := lockDesiredState(ctx, q); err != nil {
+		return mapError(err)
+	}
+	var stored int
+	err = tx.QueryRow(ctx, `SELECT content_version FROM public_tls_profile`).Scan(&stored)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && stored == publictls.ContentVersion {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := q.RaisePublicTLS(ctx, publictls.ContentVersion); err != nil {
+		return mapError(err)
+	}
+	return mapError(tx.Commit(ctx))
+}
+
+// TLSDelivery is what one edge's answer is built from. The sealed keys are read
+// only for an edge that gets them.
+type TLSDelivery struct {
+	State                     TLSState
+	CertificateKey, Challenge *SecretRow
+}
+
+// TLSDelivery reads T, the content and the keys for the server id in one
+// snapshot. T and content from two moments would look like a conflict. The
+// caller has authorized the server.
+func (s *Store) TLSDelivery(ctx context.Context, id int64) (TLSDelivery, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var d TLSDelivery
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return d, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if d.State, err = readTLS(ctx, tx); err != nil {
+		return d, err
+	}
+	if d.State.Profile == nil || !slices.Contains(d.State.Edges, id) {
+		return d, tx.Commit(ctx)
+	}
+	key := func(name string, version int) (*SecretRow, error) {
+		r, err := optionalSecret(ctx, db.New(tx), name, version)
+		return &r, err
+	}
+	if c := d.State.Certificate; c != nil {
+		if d.CertificateKey, err = key("tls/edge", c.Version); err != nil {
+			return d, err
+		}
+	}
+	ch, err := d.State.Challenge()
+	if err != nil {
+		return d, err
+	}
+	if ch != nil {
+		if d.Challenge, err = key("acme/challenge", ch.KeyVersion); err != nil {
+			return d, err
+		}
+	}
+	return d, tx.Commit(ctx)
+}
+
+// TLSObservation is one edge's report, already validated by the closed protocol
+// schema. ServerID is the authenticated row identity, never a request field.
+type TLSObservation struct {
+	ServerID, Sequence             int64
+	ContentID, ChallengeID         *string
+	State, Conflict, Challenge     string
+	ChallengeEpoch                 *int64
+	PostfixVersion, DovecotVersion *int64
+	At                             time.Time
+}
+
+// ObserveTLS replaces the edge's report. T may go back: an edge that joined
+// again starts from nothing.
+func (t *AgentTx) ObserveTLS(ctx context.Context, o TLSObservation) error {
+	_, err := t.tx.Exec(ctx, `INSERT INTO public_tls_status(server_id,tls_sequence,content_id,state,conflict,challenge,challenge_epoch,challenge_id,postfix_version,dovecot_version,observed_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+ ON CONFLICT(server_id) DO UPDATE SET tls_sequence=excluded.tls_sequence,content_id=excluded.content_id,state=excluded.state,conflict=excluded.conflict,challenge=excluded.challenge,challenge_epoch=excluded.challenge_epoch,challenge_id=excluded.challenge_id,postfix_version=excluded.postfix_version,dovecot_version=excluded.dovecot_version,observed_at=excluded.observed_at`,
+		o.ServerID, o.Sequence, o.ContentID, o.State, o.Conflict, o.Challenge, o.ChallengeEpoch, o.ChallengeID, o.PostfixVersion, o.DovecotVersion, o.At)
+	return err
+}
+
+// maxTLSObservations is every assigned and every dropped edge, and as many that
+// are neither but reported.
+const maxTLSObservations = 3 * publictls.MaxEdges
+
+// TLSObservations reads the bounded current reports, never arbitrary agent log
+// text: assigned edges first, then dropped ones, then others that reported.
+// Status owns no state transition.
 func (ss *SecretsSession) TLSObservations(ctx context.Context) (string, error) {
-	rows, err := ss.conn.Query(ctx, `SELECT e.server_id,s.tls_sequence,s.response_sha256,s.mail_sha256,s.outcome FROM public_tls_edge e LEFT JOIN public_tls_status s ON s.server_id=e.server_id ORDER BY e.server_id LIMIT 65`)
+	rows, err := ss.conn.Query(ctx, `SELECT v.id,CASE WHEN e.server_id IS NULL THEN 'not_assigned' WHEN e.dropped_at IS NULL THEN 'assigned' ELSE 'dropped' END AS role,
+ s.tls_sequence,s.state,s.conflict,s.challenge,s.postfix_version,s.dovecot_version,s.observed_at
+ FROM servers v LEFT JOIN public_tls_edge e ON e.server_id=v.id LEFT JOIN public_tls_status s ON s.server_id=v.id
+ WHERE v.removed_at IS NULL AND (e.server_id IS NOT NULL OR s.server_id IS NOT NULL)
+ ORDER BY e.server_id IS NULL,e.dropped_at IS NOT NULL,v.id LIMIT $1`, maxTLSObservations+1)
 	if err != nil {
 		return "", err
 	}
 	defer rows.Close()
 	var b strings.Builder
-	count := 0
-	for rows.Next() {
-		count++
-		if count > publictls.MaxEdges {
-			return "", publictls.ErrInvalid
+	version := func(v *int32) string {
+		if v == nil {
+			return "none"
+		}
+		return strconv.Itoa(int(*v))
+	}
+	for count := 0; rows.Next(); count++ {
+		if count == maxTLSObservations {
+			b.WriteString("more edges omitted\n")
+			break
 		}
 		var id int64
+		var role string
 		var seq *int64
-		var digest, mail, outcome *string
-		if err := rows.Scan(&id, &seq, &digest, &mail, &outcome); err != nil {
+		var state, conflict, challenge *string
+		var postfix, dovecot *int32
+		var at *time.Time
+		if err := rows.Scan(&id, &role, &seq, &state, &conflict, &challenge, &postfix, &dovecot, &at); err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&b, "edge %d", id)
+		fmt.Fprintf(&b, "edge %d %s", id, role)
 		if seq == nil {
 			b.WriteString(" observation none\n")
-		} else {
-			fmt.Fprintf(&b, " observed_T %d response_sha256 %s outcome %s", *seq, *digest, *outcome)
-			if mail != nil {
-				fmt.Fprintf(&b, " mail_sha256 %s", *mail)
-			}
-			b.WriteByte('\n')
+			continue
 		}
+		if *conflict == "" {
+			*conflict = "none"
+		}
+		fmt.Fprintf(&b, " observed_T %d state %s conflict %s challenge %s postfix_version %s dovecot_version %s observed_at %s\n", *seq, *state, *conflict, *challenge, version(postfix), version(dovecot), at.UTC().Format(time.RFC3339))
 	}
+	rows.Close()
 	return b.String(), rows.Err()
 }

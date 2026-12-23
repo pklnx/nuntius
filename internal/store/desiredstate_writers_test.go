@@ -25,15 +25,16 @@ import (
 // new entry point must be classified here and given a behavioral test; this is
 // not a claim that arbitrary external SQL writers participate in publication.
 func TestDesiredWriterEntryPointInventory(t *testing.T) {
-	// TLSState/WalkSecrets/OptionalSecrets/TLSObservations and purpose checks
-	// are bounded reads. ConfigureTLS/ImportTLS serialize through tlsWrite's9801
+	// TLSState/TLSDelivery/WalkSecrets/OptionalSecrets/TLSObservations and purpose
+	// checks are bounded reads. AlignTLSContent raises only T, under 9801.
+	// ConfigureTLS/ImportTLS serialize through tlsWrite's9801
 	// boundary but intentionally do not dirty G: TestPublicTLSKeepsRealBasePublication.
 	// TLS fences/rollback/cancellation have dedicated state-preservation tests.
 	want := map[string][]string{
 		"write":    {"AddMailbox", "ConfigureServer", "CreateAlias", "CreateAliasDomain", "CreateDomain", "CreateGroup", "CreateMailbox", "CreateSendAs", "CreateServer", "CreateStore", "PKIWrite", "PKIWriteChanged", "RenameGroup", "SetDomainActive", "SetSendAsActive", "SetServerRoles", "SetStoreRouting", "SetStoreState", "UpdateAlias", "UpdateAliasDomain", "UpdateMailbox"},
-		"BeginTx":  {"AgentTransaction", "CreateSecrets", "PKITransaction", "PublicationTransaction", "TLSState", "WalkSecrets", "WithHashLock", "tlsWrite", "write"},
+		"BeginTx":  {"AgentTransaction", "AlignTLSContent", "CreateSecrets", "PKITransaction", "PublicationTransaction", "TLSDelivery", "TLSState", "WalkSecrets", "WithHashLock", "tlsWrite", "write"},
 		"Query":    {"OptionalSecrets", "Secrets", "TLSObservations", "WalkSecrets"},
-		"QueryRow": {"DesiredPublication", "InstallMasterHash", "Keyring", "MasterHash", "Ping", "Secrets"},
+		"QueryRow": {"AlignTLSContent", "DesiredPublication", "InstallMasterHash", "Keyring", "MasterHash", "Ping", "Secrets"},
 		"Exec":     {"ConfigureTLS", "CreateSecrets", "ImportTLS", "InstallMasterHash", "ListenCRL", "ListenDesiredState", "LockSecrets", "SetLastExport"},
 	}
 	got := map[string][]string{}
@@ -92,7 +93,8 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
         InsertServer SetServerRoles InsertStore SetStoreState SetStoreRouting InsertMailbox UpdateMailbox
         InsertAlias SetAliasActive InsertAliasTarget DeleteAliasTarget InsertSendAs SetSendAsActive
         SetServerRemoved SetServerJoined InsertCertificate RevokeServerCertificates UpsertCRL InsertJoinToken InvalidateServerTokens MarkJoinTokenUsed
-        DirtyDesiredState SetDesiredServerConfig InsertAudit PurgeAudit`)
+        DirtyDesiredState SetDesiredServerConfig InsertAudit PurgeAudit
+        RaisePublicTLS RaisePublicTLSForRemovedServer`)
 	var queryGot []string
 	files, err := filepath.Glob("queries/*.sql")
 	must(t, err)

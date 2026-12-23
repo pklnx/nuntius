@@ -15,7 +15,7 @@ import (
 func newTLSCmd(o options) *cobra.Command {
 	root := &cobra.Command{Use: "tls", Short: "Configure, import and inspect local public mail TLS state"}
 	var names []string
-	var edges []int64
+	var edges, drop []int64
 	var mode string
 	var agree bool
 	configure := &cobra.Command{Use: "configure", Args: cobra.NoArgs, Short: "Configure the single deployment mail TLS profile", RunE: func(cmd *cobra.Command, _ []string) error {
@@ -29,10 +29,11 @@ func newTLSCmd(o options) *cobra.Command {
 			return err
 		}
 		defer e.st.Close()
-		return secrets.ConfigureTLS(cmd.Context(), e.st, e.secretsConfig(), secrets.TLSConfiguration{Mode: mode, Names: names, Edges: edges, AgreeTerms: agree})
+		return secrets.ConfigureTLS(cmd.Context(), e.st, e.secretsConfig(), secrets.TLSConfiguration{Mode: mode, Names: names, Edges: edges, DropEdges: drop, AgreeTerms: agree})
 	}}
 	configure.Flags().StringArrayVar(&names, "dns-name", nil, "canonical public DNS A-label (repeat for each name)")
 	configure.Flags().Int64SliceVar(&edges, "edge", nil, "joined edge server id (repeat for each edge)")
+	configure.Flags().Int64SliceVar(&drop, "drop-edge", nil, "server id of an edge that gives its certificate up and then offers no login over TLS (repeat for each edge)")
 	configure.Flags().StringVar(&mode, "mode", "acme", "acme or imported; imported needs no ACME terms agreement")
 	configure.Flags().BoolVar(&agree, "agree-terms", false, "agree to current reviewed issuer terms (metadata currently unavailable)")
 	var file string
