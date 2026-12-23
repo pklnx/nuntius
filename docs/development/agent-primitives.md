@@ -1,7 +1,8 @@
 # Agent publication primitives
 
 The [agent command](agent.md) consumes these primitives, applies the Dovecot sets
-and reports what it observed; store activation is pklnx/nuntius#43.
+and reports what it observed; control activates a store after a healthy report
+([Store activation](agent-api.md#store-activation)).
 
 This is #98 part 3 (#135). It supplies local observation and durable file
 primitives. The desired-state API, agent command, publisher, role renderers,
