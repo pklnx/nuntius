@@ -505,16 +505,30 @@ type applyFixture struct {
 
 var errCrash = errors.New("injected crash")
 
+// needDovecotGroup skips the test when the process may not give a file to
+// group 1000, the group of the Dovecot volumes. In CI (CI set) it fails, so
+// CI never passes with these tests skipped.
+func needDovecotGroup(t testing.TB) {
+	t.Helper()
+	if os.Geteuid() == 0 || os.Getegid() == 1000 {
+		return
+	}
+	groups, err := os.Getgroups()
+	must(t, err)
+	if slices.Contains(groups, 1000) {
+		return
+	}
+	const missing = "the Dovecot volumes need group 1000: run the test with it as a supplemental group"
+	if os.Getenv("CI") != "" {
+		t.Fatal(missing)
+	}
+	t.Skip(missing)
+}
+
 func dovecotVolume(t *testing.T) string {
 	t.Helper()
 	p := ownDir(t)
-	if os.Geteuid() != 0 {
-		groups, err := os.Getgroups()
-		must(t, err)
-		if !slices.Contains(groups, 1000) && os.Getegid() != 1000 {
-			t.Skip("Dovecot writer requires approved supplemental group1000")
-		}
-	}
+	needDovecotGroup(t)
 	must(t, os.Chown(p, -1, 1000))
 	must(t, os.Chmod(p, 0o750))
 	return p
