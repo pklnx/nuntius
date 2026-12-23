@@ -1,5 +1,6 @@
 // Package agentapi serves authenticated desired state behind the control gate.
-// It performs no agent installation, service activation or password transfer.
+// A truthful healthy report of a store server makes its joining store active
+// (activate.go). It performs no agent installation or password transfer.
 package agentapi
 
 import (
@@ -13,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -44,6 +46,9 @@ type Service struct {
 	Keyring                    *secrets.Keyring
 	Release                    string
 	Now                        func() time.Time
+	Log                        *slog.Logger  // nil logs nothing
+	activateLimit              time.Duration // bounds one activation; New sets activationLimit
+	activation                 activationHooks
 	afterSelect                func() // test-only barrier after authorization releases its DB transaction
 	small, large, db, joins    chan struct{}
 	agentSlots, bootstrapSlots chan struct{}
@@ -56,7 +61,7 @@ func New(st *store.Store, kr *secrets.Keyring, release string) (*Service, error)
 	if st == nil || len(agentprotocol.Compatible(release)) == 0 {
 		return nil, errors.New("unsupported control release")
 	}
-	return &Service{Store: st, Keyring: kr, Release: release, agentSlots: make(chan struct{}, 32), bootstrapSlots: make(chan struct{}, 8), small: make(chan struct{}, 4), large: make(chan struct{}, 2), db: make(chan struct{}, 4), joins: make(chan struct{}, 1), rendering: map[int64]bool{}}, nil
+	return &Service{Store: st, Keyring: kr, Release: release, activateLimit: activationLimit, agentSlots: make(chan struct{}, 32), bootstrapSlots: make(chan struct{}, 8), small: make(chan struct{}, 4), large: make(chan struct{}, 2), db: make(chan struct{}, 4), joins: make(chan struct{}, 1), rendering: map[int64]bool{}}, nil
 }
 func (s *Service) now() time.Time {
 	if s.Now != nil {
@@ -588,6 +593,7 @@ func (s *Service) status(w http.ResponseWriter, r *http.Request) {
 		digest, _ := agentprotocol.Digest(c.SHA256)
 		observation.Components = append(observation.Components, store.AgentComponent{Name: c.Name, Written: c.Written, Applied: c.Applied, Counter: c.Counter, Digest: digest, Healthy: c.Healthy})
 	}
+	joining := false
 	err = s.transaction(r.Context(), func(ctx context.Context, tx *store.AgentTx) error {
 		current, e := s.authorize(ctx, tx.PKI, peer(r))
 		if e != nil {
@@ -603,11 +609,25 @@ func (s *Service) status(w http.ResponseWriter, r *http.Request) {
 		if generation != req.Generation {
 			return errChanged
 		}
-		return tx.Observe(ctx, observation)
+		if e = tx.Observe(ctx, observation); e != nil {
+			return e
+		}
+		if s.activation.afterObserve != nil {
+			s.activation.afterObserve()
+		}
+		if req.Healthy && req.RoleDigest.Kind == "store" {
+			joining, e = tx.StoreJoining(ctx, sv.ID)
+		}
+		return e
 	})
 	if err != nil {
 		failure(w, err)
 		return
+	}
+	// The observation is committed and its answer is fixed: whatever becomes of
+	// the activation, the agent is told only that its report was accepted.
+	if joining {
+		s.activate(r.Context(), peer(r), sv, req.Generation)
 	}
 	b, err = jsonBytes(agentprotocol.StatusResponse{Version: 1, AcceptedGeneration: req.Generation, DesiredGeneration: req.Generation}, agentprotocol.MaxSmallResponse)
 	if err != nil {
