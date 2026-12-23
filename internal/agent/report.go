@@ -115,7 +115,9 @@ func (a *Agent) report(ctx context.Context, c *candidate) error {
 		for i := range components {
 			rows[i] = components[i].row
 		}
-		if mem.generation == g && slices.Equal(rows, mem.rows) && a.now().Sub(mem.at) < reportInterval {
+		// A clock that was set back makes the report due, not late.
+		age := a.now().Sub(mem.at)
+		if mem.generation == g && slices.Equal(rows, mem.rows) && age >= 0 && age < reportInterval {
 			_, cause, _ := roleHealth(b.Kind, g, components)
 			healthy = healthy && mem.healthy && cause == ""
 			continue
