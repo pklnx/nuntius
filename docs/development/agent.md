@@ -190,11 +190,11 @@ Architecture, section 5, "Dovecot reload and apply", has the design.
 - `scripts/dovecot-primitives-test.sh` runs these against the real
   `nuntius-dovecot` image in both compose jobs.
 
-## Dovecot apply (pklnx/nuntius#40, part 4a)
+## Dovecot apply (pklnx/nuntius#40)
 
-The agent applies the edge and store Dovecot sets on the normal path. Need
-reloads (a revoked or expiring loaded leaf), pair kicks and the remnant check
-follow in part 4b; the code marks their seams.
+The agent applies the edge and store Dovecot sets: normal reloads, which wait
+for old sessions, and on the edge need reloads, which kick them or, when they
+cannot be identified or kicked, end edge Dovecot (the forced close).
 
 **Order per G** (data never waits for a set): store gate, then the store-gate
 key, then `users` and `master` (each only when its bytes changed; a rewrite
@@ -232,7 +232,8 @@ commit forward.
 The apply record (journal v2, `dovecot`): target G, set, set digest, marker,
 S, `previous_set`/`previous_marker` (the last observed configuration),
 `failed_set`/`failed_marker`, `anvil_pid` (the baseline under S),
-`reload_pids` (at most 32) and the phase.
+`reload_pids` (at most 32), the phase, and `close_at` (the time of the last
+forced close, kept in every phase for the 60 s spacing).
 
 | Greeting (probe after the pointer write) | Same S | New S |
 |---|---|---|
@@ -259,13 +260,19 @@ mistaken for a new S. No greeting in the reload decision means no decision
 (`pending`). A greeting without the Nuntius marker (no nuntius.conf loaded, so
 no set of ours) is an answer with no S: the decision goes on, but without the
 anvil guard, which needs an S to tell an anvil restart from a Dovecot restart
-(no set of ours means no kick of ours to lose).
+(no set of ours means no kick of ours to lose). Once an anvil baseline is
+journaled, a set of ours was loaded: such a greeting then means `pending`,
+unhealthy and no decision.
 
 | Crash after | Resume |
 |---|---|
 | set written, before `set_written` | the next number is above it; a new set |
 | `set_written` | pointer names the target: `pointer_written`; else write the pointer |
 | pointer renamed, before `pointer_written` | reads the pointer first: `pointer_written`, probe |
+| the kick of a need reload, before `reload_sent` | probe (table); the decision runs again, compares anvil with the journaled baseline and kicks what is old now |
+| `reload_sent` of a need reload, before `observed` | the previous marker: the decision runs again; the target marker: the check after the reload runs again, anvil included |
+| `close_sent` of a close after the reload, before its pointer rename | the pointer still names the loaded marker: write the new one, then as below |
+| `close_sent`, before or after `stop`, or during the outage | the target marker: observed; no Dovecot: wait, never `stop`; another marker: `stop` again once `close_at` is 60 s old (at most one extra restart per crash) |
 | `pointer_written`, `reload_sent` | probe (table); a pointer at the previous set is the deferral rollback (`pointer_written`) or the refused rollback (`reload_sent`) |
 | rollback pointer written | the rollback record, failed set kept |
 | marker seen, before `observed` | probe: observed |
@@ -280,11 +287,96 @@ it with a WARN. An anvil pid other than the journaled baseline under the
 same S defers it with an ERROR until S changes ("anvil restarted"). Refusals
 of `who`, `processStatus` or `reload` by the allowlist and 401 are logged at
 ERROR once and make the role unhealthy; on the edge `who` and `processStatus`
-are probed at start and after every new S even with nothing pending. On both
+are probed at start and after every new S even with nothing pending or with a
+refused set pinned, on every pass until both answer. On both
 roles a new S clears a persistent cause (the role is healthy again) until a
 probe or a reload sees it again; a cause recorded without a greeting (no S)
 clears on the next greeting. The
 store has no kick and no budget.
+
+**Need reloads** (edge, `internal/agent/dovecot_need.go`). The loaded set, not
+the new one, is judged against the latest accepted G: its leaf's serial is
+revoked in G's store-client list, its leaf ends within 72 h, G's service
+anchor is not its `trust.pem`, or G's store-client anchor did not issue its
+leaf. A list without the loaded serial, a new key and a changed template are
+no need. Neither old sessions nor the 60 s spacing hold a need reload back:
+
+1. Steps 1 and 7 read the greeting, `who` and `processStatus` as above.
+2. Known state: right before `reload_sent` the old sessions are kicked, one
+   call per address with up to 50 users (`proxyKick [users…, ip/32]`), so the
+   same users' sessions from other addresses survive. A name outside the
+   address grammar never goes into a mask: its address is kicked alone. Above
+   20 addresses the names go without addresses. The phase ends after 10 s.
+   A kick that fails without a refusal is a WARN; steps 3 and 4 follow.
+3. After the kicks `processStatus` gives `reload_pids` and anvil's pid. An
+   anvil other than the one of the decision had an empty table for the rest
+   of the kicks: forced close instead of the reload, and the same when the
+   answer is refused or unusable. An unreachable API sends neither: the
+   pointer stays and the next pass decides again.
+4. After the target marker under the same S, sessions of neither the replaced
+   generation (`reload_pids`) nor the current one are kicked once more; what
+   is left after 10 s is an ERROR. Every answer counts only with the baseline's
+   anvil. With another one, or one that cannot be compared until the bound,
+   the check ends in a forced close (Q3 (c)), although
+   the reload has run: `who` can no longer show whether an old generation is
+   left, and until a restart every normal reload would wait and every need
+   would be a forced close anyway. If only `who` fails to the end, it is an
+   ERROR and the reload stands, since step 3 has confirmed the kicks. With an
+   unreachable API, and within 60 s of the last close, the record stays in
+   `reload_sent`, unhealthy, and the next pass checks again.
+
+A need reload ends the sessions of the generation before the loaded one. The
+sessions of the loaded generation keep the replaced leaf until they end or the
+store gate closes them (once it has the list, or at the leaf's expiry).
+
+| Cause | Normal reload | Need reload |
+|---|---|---|
+| old sessions, known | deferred | kick, reload |
+| `who` or `processStatus` too large or malformed, a row without an IP | deferred, WARN | forced close |
+| a name outside the grammar with an IP | deferred, WARN | that address is kicked alone |
+| anvil restarted under the same S | deferred, ERROR, unhealthy | forced close, also when it restarts during the kicks or is seen after the reload |
+| `who` or `processStatus` refused | no reload, ERROR, unhealthy | forced close |
+| `proxyKick` refused | normal rule, ERROR, unhealthy | forced close, also without old sessions |
+| `reload` refused, 401 | no reload, ERROR, unhealthy | the same; no forced close (a 401 refuses `stop` too) |
+| no greeting, API unreachable | pending | pending |
+
+**The forced close:** (1) the set and the pointer are written as usual; (2) a
+greeting without the target marker; (3) `close_sent` and `close_at` are
+journaled; (4) `stop`. A dropped connection, a timeout and an answer all count
+as sent. The target marker is the proof: no reload is sent in `close_sent`, so
+only a restart loads the new pointer. Then the record is observed and the anvil
+baseline and the persistent causes start again, even when S and the pids
+repeat. A close after the reload cannot be proven by the marker that is loaded
+already: its `close_sent` names the same set with a new marker and the loaded
+one as the previous, and only then is the pointer renamed. The outage (no greeting or no API within 10 s) only tells a stop
+without effect (ERROR, sent again after 60 s) from a Dovecot that does not
+come back (ERROR after 60 s, "check the restart policy"; never a `stop` while
+it is unreachable). At most one forced close per 60 s, across agent restarts.
+A refused `stop` puts the pointer back byte for byte without a reload, observed
+at the previous set, unhealthy; the next try is under a new S or an hour later.
+After the reload that is the new set, so no need is left and nothing is tried
+again; the role stays unhealthy ("anvil restarted") until S changes. If the
+check after a need reload cannot tell whether anvil is the same while a refused
+`stop` still waits, the set is observed with an ERROR ("could not be checked").
+`stop` has no safe probe, so a missing allowlist entry shows only then.
+`proxyKick` is probed at start and after every new S with a user that cannot
+exist and 0.0.0.0/32.
+
+**Anvil baseline:** `processes` is the only place that records and compares
+anvil's pid. Whenever `processStatus` has answered under an S, the pid is
+journaled or compared, whatever `who` said and whatever the caller then decides;
+every session classification asks `processStatus`, also when `who` fails. The
+60 s spacing and a persistent cause hold a normal reload back only after that.
+A restart between the decision of a normal reload and the reload defers it.
+
+**Limits:** an anvil restart between Dovecot's start and the first pass that
+gets anvil's pid under the new S is not noticed. "anvil restarted" is in the
+agent's memory, its baseline in the journal: after an agent restart the role
+reads healthy until `processStatus` answers again. A Docker restart keeps the
+container's environment and so S: the cause then stays although no session is
+hidden, until the next reload decision or an agent restart compares anvil
+again and finds the baseline's pid (pids repeat there, `dovecot-reload.md`).
+pklnx/nuntius#44 ends that with a new S on every start.
 
 **Flags:** `--edge-dovecot-api` and `--store-dovecot-api` (default
 `/run/nuntius/<volume>-api/doveadm.sock`), `--edge-dovecot-imap` and
@@ -300,8 +392,8 @@ removes nothing. `users` and `master` stay.
 
 **Latency:** a data-only G reaches Dovecot with the next lookup (no reload).
 A new set applies within one pass when allowed; a deferred set waits for the
-next pass that allows it (with part 4a alone an edge set waits while any
-old-generation session lives).
+next pass that allows it (without a need, an edge set waits while any
+old-generation session lives; with one it applies in the same pass).
 
 ### Native Dovecot apply fixture
 
@@ -316,8 +408,12 @@ TLS with the agent-written key-first `client.pem` and service-only
 `trust.pem`, a renewed leaf reloading normally while the session survives,
 then the old leaf revoked at the store gate and refused there while a new
 session passes with the renewed one (N2), deferral by an old-generation
-session (N4), a refused set (N5), the API key (N7) and an anvil restart
-between two agent runs (N11). N3 writes `users` and `master` as the agent's
+session (N4), a refused set (N5), a reload that arrives after its rollback
+(N5b), an anvil restart between the pointer write and the reload and a refused
+set after it (N5c), the API key (N7), a need reload (N10), an anvil restart
+between two agent runs (N11) and the forced close (N12), also when anvil
+restarts right after the kicks or right before the reload is sent, and with an
+allowlist without `stop`. N3 writes `users` and `master` as the agent's
 writer does, not through `publishStoreData`, and does not change the master
 password (TestUsersUnchangedNotWritten and TestUsersMtimeRaise cover the
 writer).
@@ -332,23 +428,33 @@ template's `edge-dovecot` service fails until it is mirrored or listed here.
 
 | Delta | From main | Until |
 |---|---|---|
-| Edge `dovecot.conf` | `NUNTIUS_START` in `import_environment`; `shutdown_clients = no`; `service doveadm` `unix_listener /run/nuntius/dovecot-api/doveadm.sock { type = http; mode = 0660; group = nuntius-dovecot-api }`; `doveadm_allowed_commands = reload who "proxy kick" "process status"` | #44 |
+| Edge `dovecot.conf` | `NUNTIUS_START` in `import_environment`; `shutdown_clients = no`; `service doveadm` `unix_listener /run/nuntius/dovecot-api/doveadm.sock { type = http; mode = 0660; group = nuntius-dovecot-api }`; `doveadm_allowed_commands = reload who "proxy kick" "process status" stop` | #44 |
 | Edge passdb | fallback: a static passdb with the Lua passdb's proxy reply (`proxy`, `ssl = yes`, `host`, `hostip` of the edge gate, `port` 20000, `master`, `pass`) instead of the Lua passdb with nuntius-edge, whose signed replica the fixture would have to provision; no `nuntius.lua` mount | stays a fixture delta |
 | Edge mounts | the agent volume read-only at `/var/lib/nuntius/edge-dovecot`; the doveadm socket directory, a tmpfs volume (0:2528 0750, nosuid, nodev, noexec) at `/run/nuntius/dovecot-api` | #44 |
-| Edge `NUNTIUS_START` | from the container's environment, one token per container (the edge is never restarted here) instead of a fresh one from `nuntius-dovecot-start` per start | #44 |
-| Edge service, not mirrored | image (the verified ID), networks (the fixture's, IPv4 only), healthcheck, logging, restart, dns, depends_on, profiles, build | stays |
+| Edge `NUNTIUS_START` | from the container's environment, one token per container (so the restart of a forced close keeps S) instead of a fresh one from `nuntius-dovecot-start` per start | #44 |
+| Edge service, not mirrored | image (the verified ID), networks (the fixture's, IPv4 only), healthcheck, logging, dns, depends_on, profiles, build | stays |
 | Store `dovecot.conf` (main has none of these) | `!include_try /var/lib/nuntius/store-dovecot/nuntius.conf` first; `shutdown_clients = no`; `import_environment { NUNTIUS_START }`; master passdb (`passwd-file`, `master = yes`) on `…/store-dovecot/master`; the regular `passdb passwd-file` and the userdb on `…/store-dovecot/users` (with a master passdb alone logins hang waiting for the authentication process); `mail_crypt` in `mail_plugins` (keys from `nuntius.conf`); the doveadm `unix_listener` with `doveadm_allowed_commands = reload` | #44 |
 | Store runtime | uid 1000, no capabilities, the reload fixture's start script (a fresh `NUNTIUS_START` per start) | #44 |
 | Store Compose (handoff) | `store-users` at `/etc/dovecot/users` replaced by the agent's store volume, read-only | #44 |
 
 Not in this fixture: the real control API and the agent's 64 MiB cgroup
-around these phases (#44); the SIGKILL rows through a socket proxy and native
-N5b/N5c, and the `proxyKick` start probe (part 4b); LMTP through the store
-gate (N8 appends as the master user over IMAP). The crash rows are covered by
-the in-process hooks of `TestApplyCrash` (one row per journal phase and
-rename, plus the commit forward); a kernel-level kill at every instruction is
-not claimed. The anvil restart between steps 4 and 7 is
-`TestApplyDeferredRollsPointerBack`.
+around these phases (#44); LMTP through the store gate (N8 appends as the
+master user over IMAP).
+
+The restart policy is the template's (`unless-stopped`); the script fails if
+that would not start Dovecot again after `stop`, which exits 0.
+
+**Crash rows (N6).** `TestApplyCrash` covers every journal phase and rename
+in process. The native rows end the agent with SIGKILL, sent by the test
+process to itself (the container has an init, so it is not pid 1), at a
+journal step or an API call: the written set before and after `set_written`, the renamed pointer before and after `pointer_written`,
+after the kicks, before and after `Reload`, at the remnant check, before the
+promotion, and for the forced close before `stop`, after it and during the
+outage. No step lies inside the migration or a set write. There the test makes
+the state such a kill leaves (`nuntius.conf` removed, the other flat files
+there; a set with `client.pem` and an empty `trust.pem.tmp`) and then kills
+itself. A new agent then finishes. A kernel-level kill at every instruction is
+not claimed.
 
 ## Resource and verification evidence
 

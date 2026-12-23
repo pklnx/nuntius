@@ -253,3 +253,18 @@ func (c *Client) Reload(ctx context.Context) error {
 	}
 	return nil
 }
+
+// Stop asks the master to end (doveadm stop: SIGTERM to the master). On the
+// edge the container ends with it and its restart policy starts it again, so
+// every session of every generation ends, also one that who cannot list
+// (pklnx/nuntius#40, measured). Dovecot sends no answer: the connection drops,
+// which is ErrUnavailable. Only a CommandError or ErrUnauthorized says that it
+// did not run; whether it did, only the greeting's marker proves. A store
+// client refuses before any I/O.
+func (c *Client) Stop(ctx context.Context) error {
+	if c.role != Edge {
+		return ErrInvalid
+	}
+	_, err := c.Call(ctx, "stop", nil, MaxBody)
+	return err
+}

@@ -25,6 +25,7 @@ import (
 
 	"github.com/pklnx/nuntius/internal/dovecotapi"
 	"github.com/pklnx/nuntius/internal/dovecotset"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 // fakeDovecot models what the apply relies on (pklnx/nuntius#40, measured in
@@ -32,7 +33,10 @@ import (
 // it cannot read refuses the whole configuration; the marker, S and pids
 // stay), a new generation gets new login pids, old sessions keep their pids,
 // processStatus lists only the current generation, anvil keeps its pid
-// across reloads, and a restart changes S and ends every session.
+// across reloads, a restart changes S and ends every session, a kick reaches
+// every generation but only sessions in anvil's table, and stop ends the
+// container, which its restart policy starts again under the same S and with
+// the same pids.
 type fakeDovecot struct {
 	mu       sync.Mutex
 	dir      string
@@ -55,6 +59,31 @@ type fakeDovecot struct {
 	calls                      []string
 	afterCall                  func(name string)
 	reloads                    int
+	// hidden are open sessions an anvil restart dropped from its table: who
+	// and proxyKick miss them.
+	hidden []dovecotapi.Session
+	// kicks are the masks of the effective proxyKick calls; kickErr answers
+	// instead of kicking, kickMiss leaves the sessions open.
+	kicks    []kickCall
+	kickErr  error
+	kickMiss bool
+	noAnvil  bool // processStatus lists no anvil
+	// Since Dovecot started, and while it showed one of the agent's markers:
+	// anvilListed: processStatus listed anvil, so the agent could have
+	// journaled its pid; whoAsked: who was asked while processStatus would
+	// have answered.
+	anvilListed, whoAsked bool
+	// stopErr refuses the stop; stopLost takes it without effect; after a
+	// stop the Dovecot is back after outage greeting probes, or never.
+	stopErr            error
+	stopLost, noReturn bool
+	// oldReturn makes the next return after a stop load this nuntius.conf
+	// instead of the one on disk.
+	oldReturn        []byte
+	outage, downLeft int
+	stops            int
+	bootLogin        []int
+	bootAnvil        int
 }
 
 func newFakeDovecot(dir string, role dovecotset.Role) *fakeDovecot {
@@ -101,10 +130,24 @@ func (f *fakeDovecot) newGeneration() { f.login = []int{f.pid(), f.pid()} }
 func (f *fakeDovecot) Start() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.up, f.start, f.sessions, f.anvil = true, randomHex16(), nil, f.pid()
-	f.key, f.marker = "", ""
+	f.up, f.start, f.sessions, f.hidden, f.anvil = true, randomHex16(), nil, nil, f.pid()
+	f.key, f.marker, f.anvilListed, f.whoAsked = "", "", false, false
 	f.loadConf(f.readConf())
 	f.newGeneration()
+	f.bootLogin, f.bootAnvil = slices.Clone(f.login), f.anvil
+}
+
+// returnLocked is the restart policy's start after a stop: the pointer on
+// disk is loaded, S and the pids repeat.
+func (f *fakeDovecot) returnLocked() {
+	f.up, f.sessions, f.hidden, f.heldConf = true, nil, nil, nil
+	f.key, f.marker, f.anvilListed, f.whoAsked = "", "", false, false
+	raw := f.readConf()
+	if f.oldReturn != nil {
+		raw, f.oldReturn = f.oldReturn, nil
+	}
+	f.loadConf(raw)
+	f.login, f.anvil = slices.Clone(f.bootLogin), f.bootAnvil
 }
 
 // Stop stops the container; reloads it still held are lost.
@@ -137,10 +180,34 @@ func (f *fakeDovecot) Open(user, ip string) {
 	f.sessions = append(f.sessions, s)
 }
 
-func (f *fakeDovecot) CloseAll() { f.mu.Lock(); f.sessions = nil; f.mu.Unlock() }
+func (f *fakeDovecot) CloseAll() { f.mu.Lock(); f.sessions, f.hidden = nil, nil; f.mu.Unlock() }
+
+// OpenOld opens a session of a generation before the current one.
+func (f *fakeDovecot) OpenOld(user, ip string) {
+	f.Open(user, ip)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessions[len(f.sessions)-1].PID = 7
+}
+
+// Users lists the open sessions as user@ip, sorted.
+func (f *fakeDovecot) Users() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []string{}
+	for _, s := range f.sessions {
+		out = append(out, s.Username+" "+s.IP.String())
+	}
+	slices.Sort(out)
+	return out
+}
 
 // RestartAnvil gives anvil a new pid under the same S; its table is lost.
-func (f *fakeDovecot) RestartAnvil() { f.mu.Lock(); f.anvil = f.pid(); f.sessions = nil; f.mu.Unlock() }
+func (f *fakeDovecot) RestartAnvil() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.anvil, f.hidden, f.sessions = f.pid(), append(f.hidden, f.sessions...), nil
+}
 
 func (f *fakeDovecot) record(name string) {
 	f.calls = append(f.calls, name)
@@ -161,6 +228,12 @@ func (f *fakeDovecot) Calls() []string {
 func (f *fakeDovecot) Greeting(context.Context, Volume) (dovecotapi.Greeting, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if !f.up && f.downLeft > 0 {
+		if f.downLeft--; f.downLeft == 0 {
+			f.returnLocked()
+		}
+		return dovecotapi.Greeting{}, dovecotapi.ErrUnavailable
+	}
 	if !f.up {
 		return dovecotapi.Greeting{}, dovecotapi.ErrUnavailable
 	}
@@ -196,6 +269,7 @@ func (c fakeClient) Who(context.Context) ([]dovecotapi.Session, error) {
 		return nil, err
 	}
 	out, err := slices.Clone(f.sessions), f.whoErr
+	f.whoAsked = f.whoAsked || f.marker != "" && f.procErr == nil && !f.noAnvil
 	f.record("who")
 	if err != nil {
 		return nil, err
@@ -214,15 +288,68 @@ func (c fakeClient) ProcessStatus(_ context.Context, services []string) ([]dovec
 	for _, p := range f.login {
 		out = append(out, dovecotapi.Process{Service: "imap-login", PID: p})
 	}
-	if slices.Contains(services, "anvil") {
+	if slices.Contains(services, "anvil") && !f.noAnvil {
 		out = append(out, dovecotapi.Process{Service: "anvil", PID: f.anvil})
 	}
 	err := f.procErr
+	if err == nil && !f.noAnvil && slices.Contains(services, "anvil") && f.marker != "" {
+		f.anvilListed = true
+	}
 	f.record("processStatus")
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+func (c fakeClient) ProxyKick(_ context.Context, users []string, ip netip.Addr) (int, error) {
+	f := c.f
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := c.check(); err != nil {
+		return 0, err
+	}
+	name := "proxyKick"
+	if slices.Contains(users, probeUser) {
+		name = "probeKick"
+	}
+	err, n := f.kickErr, 0
+	if err == nil {
+		if name == "proxyKick" {
+			f.kicks = append(f.kicks, kickCall{slices.Clone(users), ip})
+		}
+		f.sessions = slices.DeleteFunc(f.sessions, func(s dovecotapi.Session) bool {
+			hit := (len(users) == 0 || slices.Contains(users, s.Username)) && (!ip.IsValid() || s.IP == ip)
+			if hit {
+				n++
+			}
+			return hit && !f.kickMiss
+		})
+	}
+	f.record(name)
+	return n, err
+}
+
+func (c fakeClient) Stop(context.Context) error {
+	f := c.f
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := c.check(); err != nil {
+		return err
+	}
+	f.stops++
+	err := f.stopErr
+	if err == nil {
+		err = dovecotapi.ErrUnavailable // the connection drops
+		if !f.stopLost {
+			f.up, f.downLeft = false, f.outage
+			if f.outage == 0 && !f.noReturn {
+				f.returnLocked()
+			}
+		}
+	}
+	f.record("stop")
+	return err
 }
 
 func (c fakeClient) Reload(context.Context) error {
@@ -289,17 +416,50 @@ func storeSet(t testing.TB) dovecotset.Material {
 }
 
 // edgePKI issues edge sets: a leaf under store-client, trust.pem the service
-// anchor only.
-type edgePKI struct{ client, service *testPair }
+// anchor only. revoked and number make G's store-client list.
+type edgePKI struct {
+	client, service *testPair
+	revoked         *[]*big.Int
+	number          *int64
+}
 
 func newEdgePKI(t testing.TB, now time.Time) edgePKI {
-	return edgePKI{issueTest(t, "store-client", nil, now), issueTest(t, "service", nil, now)}
+	return edgePKI{issueTest(t, "store-client", nil, now), issueTest(t, "service", nil, now), new([]*big.Int), new(int64)}
+}
+
+// list signs the next store-client list with the revoked serials.
+func (p edgePKI) list(t testing.TB, now time.Time) []byte {
+	t.Helper()
+	*p.number++
+	tpl := &x509.RevocationList{Number: big.NewInt(*p.number), ThisUpdate: now, NextUpdate: now.Add(pki.CRLLifetime)}
+	for _, s := range *p.revoked {
+		tpl.RevokedCertificateEntries = append(tpl.RevokedCertificateEntries, x509.RevocationListEntry{SerialNumber: s, RevocationTime: now})
+	}
+	der, err := x509.CreateRevocationList(rand.Reader, tpl, p.client.cert, p.client.key)
+	must(t, err)
+	return der
+}
+
+// needs is what G says now.
+func (p edgePKI) needs(t testing.TB, now time.Time) *needInput {
+	t.Helper()
+	_, list, err := parseTrust(heldTrust{Name: "store-client", Anchor: p.client.cert.Raw, List: p.list(t, now)}, time.Time{})
+	must(t, err)
+	return &needInput{service: p.service.cert, issuer: p.client.cert, list: list}
+}
+
+// revoke puts the leaf of a set on the list.
+func (p edgePKI) revoke(t testing.TB, m dovecotset.Material) {
+	t.Helper()
+	leaf, err := lastCertificate(m.ClientPEM)
+	must(t, err)
+	*p.revoked = append(*p.revoked, leaf.SerialNumber)
 }
 
 func (p edgePKI) set(t testing.TB, now time.Time) (dovecotset.Material, dovecotset.Trust) {
 	t.Helper()
 	leaf := issueTest(t, "edge-dovecot", p.client, now)
-	c := &candidate{edgeLeaf: leaf.cert, edgeKey: leaf.key, trust: []heldTrust{{Name: "service", Anchor: p.service.cert.Raw}, {Name: "store-client", Anchor: p.client.cert.Raw}}}
+	c := &candidate{edgeLeaf: leaf.cert, edgeKey: leaf.key, trust: []heldTrust{{Name: "service", Anchor: p.service.cert.Raw}, {Name: "store-client", Anchor: p.client.cert.Raw, List: p.list(t, now)}}}
 	must(t, c.buildEdgeSet(now))
 	return *c.edgeSet, c.edgeTrust
 }
@@ -334,10 +494,13 @@ type applyFixture struct {
 	g       int64
 	logs    *logBuffer
 	crashAt string
+	onStep  func(step string) // before every step's crash
 	done    int
 	// loadedEdge is the edge set classifierFixture applied first.
 	loadedEdge  dovecotset.Material
 	loadedTrust dovecotset.Trust
+	// needs is what the need signals are judged against; nil is none.
+	needs *needInput
 }
 
 var errCrash = errors.New("injected crash")
@@ -385,6 +548,9 @@ func (f *applyFixture) reopen() {
 		Log:        slog.New(slog.NewTextHandler(f.logs, nil)),
 	}}
 	f.a.hook = func(v Volume, step string) error {
+		if v == f.v && f.onStep != nil {
+			f.onStep(step)
+		}
 		if v == f.v && step == f.crashAt {
 			f.crashAt = ""
 			return errCrash
@@ -398,7 +564,7 @@ func (f *applyFixture) reopen() {
 func (f *applyFixture) run(m dovecotset.Material, tr dovecotset.Trust) error {
 	f.t.Helper()
 	tr.Now = f.now
-	return f.a.dovecotStep(context.Background(), f.v, m, tr, f.g, func() error { f.done++; return nil })
+	return f.a.dovecotStep(context.Background(), f.v, m, tr, f.needs, f.g, func() error { f.done++; return nil })
 }
 
 func (f *applyFixture) rec() DovecotProgress { return f.a.journal.State().Dovecot[f.v] }

@@ -75,6 +75,7 @@ const (
 	PhaseSetWritten     = "set_written"
 	PhasePointerWritten = "pointer_written"
 	PhaseReloadSent     = "reload_sent"
+	PhaseCloseSent      = "close_sent"
 	PhaseObserved       = "observed"
 )
 
@@ -87,7 +88,9 @@ const MaxReloadPIDs = 32
 // always the last one observed loaded (the rollback target); the set and
 // marker of a rolled-back attempt, kept for late acceptance until the next
 // set write; the last seen per-start token S and the anvil pid seen under it;
-// the login pids taken right before the reload; and the phase.
+// the login pids taken right before the reload; the time (Unix seconds) of the
+// last forced close, journaled before its call and kept for the 60 s between
+// two of them; and the phase.
 type DovecotProgress struct {
 	Target         int64  `json:"target_generation"`
 	Set            uint64 `json:"set"`
@@ -100,6 +103,7 @@ type DovecotProgress struct {
 	FailedMarker   string `json:"failed_marker"`
 	AnvilPID       int    `json:"anvil_pid"`
 	ReloadPIDs     []int  `json:"reload_pids,omitempty"`
+	CloseAt        int64  `json:"close_at,omitempty"`
 	Phase          string `json:"phase"`
 }
 
@@ -487,7 +491,7 @@ func validateV2(s State) error {
 // with their markers or not at all; a rollback record names the previous set
 // as its target, so Previous may equal Set, while a failed set never does.
 func validDovecot(p DovecotProgress, highest int64) error {
-	phase := slices.Contains([]string{PhaseSetWritten, PhasePointerWritten, PhaseReloadSent, PhaseObserved}, p.Phase)
+	phase := slices.Contains([]string{PhaseSetWritten, PhasePointerWritten, PhaseReloadSent, PhaseCloseSent, PhaseObserved}, p.Phase)
 	marker := func(set uint64, m string) bool {
 		return set <= dovecotset.MaxSet && (set == 0) == (m == "") && (m == "" || hexToken(m, 16))
 	}
@@ -495,6 +499,10 @@ func validDovecot(p DovecotProgress, highest int64) error {
 		return ErrRecovery
 	}
 	if !marker(p.Previous, p.PreviousMarker) || !marker(p.FailedSet, p.FailedMarker) || (p.FailedSet != 0 && p.FailedSet == p.Set) || p.AnvilPID < 0 || len(p.ReloadPIDs) > MaxReloadPIDs {
+		return ErrRecovery
+	}
+	// A forced close replaces a loaded configuration: it has a previous one.
+	if p.CloseAt < 0 || (p.Phase == PhaseCloseSent && (p.CloseAt == 0 || p.Previous == 0)) {
 		return ErrRecovery
 	}
 	for _, pid := range p.ReloadPIDs {

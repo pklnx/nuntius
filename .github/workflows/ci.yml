@@ -435,11 +435,12 @@ jobs:
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: bash scripts/dovecot-primitives-test.sh
-      # The agent's Dovecot apply (pklnx/nuntius#40, part 4a): its Dovecot step
+      # The agent's Dovecot apply (pklnx/nuntius#40): its Dovecot step
       # as a new agent per phase against real edge and store Dovecots of the
       # verified nuntius-dovecot image (migration, first apply, data-only G,
-      # mail_crypt, deferral, refused set, API key, anvil restart). The test
-      # binary runs in the verified Nuntius image.
+      # mail_crypt, deferral, refused set, API key, anvil restart, need reload,
+      # SIGKILLs of the agent, forced close). The test binary runs in the
+      # verified Nuntius image.
       - name: Native Dovecot apply (agent)
         env:
           NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}

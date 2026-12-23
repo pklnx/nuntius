@@ -36,4 +36,4 @@
 >     group = nuntius-dovecot-api
 >   }
 > }
-> doveadm_allowed_commands = reload who "proxy kick" "process status"
+> doveadm_allowed_commands = reload who "proxy kick" "process status" stop

@@ -1,6 +1,6 @@
 #!/bin/bash
 # The agent's Dovecot apply against real edge and store Dovecots
-# (pklnx/nuntius#40, part 4a). Each phase runs TestDovecotApplyNative
+# (pklnx/nuntius#40). Each phase runs TestDovecotApplyNative
 # (internal/agent/dovecot_native_test.go) as a new agent, as the agent runs:
 # uid 65532 with groups 1000 and 2528, no capabilities, read-only root, the
 # role volumes read-write and the doveadm API sockets read-only. Between
@@ -30,7 +30,26 @@
 #   N7     nuntius.conf lost while the agent runs keeps the key; lost while it
 #          is down: a new key, 401, loud; a Dovecot restart loads it;
 #   N11    anvil killed (SIGKILL of the pid processStatus lists) between two
-#          agent runs: the journaled baseline defers normal reloads, loudly.
+#          agent runs: the journaled baseline defers normal reloads, loudly;
+#   N5b    a reload that arrives after the rollback loads the restored pointer;
+#   N5c    anvil killed between the pointer write and the reload: the pointer
+#          goes back, and a refused next set rolls back to the same one;
+#   N10    the loaded leaf is revoked: a waiting renewal kicks the old
+#          generation's (user, IP) pairs and reloads at once; other sessions
+#          survive;
+#   N6     SIGKILL of the agent at the crash table's points, by the agent
+#          process itself, then a new agent finishes the apply;
+#   N12    a need while an anvil restart hides the old sessions: one forced
+#          close (doveadm stop, the container's restart policy), every
+#          session ends, no reload; the same when anvil restarts right
+#          after the kicks or right before the reload is sent (there the
+#          reload has run already); the same with SIGKILLs of the agent; and
+#          with an allowlist without stop: refused, loud, nothing changed.
+#
+# Signals: the script kills only anvil (kill_anvil), inside the edge container
+# of this run, by the pid processStatus listed and after checking that this
+# pid is anvil. Edge Dovecot ends itself through doveadm stop. The agent
+# container is not signalled from outside.
 #
 # check_deltas enumerates every difference from production: the edge
 # dovecot.conf differs from deploy/edge/dovecot/dovecot.conf exactly by
@@ -67,6 +86,7 @@ failures=0
 containers=()
 volumes=()
 networks=()
+server=
 tmp=$(mktemp -d)
 
 pass() { echo "PASS $*"; }
@@ -94,6 +114,10 @@ cleanup() {
 		done
 	fi
 	for c in "${containers[@]}"; do bounded 30 docker rm -f -v "$c" >/dev/null 2>&1; done
+	# serve ends by itself once its container is gone.
+	[ -z "$server" ] || wait "$server" 2>/dev/null
+	# A hold that serve was still in may have created the holder again.
+	bounded 30 docker rm -f -v "$p-holder" >/dev/null 2>&1
 	for c in "${volumes[@]}"; do bounded 30 docker volume rm "$c" >/dev/null 2>&1 || rc=1; done
 	for c in "${networks[@]}"; do bounded 30 docker network rm "$c" >/dev/null 2>&1 || rc=1; done
 	[ ! -f "$tmp/agent.test" ] || unlink "$tmp/agent.test"
@@ -140,11 +164,11 @@ new_network() {
 	return 1
 }
 
-# agent <phase>: one phase as a new agent, on the edge and store networks
-# (cleanup removes $p-agent; phase runs this in a subshell).
-agent() {
-	docker rm -f "$p-agent" >/dev/null 2>&1 || :
-	docker create --name "$p-agent" --pull never --network "$p-edge" --ip "$agent_edge" --user 65532:65532 \
+# agent_create <name> <phase> <edge ip>: one phase as a new agent, with an
+# init, so that the agent is not pid 1 and can kill itself.
+agent_create() {
+	docker rm -f "$p-$1" >/dev/null 2>&1 || :
+	docker create --name "$p-$1" --init --pull never --network "$p-edge" --ip "$3" --user 65532:65532 \
 		--group-add 1000 --group-add 2528 --cap-drop ALL \
 		--security-opt no-new-privileges:true --read-only --tmpfs /tmp:rw,size=16m -v "$p-bin:/probe:ro" \
 		-v "$p-state:/state" -v "$p-edge-dovecot:/var/lib/nuntius/edge-dovecot" \
@@ -152,10 +176,15 @@ agent() {
 		-v "$p-edge-api:/run/nuntius/edge-dovecot-api:ro" -v "$p-store-api:/run/nuntius/store-dovecot-api:ro" \
 		-v "$p-edge-gate-pki:/gate/edge" -v "$p-store-gate-pki:/gate/store" \
 		-v "$p-edge-gate-status:/status/edge:ro" -v "$p-store-gate-status:/status/store:ro" \
-		-e NUNTIUS_DOVECOT_APPLY_PHASE="$1" -e NUNTIUS_APPLY_STATE=/state -e NUNTIUS_EDGE_IMAP="$edge_ip" \
+		-e NUNTIUS_DOVECOT_APPLY_PHASE="$2" -e NUNTIUS_APPLY_POINT="$point" -e NUNTIUS_APPLY_STATE=/state -e NUNTIUS_EDGE_IMAP="$edge_ip" \
 		-e NUNTIUS_STORE_IMAP="$store_ip" -e NUNTIUS_APPLY_PASSWORD="$password" -e NUNTIUS_APPLY_MASTER="$master" \
 		-e NUNTIUS_EDGE_GATE="$edge_gate" -e NUNTIUS_MESH="$mesh_subnet" -e NUNTIUS_STORE_GATE_MESH="$store_gate_mesh" \
 		--entrypoint /probe/agent.test "$gimg" -test.run '^TestDovecotApplyNative$' -test.v -test.count=1 >/dev/null
+}
+# agent <phase>: runs the phase on the edge and store networks (cleanup
+# removes $p-agent; phase runs this in a subshell).
+agent() {
+	agent_create agent "$1" "$agent_edge"
 	docker network connect --ip "$agent_store" "$p-store" "$p-agent"
 	docker start -a "$p-agent"
 }
@@ -165,10 +194,60 @@ phase() {
 	local out
 	if out=$(agent "$1" 2>&1) && grep -q '^--- PASS: TestDovecotApplyNative' <<<"$out"; then
 		pass "$1: $2"
+		grep '^RECORD ' <<<"$out" || :
 	else
 		fail "$1: $2"
 		echo "$out" | tail -n 40
 	fi
+}
+
+# killed <phase>: the phase must end by its own SIGKILL at $point.
+killed() {
+	local out rc=0
+	out=$(agent "$1" 2>&1) || rc=$?
+	if [ "$rc" = 137 ] && grep -q '^SIGKILL at ' <<<"$out"; then
+		pass "$1 $point: $(grep '^SIGKILL at ' <<<"$out")"
+	else
+		fail "$1 $point: exit $rc, not killed at the point"
+		echo "$out" | tail -n 40
+	fi
+}
+
+# hold: the holder container opens one session from its own address and
+# keeps it until a phase asks for its end.
+hold() {
+	agent_create holder hold "$holder_edge"
+	docker start "$p-holder" >/dev/null
+	bounded 60 docker exec "$p-sync" sh -c 'n=0; until [ -e /state/hold.ready ]; do n=$((n + 1)); [ $n -lt 600 ] || exit 1; sleep 0.1; done'
+}
+
+# kill_anvil <pid>: SIGKILL to one process of this run's edge container: the
+# pid processStatus listed for anvil, and only while that pid is anvil.
+kill_anvil() {
+	case $1 in '' | *[!0-9]* | 0 | 1) echo "refused pid $1"; return 1 ;; esac
+	docker exec "$p-edge" sh -c '[ "$(cat "/proc/$1/comm")" = anvil ] && kill -KILL "$1"' _ "$1"
+}
+
+# store_conns: the store's established IMAP connections (port 143, 008F).
+store_conns() {
+	docker exec "$p-store" sh -c 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null' |
+		awk '$2 ~ /:008F$/ && $4 == "01" { n++ } END { print n + 0 }'
+}
+
+# serve answers the phases' requests (/state/req, one at a time) until its
+# container is gone.
+serve() {
+	local req answer
+	while req=$(docker exec "$p-sync" sh -c 'until [ -e /state/req ]; do sleep 0.05; done; cat /state/req && rm /state/req' 2>/dev/null); do
+		case $req in
+		"anvil "*) answer=$(kill_anvil "${req#anvil }" 2>&1) && answer="ok killed" || answer="failed $answer" ;;
+		restarts) answer="ok $(docker inspect -f '{{.RestartCount}}' "$p-edge")" ;;
+		store-conns) answer="ok $(store_conns)" ;;
+		hold) answer=$(hold 2>&1) && answer="ok held" || answer="failed $answer" ;;
+		*) answer="unknown request $req" ;;
+		esac
+		docker exec "$p-sync" sh -c 'printf "%s\n" "$1" >/state/ack.tmp && mv /state/ack.tmp /state/ack' _ "$answer" 2>/dev/null || return 0
+	done
 }
 
 # store_create: the store fixture (main has no store apply contract): uid
@@ -187,8 +266,8 @@ store_create() {
 
 # The template's edge-dovecot service: the keys this fixture mirrors, and
 # the keys it leaves out (build, image: the verified ID; depends_on,
-# profiles, restart, logging, dns, healthcheck, networks: the fixture's
-# own network). A new key fails check_deltas until it is mirrored or listed.
+# profiles, logging, dns, healthcheck, networks: the fixture's own
+# network). A new key fails check_deltas until it is mirrored or listed.
 edge_keys='["build","cap_add","cap_drop","command","configs","depends_on","dns","entrypoint","environment","healthcheck","image","logging","mem_limit","networks","pids_limit","profiles","read_only","restart","security_opt","tmpfs","user","volumes"]'
 
 # edge_create: edge Dovecot on the template's runtime. Deltas (listed in
@@ -205,6 +284,8 @@ edge_create() {
 	while IFS= read -r x; do args+=(--security-opt "$x"); done < <(jq -r '.security_opt[]' <<<"$edge_svc")
 	while IFS= read -r x; do args+=(--tmpfs "$x"); done < <(jq -r '.tmpfs[]' <<<"$edge_svc")
 	[ "$(jq -r .read_only <<<"$edge_svc")" != true ] || args+=(--read-only)
+	# The restart policy starts Dovecot again after the forced close.
+	args+=(--restart "$(jq -r .restart <<<"$edge_svc")")
 	args+=(--memory "$(jq -r .mem_limit <<<"$edge_svc")" --pids-limit "$(jq -r .pids_limit <<<"$edge_svc")")
 	local cmd=()
 	while IFS= read -r x; do cmd+=("$x"); done < <(jq -r '.command[]' <<<"$edge_svc")
@@ -215,6 +296,23 @@ edge_create() {
 		-v "$p-edge-dovecot:/var/lib/nuntius/edge-dovecot:ro" -v "$p-edge-api:/run/nuntius/dovecot-api" \
 		"$dimg" "${cmd[@]}" >/dev/null
 	containers+=("$p-edge")
+}
+
+# edge_conf [filter]: the fixture's dovecot.conf, through a sed filter.
+# The edge proxies to the store gate's route as the master user (fallback
+# delta: a static passdb with the Lua passdb's proxy reply).
+edge_conf() {
+	sed -e "s/@PASSWORD@/$password/" -e "s/@MASTER@/$master/" -e "s/@EDGE_GATE@/$edge_gate/" -e "${1:-}" "$fixture/edge.conf" |
+		put "$p-edge-conf" dovecot.conf 0:0 0444
+}
+
+# edge_new: a new edge container, so a new S (before pklnx/nuntius#44 a
+# Docker restart keeps it).
+edge_new() {
+	docker rm -f -v "$p-edge" >/dev/null
+	edge_create
+	docker start "$p-edge" >/dev/null
+	phase "edge-up" "the new edge container shows the set on disk"
 }
 
 # gate <name> <role> <network> <private ip> <mesh ip> [target]: the
@@ -250,6 +348,12 @@ check_deltas() {
 		fail "deltas: the template's edge-dovecot service changed; mirror it in edge_create or list it"
 		jq -c 'del(.healthcheck, .build)' <<<"$edge_svc"
 	fi
+	# stop exits 0, so only these policies start Dovecot again.
+	case $(jq -r .restart <<<"$edge_svc") in
+	unless-stopped | always) ;;
+	*) fail "deltas: the template's edge-dovecot would not restart after a forced close" ;;
+	esac
+	grep -Fxq 'doveadm_allowed_commands = reload who "proxy kick" "process status" stop' "$fixture/edge.conf" || fail "deltas: the edge allowlist"
 	# Store: the store's apply contract (main has no store contract).
 	local first
 	first=$(grep -E '^[!a-z]' "$fixture/store.conf" | grep -v '^dovecot_' | head -n1)
@@ -279,7 +383,7 @@ else
 	CGO_ENABLED=0 GOOS=linux go test -c -trimpath -o "$tmp/agent.test" ./internal/agent
 fi
 new_network edge
-edge_ip=$prefix.10 edge_gate=$prefix.20 agent_edge=$prefix.30
+edge_ip=$prefix.10 edge_gate=$prefix.20 agent_edge=$prefix.30 holder_edge=$prefix.31
 new_network mesh
 edge_gate_mesh=$prefix.20 store_gate_mesh=$prefix.40 control_mesh=$prefix.250
 mesh_subnet=$prefix.0/24
@@ -292,7 +396,7 @@ docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
 	--opt o=nosuid,nodev,noexec,size=1m,uid=0,gid=2528,mode=0750 "$p-edge-api" >/dev/null
 volumes+=("$p-edge-api")
 # The gates' volumes take the image's owners on first mount.
-containers+=("$p-init" "$p-agent")
+containers+=("$p-init" "$p-agent" "$p-holder" "$p-sync")
 for g in edge-gate store-gate; do
 	new_volume "$g-pki"
 	new_volume "$g-status"
@@ -316,12 +420,16 @@ unlink "$tmp/agent.test"
 
 password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 master=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-# The edge proxies to the store gate's route as the master user (fallback
-# delta: a static passdb with the Lua passdb's proxy reply).
-sed -e "s/@PASSWORD@/$password/" -e "s/@MASTER@/$master/" -e "s/@EDGE_GATE@/$edge_gate/" "$fixture/edge.conf" |
-	put "$p-edge-conf" dovecot.conf 0:0 0444
+edge_conf
 put "$p-store-static" dovecot.conf 0:0 0444 <"$fixture/store.conf"
 put "$p-store-static" nuntius-dovecot-start 0:0 0555 <scripts/testdata/dovecot-reload/nuntius-dovecot-start
+
+# The phases' requests go through the state volume; $p-sync reads them.
+point=
+docker run -d --name "$p-sync" --pull never --network none --user 65532:65532 --cap-drop ALL \
+	--security-opt no-new-privileges:true --read-only -v "$p-state:/state" --entrypoint sleep "$dimg" infinity >/dev/null
+serve &
+server=$!
 
 echo '---- gates'
 gate store-gate store store "$store_gate" "$store_gate_mesh" "$store_ip"
@@ -329,6 +437,7 @@ gate edge-gate edge edge "$edge_gate" "$edge_gate_mesh"
 phase gates "the store gate serves bundle 1, the edge gate the route to it"
 
 echo '---- N9, N1: migration and first apply'
+killed kill-migration
 phase migrate-write "flat files migrate; set 1 and nuntius.conf before Dovecot starts"
 store_create
 edge_create
@@ -363,16 +472,50 @@ phase key-down "nuntius.conf lost while the agent is down: a new key, 401, unhea
 docker restart "$p-store" >/dev/null
 phase key-after-restart "the Dovecot restart loads the new key: observed"
 
+echo '---- N5b: a reload after the rollback'
+phase late-reload "the restored pointer loads under the same S; nothing else changes"
+
+echo '---- N10: need reload'
+phase need "a waiting renewal becomes a need: the old pairs are kicked right before the reload, the others survive"
+
+echo '---- N6: SIGKILL of the agent in a need reload'
+for point in partial-set set-written journal-set-written pointer-renamed journal-pointer-written kicked \
+	reload-unsent reload-delivered remnant before-promotion; do
+	hold || fail "$point: the holder has no session"
+	phase kill-prepare "$point: the held session is an old one"
+	killed kill
+	phase kill-resume "$point: a new agent finishes, at most one more reload, no old session left"
+done
+point=
+
 echo '---- N11: anvil restart'
 phase anvil-baseline "the anvil baseline is journaled"
-anvil=$(docker run --rm --pull never --network none --user 65532:65532 --cap-drop ALL -v "$p-state:/state:ro" \
-	--entrypoint cat "$dimg" /state/anvil.pid)
-case $anvil in '' | *[!0-9]*) fail "anvil pid: $anvil" ;; *)
-	# The fixture kills only the pid processStatus listed for anvil,
-	# inside the edge container it was read from.
-	docker exec "$p-edge" sh -c 'kill -KILL "$1"' _ "$anvil"
+anvil=$(docker exec "$p-sync" cat /state/anvil.pid)
+if kill_anvil "$anvil"; then
 	phase anvil-restarted "an agent restart still sees the anvil restart: deferred, loud"
-	;;
-esac
+else
+	fail "anvil pid: $anvil"
+fi
+
+echo '---- N5c: anvil restart between the pointer write and the reload'
+edge_new
+phase anvil-before-reload "the pointer goes back byte for byte, no reload"
+edge_new
+phase refused-after-deferral "a refused next set rolls back to the last observed one"
+
+echo '---- N12: forced close'
+phase close "one container restart ends every session and loads the new set; no reload"
+phase close-kick "anvil restarts right after the kicks: one container restart instead of the reload"
+phase close-remnant "anvil restarts right before the reload: the check after it ends in one container restart"
+for point in close-before close-after close-outage; do
+	hold || fail "$point: the holder has no session"
+	phase close-prepare "$point: the held session is an old one, hidden by an anvil restart"
+	killed kill
+	phase close-resume "$point: a new agent proves the close, at most one more stop"
+done
+point=
+edge_conf 's/^\(doveadm_allowed_commands = .*\) stop$/\1/'
+edge_new
+phase close-refused "an allowlist without stop: loud, no reload, the pointer unchanged"
 
 echo "---- $failures failure(s)"

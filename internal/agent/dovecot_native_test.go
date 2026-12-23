@@ -36,7 +36,7 @@ import (
 )
 
 // TestDovecotApplyNative is one phase of scripts/dovecot-apply-test.sh
-// (pklnx/nuntius#40, part 4a) against real edge and store Dovecots: the
+// (pklnx/nuntius#40) against real edge and store Dovecots: the
 // agent's Dovecot step with the real doveadm HTTP client and the real
 // greeting probe, its journal and material on the fixture's volumes. Each
 // phase is a new Agent (an agent restart); the script starts, restarts and
@@ -71,7 +71,9 @@ func TestDovecotApplyNative(t *testing.T) {
 		must(t, err)
 		n.untilGate(EdgeGate, gate.RoleEdge, g, gate.RouteDigest(routes))
 	case "migrate-write": // N9 and the first half of N1
-		n.flat()
+		if _, err := os.Stat(filepath.Join(n.state, "flat")); err != nil {
+			n.flat() // else kill-migration wrote them and was killed half-way
+		}
 		for _, v := range []Volume{EdgeDovecot, StoreDovecot} {
 			must(t, n.step(v, "m1"))
 			if r := n.rec(v); r.Phase != PhasePointerWritten || n.a.DovecotStatus(v).Code != DovecotPending {
@@ -251,7 +253,7 @@ func TestDovecotApplyNative(t *testing.T) {
 		}
 		n.reloads(0)
 	default:
-		t.Fatalf("unknown phase %q", phase)
+		n.needPhase(phase)
 	}
 }
 
@@ -265,6 +267,12 @@ type native struct {
 	ips    map[Volume]netip.Addr
 	pass   string
 	master string
+	// needs is what the need signals are judged against; nil is none.
+	needs *needInput
+	// calls are the API calls so far; before and after run around each one.
+	calls         []string
+	before, after func(command string)
+	done          int
 }
 
 func newNative(t *testing.T) *native {
@@ -274,7 +282,9 @@ func newNative(t *testing.T) *native {
 		must(t, err)
 		n.ips[v] = ip
 	}
-	n.restart()
+	if os.Getenv("NUNTIUS_DOVECOT_APPLY_PHASE") != "hold" {
+		n.restart() // the holder runs beside an agent, which holds the journal
+	}
 	return n
 }
 
@@ -311,18 +321,53 @@ func (n *native) restart() {
 		if err != nil {
 			return nil, err
 		}
-		return countingAPI{c, &n.n}, nil
+		return countingAPI{c, n}, nil
 	}
 	n.t.Cleanup(func() { _ = j.Close() })
 }
 
-// countingAPI counts Reload calls.
+// countingAPI records every call to the real API and runs the phase's hooks
+// around it.
 type countingAPI struct {
 	*dovecotapi.Client
-	n *atomic.Int64
+	n *native
 }
 
-func (c countingAPI) Reload(ctx context.Context) error { c.n.Add(1); return c.Client.Reload(ctx) }
+func (c countingAPI) around(command string, call func() error) error {
+	if c.n.before != nil {
+		c.n.before(command)
+	}
+	c.n.calls = append(c.n.calls, command)
+	err := call()
+	if c.n.after != nil {
+		c.n.after(command)
+	}
+	return err
+}
+
+func (c countingAPI) Who(ctx context.Context) (out []dovecotapi.Session, err error) {
+	err = c.around("who", func() error { out, err = c.Client.Who(ctx); return err })
+	return out, err
+}
+
+func (c countingAPI) ProcessStatus(ctx context.Context, services []string) (out []dovecotapi.Process, err error) {
+	err = c.around("processStatus", func() error { out, err = c.Client.ProcessStatus(ctx, services); return err })
+	return out, err
+}
+
+func (c countingAPI) ProxyKick(ctx context.Context, users []string, ip netip.Addr) (count int, err error) {
+	err = c.around("proxyKick", func() error { count, err = c.Client.ProxyKick(ctx, users, ip); return err })
+	return count, err
+}
+
+func (c countingAPI) Reload(ctx context.Context) error {
+	c.n.n.Add(1)
+	return c.around("reload", func() error { return c.Client.Reload(ctx) })
+}
+
+func (c countingAPI) Stop(ctx context.Context) error {
+	return c.around("stop", func() error { return c.Client.Stop(ctx) })
+}
 
 func (n *native) reloads(want int64) {
 	n.t.Helper()
@@ -377,7 +422,7 @@ func (n *native) material(v Volume, name string) (dovecotset.Material, dovecotse
 		return dovecotset.Material{Role: dovecotset.Store, CryptPrivatePEM: raw[:i], CryptPublicPEM: raw[i:]}, dovecotset.Trust{Now: now}
 	}
 	leaf := n.leaf(name)
-	c := &candidate{edgeLeaf: leaf.cert, edgeKey: leaf.key, trust: []heldTrust{{Name: "service", Anchor: n.anchor(pki.AnchorService).Cert.Raw}, {Name: "store-client", Anchor: n.anchor(pki.AnchorStoreClient).Cert.Raw}}}
+	c := &candidate{edgeLeaf: leaf.cert, edgeKey: leaf.key, trust: []heldTrust{{Name: "service", Anchor: n.anchor(pki.AnchorService).Cert.Raw}, {Name: "store-client", Anchor: n.anchor(pki.AnchorStoreClient).Cert.Raw, List: n.list()}}}
 	must(n.t, c.buildEdgeSet(now))
 	return *c.edgeSet, c.edgeTrust
 }
@@ -526,9 +571,20 @@ func parsePair(t testing.TB, raw []byte) *testPair {
 }
 
 func (n *native) step(v Volume, name string) error {
-	n.skew.Add(int64(reloadSpacing + time.Second))
+	// Each step is over a minute after the last one, also across phases, so
+	// neither the reload spacing nor that of the forced closes holds it back.
+	path := filepath.Join(n.state, "skew")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		raw = []byte("0")
+	}
+	skew, err := strconv.ParseInt(string(raw), 10, 64)
+	must(n.t, err)
+	skew += int64(reloadSpacing + time.Second)
+	n.skew.Store(skew)
+	must(n.t, os.WriteFile(path, strconv.AppendInt(nil, skew, 10), 0o600))
 	m, tr := n.material(v, name)
-	return n.a.dovecotStep(context.Background(), v, m, tr, n.a.journal.State().HighestGeneration, nil)
+	return n.a.dovecotStep(context.Background(), v, m, tr, n.needs, n.a.journal.State().HighestGeneration, func() error { n.done++; return nil })
 }
 
 // flat writes main's flat files into both volumes (N9).
@@ -601,12 +657,24 @@ type imapConn struct {
 }
 
 func (n *native) dial(v Volume) *imapConn {
-	c, err := net.DialTimeout("tcp", netip.AddrPortFrom(n.ips[v], 143).String(), testwait.Limit(n.t))
+	c, err := n.tryDial(v)
 	must(n.t, err)
+	return c
+}
+
+// tryDial connects and reads the greeting.
+func (n *native) tryDial(v Volume) (*imapConn, error) {
+	c, err := net.DialTimeout("tcp", netip.AddrPortFrom(n.ips[v], 143).String(), testwait.Limit(n.t))
+	if err != nil {
+		return nil, err
+	}
 	ic := &imapConn{n.t, c, bufio.NewReader(c)}
 	_ = c.SetDeadline(time.Now().Add(testwait.Limit(n.t)))
-	ic.line() // greeting
-	return ic
+	if _, err := ic.r.ReadString('\n'); err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	return ic, nil
 }
 
 func (c *imapConn) line() string {
@@ -674,8 +742,8 @@ func (n *native) untilNoOld() {
 		api, err := n.a.dovecotAPI(EdgeDovecot, n.pointerKey(EdgeDovecot))
 		must(n.t, err)
 		p := &apply{a: n.a, v: EdgeDovecot, api: api}
-		st, err := p.classifySessions(context.Background())
-		if err == nil && st.old == 0 {
+		st, err := p.classifySessions(context.Background(), "")
+		if err == nil && st.err == nil && len(st.old) == 0 {
 			return
 		}
 		if time.Now().After(deadline) {

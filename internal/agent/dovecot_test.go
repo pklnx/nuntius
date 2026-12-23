@@ -503,6 +503,7 @@ func TestApplyCrash(t *testing.T) {
 			t.Fatalf("deferral resume: %+v reloads %d", r, f.dc.reloads)
 		}
 	})
+	testApplyCrashNeed(t)
 }
 
 // Counter-proof row: resuming set_written with WriteSet of the same number
@@ -622,6 +623,13 @@ func TestBudgetRowWithoutIP(t *testing.T) {
 	must(t, f.nextEdge(pki))
 	if f.dc.reloads != 0 || f.status().Cause != "session state unknown: a session row without an IP" {
 		t.Fatalf("row without an IP treated as known: %+v", f.status())
+	}
+	// A need reload cannot kick that row: the forced close.
+	pki.revoke(t, f.loadedEdge)
+	f.needs = pki.needs(t, f.now)
+	must(t, f.nextEdge(pki))
+	if f.requireObserved("need"); f.dc.stops != 1 || f.dc.reloads != 0 || len(f.dc.kicks) != 0 {
+		t.Fatalf("a need with a row without an IP: stops %d reloads %d kicks %v", f.dc.stops, f.dc.reloads, f.dc.kicks)
 	}
 }
 
@@ -804,7 +812,7 @@ func TestEdgeTrustServiceOnly(t *testing.T) {
 	}
 	// A leaf from the service anchor is refused.
 	wrong := issueTest(t, "edge-dovecot", pki.service, now)
-	c = &candidate{edgeLeaf: wrong.cert, edgeKey: wrong.key, trust: []heldTrust{{Name: "service", Anchor: pki.service.cert.Raw}, {Name: "store-client", Anchor: pki.client.cert.Raw}}}
+	c = &candidate{edgeLeaf: wrong.cert, edgeKey: wrong.key, trust: []heldTrust{{Name: "service", Anchor: pki.service.cert.Raw}, {Name: "store-client", Anchor: pki.client.cert.Raw, List: pki.list(t, now)}}}
 	if err := c.buildEdgeSet(now); !errors.Is(err, ErrPublication) {
 		t.Fatal("leaf from the service anchor accepted:", err)
 	}
@@ -815,12 +823,23 @@ func TestEdgeSetMaterial(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	pki := newEdgePKI(t, now)
 	leaf := issueTest(t, "edge-dovecot", pki.client, now)
-	c := &candidate{edgeLeaf: leaf.cert, edgeKey: leaf.key, trust: []heldTrust{{Name: "service", Anchor: pki.service.cert.Raw}, {Name: "store-client", Anchor: pki.client.cert.Raw}}}
+	c := &candidate{edgeLeaf: leaf.cert, edgeKey: leaf.key, trust: []heldTrust{{Name: "service", Anchor: pki.service.cert.Raw}, {Name: "store-client", Anchor: pki.client.cert.Raw, List: pki.list(t, now)}}}
 	must(t, c.buildEdgeSet(now))
 	key, err := keyPEM(leaf.key)
 	must(t, err)
 	if !bytes.Equal(c.edgeSet.ClientPEM, append(key, pemCertificate(leaf.cert.Raw)...)) {
 		t.Fatal("client.pem is not the PKCS#8 key, then the leaf")
+	}
+	// The need signals judge against this publication's anchors and list.
+	n := c.edgeNeeds
+	if n.service == nil || !n.service.Equal(pki.service.cert) || n.issuer == nil || !n.issuer.Equal(pki.client.cert) || n.list == nil || n.list.IsRevoked(leaf.cert.SerialNumber) {
+		t.Fatalf("the need input is not the publication's: %+v", n)
+	}
+	pki.revoke(t, *c.edgeSet)
+	c.trust[1].List = pki.list(t, now)
+	must(t, c.buildEdgeSet(now))
+	if !c.edgeNeeds.list.IsRevoked(leaf.cert.SerialNumber) {
+		t.Fatal("the need input does not carry the publication's list")
 	}
 	// No edge leaf (a store-only server): no edge set.
 	c = &candidate{}
