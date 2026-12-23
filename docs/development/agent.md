@@ -355,7 +355,9 @@ it is unreachable). At most one forced close per 60 s, across agent restarts.
 A refused `stop` puts the pointer back byte for byte without a reload, observed
 at the previous set, unhealthy; the next try is under a new S or an hour later.
 After the reload that is the new set, so no need is left and nothing is tried
-again; the role stays unhealthy ("anvil restarted") until S changes.
+again; the role stays unhealthy ("anvil restarted") until S changes. If the
+check after a need reload cannot tell whether anvil is the same while a refused
+`stop` still waits, the set is observed with an ERROR ("could not be checked").
 `stop` has no safe probe, so a missing allowlist entry shows only then.
 `proxyKick` is probed at start and after every new S with a user that cannot
 exist and 0.0.0.0/32.
@@ -444,12 +446,14 @@ that would not start Dovecot again after `stop`, which exits 0.
 
 **Crash rows (N6).** `TestApplyCrash` covers every journal phase and rename
 in process. The native rows end the agent with SIGKILL, sent by the test
-process to itself (the container has an init, so it is not pid 1), at: the
-migration's first unlink, a half-written set, the written set before and
-after `set_written`, the renamed pointer before and after `pointer_written`,
+process to itself (the container has an init, so it is not pid 1), at a
+journal step or an API call: the written set before and after `set_written`, the renamed pointer before and after `pointer_written`,
 after the kicks, before and after `Reload`, at the remnant check, before the
 promotion, and for the forced close before `stop`, after it and during the
-outage. A new agent then finishes. A kernel-level kill at every instruction is
+outage. No step lies inside the migration or a set write. There the test makes
+the state such a kill leaves (`nuntius.conf` removed, the other flat files
+there; a set with `client.pem` and an empty `trust.pem.tmp`) and then kills
+itself. A new agent then finishes. A kernel-level kill at every instruction is
 not claimed.
 
 ## Resource and verification evidence

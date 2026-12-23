@@ -18,7 +18,9 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/pklnx/nuntius/internal/dovecotapi"
+	"github.com/pklnx/nuntius/internal/dovecotset"
 	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/privatefile"
 	"github.com/pklnx/nuntius/internal/testwait"
 )
 
@@ -125,15 +127,13 @@ func (n *native) needPhase(phase string) {
 			t.Fatalf("the old session after the refused stop: %s", r)
 		}
 		s.logout()
-	case "kill-migration": // N6: SIGKILL at the first unlink of a flat file
+	case "kill-migration": // N6: SIGKILL after the first unlink of a flat file
+		// No hook sits inside the migration, so the test makes that state:
+		// migrateFlat removes nuntius.conf first and journals nothing.
 		n.flat()
 		must(t, os.WriteFile(filepath.Join(n.state, "flat"), nil, 0o600))
-		n.killWhen("the first flat file is gone", func() bool {
-			_, err := os.Lstat(filepath.Join(n.dir(EdgeDovecot), "nuntius.conf"))
-			return errors.Is(err, os.ErrNotExist)
-		})
-		_ = n.step(EdgeDovecot, "m1")
-		t.Fatal("not killed")
+		must(t, os.Remove(filepath.Join(n.dir(EdgeDovecot), "nuntius.conf")))
+		n.killSelf("the first flat file is gone")
 	case "kill-prepare": // the holder's session becomes an old one
 		must(t, n.step(EdgeDovecot, point+"-a"))
 		n.observed(EdgeDovecot, 0)
@@ -555,17 +555,28 @@ func (n *native) killSelf(point string) {
 	select {}
 }
 
-// killWhen kills this process as soon as the condition holds, in the middle
-// of a write no hook sits in.
-func (n *native) killWhen(point string, ok func() bool) {
-	ready := make(chan struct{})
-	go func() {
-		close(ready)
-		for !ok() { // no sleep: each round is one stat
-		}
-		n.killSelf(point)
-	}()
-	<-ready
+// partialSet writes what a kill during the second file of the next edge set
+// leaves: a complete client.pem and the empty temporary file of trust.pem.
+func (n *native) partialSet(m dovecotset.Material) {
+	n.t.Helper()
+	vol, err := dovecotset.Open(n.dir(EdgeDovecot), dovecotset.Edge)
+	must(n.t, err)
+	defer func() { _ = vol.Close() }()
+	have, err := vol.Sets()
+	must(n.t, err)
+	dir, err := privatefile.OpenDovecot(n.dir(EdgeDovecot))
+	must(n.t, err)
+	defer func() { _ = dir.Close() }()
+	sets, err := dir.Sub("sets")
+	must(n.t, err)
+	defer func() { _ = sets.Close() }()
+	name := strconv.FormatUint(slices.Max(have)+1, 10)
+	must(n.t, sets.Mkdir(name))
+	set, err := sets.Sub(name)
+	must(n.t, err)
+	defer func() { _ = set.Close() }()
+	must(n.t, set.Write("client.pem", m.ClientPEM, 0o440))
+	must(n.t, set.Write("trust.pem.tmp", nil, 0o440))
 }
 
 // killAt arms the kill of one point of the crash table.
@@ -580,18 +591,15 @@ func (n *native) killAt(point string) {
 		}
 	}
 	switch point {
-	case "partial-set": // the last file of the set is being written
-		dir := filepath.Join(n.dir(EdgeDovecot), "sets")
-		entries, err := os.ReadDir(dir)
-		must(n.t, err)
-		var last uint64
-		for _, e := range entries {
-			seq, err := strconv.ParseUint(e.Name(), 10, 64)
-			must(n.t, err)
-			last = max(last, seq)
+	case "partial-set": // no hook sits inside the write, so the test makes its state
+		m, _ := n.material(EdgeDovecot, point+"-b")
+		n.a.hook = func(v Volume, step string) error {
+			if v == EdgeDovecot && step == "pruned" {
+				n.partialSet(m)
+				n.killSelf(point)
+			}
+			return nil
 		}
-		file := filepath.Join(dir, strconv.FormatUint(last+1, 10), "trust.pem.tmp")
-		n.killWhen(point, func() bool { _, err := os.Lstat(file); return err == nil })
 	case "set-written", "pointer-renamed", "kicked":
 		hook(point)
 	case "journal-set-written":

@@ -77,10 +77,13 @@ type fakeDovecot struct {
 	// stop the Dovecot is back after outage greeting probes, or never.
 	stopErr            error
 	stopLost, noReturn bool
-	outage, downLeft   int
-	stops              int
-	bootLogin          []int
-	bootAnvil          int
+	// oldReturn makes the next return after a stop load this nuntius.conf
+	// instead of the one on disk.
+	oldReturn        []byte
+	outage, downLeft int
+	stops            int
+	bootLogin        []int
+	bootAnvil        int
 }
 
 func newFakeDovecot(dir string, role dovecotset.Role) *fakeDovecot {
@@ -139,7 +142,11 @@ func (f *fakeDovecot) Start() {
 func (f *fakeDovecot) returnLocked() {
 	f.up, f.sessions, f.hidden, f.heldConf = true, nil, nil, nil
 	f.key, f.marker, f.anvilListed, f.whoAsked = "", "", false, false
-	f.loadConf(f.readConf())
+	raw := f.readConf()
+	if f.oldReturn != nil {
+		raw, f.oldReturn = f.oldReturn, nil
+	}
+	f.loadConf(raw)
 	f.login, f.anvil = slices.Clone(f.bootLogin), f.bootAnvil
 }
 

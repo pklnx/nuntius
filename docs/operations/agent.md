@@ -104,7 +104,8 @@ waits.
 - ERROR `sessions of an old generation are left after the reload`, `remnants
   of an old generation could not be checked` or `the remnant kick was
   refused`: old sessions may still use the replaced certificate until they
-  end. Restart edge Dovecot to end them now.
+  end. Restart edge Dovecot to end them now. If the cause of the second one
+  names the refused `stop`, a forced close was due: fix the allowlist too.
 - ERROR `forced close: every session of the edge ends and its Dovecot
   restarts` (with a cause): such a reload was needed, but the agent could not
   tell or kick the old sessions. It stops edge Dovecot; Docker starts it again

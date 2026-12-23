@@ -405,6 +405,111 @@ func TestNeedAnvilAfterReload(t *testing.T) {
 	})
 }
 
+// A stop refused less than an hour ago holds the close back that an unknown
+// state after the next need reload asks for. The set is observed, but not
+// silently. Counter-proof row: without the ERROR both cases fail.
+func TestNeedUncheckedWhileStopRefused(t *testing.T) {
+	const unchecked = "remnants of an old generation could not be checked"
+	setup := func(t *testing.T, f *applyFixture, pki edgePKI) (dovecotset.Material, dovecotset.Trust) {
+		f.dc.OpenOld("old@example.test", "192.0.2.1")
+		f.dc.whoErr, f.dc.stopErr = dovecotapi.ErrTooLarge, &dovecotapi.CommandError{Type: "unAuthorized"}
+		m, tr, err := f.nextNeed(pki)
+		must(t, err)
+		if f.dc.stops != 1 || f.dc.reloads != 0 {
+			t.Fatalf("stops %d reloads %d", f.dc.stops, f.dc.reloads)
+		}
+		f.dc.whoErr = nil
+		return m, tr
+	}
+	t.Run("process-protocol", func(t *testing.T) {
+		f, pki := needFixture(t)
+		m, tr := setup(t, f, pki)
+		f.once("reload", func() { f.dc.procErr = dovecotapi.ErrProtocol })
+		must(t, f.run(m, tr))
+		if f.requireObserved("unchecked"); f.dc.stops != 1 || f.dc.reloads != 1 || f.logs.count(unchecked) != 1 || f.logs.count("session state unknown after the reload; "+causeCloseRefused) != 1 {
+			t.Fatalf("stops %d reloads %d ERRORs %d", f.dc.stops, f.dc.reloads, f.logs.count(unchecked))
+		}
+		// anvil is compared as soon as processStatus answers again.
+		f.dc.procErr = nil
+		f.dc.RestartAnvil()
+		f.reopen()
+		must(t, f.run(m, tr))
+		if f.status().Healthy {
+			t.Fatalf("the anvil restart is not seen: %+v", f.status())
+		}
+	})
+	t.Run("checked", func(t *testing.T) {
+		// The usual end says nothing.
+		f, pki := needFixture(t)
+		m, tr := setup(t, f, pki)
+		must(t, f.run(m, tr))
+		if f.requireObserved("checked"); f.dc.reloads != 1 || f.logs.count(unchecked) != 0 {
+			t.Fatalf("reloads %d ERRORs %d", f.dc.reloads, f.logs.count(unchecked))
+		}
+	})
+}
+
+// unmarkedNeed is a need decided without an S: right after a proven close,
+// while no baseline is journaled, the greeting loses the marker until the
+// returned function gives it back.
+func unmarkedNeed(t *testing.T) (*applyFixture, edgePKI, func()) {
+	t.Helper()
+	f, pki := needFixture(t)
+	f.dc.whoErr = dovecotapi.ErrTooLarge
+	m, _, err := f.nextNeed(pki)
+	must(t, err)
+	f.dc.whoErr = nil
+	if r := f.requireObserved("closed"); f.dc.stops != 1 || r.AnvilPID != 0 {
+		t.Fatalf("a baseline right after the close: stops %d %+v", f.dc.stops, r)
+	}
+	f.now = f.now.Add(2 * closeSpacing)
+	pki.revoke(t, m)
+	f.needs = pki.needs(t, f.now)
+	f.dc.OpenOld("old@example.test", "192.0.2.1")
+	f.dc.Open("now@example.test", "192.0.2.2")
+	greeting := f.a.opt.Greeting
+	f.a.opt.Greeting = func(context.Context, Volume) (dovecotapi.Greeting, error) {
+		return dovecotapi.Greeting{}, dovecotapi.ErrProtocol
+	}
+	return f, pki, func() { f.a.opt.Greeting = greeting }
+}
+
+// Counter-proof rows: a baseline of the pid seen after the S appears instead
+// of the one seen before fails "restart"; observing a resumed reload that has
+// no baseline fails "resumed".
+func TestNeedAnvilWithoutStart(t *testing.T) {
+	t.Run("restart", func(t *testing.T) {
+		f, pki, marked := unmarkedNeed(t)
+		f.once("reload", func() { f.dc.RestartAnvil(); marked() })
+		_, _, err := f.nextNeed(pki)
+		must(t, err)
+		if f.requireObserved("closed again"); f.dc.reloads != 1 || f.dc.stops != 2 || len(f.dc.hidden) != 0 {
+			t.Fatalf("reloads %d stops %d hidden %v", f.dc.reloads, f.dc.stops, f.dc.hidden)
+		}
+	})
+	t.Run("resumed", func(t *testing.T) {
+		// The reload ran, the agent ended before the check: the pid it had
+		// seen is lost, and anvil may have restarted since.
+		f, pki, _ := unmarkedNeed(t)
+		f.once("reload", func() {
+			f.dc.RestartAnvil()
+			f.a.opt.Wait = func(context.Context, time.Duration) error { return errCrash }
+		})
+		m, tr, err := f.nextNeed(pki)
+		if !errors.Is(err, errCrash) {
+			t.Fatal(err)
+		}
+		f.reopen()
+		if r := f.rec(); r.Phase != PhaseReloadSent || r.AnvilPID != 0 {
+			t.Fatalf("not sent without a baseline: %+v", r)
+		}
+		must(t, f.run(m, tr))
+		if f.requireObserved("closed again"); f.dc.reloads != 1 || f.dc.stops != 2 || len(f.dc.hidden) != 0 || f.logs.count("no anvil baseline after the reload") != 1 {
+			t.Fatalf("reloads %d stops %d hidden %v", f.dc.reloads, f.dc.stops, f.dc.hidden)
+		}
+	})
+}
+
 // Counter-proof rows: a resume that reloads or observes after an anvil
 // restart, or that takes the journaled close for a rollback, fails this test.
 func TestNeedAnvilResume(t *testing.T) {
@@ -1005,6 +1110,24 @@ func TestForcedCloseProof(t *testing.T) {
 		must(t, err)
 		if f.rec().Phase != PhaseCloseSent || f.done != done || f.status().Healthy || f.logs.count("the forced close had no effect") != 1 {
 			t.Fatalf("a stop without effect: %+v %+v", f.rec(), f.status())
+		}
+	})
+	t.Run("other-marker", func(t *testing.T) {
+		// Dovecot is back after the outage, but not with the target: the
+		// restart alone proves nothing.
+		f, pki := needFixture(t)
+		f.dc.whoErr, f.dc.outage, f.dc.oldReturn = dovecotapi.ErrTooLarge, 5, f.pointer()
+		done := f.done
+		m, tr, err := f.nextNeed(pki)
+		must(t, err)
+		if r := f.rec(); f.dc.stops != 1 || !f.dc.up || f.dc.marker != r.PreviousMarker || r.Phase != PhaseCloseSent || f.done != done || f.status().Healthy {
+			t.Fatalf("back with the previous marker: stops %d loaded %s %+v %+v", f.dc.stops, f.dc.marker, r, f.status())
+		}
+		f.dc.whoErr = nil
+		f.now = f.now.Add(closeSpacing)
+		must(t, f.run(m, tr))
+		if f.requireObserved("the second stop"); f.dc.stops != 2 || f.done != done+1 || !f.status().Healthy {
+			t.Fatalf("stops %d %+v", f.dc.stops, f.status())
 		}
 	})
 	t.Run("does-not-return", func(t *testing.T) {

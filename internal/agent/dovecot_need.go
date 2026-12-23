@@ -372,10 +372,20 @@ func (p *apply) loadedTarget(ctx context.Context, g dovecotapi.Greeting) error {
 // the kicks before the reload still count (snapshot): that is logged.
 func (p *apply) remnants(ctx context.Context) (decision, error) {
 	lost := decision{act: actClose, start: p.rec.Start, cause: causeAnvilRestarted + " (seen after the reload)"}
+	// unknown closes too. While a refused stop holds the close back, the set is
+	// observed with nothing else to show for the missing check (an anvil
+	// restart logs its own ERROR and is unhealthy), so that is logged.
+	unknown := func(cause string, err error) decision {
+		lost.cause = cause
+		d := p.closeGate(lost)
+		if d.act == actRefused {
+			p.a.log().Error(remnantsUnchecked, "volume", p.v, "cause", cause+"; "+causeCloseRefused, "error", err)
+		}
+		return d
+	}
 	if p.rec.AnvilPID == 0 && p.unmarkedAnvil == 0 {
 		// Decided without an S and resumed: no baseline to compare with.
-		lost.cause = "no anvil baseline after the reload"
-		return p.closeGate(lost), nil
+		return unknown("no anvil baseline after the reload", nil), nil
 	}
 	deadline := p.a.now().Add(remnantBound)
 	kicked := false
@@ -406,10 +416,9 @@ func (p *apply) remnants(ctx context.Context) (decision, error) {
 				p.set(DovecotPending, "doveadm API unreachable: the check after the reload is open", false)
 				return decision{}, nil
 			case st.procErr != nil:
-				lost.cause = "session state unknown after the reload"
-				return p.closeGate(lost), nil //nolint:nilerr // an API failure is part of the state, not an error of the pass.
+				return unknown("session state unknown after the reload", st.procErr), nil //nolint:nilerr // an API failure is part of the state, not an error of the pass.
 			case st.err != nil:
-				p.a.log().Error("dovecot: remnants of an old generation could not be checked", "volume", p.v, "cause", st.cause, "error", st.err)
+				p.a.log().Error(remnantsUnchecked, "volume", p.v, "cause", st.cause, "error", st.err)
 			default:
 				p.a.log().Error("dovecot: sessions of an old generation are left after the reload", "volume", p.v, "sessions", len(left))
 			}
@@ -420,6 +429,8 @@ func (p *apply) remnants(ctx context.Context) (decision, error) {
 		}
 	}
 }
+
+const remnantsUnchecked = "dovecot: remnants of an old generation could not be checked"
 
 // closeLoaded is the forced close after the need reload has loaded the target.
 // Its marker is there already and proves nothing, so the pointer names the

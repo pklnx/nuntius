@@ -993,10 +993,16 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
   role's private plain IMAP listener, which login processes serve. On the
   edge a compromised login process (N18) can answer it: showing the previous
   marker after a real reload gives a false refusal (rollback, `apply_failed`,
-  the digest pinned until G changes), and an unknown marker or a new S gives
-  `ErrRecovery`. It cannot show the target marker of a set its generation
-  never loaded, so it cannot trigger the key promotion early. A probe that
-  login processes do not serve is a handoff to #44. No greeting
+  the digest pinned until G changes), and an unknown marker gives
+  `ErrRecovery`. The loaded marker with another S looks like a restart: the
+  agent journals that S and starts the anvil baseline again. So a compromised
+  login process that kills anvil and then answers with a forged S suppresses
+  the forced close: a need reload runs and the role reads healthy, but a
+  session of an old generation that anvil no longer knows stays open. A
+  forged S does not hold the reload back. It cannot show the target marker of
+  a set its generation never loaded, so it cannot trigger the key promotion
+  early. A probe that login processes do not serve is a handoff to #44. No
+  greeting
   means no decision (`pending`): S, the anvil baseline and the persistent
   causes need it. A greeting without the Nuntius marker has no S. While no
   anvil baseline is journaled, no set of ours was loaded, and the decision
@@ -1005,7 +1011,7 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
   greets without the marker, or not at all, holds a need reload back for as
   long as it does so. One that shows the old marker after a forced close
   hides the proof, and the agent sends `stop` again every 60 s. The remedy
-  for both is the probe of #44.
+  for all of these is the probe of #44.
 - **Normal reloads** (a new set without a need) wait for a known edge
   state: `who`, then `processStatus` (`imap-login`, `pop3-login`, `anvil`);
   a session whose login pid is not a current login pid belongs to an old
