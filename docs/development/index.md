@@ -1087,7 +1087,16 @@ lives, also under a skipped path.
    - `context` must be a relative path inside the repository;
    - named `contexts`, `dockerfile-inline` and a `BUILDKIT_SYNTAX`
      argument are reported;
-   - every target's Dockerfile is read with rules 1–3.
+   - every target's Dockerfile is read with rules 1–3;
+   - a target of the bake files resolves to exactly the same definition with
+     and without the root's Compose files (pklnx/nuntius#84). Bake reads both
+     and merges a service into the target of the same name, today `nuntius`,
+     so an `args`, `target` or `labels` line of that service would enter the
+     released image. The check resolves the targets a second time from the
+     bake files alone, with the same `--set` lines and environment, and
+     reports every key that differs. A target only Compose defines cannot be
+     built in local or build mode. Not seen: a Compose value that reads an
+     `INPUT_*` variable, which GitHub sets only inside the action's process.
 
    The check is part of every build invocation.
    - **Local mode** (`-bake-local`, the only local build path; `make

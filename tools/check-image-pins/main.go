@@ -11,7 +11,9 @@
 //     from a local context; Dovecot only as the own nuntius-dovecot;
 //  5. the bake definition, as `docker buildx bake --print` resolves it:
 //     every context is a relative path, and there are no named contexts,
-//     no dockerfile-inline and no BUILDKIT_SYNTAX argument;
+//     no dockerfile-inline and no BUILDKIT_SYNTAX argument, and a target
+//     of the bake files resolves the same with and without the Compose
+//     files;
 //  6. no workflow except .github/workflows/release.yml (that exact path)
 //     grants packages: write; in every workflow, job container and
 //     service images are pinned by digest;
@@ -309,12 +311,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	// The bake definition a default `docker buildx bake` reads: every
 	// default file present at the root, Compose files included.
-	var rootBake []string
-	for _, name := range defaultBakeFiles {
-		if st, err := os.Stat(filepath.Join(root, name)); err == nil && st.Mode().IsRegular() { //nolint:gosec // a fixed default file name under root
-			rootBake = append(rootBake, name)
-		}
-	}
+	rootBake := rootBakeFiles(root)
 	if len(rootBake) > 0 {
 		label := filepath.Join(root, strings.Join(rootBake, ","))
 		findings, refs := checkRepoBake(root, rootBake)
