@@ -1,6 +1,7 @@
 #!/bin/bash
 # The agent's Postfix writer against the real nuntius-postfix image and its
-# reload watcher (pklnx/nuntius#41). Each pass runs TestPostfixNative
+# reload watcher, and its edge report against that Postfix's SMTP greeting and
+# the status socket of a real nuntius-edge (pklnx/nuntius#41). Each pass runs TestPostfixNative
 # (internal/agent/postfix_native_test.go) as a new agent process, as the agent
 # runs: uid 65532 with groups 1000 and 2528, no capabilities, read-only root.
 # Postfix runs with the template's five capabilities and mounts the volume
@@ -12,6 +13,12 @@
 # reload; one that ends after `generation` causes no second one; a failed
 # write (read-only volume) is retried; a wiped volume is written again, with
 # one WARN.
+#
+# The report (TestReportNative): `edge` is left out until nuntius-edge has
+# loaded a replica and never again; an agent that ends between the replica's
+# reservation and its rename, after the rename, with journaled rows and right
+# after a sent report never makes the next report one that control refuses; a
+# stopped nuntius-edge and a stopped Postfix are unhealthy, both up are healthy.
 #
 #   NUNTIUS_POSTFIX_TEST_IMAGE  verified nuntius-postfix image ID
 #   NUNTIUS_AGENT_TEST_IMAGE    verified Nuntius image ID (the test binary
@@ -30,6 +37,7 @@ aimg=$NUNTIUS_AGENT_TEST_IMAGE
 p="${NUNTIUS_TEST_PREFIX:-nuntius-agent-postfix}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 tmp=$(mktemp -d)
 volumes=()
+network=
 
 cleanup() {
 	local rc=$? c
@@ -38,9 +46,10 @@ cleanup() {
 		echo "---- last log lines of $p-postfix"
 		docker logs "$p-postfix" 2>&1 | tail -n 40
 	fi
-	for c in postfix agent init; do docker rm -f -v "$p-$c" >/dev/null 2>&1; done
+	for c in postfix edge probe agent init; do docker rm -f -v "$p-$c" >/dev/null 2>&1; done
 	for c in "${volumes[@]}"; do docker volume rm "$c" >/dev/null || rc=1; done
-	[ ! -f "$tmp/agent.test" ] || unlink "$tmp/agent.test"
+	[ -z "$network" ] || docker network rm "$network" >/dev/null || rc=1
+	for c in agent.test edge-probe; do [ ! -f "$tmp/$c" ] || unlink "$tmp/$c"; done
 	rmdir "$tmp" || rc=1
 	exit "$rc"
 }
@@ -89,7 +98,10 @@ wait_log() {
 
 docker image inspect "$pimg" "$aimg" --format '{{.Architecture}} {{.Id}}'
 CGO_ENABLED=0 GOOS=linux go test -c -trimpath -o "$tmp/agent.test" ./internal/agent
-for v in bin state volume; do
+CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$tmp/edge-probe" ./tools/edge-probe
+docker network create --internal "$p-net" >/dev/null
+network=$p-net
+for v in bin state volume replica edge-status edge-auth edge-maps; do
 	docker volume create "$p-$v" >/dev/null
 	volumes+=("$p-$v")
 done
@@ -97,10 +109,13 @@ done
 docker create --name "$p-init" --pull never --network none -v "$p-volume:/var/lib/nuntius/postfix" \
 	-v "$p-state:/var/lib/nuntius/agent-journal" -v "$p-bin:/probe" "$aimg" >/dev/null
 docker cp -q "$tmp/agent.test" "$p-init:/probe/agent.test"
+docker cp -q "$tmp/edge-probe" "$p-init:/probe/edge-probe"
 docker rm "$p-init" >/dev/null
-docker create --name "$p-postfix" --pull never --network none --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
+# The image listens on loopback only; the probe comes over the internal network.
+docker create --name "$p-postfix" --pull never --network "$network" --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
 	--cap-add FOWNER --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges:true --memory 128m --pids-limit 512 \
-	-e NUNTIUS_GENERATION_DIR=/run/nuntius/postfix -v "$p-volume:/run/nuntius/postfix:ro" "$pimg" >/dev/null
+	-e NUNTIUS_GENERATION_DIR=/run/nuntius/postfix -v "$p-volume:/run/nuntius/postfix:ro" "$pimg" \
+	sh -c 'postconf -e inet_interfaces=all && exec postfix start-fg' >/dev/null
 docker start "$p-postfix" >/dev/null
 wait_log "nuntius-entrypoint: watching /run/nuntius/postfix (generation at start: none)"
 [ "$(docker exec "$p-postfix" stat -c '%u:%g %a' /run/nuntius/postfix)" = '65532:65532 700' ] || fail "the mount point is not 65532:65532 0700"
@@ -151,3 +166,70 @@ reloads=$(sed -n 's/^nuntius-entrypoint: reload of generation \([0-9]*\) done$/\
 if grep -E 'nuntius-entrypoint: .*(refused|ignored|failed)' <<<"$log"; then fail "the watcher refused or ignored a value"; fi
 [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$p-postfix")" = 'true 0' ] || fail "Postfix does not run"
 echo "PASS one reload per new value: $reloads"
+
+# ---- the report ----
+smtp=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$p-postfix")
+# As in the template: no network, the replica read-only, groups 2525 and 2526.
+docker create --name "$p-edge" --pull never --network none --user 65532:65532 --group-add 2525 --group-add 2526 \
+	--cap-drop ALL --security-opt no-new-privileges:true --read-only --memory 384m --pids-limit 128 \
+	-v "$p-replica:/var/lib/nuntius-edge:ro" -v "$p-edge-auth:/run/nuntius-edge-auth" -v "$p-edge-maps:/run/nuntius-edge-maps" \
+	-v "$p-edge-status:/run/nuntius-edge-status" "$aimg" edge --edge-gate-ip 172.30.1.2 >/dev/null
+# report <exit code> <G> [exit hook]: one pass; the last report is in $out.
+report() {
+	local want=$1 rc=0
+	out=$(docker run --rm --name "$p-agent" --pull never --network "$network" --user 65532:65532 \
+		--group-add 1000 --group-add 2528 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
+		-v "$p-bin:/probe:ro" -v "$p-state:/state" -v "$p-volume:/var/lib/nuntius/postfix" \
+		-v "$p-replica:/var/lib/nuntius/edge-replica" -v "$p-edge-status:/run/nuntius-edge-status:ro" \
+		-e NUNTIUS_REPORT_G="$2" -e NUNTIUS_REPORT_EXIT="${3:-}" -e NUNTIUS_REPORT_SMTP="$smtp" -e NUNTIUS_POSTFIX_TLS=four \
+		--entrypoint /probe/agent.test "$aimg" -test.run '^TestReportNative$' -test.v -test.count=1 2>&1) || rc=$?
+	if [ "$rc" != "$want" ] || { [ "$want" = 0 ] && ! grep -q '^--- PASS: TestReportNative' <<<"$out"; }; then
+		printf '%s\n' "$out" >&2
+		fail "report G=$2: exit $rc, want $want"
+	fi
+}
+# reported <what> <edge row or none> <postfix healthy> <role healthy>; an edge
+# row is written/applied/healthy.
+reported() {
+	local line edge postfix role
+	line=$(sed -n 's/^REPORT //p' <<<"$out")
+	edge=$(sed -n 's/.*"component":"edge","written_generation":\([0-9]*\),"applied_generation":\([0-9]*\),"local_counter":[0-9]*,"sha256":"[0-9a-f]*","healthy":\([a-z]*\).*/\1\/\2\/\3/p' <<<"$line")
+	postfix=$(sed -n 's/.*"component":"postfix","written_generation":[0-9]*,"applied_generation":null,"local_counter":[0-9]*,"sha256":"[0-9a-f]*","healthy":\([a-z]*\).*/\1/p' <<<"$line")
+	role=$(sed -n 's/^RESULT healthy=//p' <<<"$out")
+	if [ "${edge:-none} $postfix $role" != "$2 $3 $4" ]; then
+		printf '%s\n' "$out" >&2
+		fail "$1: ${edge:-none} $postfix $role, want $2 $3 $4"
+	fi
+	echo "PASS $1 (edge $2, postfix $3, role $4)"
+}
+# edge_ready <G>: nuntius-edge has loaded G (the probe waits, at most 20 s).
+edge_ready() {
+	docker run --rm --name "$p-probe" --pull never --network none --user 65532:65532 --cap-drop ALL --read-only \
+		-v "$p-bin:/probe:ro" -v "$p-edge-status:/run/nuntius-edge-status:ro" \
+		--entrypoint /probe/edge-probe "$aimg" -mode status -phase ready -generation "$1" >/dev/null || fail "nuntius-edge did not load G=$1"
+}
+report 0 9
+reported "nuntius-edge has not started: edge is left out" none true false
+docker start "$p-edge" >/dev/null
+edge_ready 9
+report 0 9
+reported "everything up" 9/9/true true true
+docker stop -t 10 "$p-edge" >/dev/null
+for hook in edge-replica/reserved edge-replica/renamed report/rows-journaled report/sent; do
+	report 7 10 "$hook"
+	grep -Fxq "EXIT at $hook" <<<"$out" || fail "the agent did not end at $hook"
+	echo "PASS the agent ends at $hook"
+done
+report 0 10
+reported "nuntius-edge is stopped after four ended agents" 10/9/false true false
+docker start "$p-edge" >/dev/null
+edge_ready 10
+report 0 10
+reported "nuntius-edge is up again" 10/10/true true true
+report 0 11
+edge_ready 11
+report 0 11
+reported "a running nuntius-edge follows G" 11/11/true true true
+docker stop -t 10 "$p-postfix" >/dev/null
+report 0 11
+reported "Postfix is stopped" 11/11/true false false
