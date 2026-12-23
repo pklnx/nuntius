@@ -116,7 +116,7 @@ docker create --name "$agent" --pull never --network "${AGENT_PROJECT}_control-p
  --user 65532:65532 --group-add 1000 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
  --entrypoint /agent-native-supervisor --env NUNTIUS_AGENT_NATIVE=1 --env AGENT_NATIVE_PHASE="$phase" \
  --env AGENT_EDGE_PRIVATE="$edge_ip" --env AGENT_CONTROL_PREFIX="$control_net" --env AGENT_EDGE_PREFIX="$edge_net" --env AGENT_STORE_PREFIX="$store_net" --env AGENT_MESH_PREFIX="$mesh_net" \
- --memory 64m --memory-swap 64m --cpus 1 --pids-limit 64 --env GOMEMLIMIT=24MiB --env GOMAXPROCS=1 \
+ --memory 96m --memory-swap 96m --cpus 1 --pids-limit 64 --env GOMEMLIMIT=24MiB --env GOMAXPROCS=1 \
  -v "$agent_tmp/agent-native-supervisor:/agent-native-supervisor:ro" -v "$agent_tmp/agent-resource-probe:/agent-resource-probe:ro" \
  -v "$agent_prefix-identity:/var/lib/nuntius/agent-identity" -v "$agent_prefix-journal:/var/lib/nuntius/agent-journal" \
  -v "$agent_prefix-staging:/var/lib/nuntius/agent-staging" -v "$agent_prefix-token:/var/lib/nuntius/agent-token:ro" \
@@ -130,7 +130,7 @@ agent_containers+=("$agent")
 docker network connect --ip "$agent_edge" "${AGENT_PROJECT}_edge-private" "$agent"
 docker network connect --ip "$agent_store" "${AGENT_PROJECT}_store-private" "$agent"
 # Assert the actual agent has only its three private networks and no widened privilege.
-docker inspect "$agent" | jq -e --arg p "$AGENT_PROJECT" '.[0] | (.NetworkSettings.Networks|keys|sort)==([$p+"_control-private",$p+"_edge-private",$p+"_store-private"]|sort) and .HostConfig.Memory==67108864 and .HostConfig.MemorySwap==67108864 and .HostConfig.PidsLimit==64 and .HostConfig.NanoCpus==1000000000 and .HostConfig.Privileged==false and .HostConfig.ReadonlyRootfs==true and (.HostConfig.CapAdd==null) and .HostConfig.CapDrop==["ALL"] and .Config.User=="65532:65532"' >/dev/null
+docker inspect "$agent" | jq -e --arg p "$AGENT_PROJECT" '.[0] | (.NetworkSettings.Networks|keys|sort)==([$p+"_control-private",$p+"_edge-private",$p+"_store-private"]|sort) and .HostConfig.Memory==100663296 and .HostConfig.MemorySwap==100663296 and .HostConfig.PidsLimit==64 and .HostConfig.NanoCpus==1000000000 and .HostConfig.Privileged==false and .HostConfig.ReadonlyRootfs==true and (.HostConfig.CapAdd==null) and .HostConfig.CapDrop==["ALL"] and .Config.User=="65532:65532"' >/dev/null
 }
 # Every gate sees only its own material read-only and its status volume.
 for role in edge store; do
@@ -251,4 +251,4 @@ timeout 20 docker stop -t 10 "$agent" >/dev/null
 capture_agent restored 0
 run_revocation check
 jq -s -e 'length==4 and .[0].pending==.[0].g and .[1].g>=.[0].g and .[1].store_counter>=.[0].store_counter and .[1].edge_counter>=.[0].edge_counter and all(range(1;4) as $i | .[$i].pending==0; .) and all(range(2;4) as $i | .[$i].g>.[$i-1].g and .[$i].store_counter>.[$i-1].store_counter and .[$i].edge_counter>.[$i-1].edge_counter and .[$i].replica_sha256!=.[$i-1].replica_sha256; .)' "$agent_tmp/refusal-state.json" "$agent_tmp/cancel-state.json" "$agent_tmp/upgrade-state.json" "$agent_tmp/restored-state.json" >/dev/null
-echo 'ok native agent: maximum roles, real fsync, RO refusal/retry, due TLS renewal, slow timeout/retry, partial cancellation/restart, every user revoked per G, journal without a revocation record, full kick set, exact shared consumer,64MiB/1CPU/pids64 per process'
+echo 'ok native agent: maximum roles, real fsync, RO refusal/retry, due TLS renewal, slow timeout/retry, partial cancellation/restart, every user revoked per G, journal without a revocation record, full kick set, exact shared consumer,96MiB/1CPU/pids64 per process'

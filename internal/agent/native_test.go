@@ -38,7 +38,7 @@ import (
 
 // Native proof processes use the real API and role gates in distinct containers.
 // The actual command, its test-only observer and the read-only resource probe
-// share the 64MiB cgroup; all observation overhead is included.
+// share the 96MiB cgroup; all observation overhead is included.
 // The fixture stalls only a successful authenticated edge response after a
 // quarter-MiB body write. Connection EOF is the signal of real client timeout
 // or SIGTERM cancellation; no sleep or production agent hook is involved.

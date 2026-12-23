@@ -132,7 +132,7 @@ floors and refuse conflicting state. Existing control publication recovery and
 watcher contracts remain required. Native image/Compose tests check actual
 socket ownership, intended-only mounts, RO consumers and status polling with
 accepted/stalled forwarding sessions. Existing gate 32 MiB/GOMEMLIMIT 24 MiB/GOMAXPROCS 2/pids64
-limits stay unchanged; future agent 64 MiB/GOMEMLIMIT 40 MiB/GOMAXPROCS 1/pids64 remains planned.
+limits stay unchanged; future agent 96 MiB/GOMEMLIMIT 24 MiB/GOMAXPROCS 1/pids64 remains planned.
 
 All five architecture security properties remain binding: no relay/nopassword
 change; no mailbox/group projection change; forwarding failures still defer

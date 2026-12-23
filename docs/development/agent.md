@@ -446,7 +446,7 @@ template's `edge-dovecot` service fails until it is mirrored or listed here.
 | Store runtime | uid 1000, no capabilities, the reload fixture's start script (a fresh `NUNTIUS_START` per start) | #44 |
 | Store Compose (handoff) | `store-users` at `/etc/dovecot/users` replaced by the agent's store volume, read-only | #44 |
 
-Not in this fixture: the real control API and the agent's 64 MiB cgroup
+Not in this fixture: the real control API and the agent's 96 MiB cgroup
 around these phases (#44); LMTP through the store gate (N8 appends as the
 master user over IMAP).
 
@@ -672,14 +672,21 @@ volume is followed by both. Fixed cases: `TestKickSetCrashWithPendingSet`,
 
 ## Resource and verification evidence
 
-The agent budget remains64MiB, `GOMEMLIMIT=24MiB`, `GOMAXPROCS=1`, pids64, one CPU.
+The agent budget is96MiB, `GOMEMLIMIT=24MiB`, `GOMAXPROCS=1`, pids64, one CPU.
 The command also enforces a24MiB runtime ceiling and one Go worker outside Compose,
 respecting an explicitly lower memory limit. The soft target leaves room for file
-pages and other memory outside Go within the unchanged64MiB hard budget; it is
+pages and other memory outside Go within the96MiB hard budget; it is
 not a guarantee of native fit. Startup logs query the actual runtime
 values. No new capability, Docker socket, host/public route or mesh attachment is
-permitted for the agent. The0.2 all-role total remains7008MiB; eventual7392MiB and
-store-only608MiB remain unchanged.
+permitted for the agent. The0.2 all-role total is7040MiB, the eventual one7424MiB and
+store-only640MiB.
+
+The hard budget was64MiB until pklnx/nuntius#42. When one G revokes all20,000
+users, the agent also reads the old replica, and the peak on arm64 came to between
+54.0MB and the64MiB limit itself (67.1MB). At one such peak38.8MB of63.4MB were
+page cache of the staged files and the old and new replica. That case is rare, but
+it must not end the agent, so the limit is now96MiB; the figures below about
+64MiB are the history of the soft target.
 
 The former32MiB soft target passed the final PR run with only4KiB/24KiB reserve,
 then hit the64MiB hard limit during ARM cancellation on the first main run.
@@ -737,7 +744,7 @@ so its timing/RSS is not a native
 agent resource measurement.
 
 `scripts/agent-resource-test.sh`, called by full Compose on both native architectures,
-runs the actual command in four fresh64MiB cgroups, preserving the same private
+runs the actual command in four fresh96MiB cgroups, preserving the same private
 identity/journal/output volumes across restarts. A dedicated
 `tools/agent-native-supervisor` executable launches only the fixed command and
 flags with validated private IP/prefix values. It imports only the private-file
@@ -755,7 +762,7 @@ No production process-spawning interface or test flags are added.
 The observer also samples fixed anonymous/file/shared/dirty/writeback counters and
 child/observer RSS every100ms, retaining only the highest-current sample. Those
 samples help attribute pressure; the final kernel `memory.peak` remains the
-authoritative strict less-than64MiB check. Neither peaks nor caches are reset.
+authoritative strict less-than96MiB check. Neither peaks nor caches are reset.
 
 The simultaneous budget includes both Go runtimes (the agent's24MiB and
 supervisor's8MiB are soft targets, not RSS limits), executable mappings, active
