@@ -55,7 +55,7 @@ func run(ctx context.Context, signals <-chan os.Signal) error {
 		return fmt.Errorf("native supervisor requires dedicated invocation")
 	}
 	phase := os.Getenv("AGENT_NATIVE_PHASE")
-	if phase != "refusal" && phase != "cancel" && phase != "restored" {
+	if phase != "refusal" && phase != "cancel" && phase != "upgrade" && phase != "restored" {
 		return fmt.Errorf("invalid fixture phase")
 	}
 	edge, err := netip.ParseAddr(os.Getenv("AGENT_EDGE_PRIVATE"))

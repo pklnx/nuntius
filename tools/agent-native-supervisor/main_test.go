@@ -111,7 +111,7 @@ func fixture(t *testing.T, phase string) string {
 	if err := os.WriteFile(filepath.Join(root, "agent-journal/journal.json"), []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if phase == "cancel" {
+	if phase == "cancel" || phase == "upgrade" {
 		if err := os.WriteFile(filepath.Join(root, "agent-staging/edge.json.tmp"), []byte("partial"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -126,6 +126,7 @@ func TestSupervisorLifecycle(t *testing.T) {
 		{name: "refusal", phase: "refusal", child: "refuse", probe: "probe"},
 		{name: "restored", phase: "restored", child: "ok", probe: "probe"},
 		{name: "partial-and-signal", phase: "cancel", child: "signal", probe: "probe", action: "signal"},
+		{name: "upgrade-partial-and-signal", phase: "upgrade", child: "signal", probe: "probe", action: "signal"},
 		{name: "unexpected-child-exit", phase: "restored", child: "refuse", probe: "probe", want: "child exit=1"},
 		{name: "resource-probe-failure", phase: "restored", child: "ok", probe: "refuse", want: "exit status 1"},
 		{name: "observer-failure", phase: "restored", child: "ok", probe: "probe", want: "observer failed", observeError: true},
@@ -199,6 +200,7 @@ func TestNativeAgentState(t *testing.T) {
 		{"pending-publication", "restored", "agent-journal/journal.json", `{"highest_generation":6,"nonempty_history":true,"pending_generation":6}`, "incomplete durable"},
 		{"refusal-published-replica", "refusal", "edge-replica/replica.json", "replica", "refusal lost"},
 		{"cancel-empty-stage", "cancel", "agent-staging/edge.json.tmp", "", "bounded partial"},
+		{"upgrade-empty-stage", "upgrade", "agent-staging/edge.json.tmp", "", "bounded partial"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := fixture(t, tc.phase)
