@@ -451,7 +451,11 @@ func (m *reportModel) step(at string, crash bool) {
 			m.gateG[v] = m.w.g
 		}
 	case "store-dovecot/data-written":
-		if m.data++; m.data == 2 && !crash {
+		m.data++
+		switch {
+		case crash:
+			m.dataG = 0 // the files are of two generations, or not journaled
+		case m.data == 2:
 			m.dataG = m.w.g
 		}
 	case "edge-replica/reserved":

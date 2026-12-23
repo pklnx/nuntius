@@ -101,7 +101,7 @@ Roles are `agent`, `edge`, `edge-dovecot` and `store`.
 | `the replica on the volume is not the written one`, `the replica volume cannot be read` | The volume was wiped or changed. The next generation writes the replica again |
 | `the volume is not written`, `Postfix does not greet on its private address` | See "Postfix volume messages"; check `--edge-postfix-smtp` and that Postfix runs |
 | `Dovecot does not show the set on the volume`, `the last apply step was not healthy`, `no complete set is on the volume`, `the volume cannot be read`, `users and master of the current generation are not written yet` | Dovecot is down or has not loaded the set; see "Dovecot apply messages" |
-| `the volume does not hold the files of the current generation` | A new set waits for old sessions to end, see "Dovecot apply messages"; or `users` or `master` was changed from outside: the next generation writes them again |
+| `the volume does not hold the files of the current generation` | A new set waits for old sessions to end, see "Dovecot apply messages"; or `users` or `master` was changed from outside or by an agent upgrade: the next generation writes them again |
 | `LMTP does not greet on the private address` | Dovecot answers IMAP but not LMTP on port 24: read its log |
 
 WARN `report: the status of nuntius-edge contradicts itself or the written

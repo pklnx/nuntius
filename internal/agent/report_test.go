@@ -611,6 +611,9 @@ func TestOpenReplicaWriteKeepsRow(t *testing.T) {
 		w.crashAt = at
 		w.pass0(errCrash)
 		w.reopen()
+		// nuntius-edge may load the file the journal does not know yet: the row
+		// must not name a G above the written one.
+		w.edge.load()
 		w.gate[EdgeGate] = false
 		w.pass0(ErrNotReady)
 		if w.a.journal.State().Volumes[EdgeReplica].Reserved <= want.Counter {

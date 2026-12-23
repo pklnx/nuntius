@@ -572,9 +572,10 @@ back, so `written` and `applied` stay at G and the component is unhealthy:
 - The wanted Dovecot set changed at the same G (an agent release that renders
   `nuntius.conf` differently) and its reload is deferred or refused. It heals
   when the set loads.
-- `users`, `master` or `replica.json` was lost or changed from outside. **Known
-  limit:** the agent does not write them again at the same G; the component is
-  unhealthy until the next G. If the file changed, the store's row names the
+- `users`, `master` or `replica.json` was lost or changed from outside, or a new
+  agent release renders `users` or `master` differently (then on every store).
+  **Known limit:** the agent does not write them again at the same G; the
+  component is unhealthy until the next G. If the file changed, the store's row names the
   digest of what is there.
 
 **Tests.** `TestReportsAccepted` runs the real control API and database.
