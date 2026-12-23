@@ -473,3 +473,63 @@ func TestJournalPublished(t *testing.T) {
 		}
 	})
 }
+
+// TestFloorNext: the row after an evidence row never goes down and never
+// gives a counter a second digest; the journal takes it, also after a
+// restart. Counter-proof row: keeping an equal counter with another digest
+// fails equal-counter.
+func TestFloorNext(t *testing.T) {
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	held := Floor{Written: 5, Applied: 4, Counter: 7, SHA256: a}
+	for _, c := range []struct {
+		name            string
+		f, row, want    Floor
+		journalAsItself bool
+	}{
+		{"first", Floor{}, held, held, false},
+		{"same", held, held, held, true},
+		{"higher", held, Floor{6, 6, 9, b}, Floor{6, 6, 9, b}, true},
+		{"data-only", held, Floor{6, 5, 7, a}, Floor{6, 5, 7, a}, true},
+		{"equal-counter", held, Floor{6, 5, 7, b}, Floor{6, 5, 8, b}, false},
+		{"lower-counter-other-digest", held, Floor{6, 5, 3, b}, Floor{6, 5, 8, b}, false},
+		{"lower-counter-same-digest", held, Floor{6, 5, 3, a}, Floor{6, 5, 7, a}, false},
+		{"lower-generations", held, Floor{4, 3, 8, a}, Floor{5, 4, 8, a}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := c.f.next(c.row); got != c.want || got.next(got) != got {
+				t.Fatalf("%+v, want %+v", got, c.want)
+			}
+			if c.f == (Floor{}) {
+				return
+			}
+			p := journalDir(t)
+			j, e := OpenJournal(p, strings.Repeat("ab", 16), 2)
+			if e != nil {
+				t.Fatal(e)
+			}
+			s := j.State()
+			s.HighestGeneration = 9
+			s.Floors["edge/edge"] = c.f
+			if e := j.Update(s); e != nil {
+				t.Fatal(e)
+			}
+			s.Floors["edge/edge"] = c.row
+			if e := j.Update(s); (e == nil) != c.journalAsItself {
+				t.Fatalf("the evidence row itself: %v", e)
+			}
+			s.Floors["edge/edge"] = c.want
+			if e := j.Update(s); e != nil {
+				t.Fatalf("the next row was refused: %v", e)
+			}
+			_ = j.Close()
+			j, e = OpenJournal(p, strings.Repeat("ab", 16), 2)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer j.Close()
+			if got := j.State().Floors["edge/edge"]; got != c.want || j.Update(j.State()) != nil {
+				t.Fatalf("after a restart: %+v", got)
+			}
+		})
+	}
+}

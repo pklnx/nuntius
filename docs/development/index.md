@@ -716,7 +716,7 @@ make image-scripts-test           # check-source, source-listing.sh, nuntius-sog
     a symlink, a FIFO, other content or an unreadable file is refused and
     logged without its content, with no reload;
   - values are never reused on a volume: the agent writes
-    `max(file + 1, control generation)`. The watcher reloads on any valid
+    `max(file + 1, reserved + 1, control generation)`. The watcher reloads on any valid
     value that differs from the one it applied and ignores an equal one;
   - a failed reload is retried (1 s, doubling to 30 s) for as long as the
     container runs; several writes may collapse into one reload;
@@ -931,7 +931,10 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   socket, marker and per-start token across reload and restart) and the
   agent's Dovecot apply (`scripts/dovecot-apply-test.sh`, pklnx/nuntius#40:
   migration, first apply, data-only G, mail_crypt, deferral, refused set,
-  API key, anvil restart, need reload, SIGKILLs of the agent, forced close; [agent](agent.md#native-dovecot-apply-fixture)). Then
+  API key, anvil restart, need reload, SIGKILLs of the agent, forced close; [agent](agent.md#native-dovecot-apply-fixture)) and the agent's
+  Postfix writer (`scripts/agent-postfix-test.sh`, pklnx/nuntius#41: one reload
+  per new value of the real watcher, crash, read-only and wiped volume;
+  [agent](agent.md#postfix-writer-pklnxnuntius41)). Then
   `scripts/compose-test.sh` (tests 6 and 8–14), `./nuntius migrate` and `./nuntius
   migrate status` (test 7: version 1 applied), `scripts/nuntius-cli-test.sh`
   (test 7b: the [operator CLI](#operator-cli) through `./nuntius`, with a store

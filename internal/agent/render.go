@@ -79,6 +79,8 @@ type candidate struct {
 	edgeSet   *dovecotset.Material
 	edgeTrust dovecotset.Trust
 	edgeNeeds needInput
+	// postfixSet is the Postfix volume's file set, in list order.
+	postfixSet []postfixContent
 }
 
 // buildEdgeSet renders the edge set once every role is validated (design 2):

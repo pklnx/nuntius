@@ -3,11 +3,13 @@ package gatebundle
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/pklnx/nuntius/internal/pki/pkitest"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 func agentDir(t *testing.T) string {
@@ -160,5 +162,40 @@ func TestAgentFailedFirstWrite(t *testing.T) {
 	n, e := WriteWithFloorState(p, b, 5, false, 2, reserve)
 	if e != nil || n != 6 {
 		t.Fatalf("retry after a failed first write: %d %v", n, e)
+	}
+}
+
+// ReadCounter is the one parser of an agent-written generation file.
+func TestReadCounter(t *testing.T) {
+	p := agentDir(t)
+	d, e := privatefile.Open(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = d.Close() }()
+	if _, e := ReadCounter(d); !errors.Is(e, fs.ErrNotExist) {
+		t.Fatal("missing:", e)
+	}
+	path := filepath.Join(p, GenerationFile)
+	for _, c := range []struct {
+		raw  string
+		mode fs.FileMode
+		want uint64
+	}{
+		{"1\n", 0o444, 1}, {"7", 0o444, 7}, {"9999999999999999999\n", 0o444, MaxGeneration},
+		{"", 0o444, 0}, {"\n", 0o444, 0}, {"0\n", 0o444, 0}, {"01\n", 0o444, 0}, {"+1\n", 0o444, 0}, {"1\n\n", 0o444, 0},
+		{" 1\n", 0o444, 0}, {"1 \n", 0o444, 0}, {"10000000000000000000\n", 0o444, 0}, {"1\n", 0o644, 0}, {"1\n", 0o400, 0},
+	} {
+		_ = os.Remove(path)
+		if e := os.WriteFile(path, []byte(c.raw), 0o600); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.Chmod(path, c.mode); e != nil {
+			t.Fatal(e)
+		}
+		n, e := ReadCounter(d)
+		if n != c.want || (c.want == 0) != errors.Is(e, ErrRefused) {
+			t.Errorf("%q %v: %d %v", c.raw, c.mode, n, e)
+		}
 	}
 }

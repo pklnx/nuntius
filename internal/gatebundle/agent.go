@@ -21,6 +21,25 @@ func NextGeneration(file, reserved uint64, generation int64) (uint64, error) {
 	return max(file+1, reserved+1, uint64(generation)), nil
 }
 
+// ReadCounter reads the generation file of a volume the agent writes: owned by
+// this process, mode 0444, 1 to 19 digits without a leading zero, at most one
+// newline. 0 is refused, because NextGeneration never gives it. A missing file
+// is fs.ErrNotExist, everything else ErrRefused.
+func ReadCounter(d *privatefile.Dir) (uint64, error) {
+	raw, err := d.Read(GenerationFile, 20, 0o444)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, fs.ErrNotExist
+	}
+	if err != nil || !generationPattern.Match(raw) {
+		return 0, ErrRefused
+	}
+	n, err := strconv.ParseUint(string(raw[:len(raw)-trailingNewline(raw)]), 10, 64)
+	if err != nil || n == 0 {
+		return 0, ErrRefused
+	}
+	return n, nil
+}
+
 // WriteWithFloor is the agent's single-writer publication entry point. reserve
 // must durably record N in the agent journal before returning nil. On any error
 // the agent must reserve a fresh number on retry, including after restart.
@@ -68,8 +87,7 @@ func PublishWithFloorState(dir, name string, content []byte, reserved uint64, pu
 	if err := d.CheckNames([]string{name, name + ".tmp", GenerationFile, GenerationFile + ".tmp", pendingFile, pendingFile + ".tmp"}); err != nil {
 		return 0, err
 	}
-	raw, err := d.Read(GenerationFile, maxGeneration, 0o444)
-	var cur uint64
+	cur, err := ReadCounter(d)
 	if errors.Is(err, fs.ErrNotExist) {
 		// A pristine volume is the only safe missing-counter case. A durable
 		// reservation alone also proves this is no longer a first publication.
@@ -87,14 +105,6 @@ func PublishWithFloorState(dir, name string, content []byte, reserved uint64, pu
 		}
 	} else if err != nil {
 		return 0, ErrRefused
-	} else {
-		if !generationPattern.Match(raw) {
-			return 0, ErrRefused
-		}
-		cur, err = strconv.ParseUint(string(raw[:len(raw)-trailingNewline(raw)]), 10, 64)
-		if err != nil {
-			return 0, ErrRefused
-		}
 	}
 	n, err := NextGeneration(cur, reserved, generation)
 	if err != nil {

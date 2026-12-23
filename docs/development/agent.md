@@ -105,6 +105,9 @@ recovery. Gate observation requires
 ready, exact local counter, role and applied material/routes digest. The edge
 replica is not exposed until its route target is observed. Identical complete G
 performs no new output writes; an interrupted target resumes from durable progress.
+While G stays pending after the replica step, a retry finds the staged write and
+the same bytes on the volume and leaves the replica and its counter alone. The
+Postfix volume has its own rules ("Postfix writer" below).
 Dovecot/replica reservations also precede their writes, and staged state is recorded
 only after the complete file set. No cross-file or cross-container transaction is
 claimed; partial filesystem failures never authorize reload or service health.
@@ -125,6 +128,7 @@ Cleanup replaces only known owned derived temporary files, never mailbox data.
 | Edge replica | `identity.json`, `replica.json`, directory0700/files0400; agent RW, only shared edge consumer RO |
 | Edge Dovecot | `client.pem` combines its local key and certificate; `trust.pem`, `nuntius.conf`; directory0750/group1000, files0440; only agent RW and edge Dovecot RO |
 | Store Dovecot | `users`, `master`, `mail-crypt-private.pem`, `mail-crypt-public.pem`, `trust.pem`, `nuntius.conf`; directory0750/group1000, files0440; only agent RW and store Dovecot RO |
+| Postfix | `generation`0444, later `tls.pem`0400 (pklnx/nuntius#6), directory0700, all 65532:65532; agent RW, only Postfix RO |
 | Gate status | Gate-owned socket0600 in separate0700 volume; agent RO |
 
 The replica identity file is exactly `{deployment_id,edge_server_id}`. This is the
@@ -147,8 +151,8 @@ to #100/#137 before activation; this part does not select the final mailbox layo
 
 The small `nuntius.conf` includes are typed material interfaces, not complete mail
 service configuration. #137 must prove actual native reload/syntax and apply before
-reporting service success; #100 supplies complete policy. No Postfix/Unbound
-configuration is written yet. Their eventual reports must retain the accepted
+reporting service success; #100 supplies complete policy. The Postfix volume holds
+only `generation` so far, and no Unbound configuration is written. Their eventual reports must retain the accepted
 `applied_generation:null` watcher contract, never infer application from a greeting.
 The ordinary full Compose template is not activated by this part.
 
@@ -175,7 +179,8 @@ Architecture, section 5, "Dovecot reload and apply", has the design.
 - **Journal version 2** adds per Dovecot volume the target G, set, set digest,
   marker T, last seen S, previous set and phase; per reported component the
   floors (written, applied, counter, digest); and the fixed revocation record.
-  Floors never go down, an equal counter keeps its digest, and none of these
+  Floors never go down, an equal counter keeps its digest (`Floor.next`, below),
+  and none of these
   records is dropped once written. The journal directory's closed name set adds
   the revocation files, each with its temporary name (#40 dropped the Dovecot
   session snapshot names; the apply record holds the login pids instead). A
@@ -201,8 +206,9 @@ key, then `users` and `master` (each only when its bytes changed; a rewrite
 sets the temporary file's mtime to max(now, previous + 1 s)), then the store
 Dovecot step; edge gate routes, `replica.json` (before the edge step while G's
 service anchor is the loaded set's `trust.pem` or no set is loaded, otherwise
-right after it), then the edge Dovecot step; last the agent key. A same-G pass
-re-runs both Dovecot steps, so a deferred set applies later. Set material
+right after it), then the edge Dovecot step, then the Postfix volume; last the
+agent key. A same-G pass re-runs both Dovecot steps and the Postfix step, so a
+deferred set applies later and the Postfix volume is repaired. Set material
 stays in memory; only `users` and `master` use staging. The edge-dovecot key
 moves from pending to current only once a set holding its leaf is observed;
 until then a pending CSR whose leaf a validated publication carried is not
@@ -455,6 +461,54 @@ the state such a kill leaves (`nuntius.conf` removed, the other flat files
 there; a set with `client.pem` and an empty `trust.pem.tmp`) and then kills
 itself. A new agent then finishes. A kernel-level kill at every instruction is
 not claimed.
+
+## Postfix writer (pklnx/nuntius#41)
+
+`internal/agent/postfix.go` writes the volume that Postfix's reload watcher
+reads (`--postfix-dir`, default `/var/lib/nuntius/postfix`, `65532:65532` 0700).
+Postfix mounts it read-only with `NUNTIUS_GENERATION_DIR` set to the mount point
+(pklnx/nuntius#44). Its master reads the volume as root through `DAC_OVERRIDE`,
+which the template already grants; no other user needs it.
+
+**Files.** The list is compiled. It is empty now; pklnx/nuntius#6 adds
+`tls.pem`. The digest of the set is SHA-256 over a version prefix, then the name
+and the content hash of every file in list order.
+
+**When it writes.** One predicate decides: the volume is complete when
+`generation` equals the journal's reserved number, the files on disk have the
+wanted digest, and the journal does not hold another digest for that number.
+Complete: nothing is written, so a data-only G causes no reload. Otherwise the
+step journals the next number (`max(file, reserved) + 1`, at least G), writes the
+files (0400), then `generation` (0444), and journals the result.
+
+**The report row** `edge/postfix` (written G, no applied G, counter =
+`generation`, digest = the file set) is journaled together with the finished
+write, before any report carries it. pklnx/nuntius#41 part 2 sends it. Until
+then control does not see a Postfix component. `Floor.next` computes the row for
+every component: nothing goes down, and another digest under a counter that is
+not higher takes the held counter + 1. `Journal.Update` accepts exactly the rows
+that `Floor.next` leaves unchanged. So when a later release computes the digest
+differently, the Postfix step takes one new number instead of ending in
+`ErrRecovery`.
+
+| Point | Next pass or start |
+| --- | --- |
+| Ended after the reservation or between files | Not complete: higher number, all files again. No reload has happened |
+| Ended after `generation`, before the journal | Complete: only the journal is written. No second reload |
+| A write fails (read-only volume, full disk) | One WARN. The pass goes on and still sends its report; every pass tries again under a higher number. Nothing else is written again |
+| `generation` missing, above the reserved number or below the journaled one; files other than the journaled ones | One WARN with the cause, then written again under a higher number, also at the same G |
+| Foreign name, link, wrong owner or mode, unreadable `generation` | `ErrRecovery`; nothing is overwritten |
+
+An interrupted write of the agent itself is no repair and is not logged as one:
+the journal then holds a reservation above the last row. A lost volume whose
+first write was never journaled looks the same.
+
+`scripts/agent-postfix-test.sh` (both compose jobs) runs `TestPostfixNative` as a
+new agent per pass against the verified `nuntius-postfix` image and its watcher:
+one reload per new value, none for a data-only G, an agent that ends before and
+after `generation`, a read-only volume and a wiped one. The agent ends itself
+by its own exit at a named step. The fixture list there and in the unit
+tests holds `tls.pem`.
 
 ## Resource and verification evidence
 

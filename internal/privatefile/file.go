@@ -375,6 +375,10 @@ func (d *Dir) statTemp(name string) error {
 	return nil
 }
 
+// CheckTemp permits only a leftover temporary file of this writer; its mode and
+// group may still be the ones a crash left. Write replaces such a file.
+func (d *Dir) CheckTemp(name string) error { return d.statTemp(name) }
+
 // removeTemp removes a leftover temporary file of an interrupted write, also
 // one that a crash left with the wrong group or mode; none is fine.
 func (d *Dir) removeTemp(tmp string) error {
