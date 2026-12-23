@@ -25,8 +25,8 @@ import (
 // journal and real signed replicas, against fakes of the services.
 
 const (
-	baselineLost = "revocation baseline lost: ending every proxied session once"
-	kickSetLost  = "revocation kick set lost: ending every proxied session once"
+	baselineLost = "revocation baseline lost: a kick of every proxied session is recorded"
+	kickSetLost  = "revocation kick set lost: a kick of every proxied session is recorded"
 )
 
 // revoke changes the password of mailbox i (0 is a) in the next G's rows.

@@ -290,12 +290,12 @@ func (a *Agent) recordRevocations(d *privatefile.Dir, c *candidate, want string)
 	previous := disk
 	r.Baseline = volume
 	if !held {
-		a.log().Error("revocation kick set lost: ending every proxied session once")
+		a.log().Error("revocation kick set lost: a kick of every proxied session is recorded")
 		added = append(added, newKick(everyUser, r.TargetGeneration))
 		previous = unknownDigest
 	}
 	if !known {
-		a.log().Error("revocation baseline lost: ending every proxied session once")
+		a.log().Error("revocation baseline lost: a kick of every proxied session is recorded")
 		added = append(added, newKick(everyUser, g))
 		r.Baseline = unknownDigest
 	}
@@ -306,7 +306,7 @@ func (a *Agent) recordRevocations(d *privatefile.Dir, c *candidate, want string)
 	}
 	set, full := boundKicks(r, append(slices.Grow(set, len(added)), added...))
 	for _, group := range full {
-		a.log().Error("too many revoked users at once: ending every proxied session instead", "group", group.String(), "limit", maxKickUsers)
+		a.log().Error("too many revoked users at once: a kick of every proxied session is recorded instead", "group", group.String(), "limit", maxKickUsers)
 	}
 	raw := encodeKicks(set)
 	r.Target, r.TargetGeneration, r.KickSet, r.PreviousKickSet = want, g, "", ""
