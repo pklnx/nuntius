@@ -78,6 +78,7 @@ type candidate struct {
 	edgeKey   *ecdsa.PrivateKey
 	edgeSet   *dovecotset.Material
 	edgeTrust dovecotset.Trust
+	edgeNeeds needInput
 }
 
 // buildEdgeSet renders the edge set once every role is validated (design 2):
@@ -94,6 +95,7 @@ func (c *candidate) buildEdgeSet(now time.Time) error {
 	}
 	client = append(client, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.edgeLeaf.Raw})...)
 	var service, issuer *x509.Certificate
+	var list *pki.CRL
 	for _, tr := range c.trust {
 		cert, e := x509.ParseCertificate(tr.Anchor)
 		if e != nil {
@@ -104,6 +106,11 @@ func (c *candidate) buildEdgeSet(now time.Time) error {
 			service = cert
 		case "store-client":
 			issuer = cert
+			// acceptTrust verified the list for this G; its dates do not
+			// matter for a revoked serial.
+			if _, list, e = parseTrust(tr, time.Time{}); e != nil {
+				return ErrPublication
+			}
 		}
 	}
 	if service == nil || issuer == nil {
@@ -111,6 +118,7 @@ func (c *candidate) buildEdgeSet(now time.Time) error {
 	}
 	c.edgeSet = &dovecotset.Material{Role: dovecotset.Edge, ClientPEM: client, TrustPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: service.Raw})}
 	c.edgeTrust = dovecotset.Trust{Issuers: []*x509.Certificate{issuer}, Anchors: []*x509.Certificate{service}, Now: now}
+	c.edgeNeeds = needInput{service: service, issuer: issuer, list: list}
 	if c.edgeSet.Validate(c.edgeTrust) != nil {
 		return ErrPublication
 	}

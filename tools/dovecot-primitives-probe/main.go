@@ -32,6 +32,7 @@ import (
 	"io/fs"
 	"math/big"
 	"net"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -271,7 +272,7 @@ func api(ctx context.Context, s settings) error {
 	if s.role == "store" {
 		// The store client refuses ProxyKick before any I/O; the raw call
 		// shows that the store's allowlist refuses it as well.
-		if _, err := c.ProxyKick(ctx, []string{"a@example.test"}); !errors.Is(err, dovecotapi.ErrInvalid) {
+		if _, err := c.ProxyKick(ctx, []string{"a@example.test"}, netip.Addr{}); !errors.Is(err, dovecotapi.ErrInvalid) {
 			return fmt.Errorf("store client sent proxyKick: %w", err)
 		}
 		_, err := c.Call(ctx, "proxyKick", map[string]any{"mask": []string{"a@example.test"}}, dovecotapi.MaxBody)
@@ -430,7 +431,7 @@ func sessions(ctx context.Context, s settings) error {
 		return nil
 	}
 	kicked := users[0]
-	n, err := c.ProxyKick(ctx, []string{kicked})
+	n, err := c.ProxyKick(ctx, []string{kicked}, netip.Addr{})
 	if err != nil || n != 2 {
 		return fmt.Errorf("proxyKick %s: %d %w", kicked, n, err)
 	}

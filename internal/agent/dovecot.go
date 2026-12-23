@@ -16,22 +16,30 @@ import (
 	"github.com/pklnx/nuntius/internal/edgereplica"
 )
 
-// Apply of the agent's Dovecot sets (plan of pklnx/nuntius#40, part 4a, designs
-// 3 to 6, 8, 9 and 14). One record per Dovecot volume in the journal carries
+// Apply of the agent's Dovecot sets (plan of pklnx/nuntius#40, designs 3 to 9
+// and 14). One record per Dovecot volume in the journal carries
 // the apply across restarts; a pass never waits on Dovecot for data: a
 // deferred, failed or pending apply only sets the volume's status. Only a
 // foreign write into the agent's own volume or journal (an API key or marker
 // the agent did not write) stops the pass with ErrRecovery.
 //
-// Part 4b (need-driven reloads: need signals, pair kicks right before the
-// reload, the remnant check and the forced close for an unknown state) plugs
-// into the seams named below; in 4a every reload is a normal one.
+// A reload is a normal one unless a need signal holds for the loaded set (its
+// leaf is revoked or about to expire, or an anchor changed). dovecot_need.go
+// has the need reloads: the pair kicks right before the reload, the remnant
+// check after it, and the forced close when the old generation cannot be
+// identified or kicked.
 
 // DovecotAPI is the part of the doveadm HTTP API the apply uses.
 type DovecotAPI interface {
 	Who(context.Context) ([]dovecotapi.Session, error)
 	ProcessStatus(context.Context, []string) ([]dovecotapi.Process, error)
+	// ProxyKick ends the users' sessions from ip; without users every
+	// session from ip, with the zero ip every session of the users.
+	ProxyKick(ctx context.Context, users []string, ip netip.Addr) (int, error)
 	Reload(context.Context) error
+	// Stop ends the edge's Dovecot; its container's restart policy starts
+	// it again. An error other than a refusal says nothing.
+	Stop(context.Context) error
 }
 
 // Apply timing (plan, design 4).
@@ -76,10 +84,35 @@ type dovecotMemory struct {
 	failedG     int64
 	persistent  string
 	persistentS string
-	probedS     string
-	anvilS      string
-	status      DovecotStatus
+	// persistentKind says what the persistent cause blocks.
+	persistentKind persistentKind
+	probedS        string
+	anvilS         string
+	// need is the last need signal logged.
+	need string
+	// closeRefusedAt and closeRefusedS: a refused stop is tried again after
+	// an hour or under a new S.
+	closeRefusedAt time.Time
+	closeRefusedS  string
+	// closeLost is the close_at whose missing return was logged.
+	closeLost int64
+	status    DovecotStatus
 }
+
+// persistentKind is what a persistent cause blocks.
+type persistentKind int
+
+const (
+	// kindReload: the API refuses the reload or the key. No reload, and no
+	// forced close: a key that is not loaded refuses stop too.
+	kindReload persistentKind = iota
+	// kindState: who or processStatus is refused. No normal reload; a need
+	// reload is a forced close.
+	kindState
+	// kindKick: proxyKick is refused. Normal reloads need no kick; a need
+	// reload is a forced close.
+	kindKick
+)
 
 func dovecotRole(v Volume) dovecotset.Role {
 	if v == EdgeDovecot {
@@ -176,6 +209,8 @@ type apply struct {
 	// unloaded: the record is a first apply of another digest that was
 	// never loaded; decide applies afresh, with no previous set.
 	unloaded bool
+	// needs is what the need signals are judged against (nil: the store).
+	needs *needInput
 }
 
 func (p *apply) set(code, cause string, healthy bool) {
@@ -232,7 +267,7 @@ var zeroMarker = strings.Repeat("0", 32)
 // dovecotStep applies one role's material for G (design 4). onDone runs once
 // the record is observed for exactly this material (the edge key promotion of
 // design 8); it is idempotent, so a crash before it repeats it.
-func (a *Agent) dovecotStep(ctx context.Context, v Volume, m dovecotset.Material, t dovecotset.Trust, g int64, onDone func() error) error {
+func (a *Agent) dovecotStep(ctx context.Context, v Volume, m dovecotset.Material, t dovecotset.Trust, needs *needInput, g int64, onDone func() error) error {
 	role := dovecotRole(v)
 	if dovecotset.MigrateFlat(a.cfg.Volumes[v], role) != nil {
 		return ErrRecovery
@@ -270,7 +305,7 @@ func (a *Agent) dovecotStep(ctx context.Context, v Volume, m dovecotset.Material
 		return ErrPublication
 	}
 	rec, has := a.journal.State().Dovecot[v]
-	p := &apply{a: a, v: v, role: role, vol: vol, api: api, mem: mem, rec: rec, has: has, want: want, g: g, onDone: onDone}
+	p := &apply{a: a, v: v, role: role, vol: vol, api: api, mem: mem, rec: rec, has: has, want: want, g: g, onDone: onDone, needs: needs}
 	if has && (rec.Phase == PhasePointerWritten || rec.Phase == PhaseReloadSent) && rec.Previous == 0 && rec.SetSHA256 != want {
 		// A first apply of another digest (an earlier G) that was not
 		// observed: probe it once; unless Dovecot shows it, the new
@@ -325,7 +360,13 @@ func (p *apply) decide(ctx context.Context, m dovecotset.Material, t dovecotset.
 	loaded := !p.unloaded && p.has && hasPtr && ptr.Set == p.rec.Set && ptr.Marker == p.rec.Marker
 	if loaded && p.rec.FailedSet != 0 {
 		// Late acceptance (design 5): a reload delivered after the rollback
-		// loaded the rolled-back set; the pointer moves forward to it.
+		// loaded the rolled-back set; the pointer moves forward to it. With
+		// no previous set (the failed set is an unloaded first apply) an
+		// observed record cannot get here: Dovecot handles reloads in
+		// order, so the reload of the failed set ended before the marker of
+		// the later set was observed, and a restart drops held reloads and
+		// loads the pointer. The new-S error is therefore only for a record
+		// with a previous set.
 		g, gerr := p.a.greeting(ctx, p.v)
 		if p.classify(g, gerr) == outFailed {
 			if p.rec.Previous != 0 && (gerr != nil || g.Start != p.rec.Start) {
@@ -336,6 +377,12 @@ func (p *apply) decide(ctx context.Context, m dovecotset.Material, t dovecotset.
 				return err
 			}
 			loaded = true
+		}
+	}
+	need := ""
+	if loaded {
+		if need, err = p.needSignal(p.rec.Set); err != nil {
+			return err
 		}
 	}
 	if loaded && p.rec.SetSHA256 == p.want {
@@ -350,10 +397,17 @@ func (p *apply) decide(ctx context.Context, m dovecotset.Material, t dovecotset.
 		p.set(DovecotApplyFailed, "the set's last apply was refused; waiting for a new G or an agent restart", false)
 		return nil
 	}
-	// Step 1, a normal reload (4a). Only with a loaded configuration is
-	// there anything to protect; a first apply or a lost pointer writes at
-	// once and step 7 classifies again before any reload.
-	if loaded {
+	// Step 1. Only with a loaded configuration is there anything to
+	// protect; a first apply or a lost pointer writes at once and step 7
+	// classifies again before any reload. A need reload does not wait for
+	// old sessions or the spacing; it writes nothing only while no reload
+	// and no forced close could follow.
+	switch {
+	case need != "":
+		if d, err := p.needDecision(ctx); err != nil || d.act == actWait || d.act == actRefused {
+			return err
+		}
+	case loaded:
 		if ok, err := p.allowed(ctx); err != nil || !ok {
 			return err
 		}
@@ -412,7 +466,7 @@ func (p *apply) decide(ctx context.Context, m dovecotset.Material, t dovecotset.
 		return err
 	}
 	// Step 3.
-	p.rec = DovecotProgress{Target: p.g, Set: seq, SetSHA256: p.want, Marker: marker, Start: p.rec.Start, Previous: prev, PreviousMarker: prevMarker, FailedSet: failed, FailedMarker: failedMarker, AnvilPID: p.rec.AnvilPID, Phase: PhaseSetWritten}
+	p.rec = DovecotProgress{Target: p.g, Set: seq, SetSHA256: p.want, Marker: marker, Start: p.rec.Start, Previous: prev, PreviousMarker: prevMarker, FailedSet: failed, FailedMarker: failedMarker, AnvilPID: p.rec.AnvilPID, CloseAt: p.rec.CloseAt, Phase: PhaseSetWritten}
 	if err := p.save(); err != nil {
 		return err
 	}
@@ -480,6 +534,17 @@ func (p *apply) resume(ctx context.Context) error {
 			}
 		}
 		return p.probe(ctx, false)
+	case PhaseCloseSent:
+		if !target {
+			if hasPtr && ptr.Set == p.rec.Previous && ptr.Marker == p.rec.PreviousMarker {
+				// The rollback of a refused stop without its journal.
+				return p.deferredBack()
+			}
+			if err := p.writePointer(p.rec.Set, p.rec.Marker); err != nil {
+				return err
+			}
+		}
+		return p.resumeClose(ctx)
 	}
 	return ErrRecovery
 }
@@ -535,7 +600,7 @@ func (p *apply) probe(ctx context.Context, reloaded bool) error {
 		p.set(DovecotPending, "Dovecot is starting or unreachable", false)
 		return nil
 	case outTarget:
-		return p.observed(g, err == nil && g.Start != p.rec.Start)
+		return p.loadedTarget(ctx, g)
 	case outPrevious:
 		// Same S: not applied yet. New S: a restart loaded the previous
 		// pointer, but the disk now names the target, so reload.
@@ -564,18 +629,50 @@ func (p *apply) probe(ctx context.Context, reloaded bool) error {
 	return p.reload(ctx, true)
 }
 
-// reload is steps 7 and 8.
+// reload is steps 7 and 8. Dovecot still runs the previous set here, so the
+// need signals are judged on that one.
 func (p *apply) reload(ctx context.Context, unknown bool) error {
-	ok, err := p.allowed(ctx)
+	need, err := p.needSignal(p.rec.Previous)
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return p.deferralRollback()
+	var known []int
+	if need == "" {
+		ok, err := p.allowed(ctx)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return p.deferralRollback()
+		}
+	} else {
+		d, err := p.needDecision(ctx)
+		if err != nil {
+			return err
+		}
+		if d.act == actKick {
+			known = d.state.loginPIDs
+			if d, err = p.kickOld(ctx, d); err != nil {
+				return err
+			}
+		}
+		switch d.act {
+		case actWait:
+			// The pointer keeps naming the new set: a restart loads it,
+			// and the next pass decides again.
+			return nil
+		case actRefused:
+			return p.deferralRollback()
+		case actClose:
+			return p.forcedClose(ctx, d)
+		}
 	}
-	// Seam for 4b: a need reload kicks the old generation's (user, IP)
-	// pairs here, right before the snapshot and Reload.
 	p.rec.ReloadPIDs = p.loginPIDs(ctx)
+	if p.rec.ReloadPIDs == nil {
+		// The remnant check must not take the generation this reload
+		// replaces for a remnant.
+		p.rec.ReloadPIDs = known
+	}
 	p.rec.Phase = PhaseReloadSent
 	if err := p.save(); err != nil {
 		return err
@@ -591,7 +688,7 @@ func (p *apply) reload(ctx context.Context, unknown bool) error {
 		if g, gerr := p.a.greeting(ctx, p.v); gerr == nil {
 			start = g.Start
 		}
-		p.persistent("reload refused by the doveadm API ("+errText(err)+"): restart "+string(p.v)+" Dovecot or fix its allowlist", start)
+		p.persistent(kindReload, "reload refused by the doveadm API ("+errText(err)+"): restart "+string(p.v)+" Dovecot or fix its allowlist", start)
 		// Dovecot never loaded T: the pointer goes back to P in this pass,
 		// without a reload, as for a deferral.
 		return p.deferralRollback()
@@ -621,7 +718,7 @@ func (p *apply) poll(ctx context.Context, unknown bool) error {
 		g, err = p.a.greeting(ctx, p.v)
 		last = p.classify(g, err)
 		if last == outTarget {
-			return p.observed(g, err == nil && g.Start != p.rec.Start)
+			return p.loadedTarget(ctx, g)
 		}
 		if last == outFailed && (p.rec.Previous == 0 || err == nil && g.Start == p.rec.Start) {
 			return p.commitForward(ctx)
@@ -802,18 +899,21 @@ func (p *apply) done() error {
 
 // persistent records a persistent unknown cause (design 6): logged at ERROR
 // when it appears, unhealthy until it clears.
-func (p *apply) persistent(cause, start string) {
+func (p *apply) persistent(kind persistentKind, cause, start string) {
 	if p.mem.persistent != cause {
 		p.a.log().Error("dovecot: "+cause, "volume", p.v)
 	}
-	p.mem.persistent, p.mem.persistentS = cause, start
+	p.mem.persistent, p.mem.persistentS, p.mem.persistentKind = cause, start, kind
 	p.set(DovecotApplyFailed, cause, false)
 }
 
 // sessionState is the classifier's result (design 6).
 type sessionState struct {
-	known     bool
-	old       int
+	known bool
+	// noIP: a row cannot be kicked, so a need reload cannot either. A row
+	// whose name fails the grammar still can, by its IP alone.
+	noIP      bool
+	old       []dovecotapi.Session
 	loginPIDs []int
 	anvil     int
 	cause     string
@@ -855,14 +955,15 @@ func (p *apply) classifySessions(ctx context.Context) (sessionState, error) {
 	for _, s := range sessions {
 		switch {
 		case !s.IP.IsValid():
-			// Seam for 4b: unknown state.
-			st.known, st.cause = false, "a session row without an IP"
+			st.known, st.noIP, st.cause = false, true, "a session row without an IP"
 		case !edgereplica.ValidMailboxAddress(s.Username):
-			// Seam for 4b: that IP is kicked alone.
-			st.known, st.cause = false, "a session username outside the address grammar"
+			st.known = false
+			if !st.noIP {
+				st.cause = "a session username outside the address grammar"
+			}
 		}
 		if !current[s.PID] {
-			st.old++
+			st.old = append(st.old, s)
 		}
 	}
 	return st, nil
@@ -884,22 +985,13 @@ func (p *apply) allowed(ctx context.Context) (bool, error) {
 		p.set(DovecotDeferred, "normal reloads are at least 60 s apart", p.mem.persistent == "")
 		return false, nil
 	}
-	// No greeting, no decision: the S the reload is judged against, the
-	// anvil baseline and the persistent causes all need it. A greeting
-	// without the Nuntius marker (no nuntius.conf loaded, as before a first
-	// apply on an upgraded volume) is an answer with no S.
-	g, gerr := p.a.greeting(ctx, p.v)
-	if gerr != nil && !errors.Is(gerr, dovecotapi.ErrProtocol) {
-		p.set(DovecotPending, "Dovecot is starting or unreachable", p.mem.persistent == "")
+	start, ok := p.currentStart(ctx)
+	if !ok {
 		return false, nil
 	}
-	start := g.Start
-	if p.mem.persistent != "" && start == p.mem.persistentS {
+	if p.mem.persistent != "" && p.mem.persistentKind != kindKick {
 		p.set(DovecotApplyFailed, p.mem.persistent, false)
 		return false, nil
-	}
-	if p.mem.persistent != "" {
-		p.mem.persistent = "" // a new S: probe the cause again
 	}
 	if p.v == StoreDovecot {
 		// The store has no anvil baseline: S is refreshed here, so the
@@ -913,14 +1005,14 @@ func (p *apply) allowed(ctx context.Context) (bool, error) {
 	st, err := p.classifySessions(ctx)
 	switch {
 	case refusal(err):
-		p.persistent(st.cause+" refused by the doveadm API ("+errText(err)+"): no reload until it is allowed", start)
+		p.stateRefused(st.cause, err, start)
 		return false, nil
 	case errors.Is(err, dovecotapi.ErrUnavailable):
 		p.set(DovecotPending, "doveadm API unreachable", p.mem.persistent == "")
 		return false, nil
 	case err != nil:
 		p.a.log().Warn("dovecot: the session state is unknown; the normal reload waits", "volume", p.v, "cause", st.cause)
-		p.set(DovecotDeferred, "session state unknown: "+st.cause, true)
+		p.set(DovecotDeferred, "session state unknown: "+st.cause, p.mem.persistent == "")
 		return false, nil //nolint:nilerr // an unknown state defers the normal reload; it is a state, not an error of the pass.
 	}
 	// Without an S (no Nuntius greeting: no set of ours is loaded, so no
@@ -937,14 +1029,49 @@ func (p *apply) allowed(ctx context.Context) (bool, error) {
 	}
 	if !st.known {
 		p.a.log().Warn("dovecot: the session state is unknown; the normal reload waits", "volume", p.v, "cause", st.cause)
-		p.set(DovecotDeferred, "session state unknown: "+st.cause, true)
+		p.set(DovecotDeferred, "session state unknown: "+st.cause, p.mem.persistent == "")
 		return false, nil
 	}
-	if st.old > 0 {
-		p.set(DovecotDeferred, "an old-generation session is still open", true)
+	if len(st.old) > 0 {
+		p.set(DovecotDeferred, "an old-generation session is still open", p.mem.persistent == "")
 		return false, nil
 	}
 	return true, nil
+}
+
+// currentStart is the S the decision is made under; a new one clears a
+// persistent cause, which is then probed again. No greeting, no decision: the
+// S the reload is judged against, the anvil baseline and the persistent causes
+// all need it. A greeting without the Nuntius marker is an answer with no S
+// only while the record holds no anvil baseline (before a first apply, or on
+// an upgraded volume). With a baseline, a set of the agent's was loaded: the
+// anvil guard would be skipped just when it matters, so there is no decision
+// (second review of #71, note A).
+func (p *apply) currentStart(ctx context.Context) (string, bool) {
+	g, err := p.a.greeting(ctx, p.v)
+	if errors.Is(err, dovecotapi.ErrProtocol) && p.rec.AnvilPID != 0 {
+		p.a.log().Warn("dovecot: the greeting does not carry the Nuntius marker; no reload is decided", "volume", p.v)
+		p.set(DovecotPending, "the greeting does not carry the Nuntius marker: restart "+string(p.v)+" Dovecot", false)
+		return "", false
+	}
+	if err != nil && !errors.Is(err, dovecotapi.ErrProtocol) {
+		p.set(DovecotPending, "Dovecot is starting or unreachable", p.mem.persistent == "")
+		return "", false
+	}
+	if p.mem.persistent != "" && g.Start != p.mem.persistentS {
+		p.mem.persistent, p.mem.probedS = "", ""
+	}
+	return g.Start, true
+}
+
+// stateRefused records a refused who or processStatus. A 401 refuses every
+// command, so it blocks like a refused reload.
+func (p *apply) stateRefused(command string, err error, start string) {
+	if errors.Is(err, dovecotapi.ErrUnauthorized) {
+		p.persistent(kindReload, command+" refused by the doveadm API ("+errText(err)+"): no reload until "+string(p.v)+" Dovecot restarts", start)
+		return
+	}
+	p.persistent(kindState, command+" refused by the doveadm API ("+errText(err)+"): normal reloads wait and a need reload is a forced close until it is allowed", start)
 }
 
 // refreshStart journals the store's current S (the edge's goes with its
@@ -986,7 +1113,7 @@ func (p *apply) loginPIDs(ctx context.Context) []int {
 	}
 	procs, err := p.api.ProcessStatus(ctx, []string{loginServiceIMAP, loginServicePOP3})
 	if err != nil {
-		return nil // the snapshot serves 4b's remnant check; a failed one is empty
+		return nil // the snapshot serves the remnant check only
 	}
 	var pids []int
 	for _, pr := range procs {
@@ -999,10 +1126,11 @@ func (p *apply) loginPIDs(ctx context.Context) []int {
 	return pids
 }
 
-// probePersistent probes who and processStatus once at start and after every
-// new S (design 6), so an allowlist refusal is loud even when no reload is
-// pending. The store's allowlist has only reload, which cannot be probed; on
-// both roles a new S clears a persistent cause until it reappears.
+// probePersistent probes who, processStatus and proxyKick once at start and
+// after every new S (design 6), so an allowlist refusal is loud even when no
+// reload is pending. reload and stop cannot be probed without running them,
+// and the store's allowlist has only reload; on both roles a new S clears a
+// persistent cause until it reappears.
 func (p *apply) probePersistent(ctx context.Context) error {
 	g, err := p.a.greeting(ctx, p.v)
 	if err != nil {
@@ -1023,7 +1151,7 @@ func (p *apply) probePersistent(ctx context.Context) error {
 	p.mem.probedS = g.Start
 	st, err := p.classifySessions(ctx)
 	if refusal(err) {
-		p.persistent(st.cause+" refused by the doveadm API ("+errText(err)+"): no reload until it is allowed", g.Start)
+		p.stateRefused(st.cause, err, g.Start)
 		return nil
 	}
 	if err == nil && p.has {
@@ -1033,6 +1161,15 @@ func (p *apply) probePersistent(ctx context.Context) error {
 		if p.mem.anvilS == g.Start {
 			p.set(DovecotApplied, causeAnvilRestarted, false)
 		}
+	}
+	// The mask matches nothing: a name the address grammar cannot produce,
+	// from an address no client has.
+	_, kerr := p.api.ProxyKick(ctx, []string{probeUser}, netip.IPv4Unspecified())
+	switch {
+	case refusal(kerr):
+		p.kickRefused(kerr, g.Start)
+	case errors.Is(err, dovecotapi.ErrUnavailable) || errors.Is(kerr, dovecotapi.ErrUnavailable):
+		p.mem.probedS = "" // no answer: the next pass probes again
 	}
 	return nil
 }

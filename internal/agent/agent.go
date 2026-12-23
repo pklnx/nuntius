@@ -566,17 +566,17 @@ func (a *Agent) dovecotStoreStep(ctx context.Context, c *candidate) error {
 	if c.storeSet == nil {
 		return ErrPublication
 	}
-	return a.dovecotStep(ctx, StoreDovecot, *c.storeSet, dovecotset.Trust{Now: a.now()}, c.manifest.Generation, nil)
+	return a.dovecotStep(ctx, StoreDovecot, *c.storeSet, dovecotset.Trust{Now: a.now()}, nil, c.manifest.Generation, nil)
 }
 
 // dovecotEdgeStep applies the edge set; the edge-dovecot key moves from
 // pending to current only once the marker of a set holding it is observed
-// (design 8).
+// (design 8). The need signals are judged against this G's trust.
 func (a *Agent) dovecotEdgeStep(ctx context.Context, c *candidate) error {
 	if c.edgeSet == nil {
 		return ErrPublication
 	}
-	return a.dovecotStep(ctx, EdgeDovecot, *c.edgeSet, c.edgeTrust, c.manifest.Generation, func() error {
+	return a.dovecotStep(ctx, EdgeDovecot, *c.edgeSet, c.edgeTrust, &c.edgeNeeds, c.manifest.Generation, func() error {
 		return a.promoteKey("edge-dovecot", c.certificates["edge-dovecot"])
 	})
 }

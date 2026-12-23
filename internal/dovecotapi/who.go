@@ -108,22 +108,39 @@ func printable(s string, limit int) bool {
 	return true
 }
 
-// ProxyKick ends every proxied session of the given exact usernames, in every
-// generation (M4), and returns Dovecot's count. A name with a mask character
-// (*, ?) or outside printable ASCII is refused before any I/O; the caller
-// validates names against the canonical address grammar first (plan,
-// design 9). A store client refuses before any I/O: stores never kick and
-// their allowlist has no proxyKick (maintainer, Q1 (c)).
-func (c *Client) ProxyKick(ctx context.Context, users []string) (int, error) {
-	if c.role != Edge || len(users) == 0 || len(users) > MaxKickBatch {
+// ProxyKick ends proxied sessions in every generation (M4) and returns
+// Dovecot's count. With both arguments it ends the sessions of the given exact
+// usernames from ip only: Dovecot ORs the users and ANDs the one address
+// (pklnx/nuntius#40, measured). With the zero ip it ends every session of the
+// users; without users, every session from ip. The address goes out as `who`
+// gave it, with the full prefix length, and is never unmapped: an IPv4-mapped
+// address matches only itself. A name with a mask character (*, ?) or outside
+// printable ASCII is refused before any I/O; the caller validates names
+// against the canonical address grammar first (plan, design 9). A store client
+// refuses before any I/O: stores never kick and their allowlist has no
+// proxyKick (maintainer, Q1 (c)).
+func (c *Client) ProxyKick(ctx context.Context, users []string, ip netip.Addr) (int, error) {
+	if c.role != Edge || len(users) > MaxKickBatch || (len(users) == 0 && !ip.IsValid()) || ip.Zone() != "" {
 		return 0, ErrInvalid
 	}
+	mask := make([]string, 0, len(users)+1)
 	for _, u := range users {
+		// A name that is itself an address or a prefix would be read as one.
 		if u == "" || !printable(u, 320) || strings.ContainsAny(u, "*?%\\\"'") {
 			return 0, ErrInvalid
 		}
+		if _, err := netip.ParseAddr(u); err == nil {
+			return 0, ErrInvalid
+		}
+		if _, err := netip.ParsePrefix(u); err == nil {
+			return 0, ErrInvalid
+		}
+		mask = append(mask, u)
 	}
-	data, err := c.Call(ctx, "proxyKick", map[string]any{"mask": users}, MaxBody)
+	if ip.IsValid() {
+		mask = append(mask, ip.String()+"/"+strconv.Itoa(ip.BitLen()))
+	}
+	data, err := c.Call(ctx, "proxyKick", map[string]any{"mask": mask}, MaxBody)
 	if err != nil {
 		return 0, err
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pklnx/nuntius/internal/dovecotapi"
 	"github.com/pklnx/nuntius/internal/dovecotset"
 )
 
@@ -23,7 +24,11 @@ import (
 // with an unobserved first apply: before that every sequence began with an
 // observed first set, so no record ever lacked a previous set and B2 of
 // #71 (a new G after an unloaded first apply) was out of reach. The fake
-// handles reloads in order: a held reload finishes before a later one.
+// handles reloads in order: a held reload finishes before a later one. On
+// the edge the loaded leaf is also revoked at random, so needs, kicks and
+// forced closes interleave with all of it. Two more invariants: no need
+// reload while a session is open that a known anvil restart hid from the
+// kicks, and forced closes at least 60 s apart.
 func TestApplyRandomInterleavings(t *testing.T) {
 	seeds := uint64(100)
 	if testing.Short() {
@@ -43,9 +48,26 @@ func TestApplyRandomInterleavings(t *testing.T) {
 	}
 }
 
+// loadedNeed is the need signal of a set on the volume.
+func (f *applyFixture) loadedNeed(set uint64) (string, error) {
+	if set == 0 {
+		return "", nil
+	}
+	vol, err := dovecotset.Open(f.cfg.Volumes[f.v], dovecotRole(f.v))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = vol.Close() }()
+	m, err := vol.ReadSet(set)
+	if err != nil {
+		return "", err
+	}
+	return f.needs.signal(m, f.now)
+}
+
 // randomInterleaving runs one sequence; it returns the broken invariant.
 func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
-	hooks := []string{"pruned", "set-written", PhaseSetWritten, "pointer-renamed", PhasePointerWritten, PhaseReloadSent, "rollback-pointer", "deferral-rollback", "commit-forward", PhaseObserved}
+	hooks := []string{"pruned", "set-written", PhaseSetWritten, "pointer-renamed", PhasePointerWritten, PhaseReloadSent, "rollback-pointer", "deferral-rollback", "commit-forward", PhaseObserved, "kicked", "remnant", PhaseCloseSent, "stop-sent"}
 	r := rand.New(rand.NewPCG(seed, 7))
 	f := newApplyFixture(t, v)
 	var pki edgePKI
@@ -71,6 +93,30 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 		f.dc.Start()
 		f.dc.refuse, f.dc.hold = r.IntN(2) == 0, r.IntN(3) == 0
 		trace = append(trace, fmt.Sprintf("start-first refuse=%v hold=%v", f.dc.refuse, f.dc.hold))
+	}
+	refused := &dovecotapi.CommandError{Type: "unAuthorized"}
+	if v == EdgeDovecot {
+		f.needs = pki.needs(t, f.now)
+	}
+	broken := ""
+	var lastStop time.Time
+	f.dc.afterCall = func(name string) {
+		switch {
+		case name == "stop" && f.dc.stopErr == nil: // a refused stop closes nothing
+			if !lastStop.IsZero() && f.now.Sub(lastStop) < closeSpacing-time.Second {
+				broken = "two forced closes within 60 s"
+			}
+			lastStop = f.now
+		case name == "reload" && f.needs != nil:
+			prev := f.rec().Previous
+			need, err := f.loadedNeed(prev)
+			f.dc.mu.Lock()
+			hidden := len(f.dc.hidden)
+			f.dc.mu.Unlock()
+			if err == nil && need != "" && hidden > 0 {
+				broken = "a need reload with sessions no kick reaches"
+			}
+		}
 	}
 	digest := func(mm dovecotset.Material, key string) string {
 		d, err := dovecotset.Digest(mm, dovecotset.Pointer{Role: dovecotRole(v), Set: 1, APIKey: key, Marker: zeroMarker})
@@ -112,13 +158,16 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 				return fail("onDone while Dovecot shows another set")
 			}
 		}
+		if broken != "" {
+			return fail("%s", broken)
+		}
 		if len(f.sets()) > 3 {
 			return fail("sets %v", f.sets())
 		}
 		return ""
 	}
 	for range 40 {
-		switch r.IntN(14) {
+		switch r.IntN(18) {
 		case 0, 1:
 			m, tr = newSet()
 			f.g++
@@ -152,8 +201,14 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 			trace = append(trace, "closeall")
 		case 10:
 			if v == EdgeDovecot && r.IntN(3) == 0 {
+				known := f.rec().AnvilPID == f.dc.anvil && f.rec().Start == f.dc.start
 				f.dc.RestartAnvil()
-				trace = append(trace, "anvil")
+				trace = append(trace, fmt.Sprintf("anvil known=%v", known))
+				if !known {
+					// No baseline under this S yet: the restart cannot be
+					// seen, whatever the agent does.
+					f.dc.hidden = nil
+				}
 			}
 		case 11:
 			f.reopen()
@@ -165,6 +220,23 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 			}
 		case 13:
 			f.now = f.now.Add(5 * time.Second)
+		case 14, 15:
+			if v == EdgeDovecot {
+				pki.revoke(t, m)
+				f.needs = pki.needs(t, f.now)
+				m, tr = newSet()
+				f.g++
+				trace = append(trace, "revoke+newG")
+			}
+		case 16:
+			errs := []error{nil, dovecotapi.ErrTooLarge, dovecotapi.ErrProtocol, refused, dovecotapi.ErrUnavailable}
+			f.dc.whoErr = errs[r.IntN(len(errs))]
+			f.dc.kickErr = []error{nil, nil, refused, dovecotapi.ErrProtocol}[r.IntN(4)]
+			trace = append(trace, fmt.Sprintf("who=%v kick=%v", f.dc.whoErr, f.dc.kickErr))
+		case 17:
+			f.dc.stopErr = []error{nil, nil, refused}[r.IntN(3)]
+			f.dc.stopLost, f.dc.noReturn, f.dc.outage = r.IntN(4) == 0, r.IntN(4) == 0, r.IntN(3)
+			trace = append(trace, fmt.Sprintf("stop=%v lost=%v noReturn=%v outage=%d", f.dc.stopErr, f.dc.stopLost, f.dc.noReturn, f.dc.outage))
 		}
 		if msg := pass(); msg != "" {
 			return msg
@@ -173,6 +245,7 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 	// Quiesce: a healthy Dovecot, restarted once (anvil and persistent
 	// causes clear), the agent restarted (pins clear), time passing.
 	f.dc.refuse, f.dc.hold, f.crashAt = false, false, ""
+	f.dc.whoErr, f.dc.kickErr, f.dc.stopErr, f.dc.stopLost, f.dc.noReturn, f.dc.outage = nil, nil, nil, false, false, 0
 	f.dc.heldConf = nil
 	f.dc.CloseAll()
 	f.dc.Start()

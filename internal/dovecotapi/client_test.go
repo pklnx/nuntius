@@ -328,7 +328,7 @@ func TestProxyKick(t *testing.T) {
 	defer cancel()
 	f := newFake(t, 0o660, func(tag string) []byte { return ok(`[["doveadmResponse",[{"count":"3"}],"` + tag + `"]]`) })
 	c := client(t, f, Edge)
-	n, err := c.ProxyKick(ctx, []string{"a@example.test", "b.c@example.test"})
+	n, err := c.ProxyKick(ctx, []string{"a@example.test", "b.c@example.test"}, netip.Addr{})
 	if err != nil || n != 3 {
 		t.Fatalf("kick: %d %v", n, err)
 	}
@@ -342,14 +342,14 @@ func TestProxyKick(t *testing.T) {
 	}
 	for name, users := range map[string][]string{
 		"star": {"*"}, "question": {"a?@example.test"}, "suffix-star": {"a@example.*"}, "space": {"a b@example.test"},
-		"empty-name": {""}, "none": {}, "batch": many, "control": {"a\n@example.test"},
+		"empty-name": {""}, "address": {"192.0.2.1"}, "prefix": {"0.0.0.0/1"}, "address6": {"2001:db8::1"}, "none": {}, "batch": many, "control": {"a\n@example.test"},
 	} {
-		if _, err := c.ProxyKick(ctx, users); !errors.Is(err, ErrInvalid) {
+		if _, err := c.ProxyKick(ctx, users, netip.Addr{}); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("%s sent: %v", name, err)
 		}
 	}
 	// A store client never kicks: refused before any I/O.
-	if _, err := client(t, f, Store).ProxyKick(ctx, []string{"a@example.test"}); !errors.Is(err, ErrInvalid) {
+	if _, err := client(t, f, Store).ProxyKick(ctx, []string{"a@example.test"}, netip.Addr{}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("store kick sent: %v", err)
 	}
 	select {
@@ -361,7 +361,7 @@ func TestProxyKick(t *testing.T) {
 		"no-count": `[{}]`, "two": `[{"count":"1"},{"count":"1"}]`, "negative": `[{"count":"-1"}]`, "number": `[{"count":1}]`,
 	} {
 		f := newFake(t, 0o660, func(tag string) []byte { return ok(`[["doveadmResponse",` + body + `,"` + tag + `"]]`) })
-		if _, err := client(t, f, Edge).ProxyKick(ctx, []string{"a@example.test"}); !errors.Is(err, ErrProtocol) {
+		if _, err := client(t, f, Edge).ProxyKick(ctx, []string{"a@example.test"}, netip.Addr{}); !errors.Is(err, ErrProtocol) {
 			t.Fatalf("%s accepted: %v", name, err)
 		}
 	}
@@ -478,5 +478,67 @@ func TestProbeGreetingBounded(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestProxyKickMasks: users and one full-length prefix in one mask, the
+// address as who gave it.
+// Counter-proof rows: Unmap() on the address fails "mapped"; a mask without
+// the prefix fails "pair".
+func TestProxyKickMasks(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Limit(t))
+	defer cancel()
+	f := newFake(t, 0o660, func(tag string) []byte { return ok(`[["doveadmResponse",[{"count":"1"}],"` + tag + `"]]`) })
+	c := client(t, f, Edge)
+	for name, tc := range map[string]struct {
+		users []string
+		ip    string
+		want  string
+	}{
+		"pair":    {[]string{"a@example.test", "b@example.test"}, "192.0.2.7", `["a@example.test","b@example.test","192.0.2.7/32"]`},
+		"ip-only": {nil, "192.0.2.7", `["192.0.2.7/32"]`},
+		"v6":      {[]string{"a@example.test"}, "2001:db8::7", `["a@example.test","2001:db8::7/128"]`},
+		"mapped":  {[]string{"a@example.test"}, "::ffff:192.0.2.7", `["a@example.test","::ffff:192.0.2.7/128"]`},
+	} {
+		if _, err := c.ProxyKick(ctx, tc.users, netip.MustParseAddr(tc.ip)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if req := string(<-f.requests); !strings.Contains(req, `{"mask":`+tc.want+`}`) {
+			t.Fatalf("%s: %s", name, req)
+		}
+	}
+	if _, err := c.ProxyKick(ctx, nil, netip.MustParseAddr("fe80::1%eth0")); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("zone sent: %v", err)
+	}
+}
+
+// TestStop: a dropped connection is ErrUnavailable (sent), a refusal is told
+// apart, and a store client sends nothing.
+// Counter-proof row: a Stop open to the store role fails this test.
+func TestStop(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Limit(t))
+	defer cancel()
+	dropped := newFake(t, 0o660, func(string) []byte { return []byte{} })
+	if err := client(t, dropped, Edge).Stop(ctx); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("dropped connection: %v", err)
+	}
+	if req := string(<-dropped.requests); !strings.Contains(req, `[["stop",{},"k`) {
+		t.Fatalf("stop request: %s", req)
+	}
+	refused := newFake(t, 0o660, func(tag string) []byte {
+		return ok(`[["error",{"type":"unAuthorized","exitCode":0},"` + tag + `"]]`)
+	})
+	var ce *CommandError
+	if err := client(t, refused, Edge).Stop(ctx); !errors.As(err, &ce) || ce.Type != "unAuthorized" {
+		t.Fatalf("refused stop: %v", err)
+	}
+	<-refused.requests
+	if err := client(t, refused, Store).Stop(ctx); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("store stop: %v", err)
+	}
+	select {
+	case req := <-refused.requests:
+		t.Fatalf("store stop reached the API: %s", req)
+	default:
 	}
 }
