@@ -19,9 +19,9 @@ jobs:
           source: .
           targets: ${{ env.BAKE_TARGET }}
           load: true
-      - run: skopeo copy docker-daemon:ghcr.io/keepia/mail-postfix:dev oci-archive:image.tar
+      - run: skopeo copy docker-daemon:ghcr.io/pklnx/nuntius-postfix:dev oci-archive:image.tar
       - id: verify
         env:
           BAKE_METADATA: ${{ steps.build.outputs.metadata }}
         run: GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
-      - run: skopeo copy docker-daemon:ghcr.io/keepia/mail-postfix:dev docker://ghcr.io/keepia/mail-postfix:dev
+      - run: skopeo copy docker-daemon:ghcr.io/pklnx/nuntius-postfix:dev docker://ghcr.io/pklnx/nuntius-postfix:dev

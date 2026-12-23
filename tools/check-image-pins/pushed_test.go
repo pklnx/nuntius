@@ -114,9 +114,9 @@ func rowMeta(t *testing.T, target, name, digest, config string) []byte {
 // The names in the two metadata files (#75): the build row's tested image
 // and the push step's bare repository as buildx reports it.
 const (
-	testedName    = "ghcr.io/keepia/mail-postfix:0.1.0"
-	pushName      = "ghcr.io/keepia/mail-postfix:latest"
-	rehearsalName = "localhost:5000/keepia/mail-postfix:latest"
+	testedName    = "ghcr.io/pklnx/nuntius-postfix:0.1.0"
+	pushName      = "ghcr.io/pklnx/nuntius-postfix:latest"
+	rehearsalName = "localhost:5000/pklnx/nuntius-postfix:latest"
 )
 
 // regOf is a registry that holds the given rows of repo, as BuildKit
@@ -150,7 +150,7 @@ func TestVerifyPushed(t *testing.T) {
 	armOnly := newOCIImage(t, "arm64", "e", nil)
 	tested := rowMeta(t, "postfix", name, "sha256:"+strings.Repeat("9", 64), img.config)
 	pushed := func(n, digest string) []byte { return rowMeta(t, "postfix", n, digest, "") }
-	const rehearsalRepo = "localhost:5000/keepia/mail-postfix"
+	const rehearsalRepo = "localhost:5000/pklnx/nuntius-postfix"
 	cases := []struct {
 		name         string
 		tarData      []byte
@@ -170,11 +170,11 @@ func TestVerifyPushed(t *testing.T) {
 		{"wrong platform", ociTar(t, armOnly, armOnly.index, ""), pushed(pushName, armOnly.index), rowMeta(t, "postfix", name, "sha256:"+strings.Repeat("9", 64), armOnly.config), "postfix", "is not linux/amd64", ""},
 		{"tested metadata without config digest", ociTar(t, img, img.index, ""), pushed(pushName, img.index), rowMeta(t, "postfix", name, img.index, ""), "postfix", "has no containerimage.config.digest", ""},
 		{"push metadata names another config", ociTar(t, img, img.index, ""), rowMeta(t, "postfix", pushName, img.index, other.config), tested, "postfix", "names the config " + other.config, ""},
-		{"tested metadata of another repository", ociTar(t, img, img.index, ""), pushed(pushName, img.index), rowMeta(t, "postfix", "ghcr.io/other/mail-postfix:0.1.0", img.index, img.config), "postfix", "want " + name, ""},
+		{"tested metadata of another repository", ociTar(t, img, img.index, ""), pushed(pushName, img.index), rowMeta(t, "postfix", "ghcr.io/other/nuntius-postfix:0.1.0", img.index, img.config), "postfix", "want " + name, ""},
 		// #75 (D5): the push step's metadata names exactly <R>/<repo>:latest.
 		{"push metadata names the tested tag", ociTar(t, img, img.index, ""), pushed(testedName, img.index), tested, "postfix", "names the images [" + testedName + "], want exactly one of " + pushName + " or " + rehearsalName, ""},
-		{"push metadata of another registry", ociTar(t, img, img.index, ""), pushed("ghcr.io/other/mail-postfix:latest", img.index), tested, "postfix", "want exactly one of", ""},
-		{"push metadata of another image", ociTar(t, img, img.index, ""), pushed("localhost:5000/keepia/mail-olefy:latest", img.index), tested, "postfix", "want exactly one of", ""},
+		{"push metadata of another registry", ociTar(t, img, img.index, ""), pushed("ghcr.io/other/nuntius-postfix:latest", img.index), tested, "postfix", "want exactly one of", ""},
+		{"push metadata of another image", ociTar(t, img, img.index, ""), pushed("localhost:5000/pklnx/nuntius-olefy:latest", img.index), tested, "postfix", "want exactly one of", ""},
 		{"push metadata with a second name", ociTar(t, img, img.index, ""), pushed(pushName+","+rehearsalName, img.index), tested, "postfix", "want exactly one of", ""},
 		{"push metadata with no name", ociTar(t, img, img.index, ""), pushed("", img.index), tested, "postfix", "names the images [], want exactly one of", ""},
 		{"another target", ociTar(t, img, img.index, ""), rowMeta(t, "olefy", pushName, img.index, ""), tested, "postfix", "want exactly postfix", ""},
@@ -238,7 +238,7 @@ func TestVerifyPushedRegistryRead(t *testing.T) {
 		{"another repository holds it", func(reg *fakeRegistry) {
 			moved := map[string][]byte{}
 			for k, v := range reg.refs {
-				moved[strings.Replace(k, testRepo, "localhost:5000/keepia/mail-postfix", 1)] = v
+				moved[strings.Replace(k, testRepo, "localhost:5000/pklnx/nuntius-postfix", 1)] = v
 			}
 			reg.refs = moved
 		}, registryReadPrefix + ": " + testRepo + "@" + img.index + ": not found"},
@@ -381,7 +381,7 @@ func TestRunVerifyPushedReadError(t *testing.T) {
 	img := newOCIImage(t, "amd64", "a", nil)
 	temp := verifyPushedEnv(t, img)
 	reg := newFakeRegistry(t)
-	reg.errs["localhost:5000/keepia/mail-postfix@"+img.index] = errors.New("dial tcp 127.0.0.1:5000: connect: connection refused")
+	reg.errs["localhost:5000/pklnx/nuntius-postfix@"+img.index] = errors.New("dial tcp 127.0.0.1:5000: connect: connection refused")
 	useRegistry(t, reg)
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"-verify-pushed"}, &stdout, &stderr); code != 1 {
@@ -415,7 +415,7 @@ func TestRunVerifyPushedMismatch(t *testing.T) {
 	img := newOCIImage(t, "amd64", "a", nil)
 	other := newOCIImage(t, "amd64", "b", nil)
 	temp := verifyPushedEnv(t, img)
-	const repo = "localhost:5000/keepia/mail-postfix"
+	const repo = "localhost:5000/pklnx/nuntius-postfix"
 	reg := regOf(t, repo, img)
 	reg.refs[repo+"@"+img.index] = other.indexJSON
 	useRegistry(t, reg)
@@ -459,7 +459,7 @@ func TestRunVerifyPushedCannotStart(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			img := newOCIImage(t, "amd64", "a", nil)
 			temp := verifyPushedEnv(t, img)
-			useRegistry(t, regOf(t, "localhost:5000/keepia/mail-postfix", img))
+			useRegistry(t, regOf(t, "localhost:5000/pklnx/nuntius-postfix", img))
 			c.setup(t, temp)
 			var stdout, stderr bytes.Buffer
 			if code := run([]string{"-verify-pushed"}, &stdout, &stderr); code != 1 {
@@ -481,13 +481,13 @@ func TestRunVerifyPushed(t *testing.T) {
 	img := newOCIImage(t, "amd64", "a", nil)
 	temp := verifyPushedEnv(t, img)
 	out := os.Getenv("GITHUB_OUTPUT")
-	useRegistry(t, regOf(t, "localhost:5000/keepia/mail-postfix", img))
+	useRegistry(t, regOf(t, "localhost:5000/pklnx/nuntius-postfix", img))
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"-verify-pushed"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d:\n%s%s", code, stdout.String(), stderr.String())
 	}
 	// The success line names the registry the row was read back from.
-	if want := "for localhost:5000/keepia/mail-postfix linux/amd64: index " + img.index + ", manifest " + img.manifest + "; read back from the registry localhost:5000.\n"; !strings.Contains(stdout.String(), want) {
+	if want := "for localhost:5000/pklnx/nuntius-postfix linux/amd64: index " + img.index + ", manifest " + img.manifest + "; read back from the registry localhost:5000.\n"; !strings.Contains(stdout.String(), want) {
 		t.Fatalf("output lacks %q:\n%s", want, stdout.String())
 	}
 	b, err := os.ReadFile(filepath.Join(temp, "digest", "postfix-amd64.json"))
@@ -495,7 +495,7 @@ func TestRunVerifyPushed(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rec pushedRecord
-	if err := json.Unmarshal(b, &rec); err != nil || rec.Index != img.index || rec.Config != img.config || rec.Version != "0.1.0" || rec.Repository != "localhost:5000/keepia/mail-postfix" {
+	if err := json.Unmarshal(b, &rec); err != nil || rec.Index != img.index || rec.Config != img.config || rec.Version != "0.1.0" || rec.Repository != "localhost:5000/pklnx/nuntius-postfix" {
 		t.Fatalf("digest file %s (%v)", b, err)
 	}
 	o, _ := os.ReadFile(out)

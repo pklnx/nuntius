@@ -3,4 +3,4 @@ runs:
   using: composite
   steps:
     - shell: bash
-      run: docker push ghcr.io/keepia/mail-postfix:dev
+      run: docker push ghcr.io/pklnx/nuntius-postfix:dev

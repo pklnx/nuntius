@@ -26,10 +26,10 @@ import (
 //     BuildKit refuses.
 //
 // In both, VERSION (the job env) is X.Y.Z and REGISTRY is not set. The
-// build job's tags are exactly ghcr.io/keepia/mail[-<target>]:<VERSION>.
+// build job's tags are exactly ghcr.io/pklnx/nuntius[-<target>]:<VERSION>.
 // The push jobs' tags are exactly the bare repository,
-// ghcr.io/keepia/mail[-<target>] (push) or
-// localhost:5000/keepia/mail[-<target>] (push-rehearsal's own registry):
+// ghcr.io/pklnx/nuntius[-<target>] (push) or
+// localhost:5000/pklnx/nuntius[-<target>] (push-rehearsal's own registry):
 // buildx gives both outputs the tags as their name (so the output has no
 // name=, and the tar, the provenance and the registry name the same
 // index), and BuildKit refuses push-by-digest of a tagged name ("can't
@@ -50,7 +50,7 @@ import (
 // lines; this side checks what they resolve to.
 
 // releaseRegistry is the registry prefix of every released image.
-const releaseRegistry = "ghcr.io/keepia"
+const releaseRegistry = "ghcr.io/pklnx"
 
 // pushedTar is the OCI layout tar the push bake step writes in the
 // workspace, next to the registry push (the review's B5: bake writes
@@ -94,12 +94,12 @@ func releaseBuildOf(sets []string) (*releaseBuild, []string) {
 }
 
 // imageRepo is the repository a target is released to:
-// ghcr.io/keepia/mail for keepia, ghcr.io/keepia/mail-<target> otherwise.
+// ghcr.io/pklnx/nuntius for nuntius, ghcr.io/pklnx/nuntius-<target> otherwise.
 func imageRepo(target string) string {
-	if target == "keepia" {
-		return releaseRegistry + "/mail"
+	if target == "nuntius" {
+		return releaseRegistry + "/nuntius"
 	}
-	return releaseRegistry + "/mail-" + target
+	return releaseRegistry + "/nuntius-" + target
 }
 
 // pushRepos are the bare repositories a push job may push a target to:

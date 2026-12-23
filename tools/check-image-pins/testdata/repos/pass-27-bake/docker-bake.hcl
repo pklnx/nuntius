@@ -6,7 +6,7 @@ variable "VERSION" {
 }
 
 variable "REGISTRY" {
-  default = "ghcr.io/keepia"
+  default = "ghcr.io/pklnx"
 }
 
 group "default" {
@@ -16,7 +16,7 @@ group "default" {
 target "postfix" {
   context    = "images"
   dockerfile = "postfix/Dockerfile"
-  tags       = ["${REGISTRY}/mail-postfix:${VERSION}"]
+  tags       = ["${REGISTRY}/nuntius-postfix:${VERSION}"]
   labels = {
     "org.opencontainers.image.version" = VERSION
   }
@@ -25,5 +25,5 @@ target "postfix" {
 target "other" {
   context    = "images"
   dockerfile = "postfix/Dockerfile"
-  tags       = ["ghcr.io/other/mail-postfix:${VERSION}"]
+  tags       = ["ghcr.io/other/nuntius-postfix:${VERSION}"]
 }

@@ -4,7 +4,7 @@
 #   COMPOSE_PROFILES=control,edge,store,filter,groupware
 #
 # Copy .env.example to .env and fill it in first. The own images
-# (ghcr.io/keepia/mail*) come from `make images` locally, with the tag
+# (ghcr.io/pklnx/nuntius*) come from `make images` locally, with the tag
 # NUNTIUS_VERSION, or from a release; nothing here builds or pulls them
 # (start with `docker compose up -d --no-build --pull never`, run commands
 # with ./nuntius; without --pull never, Compose would pull a missing own image's
@@ -86,7 +86,7 @@ services:
     profiles: [control]
     # NUNTIUS_IMAGE replaces the name with an image ID: the CI compose job
     # sets the verified ID of the loaded image (.claude/rules/docker.md).
-    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
     # The definition `make images` builds (docker-bake.hcl); this file is
     # only ever used with --no-build.
     build: .
@@ -189,7 +189,7 @@ services:
   control-unbound:
     <<: *service
     profiles: [control]
-    image: ${NUNTIUS_UNBOUND_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-unbound:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_UNBOUND_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-unbound:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: unbound/Dockerfile
@@ -211,14 +211,14 @@ services:
   # Refuses an edge address that means every interface (0.0.0.0, :: and
   # their other spellings; deploy/edge/check-edge-addresses.sh, #61). It
   # runs once on every `up`; there, edge-postfix starts, and publishes port
-  # 25, only after it exited 0. It runs in the mail-dovecot image, which the
+  # 25, only after it exited 0. It runs in the nuntius-dovecot image, which the
   # edge role has anyway, with no network. A start that skips the dependency (`restart`,
   # `docker start`, `up --no-deps`) does not run it; edge-postfix's own
   # first step does (below).
   edge-addresses:
     <<: *service
     profiles: [edge]
-    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-dovecot:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: dovecot/Dockerfile
@@ -243,7 +243,7 @@ services:
   edge-postfix:
     <<: *service
     profiles: [edge]
-    image: ${NUNTIUS_POSTFIX_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-postfix:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_POSTFIX_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-postfix:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: postfix/Dockerfile
@@ -311,7 +311,7 @@ services:
   nuntius-edge:
     <<: *service
     profiles: [edge]
-    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
     build: .
     user: "65532:65532"
     group_add: ["2525", "2526"]
@@ -346,7 +346,7 @@ services:
   edge-dovecot:
     <<: *service
     profiles: [edge]
-    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-dovecot:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: dovecot/Dockerfile
@@ -421,7 +421,7 @@ services:
   edge-unbound:
     <<: *service
     profiles: [edge]
-    image: ${NUNTIUS_UNBOUND_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-unbound:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_UNBOUND_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-unbound:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: unbound/Dockerfile
@@ -442,7 +442,7 @@ services:
   store-dovecot:
     <<: *service
     profiles: [store]
-    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-dovecot:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: dovecot/Dockerfile
@@ -551,7 +551,7 @@ services:
   filter-olefy:
     <<: *service
     profiles: [filter]
-    image: ${NUNTIUS_OLEFY_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-olefy:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_OLEFY_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-olefy:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: olefy/Dockerfile
@@ -577,7 +577,7 @@ services:
   filter-unbound:
     <<: *service
     profiles: [filter]
-    image: ${NUNTIUS_UNBOUND_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-unbound:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_UNBOUND_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-unbound:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: unbound/Dockerfile
@@ -598,7 +598,7 @@ services:
   groupware-sogo:
     <<: *service
     profiles: [groupware]
-    image: ${NUNTIUS_SOGO_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-sogo:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_SOGO_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-sogo:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: sogo/Dockerfile
@@ -662,7 +662,7 @@ services:
   control-gate:
     <<: *service
     profiles: [control]
-    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
     build: .
     user: "65532:65532"
     read_only: true
@@ -686,7 +686,7 @@ services:
   edge-gate:
     <<: *service
     profiles: [edge]
-    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
     build: .
     user: "65532:65532"
     read_only: true
@@ -710,7 +710,7 @@ services:
   store-gate:
     <<: *service
     profiles: [store]
-    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
     build: .
     user: "65532:65532"
     read_only: true

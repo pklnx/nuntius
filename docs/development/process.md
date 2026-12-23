@@ -258,14 +258,14 @@ the exact commit proposed for release.
      `sources.json`, `SOURCES.md`, `notes.md` and `SHA256SUMS`;
      `sha256sum -c SHA256SUMS` passes on the downloaded assets;
    - for each of the six images, `gh attestation verify
-     oci://ghcr.io/keepia/mail-<name>:X.Y.Z --owner keepia`, and for one
+     oci://ghcr.io/pklnx/nuntius-<name>:X.Y.Z --owner pklnx`, and for one
      platform digest the SBOM (`--predicate-type
      https://spdx.dev/Document/v2.3`);
-   - `docker buildx imagetools inspect ghcr.io/keepia/mail-<name>:latest`
+   - `docker buildx imagetools inspect ghcr.io/pklnx/nuntius-<name>:latest`
      names the same digest as `X.Y.Z`;
    - **after the first release from the public repository, the maintainer
-     makes the six GHCR packages** (`mail`, `mail-postfix`, `mail-unbound`,
-     `mail-olefy`, `mail-sogo`, `mail-dovecot`) **public and checks that
+     makes the six GHCR packages** (`nuntius`, `nuntius-postfix`, `nuntius-unbound`,
+     `nuntius-olefy`, `nuntius-sogo`, `nuntius-dovecot`) **public and checks that
      each is linked to pklnx/nuntius** (package settings). That release
      creates them fresh. New packages may start private; until then the bundle's
      `docker compose pull` fails for anyone else. Later releases check that
@@ -281,7 +281,7 @@ the exact commit proposed for release.
      nothing; "Re-run failed jobs". A failed `push` row skips all of
      `push-arm64`; the re-run runs the failed row, then `push-arm64`.
    - **`push` or `push-arm64` failed inside its bake step with `denied`**
-     (#77; run 43420238830 had it while two rows of `mail-unbound` pushed
+     (#77; run 43420238830 had it while two rows of one image pushed
      as GHCR created the package): that row wrote no digest file, and
      nothing is tagged, attested or released. The coordinator stops and
      reports to the maintainer the bake log's `exporting manifest`,
@@ -368,10 +368,10 @@ the exact commit proposed for release.
    `write:packages`:
 
    ```sh
-   docker buildx imagetools create -t ghcr.io/keepia/mail-<name>:latest ghcr.io/keepia/mail-<name>:<previous X.Y.Z>
+   docker buildx imagetools create -t ghcr.io/pklnx/nuntius-<name>:latest ghcr.io/pklnx/nuntius-<name>:<previous X.Y.Z>
    ```
 
-   (`ghcr.io/keepia/mail` for the Keepia image), then deletes the release,
+   (`ghcr.io/pklnx/nuntius` for the Keepia image), then deletes the release,
    the tag and the package versions. At the first release there is no
    previous version: deleting the package versions removes `latest` too.
    The workflow has no backward path for `latest`.

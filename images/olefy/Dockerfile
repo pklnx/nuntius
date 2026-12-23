@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-# olefy for the filter role: ghcr.io/keepia/mail-olefy (#5 plan,
+# olefy for the filter role: ghcr.io/pklnx/nuntius-olefy (#5 plan,
 # "Per-image decisions"; #44). rspamd sends Office attachments to it, and
 # it answers with oletools' olevba analysis. Build context: images/
 # (docker-bake.hcl).

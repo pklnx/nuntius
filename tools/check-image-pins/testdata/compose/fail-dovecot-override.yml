@@ -1,19 +1,19 @@
-# A Dovecot consumer names mail-dovecot only behind its own variable,
+# A Dovecot consumer names nuntius-dovecot only behind its own variable,
 # NUNTIUS_DOVECOT_IMAGE: behind another image's variable CI would hand it
 # that image's verified ID (pklnx/nuntius#38).
 services:
   edge-dovecot:
-    image: ${NUNTIUS_SOGO_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_SOGO_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-dovecot:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: dovecot/Dockerfile
   store-dovecot:
-    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-dovecot:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: dovecot/Dockerfile
   edge-addresses:
-    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-dovecot:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: dovecot/Dockerfile

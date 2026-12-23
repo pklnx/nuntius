@@ -10,7 +10,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Since pklnx/nuntius#38 production Dovecot is mail-dovecot: the compose job
+// Since pklnx/nuntius#38 production Dovecot is nuntius-dovecot: the compose job
 // verifies the loaded artifact first and then gives every Dovecot user its
 // verified ID (the password interoperability, the edge Dovecot matrix and
 // soak, the Postfix SASL checks and every step that starts Compose), so
@@ -36,7 +36,7 @@ func TestDovecotCIInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	build := wf.Jobs["docker-build"]
-	if !slices.Equal(build.Strategy.Matrix.Image, []string{"keepia", "postfix", "unbound", "olefy", "sogo", "dovecot"}) ||
+	if !slices.Equal(build.Strategy.Matrix.Image, []string{"nuntius", "postfix", "unbound", "olefy", "sogo", "dovecot"}) ||
 		!slices.Equal(build.Strategy.Matrix.Arch, []string{"amd64", "arm64"}) {
 		t.Fatal("CI must build all six images on both native architectures")
 	}
@@ -47,7 +47,7 @@ func TestDovecotCIInventory(t *testing.T) {
 	load, verify, bundle := -1, -1, -1
 	users := map[string]int{}
 	for i, step := range wf.Jobs["compose"].Steps {
-		if strings.Contains(step.Run, "for name in keepia postfix unbound olefy sogo dovecot; do") &&
+		if strings.Contains(step.Run, "for name in nuntius postfix unbound olefy sogo dovecot; do") &&
 			strings.Contains(step.Run, `docker load -i "$RUNNER_TEMP/images/image-$name-${{ matrix.arch }}/image.tar"`) {
 			load = i
 		}
@@ -55,19 +55,19 @@ func TestDovecotCIInventory(t *testing.T) {
 			verify = i
 		}
 		if strings.Contains(step.Run, "sh scripts/release-bundle.sh 99.0.0") &&
-			strings.Contains(step.Run, "for n in mail mail-postfix mail-unbound mail-olefy mail-sogo mail-dovecot; do") {
+			strings.Contains(step.Run, "for n in nuntius nuntius-postfix nuntius-unbound nuntius-olefy nuntius-sogo nuntius-dovecot; do") {
 			bundle = i
 		}
 		for _, script := range []string{"scripts/edge-password-test.sh", "scripts/edge-postfix-test.sh", "scripts/edge-test.sh", "scripts/dovecot-reload-test.sh", "scripts/dovecot-primitives-test.sh", "scripts/dovecot-apply-test.sh"} {
 			if strings.Contains(step.Run, script) {
 				if step.Env["NUNTIUS_DOVECOT_TEST_IMAGE"] != verified {
-					t.Errorf("%s runs without the verified mail-dovecot ID", script)
+					t.Errorf("%s runs without the verified nuntius-dovecot ID", script)
 				}
 				users[script] = i
 			}
 		}
 		// Every step that hands Compose the verified own images (it has
-		// NUNTIUS_SOGO_IMAGE) hands it mail-dovecot's too.
+		// NUNTIUS_SOGO_IMAGE) hands it nuntius-dovecot's too.
 		if _, ok := step.Env["NUNTIUS_SOGO_IMAGE"]; ok && step.Env["NUNTIUS_DOVECOT_IMAGE"] != verified {
 			t.Errorf("compose step %d starts Compose without NUNTIUS_DOVECOT_IMAGE = %s", i, verified)
 		}
@@ -77,7 +77,7 @@ func TestDovecotCIInventory(t *testing.T) {
 	}
 	for script, i := range users {
 		if i <= verify {
-			t.Errorf("%s runs before mail-dovecot is verified", script)
+			t.Errorf("%s runs before nuntius-dovecot is verified", script)
 		}
 	}
 }
@@ -85,7 +85,7 @@ func TestDovecotCIInventory(t *testing.T) {
 // Check resolved build policy, including wrong modes, rather than merely the
 // workflow expression. The other four images retain their existing max cache.
 func TestReleaseNativeCacheModes(t *testing.T) {
-	for _, target := range []string{"keepia", "postfix", "unbound", "olefy", "sogo", "dovecot"} {
+	for _, target := range []string{"nuntius", "postfix", "unbound", "olefy", "sogo", "dovecot"} {
 		for _, arch := range []string{"amd64", "arm64"} {
 			for _, mode := range []string{"min", "max"} {
 				t.Run(target+"/"+arch+"/"+mode, func(t *testing.T) {

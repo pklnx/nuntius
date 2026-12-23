@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// doveconf runs mail-dovecot's doveconf on the production
+// doveconf runs nuntius-dovecot's doveconf on the production
 // dovecot.conf and nuntius.lua, with nuntius.conf (the agent-written include)
 // when it is not empty.
 func doveconf(t *testing.T, nuntiusConf string, args ...string) string {
@@ -45,7 +45,7 @@ func doveconf(t *testing.T, nuntiusConf string, args ...string) string {
 }
 
 // TestDovecotConfiguration checks the production dovecot.conf with the
-// mail-dovecot: the Lua passdb is the only passdb, the tempfail stub is
+// nuntius-dovecot: the Lua passdb is the only passdb, the tempfail stub is
 // gone, and the hardening after the include holds against a nuntius.conf
 // with weaker global values (plan test 4, global scope only; pklnx/nuntius#2's
 // typed writer restricts nuntius.conf to its named keys).

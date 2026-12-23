@@ -1,5 +1,5 @@
 #!/bin/sh
-# The source-built Dovecot (mail-dovecot) with the shipped Lua passdb
+# The source-built Dovecot (nuntius-dovecot) with the shipped Lua passdb
 # against the real edge service (nuntius edge), synthetic signed
 # replicas only (pklnx/nuntius#34): the adapter and service matrices, the
 # configuration and include hardening, the idle close order regression test,
@@ -12,17 +12,17 @@
 # Both images are used by their verified IDs; nothing is pulled.
 set -eu
 : "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Keepia image ID}"
-: "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified mail-dovecot image ID}"
+: "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified nuntius-dovecot image ID}"
 NUNTIUS_EDGE_SOAK=${NUNTIUS_EDGE_SOAK:-5}
 cd "$(dirname "$0")/.."
-# The verified mail-dovecot image ID (sha256:<64 hex>), never a tag.
+# The verified nuntius-dovecot image ID (sha256:<64 hex>), never a tag.
 id_hex=${NUNTIUS_DOVECOT_TEST_IMAGE#sha256:}
 case "$NUNTIUS_DOVECOT_TEST_IMAGE ${#id_hex}" in
   sha256:*' 64') ;;
   *) id_hex=x ;;
 esac
 case $id_hex in
-  *[!0-9a-f]*) echo 'expected the verified mail-dovecot image ID (sha256:<64 hex>)' >&2; exit 1 ;;
+  *[!0-9a-f]*) echo 'expected the verified nuntius-dovecot image ID (sha256:<64 hex>)' >&2; exit 1 ;;
 esac
 if [ "$NUNTIUS_EDGE_SOAK" = 0 ]; then
   unset NUNTIUS_EDGE_SOAK

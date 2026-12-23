@@ -28,8 +28,8 @@ jobs:
       - env:
           VERIFIED_IMAGE: ${{ steps.verify.outputs.image }}
         run: |
-          docker tag other:x ghcr.io/keepia/mail-postfix:dev
-          docker push ghcr.io/keepia/mail-postfix:dev
+          docker tag other:x ghcr.io/pklnx/nuntius-postfix:dev
+          docker push ghcr.io/pklnx/nuntius-postfix:dev
       - id: verify2
         env:
           BAKE_METADATA: ${{ steps.build.outputs.metadata }}
@@ -39,12 +39,12 @@ jobs:
         env:
           BAKE_METADATA: ${{ steps.build.outputs.metadata }}
         run: GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
-      - run: docker buildx imagetools create -t ghcr.io/keepia/mail-postfix:1 ghcr.io/keepia/mail-postfix:dev
+      - run: docker buildx imagetools create -t ghcr.io/pklnx/nuntius-postfix:1 ghcr.io/pklnx/nuntius-postfix:dev
       - id: verify4
         env:
           BAKE_METADATA: ${{ steps.build.outputs.metadata }}
         run: GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
-      - run: crane push image.tar ghcr.io/keepia/mail-postfix:dev
+      - run: crane push image.tar ghcr.io/pklnx/nuntius-postfix:dev
       - id: verify5
         env:
           BAKE_METADATA: ${{ steps.build.outputs.metadata }}
@@ -52,5 +52,5 @@ jobs:
       - env:
           VERIFIED_IMAGE: ${{ steps.verify5.outputs.image }}
         run: |
-          docker tag "$VERIFIED_IMAGE" ghcr.io/keepia/mail-postfix:dev
-          docker push ghcr.io/keepia/mail-postfix:dev
+          docker tag "$VERIFIED_IMAGE" ghcr.io/pklnx/nuntius-postfix:dev
+          docker push ghcr.io/pklnx/nuntius-postfix:dev

@@ -14,7 +14,7 @@ variable "VERSION" {
 
 # Registry prefix of the image names.
 variable "REGISTRY" {
-  default = "ghcr.io/keepia"
+  default = "ghcr.io/pklnx"
 }
 
 # One platform, such as linux/arm64; empty builds for the builder's own.
@@ -23,7 +23,7 @@ variable "PLATFORM" {
 }
 
 group "default" {
-  targets = ["keepia", "postfix", "unbound", "olefy", "sogo", "dovecot"]
+  targets = ["nuntius", "postfix", "unbound", "olefy", "sogo", "dovecot"]
 }
 
 target "_common" {
@@ -31,32 +31,32 @@ target "_common" {
   args = {
     VERSION = VERSION
   }
-  # The licences label is per target (#27 plan, finding 5): Keepia's
-  # licence, the PolyForm Strict License 1.0.0, covers only Keepia's own
+  # The licences label is per target (#27 plan, finding 5): Nuntius's
+  # licence, the PolyForm Strict License 1.0.0, covers only Nuntius's own
   # files; it has no SPDX identifier, so the labels name it
   # LicenseRef-PolyForm-Strict-1.0.0. The per-package licences of the Debian
   # base and of every other component are in the release's SBOMs.
-  # io.github.keepia.sources points to the release's SOURCES.md, the
+  # io.github.pklnx.nuntius.sources points to the release's SOURCES.md, the
   # directions to the sources next to the object code (GPLv3 section 6(d),
   # the licence decision 6835095391); a dev build names a URL that does
   # not resolve, which is right for an unreleased build.
   labels = {
     "org.opencontainers.image.source"  = "https://github.com/pklnx/nuntius"
     "org.opencontainers.image.version" = VERSION
-    "org.opencontainers.image.vendor"  = "Keepia"
-    "io.github.keepia.sources"         = "https://github.com/pklnx/nuntius/releases/download/v${VERSION}/SOURCES.md"
+    "org.opencontainers.image.vendor"  = "pklnx"
+    "io.github.pklnx.nuntius.sources"  = "https://github.com/pklnx/nuntius/releases/download/v${VERSION}/SOURCES.md"
   }
 }
 
-target "keepia" {
+target "nuntius" {
   inherits   = ["_common"]
   context    = "."
   dockerfile = "Dockerfile"
-  tags       = ["${REGISTRY}/mail:${VERSION}"]
+  tags       = ["${REGISTRY}/nuntius:${VERSION}"]
   labels = {
-    "org.opencontainers.image.title"       = "Keepia Mail"
-    "org.opencontainers.image.description" = "Keepia Mail service and command-line tool"
-    # Keepia's own binary. BSD-3-Clause: the go-crypt code copied into
+    "org.opencontainers.image.title"       = "Nuntius"
+    "org.opencontainers.image.description" = "Nuntius service and command-line tool"
+    # Nuntius's own binary. BSD-3-Clause: the go-crypt code copied into
     # internal/password (NOTICE). The Go modules it is built from and the
     # distroless base packages are listed with their licences in the SBOM.
     "org.opencontainers.image.licenses" = "LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause"
@@ -66,15 +66,15 @@ target "keepia" {
 # Postfix (Debian's package): "dual-licensed under both the Eclipse Public
 # License version 2.0 and the IBM Public License version 1.0", as
 # /usr/share/doc/postfix/copyright in the built image says (#27 part 4b);
-# LicenseRef-PolyForm-Strict-1.0.0 for Keepia's own scripts.
+# LicenseRef-PolyForm-Strict-1.0.0 for Nuntius's own scripts.
 target "postfix" {
   inherits   = ["_common"]
   context    = "images"
   dockerfile = "postfix/Dockerfile"
-  tags       = ["${REGISTRY}/mail-postfix:${VERSION}"]
+  tags       = ["${REGISTRY}/nuntius-postfix:${VERSION}"]
   labels = {
-    "org.opencontainers.image.title"       = "Keepia Mail Postfix"
-    "org.opencontainers.image.description" = "Postfix for the Keepia Mail edge role"
+    "org.opencontainers.image.title"       = "Nuntius Postfix"
+    "org.opencontainers.image.description" = "Postfix for the Nuntius edge role"
     "org.opencontainers.image.licenses"    = "LicenseRef-PolyForm-Strict-1.0.0 AND (IPL-1.0 OR EPL-2.0)"
   }
 }
@@ -82,20 +82,20 @@ target "postfix" {
 # Unbound (Debian's package): BSD-3-Clause, NLnet Labs' licence of
 # "Files: *" in /usr/share/doc/unbound/copyright in the built image (#27
 # part 4b; a few compat files are ISC or other BSD texts, listed there and
-# in the SBOM); LicenseRef-PolyForm-Strict-1.0.0 for Keepia's own scripts.
+# in the SBOM); LicenseRef-PolyForm-Strict-1.0.0 for Nuntius's own scripts.
 target "unbound" {
   inherits   = ["_common"]
   context    = "images"
   dockerfile = "unbound/Dockerfile"
-  tags       = ["${REGISTRY}/mail-unbound:${VERSION}"]
+  tags       = ["${REGISTRY}/nuntius-unbound:${VERSION}"]
   labels = {
-    "org.opencontainers.image.title"       = "Keepia Mail Unbound"
-    "org.opencontainers.image.description" = "Unbound resolver for the Keepia Mail roles"
+    "org.opencontainers.image.title"       = "Nuntius Unbound"
+    "org.opencontainers.image.description" = "Unbound resolver for the Nuntius roles"
     "org.opencontainers.image.licenses"    = "LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause"
   }
 }
 
-# olefy and the two wheels (#44). Keepia's own nuntius-health is
+# olefy and the two wheels (#44). Nuntius's own nuntius-health is
 # LicenseRef-PolyForm-Strict-1.0.0; the licences of olefy and the wheels
 # apply to the rest of the image's content (#55), read from the pinned
 # wheels' files (#59):
@@ -113,25 +113,25 @@ target "olefy" {
   inherits   = ["_common"]
   context    = "images"
   dockerfile = "olefy/Dockerfile"
-  tags       = ["${REGISTRY}/mail-olefy:${VERSION}"]
+  tags       = ["${REGISTRY}/nuntius-olefy:${VERSION}"]
   labels = {
-    "org.opencontainers.image.title"       = "Keepia Mail olefy"
-    "org.opencontainers.image.description" = "olefy (oletools for rspamd) for the Keepia Mail filter role"
+    "org.opencontainers.image.title"       = "Nuntius olefy"
+    "org.opencontainers.image.description" = "olefy (oletools for rspamd) for the Nuntius filter role"
     "org.opencontainers.image.licenses"    = "LicenseRef-PolyForm-Strict-1.0.0 AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND MIT AND PSF-2.0 AND CC-BY-SA-3.0 AND GPL-3.0-only AND LicenseRef-Public-Domain"
   }
 }
 
 # SOGo and SOPE built from Alinto's release tags (#25). Their licences
 # apply to the image's content; LicenseRef-PolyForm-Strict-1.0.0 covers
-# Keepia's own nuntius-health and nuntius-sogod (#72 review B, N3).
+# Nuntius's own nuntius-health and nuntius-sogod (#72 review B, N3).
 target "sogo" {
   inherits   = ["_common"]
   context    = "images"
   dockerfile = "sogo/Dockerfile"
-  tags       = ["${REGISTRY}/mail-sogo:${VERSION}"]
+  tags       = ["${REGISTRY}/nuntius-sogo:${VERSION}"]
   labels = {
-    "org.opencontainers.image.title"       = "Keepia Mail SOGo"
-    "org.opencontainers.image.description" = "SOGo groupware for the Keepia Mail groupware role"
+    "org.opencontainers.image.title"       = "Nuntius SOGo"
+    "org.opencontainers.image.description" = "SOGo groupware for the Nuntius groupware role"
     "org.opencontainers.image.licenses"    = "LicenseRef-PolyForm-Strict-1.0.0 AND GPL-2.0-or-later AND LGPL-2.0-or-later"
   }
 }
@@ -139,16 +139,16 @@ target "sogo" {
 # Coherent source image (#156): edge and store Dovecot and edge-addresses
 # run it (pklnx/nuntius#38). Their own licences apply to Dovecot, to rxi/json.lua and to the build
 # patches in dovecot/patches/ (they modify Dovecot's files);
-# LicenseRef-PolyForm-Strict-1.0.0 to Keepia's own files (nuntius-health,
+# LicenseRef-PolyForm-Strict-1.0.0 to Nuntius's own files (nuntius-health,
 # loader.conf, json-adapter.lua and the recipe files).
 target "dovecot" {
   inherits   = ["_common"]
   context    = "images"
   dockerfile = "dovecot/Dockerfile"
-  tags       = ["${REGISTRY}/mail-dovecot:${VERSION}"]
+  tags       = ["${REGISTRY}/nuntius-dovecot:${VERSION}"]
   labels = {
-    "org.opencontainers.image.title"       = "Keepia Mail Dovecot"
-    "org.opencontainers.image.description" = "Dovecot built from source for the Keepia Mail edge and store roles"
+    "org.opencontainers.image.title"       = "Nuntius Dovecot"
+    "org.opencontainers.image.description" = "Dovecot built from source for the Nuntius edge and store roles"
     "org.opencontainers.image.licenses"    = "LicenseRef-PolyForm-Strict-1.0.0 AND MIT AND LGPL-2.1-only AND BSD-3-Clause AND Unicode-3.0 AND LicenseRef-Public-Domain"
   }
 }

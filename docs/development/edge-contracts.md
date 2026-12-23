@@ -302,7 +302,7 @@ The final Keepia image includes that notice and provenance. Explicit checkers
 still validate product bounds before calling the corrected core; neither the
 upstream defective checkers nor generic registry dispatch is a fallback.
 
-The mail-dovecot image (Dovecot 2.4.5) uses libxcrypt 4.4.38's public SHA-crypt
+The nuntius-dovecot image (Dovecot 2.4.5) uses libxcrypt 4.4.38's public SHA-crypt
 frontend, which accepts at most **511 password bytes**. At 512 and 1024 bytes,
 `doveadm pw` emits `{SCHEME}*0` despite exit status zero and refuses known-valid
 SHA hashes. This is a measured limitation of that image/backend, **not a reduced
@@ -342,7 +342,7 @@ there is no 0.2 fairness/ban guarantee.
 
 ```sh
 go test -race -shuffle=on -count=1 ./internal/edgereplica ./internal/password
-# With the verified mail-dovecot image loaded, never public network from the test:
+# With the verified nuntius-dovecot image loaded, never public network from the test:
 sh scripts/edge-password-test.sh
 GOMAXPROCS=2 go test -run '^$' -bench '^BenchmarkVerifyBounds$' \
   -benchtime=3x -count=1 -benchmem ./internal/password

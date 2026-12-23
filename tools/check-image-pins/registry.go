@@ -27,7 +27,7 @@ import (
 // no `imagetools create` runs at all.
 //
 // -publish-index (job index), per image of bake's default group:
-//  1. the name is the target's only tag ghcr.io/keepia/mail[-<name>]:VERSION
+//  1. the name is the target's only tag ghcr.io/pklnx/nuntius[-<name>]:VERSION
 //     from `docker buildx bake --print` with the default REGISTRY;
 //  2. each of the two digest files ($RUNNER_TEMP/digest/<target>-<arch>.json,
 //     from -verify-pushed) names sha256 digests, and in the registry
@@ -36,7 +36,7 @@ import (
 //     config is the tested config (checkRowInRegistry, which
 //     -verify-pushed runs on the same row right after its push, #75). A
 //     digest file names the repository it was pushed to, so a
-//     push-rehearsal record (localhost:5000/keepia/…) is refused here;
+//     push-rehearsal record (localhost:5000/pklnx/…) is refused here;
 //  3. X.Y.Z is immutable: if the tag exists and holds exactly the two
 //     expected image manifests (and attestations that reference them) and
 //     the version annotation, it is a no-op; any other content is refused
@@ -284,7 +284,7 @@ func realBakeRepos(version string) (map[string]string, error) {
 }
 
 // reposOf maps resolved targets to their repositories (rule: the only tag
-// is ghcr.io/keepia/mail[-<name>]:VERSION).
+// is ghcr.io/pklnx/nuntius[-<name>]:VERSION).
 func reposOf(targets map[string]bakeTarget, version string) (map[string]string, error) {
 	if len(targets) == 0 {
 		return nil, errors.New("bake's default group has no target")

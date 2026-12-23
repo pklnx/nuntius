@@ -2,14 +2,14 @@
 
 `TestPostfixIntegration` runs real Postfix against the real edge service
 (`nuntius edge`, built from the checkout under test) over the private map
-socket (pklnx/nuntius#33), with mail-dovecot and the shipped `nuntius.lua`
+socket (pklnx/nuntius#33), with nuntius-dovecot and the shipped `nuntius.lua`
 as its SASL server over the edge auth socket (pklnx/nuntius#34). It is test tooling, never in a production image, and
 never sends `DATA`, so no mail is accepted or delivered.
 
 ```sh
 NUNTIUS_EDGE_TEST_IMAGE=sha256:<verified nuntius image ID> \
 NUNTIUS_POSTFIX_TEST_IMAGE=sha256:<verified postfix image ID> \
-NUNTIUS_DOVECOT_TEST_IMAGE=sha256:<verified mail-dovecot image ID> \
+NUNTIUS_DOVECOT_TEST_IMAGE=sha256:<verified nuntius-dovecot image ID> \
   sh scripts/edge-postfix-test.sh
 ```
 

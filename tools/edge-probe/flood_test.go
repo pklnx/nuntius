@@ -82,7 +82,7 @@ func (p *floodPeer) state() (held, refused, lookups, abandoned int) {
 	return p.held, p.refused, p.lookups, p.abandoned
 }
 
-// startProductionDovecot runs mail-dovecot with the production
+// startProductionDovecot runs nuntius-dovecot with the production
 // dovecot.conf and nuntius.lua under the production runtime (pklnx/nuntius#49),
 // edge-dovecot's Compose limits (256 MiB, pids 128) and nuntius-edge's auth
 // socket volume authVol.

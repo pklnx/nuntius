@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-# Keepia: ghcr.io/keepia/mail, one Go image with modes (architecture
+# Keepia: ghcr.io/pklnx/nuntius, one Go image with modes (architecture
 # section 1): control's `serve`, `./nuntius`, the gates, the agent and the edge
 # service (`edge`, nuntius-edge).
 

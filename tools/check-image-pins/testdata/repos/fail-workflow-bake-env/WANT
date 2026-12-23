@@ -4,7 +4,7 @@ job build: the step right before docker/bake-action must be exactly `run: GOENV=
 job build: workflow env BUILDX_BAKE_FILE is not allowed
 job build: job env CTX is not allowed
 job build: BAKE_SET line "app.contexts.base=docker-image://busybox:latest" sets "base"
-job build: BAKE_SET line "app.tags=ghcr.io/keepia/mail" sets "tags"
+job build: BAKE_SET line "app.tags=ghcr.io/pklnx/nuntius" sets "tags"
 job build: BAKE_SET line "${{ matrix.attr }}=x" sets ""
 scripts/build.sh:3: runs "buildx bake"
 job build: step 2: it runs make, but the check finds no Makefile for it

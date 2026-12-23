@@ -2,7 +2,7 @@
 
 Part 1 of #2 (plan revision 2, step 1; maintainer decisions on Q1 and Q2 in
 #2). It measures whether a stock `doveadm reload` of the source-built
-`mail-dovecot` image (Dovecot 2.4.5) keeps old sessions alive within the
+`nuntius-dovecot` image (Dovecot 2.4.5) keeps old sessions alive within the
 container limits, with the service limits chosen in Q2 (b). Nothing here
 changes production: the fixture configurations live in
 `scripts/testdata/dovecot-reload/` and are never mounted by Compose.
@@ -49,7 +49,7 @@ round give:
 ## Running it
 
 ```sh
-NUNTIUS_DOVECOT_TEST_IMAGE=<verified mail-dovecot image ID> \
+NUNTIUS_DOVECOT_TEST_IMAGE=<verified nuntius-dovecot image ID> \
 NUNTIUS_GATE_TEST_IMAGE=<verified Keepia image ID> \
   bash scripts/dovecot-reload-test.sh
 ```

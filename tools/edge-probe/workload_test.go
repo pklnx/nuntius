@@ -11,7 +11,7 @@ import (
 
 // TestDovecotWorkload is the edge pair under load (pklnx/nuntius#35): the real
 // nuntius-edge (384 MiB, 2 CPUs, pids 128) with a replica of production-cost
-// Argon2id hashes, and mail-dovecot with the production dovecot.conf
+// Argon2id hashes, and nuntius-dovecot with the production dovecot.conf
 // under the production runtime and edge-dovecot's limits (256 MiB, pids
 // 128; pklnx/nuntius#49). For 30 s, 40 real IMAP connections log in and stay
 // open (since pklnx/nuntius#49 the login processes serve up to 64 connections

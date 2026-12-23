@@ -377,9 +377,9 @@ func TestReleaseAttributed(t *testing.T) {
 			images = append(images, i.(string))
 		}
 		sort.Strings(images)
-		want := "mail-olefy linux/amd64,mail-olefy linux/arm64"
+		want := "nuntius-olefy linux/amd64,nuntius-olefy linux/arm64"
 		if m["type"] == "npm" {
-			want = "mail-sogo linux/amd64,mail-sogo linux/arm64"
+			want = "nuntius-sogo linux/amd64,nuntius-sogo linux/arm64"
 		}
 		if strings.Join(images, ",") != want {
 			t.Errorf("%v: images %q, want %s", m["name"], images, want)
@@ -388,10 +388,10 @@ func TestReleaseAttributed(t *testing.T) {
 	for _, r := range sj.Images {
 		for _, a := range r.Attributed {
 			x86 := strings.Contains(strings.Join(a.Locations, " "), "x86_64-linux-gnu")
-			if len(a.Locations) == 0 || (r.Platform == "linux/arm64" && x86) || (r.Image == "mail-sogo" && r.Platform == "linux/amd64" && !x86) {
+			if len(a.Locations) == 0 || (r.Platform == "linux/arm64" && x86) || (r.Image == "nuntius-sogo" && r.Platform == "linux/amd64" && !x86) {
 				t.Errorf("%s %s: %+v", r.Image, r.Platform, a)
 			}
-			if r.Image == "mail-sogo" && r.Platform == "linux/amd64" && a.Name == "angular-material" && len(a.Locations) != 2 {
+			if r.Image == "nuntius-sogo" && r.Platform == "linux/amd64" && a.Name == "angular-material" && len(a.Locations) != 2 {
 				t.Errorf("angular-material at two paths: %+v", a)
 			}
 		}
@@ -400,10 +400,10 @@ func TestReleaseAttributed(t *testing.T) {
 	for _, w := range []string{
 		"; Python and npm packages that syft finds inside those are listed with the component they are part of.",
 		"\n## Python and npm packages in the SBOMs\n\nThese packages are part of a component listed above, which links to their source.\n",
-		"| my-test-package | `1.0` | python | [debian:python3-pkg-resources 78.1.1-0.1 all](https://snapshot.debian.org/package/setuptools/78.1.1-0.1/) | mail-olefy linux/amd64, mail-olefy linux/arm64 |",
-		"| oletools | `0.60.2` | python | [download:oletools](https://files.pythonhosted.org/packages/ac/ff/05257b7183279b80ecec6333744de23f48f0faeeba46c93e6d13ce835515/oletools-0.60.2-py2.py3-none-any.whl) | mail-olefy linux/amd64, mail-olefy linux/arm64 |",
-		"| angular-material | `1.2.4` | npm | [download:Alinto/sogo](" + sogoURL + ") | mail-sogo linux/amd64, mail-sogo linux/arm64 |",
-		"`ckeditor5-custom-build` in `mail-sogo` is the CKEditor 5 build vendored in SOGo's `js/vendor/ckeditor`",
+		"| my-test-package | `1.0` | python | [debian:python3-pkg-resources 78.1.1-0.1 all](https://snapshot.debian.org/package/setuptools/78.1.1-0.1/) | nuntius-olefy linux/amd64, nuntius-olefy linux/arm64 |",
+		"| oletools | `0.60.2` | python | [download:oletools](https://files.pythonhosted.org/packages/ac/ff/05257b7183279b80ecec6333744de23f48f0faeeba46c93e6d13ce835515/oletools-0.60.2-py2.py3-none-any.whl) | nuntius-olefy linux/amd64, nuntius-olefy linux/arm64 |",
+		"| angular-material | `1.2.4` | npm | [download:Alinto/sogo](" + sogoURL + ") | nuntius-sogo linux/amd64, nuntius-sogo linux/arm64 |",
+		"`ckeditor5-custom-build` in `nuntius-sogo` is the CKEditor 5 build vendored in SOGo's `js/vendor/ckeditor`",
 	} {
 		if !strings.Contains(md, w) {
 			t.Errorf("SOURCES.md lacks %q", w)

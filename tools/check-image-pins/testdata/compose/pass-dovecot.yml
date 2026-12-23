@@ -1,18 +1,18 @@
-# The three Dovecot consumers run the source-built mail-dovecot
+# The three Dovecot consumers run the source-built nuntius-dovecot
 # (pklnx/nuntius#38), behind its override variable or by itself.
 services:
   edge-addresses:
-    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-dovecot:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: dovecot/Dockerfile
   edge-dovecot:
-    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-dovecot:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: dovecot/Dockerfile
   store-dovecot:
-    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-dovecot
     build:
       context: images
       dockerfile: dovecot/Dockerfile

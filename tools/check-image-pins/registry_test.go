@@ -99,7 +99,7 @@ func (f *fakeRegistry) create(args []string) error {
 	return nil
 }
 
-const testRepo = "ghcr.io/keepia/mail-postfix"
+const testRepo = "ghcr.io/pklnx/nuntius-postfix"
 
 // pushRow puts a pushed row of repo into the registry and returns its
 // digest file record.
@@ -111,9 +111,9 @@ func pushRow(t *testing.T, reg *fakeRegistry, repo, arch, seed, version string) 
 		reg.refs[repo+"@"+d] = b
 	}
 	reg.configs[repo+"@"+img.manifest] = mustJSON(t, map[string]any{"config": map[string]any{"Labels": map[string]string{versionKey: version}}})
-	target := strings.TrimPrefix(strings.TrimPrefix(repo, releaseRegistry+"/mail"), "-")
+	target := strings.TrimPrefix(strings.TrimPrefix(repo, releaseRegistry+"/nuntius"), "-")
 	if target == "" {
-		target = "keepia"
+		target = "nuntius"
 	}
 	return pushedRecord{Target: target, Platform: "linux/" + arch, Repository: repo, Version: version, Index: img.index, Manifest: img.manifest, Config: img.config}
 }
@@ -238,9 +238,9 @@ func TestPublishIndex(t *testing.T) {
 		// #75 (D2): a push-rehearsal record names the repository it was
 		// pushed to, so it never feeds -publish-index.
 		{"a rehearsal record", func(t *testing.T, s *setup) {
-			s.arm.Repository = "localhost:5000/keepia/mail-postfix"
+			s.arm.Repository = "localhost:5000/pklnx/nuntius-postfix"
 			writeRecords(t, s.dir, s.amd, s.arm)
-		}, "postfix-arm64.json is for postfix localhost:5000/keepia/mail-postfix linux/arm64 at 0.1.0, not for its own name at 0.1.0"},
+		}, "postfix-arm64.json is for postfix localhost:5000/pklnx/nuntius-postfix linux/arm64 at 0.1.0, not for its own name at 0.1.0"},
 		{"registry content is not its digest", func(t *testing.T, s *setup) {
 			s.reg.refs[testRepo+"@"+s.amd.Index] = []byte(`{"other":1}`)
 			writeRecords(t, s.dir, s.amd, s.arm)
@@ -431,7 +431,7 @@ func TestInspectError(t *testing.T) {
 		notFound    bool
 	}{
 		{ref, "ERROR: " + ref + ": not found\n", true},
-		{ref, "ERROR: ghcr.io/keepia/mail-other:0.1.0: not found", false},
+		{ref, "ERROR: ghcr.io/pklnx/nuntius-other:0.1.0: not found", false},
 		{ref, "error getting credentials - err: exec: \"docker-credential-x\": executable file not found in $PATH", false},
 		{ref, "WARNING: x\nERROR: " + ref + ": not found", false},
 		{"", "ERROR: : not found", false},

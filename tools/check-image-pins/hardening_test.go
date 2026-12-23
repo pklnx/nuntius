@@ -180,7 +180,7 @@ func saveTar(t *testing.T, name string, img fakeImage, indexImg *fakeImage, tamp
 // output under every name (#46 point 4, review B delta 3 N1): a re-tag
 // between verify and save, an inconsistent tar or a changed blob fails.
 func TestVerifySavedTar(t *testing.T) {
-	const name = "ghcr.io/keepia/mail-postfix:dev"
+	const name = "ghcr.io/pklnx/nuntius-postfix:dev"
 	a, b := newFakeImage(t, "a"), newFakeImage(t, "b")
 	classic := builtImage{Name: name, Digest: "sha256:" + strings.Repeat("9", 64), ConfigDigest: a.config}
 	// Verify requires the config digest (#27): the containerd store's
@@ -199,7 +199,7 @@ func TestVerifySavedTar(t *testing.T) {
 		{"re-tagged, containerd", containerd, saveTar(t, name, b, nil, false), "which is not the checked build's output"},
 		{"index and manifest.json disagree", containerd, saveTar(t, name, b, &a, false), "does not name the config manifest.json names"},
 		{"changed layer", classic, saveTar(t, name, a, nil, true), "has the content of"},
-		{"other name", classic, saveTar(t, "ghcr.io/keepia/other:dev", a, nil, false), "has no image named " + name},
+		{"other name", classic, saveTar(t, "ghcr.io/pklnx/other:dev", a, nil, false), "has no image named " + name},
 		{"not a tar", classic, []byte("nope"), "does not read"},
 	}
 	for _, c := range cases {
@@ -216,7 +216,7 @@ func TestVerifySavedTar(t *testing.T) {
 // the verified image, and puts out the verified image ID for the test
 // step; a re-tag between the inspect and the save leaves no file.
 func TestVerifySave(t *testing.T) {
-	const name = "ghcr.io/keepia/mail-postfix:dev"
+	const name = "ghcr.io/pklnx/nuntius-postfix:dev"
 	a, b := newFakeImage(t, "a"), newFakeImage(t, "b")
 	t.Setenv("BAKE_METADATA", string(mustJSON(t, map[string]any{
 		"postfix": map[string]string{"image.name": name, "containerimage.digest": a.index, "containerimage.config.digest": a.config},

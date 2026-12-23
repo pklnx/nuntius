@@ -89,7 +89,7 @@ func (s *adapterPeer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(raw)
 }
 
-// TestDovecotAdapter runs the shipped Lua in mail-dovecot against a
+// TestDovecotAdapter runs the shipped Lua in nuntius-dovecot against a
 // scripted peer: request contract, input guards, password bytes, SASL, the
 // LMTP credential, every response-schema and route refusal, transport
 // failures and the failure classes (plan tests 2 and 6).

@@ -188,7 +188,7 @@ Architecture, section 5, "Dovecot reload and apply", has the design.
   contains it (0.2.0). After that release, any schema change needs version 3
   with its own upgrade.
 - `scripts/dovecot-primitives-test.sh` runs these against the real
-  `mail-dovecot` image in both compose jobs.
+  `nuntius-dovecot` image in both compose jobs.
 
 ## Dovecot apply (pklnx/nuntius#40, part 4a)
 
@@ -308,7 +308,7 @@ old-generation session lives).
 `scripts/dovecot-apply-test.sh` (both compose jobs) runs
 `TestDovecotApplyNative` once per phase as a new agent (uid 65532, groups
 1000 and 2528, read-only root) against real Dovecots of the verified
-`mail-dovecot` image and the release's real edge and store gates: the
+`nuntius-dovecot` image and the release's real edge and store gates: the
 gates' material (the store gate's bundle from `internal/pki`, the edge
 gate's route), migration and first apply (N9, N1), a data-only G with a
 master login (N3), mail_crypt (N8), proxied sessions through both gates over

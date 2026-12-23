@@ -44,7 +44,7 @@ jobs:
           VERIFIED_IMAGE: ${{ steps.verify3.outputs.image }}
         run: |
           echo "testing $VERIFIED_IMAGE"
-          bash scripts/image-test.sh postfix ghcr.io/keepia/mail-postfix:dev
+          bash scripts/image-test.sh postfix ghcr.io/pklnx/nuntius-postfix:dev
       - id: verify4
         env:
           BAKE_METADATA: ${{ steps.build.outputs.metadata }}

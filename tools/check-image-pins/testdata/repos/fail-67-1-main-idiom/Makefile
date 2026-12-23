@@ -1,2 +1,2 @@
 publish:
-	docker push ghcr.io/keepia/mail-root:dev
+	docker push ghcr.io/pklnx/nuntius-root:dev

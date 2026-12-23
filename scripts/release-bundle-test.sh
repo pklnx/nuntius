@@ -17,7 +17,7 @@ bundle=$here/release-bundle.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failed=0 passed=0
-names="mail mail-postfix mail-unbound mail-olefy mail-sogo mail-dovecot"
+names="nuntius nuntius-postfix nuntius-unbound nuntius-olefy nuntius-sogo nuntius-dovecot"
 
 fail() {
 	echo "FAIL $1: $2"
@@ -28,7 +28,7 @@ pass() { passed=$((passed + 1)); }
 # digest NAME: a fixed fake digest per name.
 digest() {
 	case $1 in
-	mail) d=1 ;; mail-postfix) d=2 ;; mail-unbound) d=3 ;; mail-olefy) d=4 ;; mail-sogo) d=5 ;; mail-dovecot) d=6 ;;
+	nuntius) d=1 ;; nuntius-postfix) d=2 ;; nuntius-unbound) d=3 ;; nuntius-olefy) d=4 ;; nuntius-sogo) d=5 ;; nuntius-dovecot) d=6 ;;
 	esac
 	printf 'sha256:%064d\n' "$d"
 }
@@ -66,14 +66,14 @@ b=$tmp/x/nuntius
 images=$(compose_config "$b" --images | sort -u)
 for n in $names; do
 	case $images in
-	*"ghcr.io/keepia/$n:99.0.0@$(digest "$n")"*) pass ;;
+	*"ghcr.io/pklnx/$n:99.0.0@$(digest "$n")"*) pass ;;
 	*) fail "image $n" "not pinned: $images" ;;
 	esac
 done
 upstream=$(COMPOSE_PROFILES=control,edge,store,filter,groupware NUNTIUS_POSTGRES_PASSWORD=x \
 	docker compose --project-directory "$repo" -f "$repo/docker-compose.yml" --env-file "$repo/.env.example" config --images | grep '@sha256:' | sort -u)
-own=$(printf '%s\n' "$images" | grep -c '^ghcr.io/keepia/mail')
-if [ "$(printf '%s\n' "$images" | grep -v '^ghcr.io/keepia/mail' | sort -u)" = "$upstream" ] && [ "$own" -eq 6 ]; then
+own=$(printf '%s\n' "$images" | grep -c '^ghcr.io/pklnx/nuntius')
+if [ "$(printf '%s\n' "$images" | grep -v '^ghcr.io/pklnx/nuntius' | sort -u)" = "$upstream" ] && [ "$own" -eq 6 ]; then
 	pass
 else
 	fail "upstream images" "bundle: $images; repository: $upstream"
@@ -91,12 +91,12 @@ else
 fi
 
 # All six artifacts are recorded, and the three Dovecot consumers run this
-# release's mail-dovecot (pklnx/nuntius#38); no vendor Dovecot is left.
+# release's nuntius-dovecot (pklnx/nuntius#38); no vendor Dovecot is left.
 if cmp -s "$b/images.txt" "$digests"; then pass; else fail "artifact inventory" "images.txt differs from the six exact index digests"; fi
 for service in edge-addresses edge-dovecot store-dovecot; do
-	if [ "$(compose_config "$b" --format json | jq -r --arg s "$service" '.services[$s].image')" = "ghcr.io/keepia/mail-dovecot:99.0.0@$(digest mail-dovecot)" ]; then pass; else fail "mail-dovecot $service" "not this release's mail-dovecot"; fi
+	if [ "$(compose_config "$b" --format json | jq -r --arg s "$service" '.services[$s].image')" = "ghcr.io/pklnx/nuntius-dovecot:99.0.0@$(digest nuntius-dovecot)" ]; then pass; else fail "nuntius-dovecot $service" "not this release's nuntius-dovecot"; fi
 done
-if printf '%s\n' "$images" | grep -v '^ghcr.io/keepia/' | grep -qi dovecot; then fail "vendor Dovecot" "$images"; else pass; fi
+if printf '%s\n' "$images" | grep -v '^ghcr.io/pklnx/' | grep -qi dovecot; then fail "vendor Dovecot" "$images"; else pass; fi
 if NUNTIUS_DOVECOT_IMAGE=sha256:abc compose_config "$b" --images | grep -qx 'sha256:abc'; then
 	pass
 else
@@ -174,13 +174,13 @@ refused() {
 		pass
 	fi
 }
-grep -v '^mail-olefy ' "$digests" > "$tmp/missing.txt"
-{ cat "$digests"; echo "mail-other $(digest mail)"; } > "$tmp/unknown.txt"
-{ cat "$digests"; echo "mail $(digest mail-sogo)"; } > "$tmp/twice.txt"
-sed 's/^mail-sogo .*/mail-sogo sha256:abc/' "$digests" > "$tmp/short.txt"
+grep -v '^nuntius-olefy ' "$digests" > "$tmp/missing.txt"
+{ cat "$digests"; echo "nuntius-other $(digest nuntius)"; } > "$tmp/unknown.txt"
+{ cat "$digests"; echo "nuntius $(digest nuntius-sogo)"; } > "$tmp/twice.txt"
+sed 's/^nuntius-sogo .*/nuntius-sogo sha256:abc/' "$digests" > "$tmp/short.txt"
 refused "missing digest" 99.0.0 "$tmp/r" "$tmp/missing.txt"
-grep -v '^mail-dovecot ' "$digests" > "$tmp/missing-dovecot.txt"
-refused "missing mail-dovecot digest" 99.0.0 "$tmp/r" "$tmp/missing-dovecot.txt"
+grep -v '^nuntius-dovecot ' "$digests" > "$tmp/missing-dovecot.txt"
+refused "missing nuntius-dovecot digest" 99.0.0 "$tmp/r" "$tmp/missing-dovecot.txt"
 refused "unknown name" 99.0.0 "$tmp/r" "$tmp/unknown.txt"
 refused "a name twice" 99.0.0 "$tmp/r" "$tmp/twice.txt"
 refused "malformed digest" 99.0.0 "$tmp/r" "$tmp/short.txt"
@@ -212,20 +212,20 @@ else
 	grep -q 'still has a build:' "$tmp/log" && pass || fail "counter-proof: leftover build" "$(cat "$tmp/log")"
 fi
 s=$(source_copy digest)
-sed 's|\${NUNTIUS_OLEFY_IMAGE:-\${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-olefy:\${NUNTIUS_VERSION:-dev}}|${NUNTIUS_OLEFY_IMAGE:-ghcr.io/keepia/mail-olefy:latest}|' "$repo/docker-compose.yml" > "$s/docker-compose.yml"
+sed 's|\${NUNTIUS_OLEFY_IMAGE:-\${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-olefy:\${NUNTIUS_VERSION:-dev}}|${NUNTIUS_OLEFY_IMAGE:-ghcr.io/pklnx/nuntius-olefy:latest}|' "$repo/docker-compose.yml" > "$s/docker-compose.yml"
 if NUNTIUS_BUNDLE_SOURCE=$s sh "$bundle" 99.0.0 "$tmp/c2" "$digests" > "$tmp/log" 2>&1; then
 	fail "counter-proof: own image without a digest" "accepted"
 else
-	grep -q 'has no pinned mail-olefy' "$tmp/log" && pass || fail "counter-proof: own image without a digest" "$(cat "$tmp/log")"
+	grep -q 'has no pinned nuntius-olefy' "$tmp/log" && pass || fail "counter-proof: own image without a digest" "$(cat "$tmp/log")"
 fi
 
-# Each Dovecot consumer must run this release's mail-dovecot: a vendor
+# Each Dovecot consumer must run this release's nuntius-dovecot: a vendor
 # image (pinned by digest, so the other checks pass it) or an unpinned
-# mail-dovecot in any one of them is refused, as is a vendor Dovecot in
+# nuntius-dovecot in any one of them is refused, as is a vendor Dovecot in
 # another service. Alter the real input, without a Docker runtime.
 vendor=dovecot/dovecot:2.4.5@sha256:43c14def08a57f25107593cbcf64a0a6fbae84a7b9de7aa038513c9b21e91914
 for service in edge-addresses edge-dovecot store-dovecot; do
-	for image in "$vendor" '${NUNTIUS_DOVECOT_IMAGE:-ghcr.io/keepia/mail-dovecot:latest}'; do
+	for image in "$vendor" '${NUNTIUS_DOVECOT_IMAGE:-ghcr.io/pklnx/nuntius-dovecot:latest}'; do
 		s=$(source_copy "$service")
 		awk -v service="$service" -v image="$image" '
 			$0 == "  " service ":" { change = 1 }
@@ -235,18 +235,18 @@ for service in edge-addresses edge-dovecot store-dovecot; do
 			{ skip = 0; print }
 		' "$repo/docker-compose.yml" > "$s/docker-compose.yml"
 		if NUNTIUS_BUNDLE_SOURCE=$s sh "$bundle" 99.0.0 "$tmp/guard-$service" "$digests" > "$tmp/log" 2>&1; then
-			fail "mail-dovecot guard $service" "accepted $image"
+			fail "nuntius-dovecot guard $service" "accepted $image"
 		else
-			grep -q "must run this release's mail-dovecot" "$tmp/log" && pass || fail "mail-dovecot guard $service" "$(cat "$tmp/log")"
+			grep -q "must run this release's nuntius-dovecot" "$tmp/log" && pass || fail "nuntius-dovecot guard $service" "$(cat "$tmp/log")"
 		fi
 	done
 done
 s=$(source_copy other)
 printf '  extra:\n    image: %s\n' "$vendor" >> "$s/docker-compose.yml"
 if NUNTIUS_BUNDLE_SOURCE=$s sh "$bundle" 99.0.0 "$tmp/guard-other" "$digests" > "$tmp/log" 2>&1; then
-	fail "mail-dovecot guard: vendor in another service" "accepted"
+	fail "nuntius-dovecot guard: vendor in another service" "accepted"
 else
-	grep -q "must run this release's mail-dovecot" "$tmp/log" && pass || fail "mail-dovecot guard: vendor in another service" "$(cat "$tmp/log")"
+	grep -q "must run this release's nuntius-dovecot" "$tmp/log" && pass || fail "nuntius-dovecot guard: vendor in another service" "$(cat "$tmp/log")"
 fi
 
 # --- release-notes.sh (also test 15) ---------------------------------------
@@ -266,16 +266,16 @@ if out=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" 0.2.0 0.1.0 "$digests" 
 		*) fail "notes: $1" "'$2' missing" ;;
 		esac
 	}
-	contains "mail-dovecot image row" "| \`ghcr.io/keepia/mail-dovecot\` | \`0.2.0\`, \`latest\` | \`$(digest mail-dovecot)\` | linux/amd64, linux/arm64 |"
+	contains "nuntius-dovecot image row" "| \`ghcr.io/pklnx/nuntius-dovecot\` | \`0.2.0\`, \`latest\` | \`$(digest nuntius-dovecot)\` | linux/amd64, linux/arm64 |"
 	contains "Dovecot from source" "built from source"
-	contains "image row" "| \`ghcr.io/keepia/mail-postfix\` | \`0.2.0\`, \`latest\` | \`$(digest mail-postfix)\` | linux/amd64, linux/arm64 |"
+	contains "image row" "| \`ghcr.io/pklnx/nuntius-postfix\` | \`0.2.0\`, \`latest\` | \`$(digest nuntius-postfix)\` | linux/amd64, linux/arm64 |"
 	contains "0.x" "0.2.0 is not a working mail server"
 	contains "latest before 1.0" "can include breaking changes**: pin \`0.2.0\` or a digest"
 	contains "Docker 28" "Docker Engine 28 or later"
 	contains "upgrade" "Upgrade from 0.1.0"
-	contains "provenance" "gh attestation verify oci://ghcr.io/keepia/mail-postfix:0.2.0 --owner keepia"
+	contains "provenance" "gh attestation verify oci://ghcr.io/pklnx/nuntius-postfix:0.2.0 --owner pklnx"
 	contains "SBOM" "--predicate-type https://spdx.dev/Document/v2.3"
-	contains "licences" "| \`ghcr.io/keepia/mail-sogo\` | \`LicenseRef-PolyForm-Strict-1.0.0 AND GPL-2.0-or-later\` |"
+	contains "licences" "| \`ghcr.io/pklnx/nuntius-sogo\` | \`LicenseRef-PolyForm-Strict-1.0.0 AND GPL-2.0-or-later\` |"
 	contains "SOURCES.md" "(https://github.com/pklnx/nuntius/releases/download/v0.2.0/SOURCES.md)"
 	contains "attribution" "Mechanical snail from Nov 18th 2013 https://stackoverflow.com/a/20260030/4405656"
 	if printf '%s\n' "$out" | grep -Eq '(^|[^&[:alnum:]_/])#[0-9]'; then
@@ -356,7 +356,7 @@ for args in "v0.2.0 0.1.0" "0.2.0 v0.1.0"; do
 done
 if sh "$notes" 0.2.0 0.1.0 "$tmp/missing.txt" "$lic" > /dev/null 2>&1; then fail "notes: missing digest" "accepted"; else pass; fi
 
-if sh "$notes" 0.2.0 0.1.0 "$tmp/missing-dovecot.txt" "$lic" > /dev/null 2>&1; then fail "notes: missing mail-dovecot digest" "accepted"; else pass; fi
+if sh "$notes" 0.2.0 0.1.0 "$tmp/missing-dovecot.txt" "$lic" > /dev/null 2>&1; then fail "notes: missing nuntius-dovecot digest" "accepted"; else pass; fi
 
 echo "release-bundle-test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

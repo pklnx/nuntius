@@ -1,34 +1,34 @@
 # Rule 4 names an own image exactly as
-# ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail[-<name>][:<tag>], also as the
+# ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius[-<name>][:<tag>], also as the
 # default of the override; a name that only starts with ${NUNTIUS_REGISTRY
 # could default to another registry or to a different variable (#61, the
 # first two are Review B's probes on #60).
 services:
   a:
-    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-docker.io/evil}/mail:dev}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-docker.io/evil}/nuntius:dev}
     build: .
   b:
     image: ${NUNTIUS_X_IMAGE:-${NUNTIUS_REGISTRYX:-busybox}:latest}
     build: .
   c:
-    image: ${NUNTIUS_REGISTRY:-docker.io/evil}/mail:dev
+    image: ${NUNTIUS_REGISTRY:-docker.io/evil}/nuntius:dev
     build: .
   d:
-    image: ${NUNTIUS_REGISTRY}/mail:dev
+    image: ${NUNTIUS_REGISTRY}/nuntius:dev
     build: .
   e:
-    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/other:dev
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/other:dev
     build: .
   f:
-    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:dev}${X:-busybox}
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:dev}${X:-busybox}
     build: .
   g:
-    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-a:${OTHER:-dev}
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-a:${OTHER:-dev}
     build: .
   h:
-    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-a@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-a@sha256:0000000000000000000000000000000000000000000000000000000000000000
     build: .
   i:
-    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}.evil.example.org/mail:dev
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/pklnx}.evil.example.org/nuntius:dev
     build: .
 # want-lines: 7 10 13 16 19 22 25 28 31

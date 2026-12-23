@@ -148,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [keepia, postfix, unbound, olefy, sogo, dovecot]
+        image: [nuntius, postfix, unbound, olefy, sogo, dovecot]
         arch: [amd64, arm64]
     # The job env (tools/check-image-pins rule 5 allows nothing else here):
     # the build's bake inputs, defined once for the check step and the Build
@@ -181,7 +181,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Native bounded password verifier benchmarks
-        if: matrix.image == 'keepia'
+        if: matrix.image == 'nuntius'
         env:
           GOMAXPROCS: '2'
         run: go test -run '^$' -bench '^BenchmarkVerifyBounds$' -benchtime=3x -count=1 -benchmem ./internal/password
@@ -346,14 +346,14 @@ jobs:
           path: ${{ runner.temp }}/images
       - name: Load the images
         run: |
-          for name in keepia postfix unbound olefy sogo dovecot; do
+          for name in nuntius postfix unbound olefy sogo dovecot; do
             docker load -i "$RUNNER_TEMP/images/image-$name-${{ matrix.arch }}/image.tar"
           done
       # Each loaded image must be its build's output: verify compares the
       # local ID of every name with the build's digest and puts out the ID
       # (steps.<id>.outputs.image), which Compose then runs.
-      - id: keepia
-        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-keepia-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
+      - id: nuntius
+        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-nuntius-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
       - id: postfix
         run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-postfix-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
       - id: unbound
@@ -362,11 +362,11 @@ jobs:
         run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-olefy-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
       - id: sogo
         run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-sogo-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
-      # mail-dovecot, which edge and store Dovecot and edge-addresses run
+      # nuntius-dovecot, which edge and store Dovecot and edge-addresses run
       # (pklnx/nuntius#38).
       - id: dovecot
         run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-dovecot-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
-      # The Go verifier against mail-dovecot's doveadm pw, both ways, with
+      # The Go verifier against nuntius-dovecot's doveadm pw, both ways, with
       # the parameter and length bounds.
       - name: Native Dovecot password interoperability and bounds
         env:
@@ -374,16 +374,16 @@ jobs:
         run: sh scripts/edge-password-test.sh
       # Real Postfix against the edge service built from this checkout
       # (pklnx/nuntius#33): postmap and unauthenticated RCPT and relay checks;
-      # with mail-dovecot as SASL server over the edge auth socket
+      # with nuntius-dovecot as SASL server over the edge auth socket
       # (pklnx/nuntius#34): SMTP SASL, sender ownership, cross-group 553, null
       # sender and authenticated external deferral.
       - name: Native Postfix recipient, relay, SASL and sender checks (edge service)
         env:
-          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
           NUNTIUS_POSTFIX_TEST_IMAGE: ${{ steps.postfix.outputs.image }}
           NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
         run: sh scripts/edge-postfix-test.sh
-      # mail-dovecot with the shipped Lua passdb against the edge
+      # nuntius-dovecot with the shipped Lua passdb against the edge
       # service built from this checkout (pklnx/nuntius#34): the adapter and
       # service matrices, the configuration and include hardening, the idle
       # close order regression test (#4 step 0), the edge pair under load
@@ -391,7 +391,7 @@ jobs:
       # short soak, 5 rounds with a distinct rip per operation.
       - name: Native Dovecot authentication, idle close order, workload and soak (edge service)
         env:
-          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
           NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
           NUNTIUS_EDGE_SOAK: "5"
         run: sh scripts/edge-test.sh
@@ -401,7 +401,7 @@ jobs:
       # figures for edge-service.md, "Throughput tuning".
       - name: Native edge login throughput (384 MiB, 2 CPUs)
         env:
-          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
         run: bash scripts/edge-throughput-test.sh
       # nuntius-edge's workload in its Compose budget (pklnx/nuntius#35): the
       # largest replica, a login flood, six reloads, slow and idle clients
@@ -409,48 +409,48 @@ jobs:
       # competitor must pass, the os fallback is reported.
       - name: Native edge workload (384 MiB, 2 CPUs, reloads, slow clients)
         env:
-          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
         run: bash scripts/edge-workload-test.sh
       # Stock Dovecot reload under load (pklnx/nuntius#37, part 1 of #2) with
-      # the verified mail-dovecot image and the real gates of the verified
-      # Keepia image; results in docs/development/dovecot-reload.md.
+      # the verified nuntius-dovecot image and the real gates of the verified
+      # Nuntius image; results in docs/development/dovecot-reload.md.
       - name: Native Dovecot reload measurement
         env:
           NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
-          NUNTIUS_GATE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_GATE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
           GOENV: "off"
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: bash scripts/dovecot-reload-test.sh
       # The agent's Dovecot apply primitives (pklnx/nuntius#39, part 3 of #2)
-      # against the verified mail-dovecot image: sets and nuntius.conf through
+      # against the verified nuntius-dovecot image: sets and nuntius.conf through
       # doveconf -n, the doveadm HTTP API on its Unix socket (allowlist, keys,
       # who, proxyKick), marker and per-start token across reload and
-      # restart. The probe runs in the verified Keepia image.
+      # restart. The probe runs in the verified Nuntius image.
       - name: Native Dovecot apply primitives
         env:
           NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
-          NUNTIUS_GATE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_GATE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
           GOENV: "off"
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: bash scripts/dovecot-primitives-test.sh
       # The agent's Dovecot apply (pklnx/nuntius#40, part 4a): its Dovecot step
       # as a new agent per phase against real edge and store Dovecots of the
-      # verified mail-dovecot image (migration, first apply, data-only G,
+      # verified nuntius-dovecot image (migration, first apply, data-only G,
       # mail_crypt, deferral, refused set, API key, anvil restart). The test
-      # binary runs in the verified Keepia image.
+      # binary runs in the verified Nuntius image.
       - name: Native Dovecot apply (agent)
         env:
           NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
-          NUNTIUS_GATE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_GATE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
           GOENV: "off"
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: bash scripts/dovecot-apply-test.sh
       - name: Compose template (tests 6, 8-14, 22)
         env:
-          NUNTIUS_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
           NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
           NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
           NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
@@ -462,7 +462,7 @@ jobs:
       # apply, and status lists version 1 as applied.
       - name: ./nuntius migrate (test 7)
         env:
-          NUNTIUS_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
           NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
           NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
           NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
@@ -482,7 +482,7 @@ jobs:
       # postgres.
       - name: ./nuntius operator CLI (test 7b)
         env:
-          NUNTIUS_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
           NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
           NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
           NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
@@ -501,7 +501,7 @@ jobs:
       # is SQLSTATE 28P01. Any other exec failure counts as the loop.
       - name: ./nuntius with a wrong database password fails (test 7)
         env:
-          NUNTIUS_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
           NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
           NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
           NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
@@ -549,7 +549,7 @@ jobs:
       # synthetic one, then starts the bundle with --wait.
       - name: The release bundle starts (test 15b)
         env:
-          NUNTIUS_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
           NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
           NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
           NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
@@ -557,7 +557,7 @@ jobs:
           NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
         run: |
           digests=$RUNNER_TEMP/bundle-digests.txt
-          for n in mail mail-postfix mail-unbound mail-olefy mail-sogo mail-dovecot; do
+          for n in nuntius nuntius-postfix nuntius-unbound nuntius-olefy nuntius-sogo nuntius-dovecot; do
             echo "$n sha256:0000000000000000000000000000000000000000000000000000000000000000"
           done >"$digests"
           sh scripts/release-bundle.sh 99.0.0 "$RUNNER_TEMP/bundle" "$digests"

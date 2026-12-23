@@ -21,8 +21,8 @@ jobs:
           targets: ${{ env.BAKE_TARGET }}
           load: true
       - run: sh scripts/save.sh
-      - run: docker push ghcr.io/keepia/mail-postfix:dev
-      - run: docker --context x image tag ghcr.io/keepia/mail-postfix:dev ghcr.io/keepia/mail-postfix:x
+      - run: docker push ghcr.io/pklnx/nuntius-postfix:dev
+      - run: docker --context x image tag ghcr.io/pklnx/nuntius-postfix:dev ghcr.io/pklnx/nuntius-postfix:x
       - uses: ./.github/actions/push
       - id: verify
         env:

@@ -39,14 +39,14 @@
 # carries the store's apply contract (docs/development/agent.md, "Native
 # Dovecot apply fixture").
 #
-#   NUNTIUS_DOVECOT_TEST_IMAGE  verified mail-dovecot image ID
+#   NUNTIUS_DOVECOT_TEST_IMAGE  verified nuntius-dovecot image ID
 #   NUNTIUS_GATE_TEST_IMAGE     verified Keepia image ID (the test binary
 #                              runs in it, static)
 #
 # Every container, network and volume is created by this run and removed at
 # its end.
 set -euo pipefail
-: "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified mail-dovecot image ID}"
+: "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified nuntius-dovecot image ID}"
 : "${NUNTIUS_GATE_TEST_IMAGE:?set the verified Keepia image ID}"
 cd "$(dirname "$0")/.."
 for id in "$NUNTIUS_DOVECOT_TEST_IMAGE" "$NUNTIUS_GATE_TEST_IMAGE"; do

@@ -564,7 +564,7 @@ because the image has no curl. The tests use a fake `docker`
 (`cmd/nuntius/wrapper_test.go`).
 
 - **Image names:** `nuntius`'s `image:` in the Compose file must equal the
-  tag `make images` gives it, `$(REGISTRY)/mail:$(VERSION)`. `VERSION`
+  tag `make images` gives it, `$(REGISTRY)/nuntius:$(VERSION)`. `VERSION`
   defaults to `git describe --tags --always --dirty`, so the Compose file
   needs a variable for the tag, or `make images VERSION=…` must match the
   Compose file's default. A service with only `build:` resolves to
@@ -597,12 +597,12 @@ release (#5):
 
 | Image | Dockerfile | Runs as | Health probe |
 |---|---|---|---|
-| `ghcr.io/keepia/mail` (Keepia) | [`Dockerfile`](../../Dockerfile) | 65532, no capabilities | `nuntius healthcheck` (`/healthz` 200) |
-| `ghcr.io/keepia/mail-postfix` | [`images/postfix/Dockerfile`](../../images/postfix/Dockerfile) | root master with `CHOWN DAC_OVERRIDE FOWNER SETUID SETGID`, `chroot = n` everywhere | SMTP `220 ` greeting |
-| `ghcr.io/keepia/mail-unbound` | [`images/unbound/Dockerfile`](../../images/unbound/Dockerfile) | 10053, no capabilities | `unbound-control status` |
-| `ghcr.io/keepia/mail-olefy` | [`images/olefy/Dockerfile`](../../images/olefy/Dockerfile) | 10055, no capabilities | olefy's `PING` answered by `PONG` |
-| `ghcr.io/keepia/mail-sogo` | [`images/sogo/Dockerfile`](../../images/sogo/Dockerfile) | 10060, no capabilities | `GET /SOGo/` answered by an HTTP status line |
-| `ghcr.io/keepia/mail-dovecot` (edge and store Dovecot, `edge-addresses`; pklnx/nuntius#38) | [`images/dovecot/Dockerfile`](../../images/dovecot/Dockerfile) | 1000:1000, no setuid or setgid file; edge Dovecot runs `nuntius-dovecot-start edge` as 0:0 with five capabilities (pklnx/nuntius#49) | IMAP `* OK ` and LMTP `220 ` greetings |
+| `ghcr.io/pklnx/nuntius` (Keepia) | [`Dockerfile`](../../Dockerfile) | 65532, no capabilities | `nuntius healthcheck` (`/healthz` 200) |
+| `ghcr.io/pklnx/nuntius-postfix` | [`images/postfix/Dockerfile`](../../images/postfix/Dockerfile) | root master with `CHOWN DAC_OVERRIDE FOWNER SETUID SETGID`, `chroot = n` everywhere | SMTP `220 ` greeting |
+| `ghcr.io/pklnx/nuntius-unbound` | [`images/unbound/Dockerfile`](../../images/unbound/Dockerfile) | 10053, no capabilities | `unbound-control status` |
+| `ghcr.io/pklnx/nuntius-olefy` | [`images/olefy/Dockerfile`](../../images/olefy/Dockerfile) | 10055, no capabilities | olefy's `PING` answered by `PONG` |
+| `ghcr.io/pklnx/nuntius-sogo` | [`images/sogo/Dockerfile`](../../images/sogo/Dockerfile) | 10060, no capabilities | `GET /SOGo/` answered by an HTTP status line |
+| `ghcr.io/pklnx/nuntius-dovecot` (edge and store Dovecot, `edge-addresses`; pklnx/nuntius#38) | [`images/dovecot/Dockerfile`](../../images/dovecot/Dockerfile) | 1000:1000, no setuid or setgid file; edge Dovecot runs `nuntius-dovecot-start edge` as 0:0 with five capabilities (pklnx/nuntius#49) | IMAP `* OK ` and LMTP `220 ` greetings |
 
 Each Debian-based image lists its installed packages in
 `/usr/share/nuntius/packages.txt`; the Keepia image has none, because it is
@@ -836,7 +836,7 @@ replica with `scripts/edge-bootstrap-test.sh`
   indexes in `store-index`.
 - **Logs** go to journald (`NUNTIUS_LOG_DRIVER`, `local` on a host without
   it); the host keeps them 30 days.
-- **Own image names:** `${NUNTIUS_<NAME>_IMAGE:-${NUNTIUS_REGISTRY}/mail-<name>:${NUNTIUS_VERSION}}`
+- **Own image names:** `${NUNTIUS_<NAME>_IMAGE:-${NUNTIUS_REGISTRY}/nuntius-<name>:${NUNTIUS_VERSION}}`
   (`NUNTIUS_IMAGE` for Keepia). The registry name is the tag `make images`
   gives; the variable in front replaces it with an image ID, which the
   `compose` job uses. An own image is never pinned by digest here, or
@@ -922,7 +922,7 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   `NUNTIUS_POSTFIX_IMAGE`, `NUNTIUS_UNBOUND_IMAGE`, `NUNTIUS_OLEFY_IMAGE`,
   `NUNTIUS_SOGO_IMAGE`, `NUNTIUS_DOVECOT_IMAGE`), so nothing after the
   verification goes by tag. The Dovecot tests take the verified
-  `mail-dovecot` ID too (`NUNTIUS_DOVECOT_TEST_IMAGE`): the password
+  `nuntius-dovecot` ID too (`NUNTIUS_DOVECOT_TEST_IMAGE`): the password
   interoperability (`scripts/edge-password-test.sh`), the Postfix SASL
   checks, the edge Dovecot matrix, workload and soak, the reload
   measurement (`scripts/dovecot-reload-test.sh`) and the agent's Dovecot
@@ -987,7 +987,7 @@ no network, no daemon): `scripts/version-policy.sh LAST INPUT < prs.tsv`
 the first release, and `breaking` raises the minor version before 1.0),
 `scripts/release-bundle.sh VERSION OUTDIR DIGESTS [SOURCES_MD]` (the bundle
 `nuntius-VERSION.tar.gz`: Compose with every own image as
-`${NUNTIUS_<NAME>_IMAGE:-ghcr.io/keepia/mail-<name>:VERSION@sha256:…}` and no
+`${NUNTIUS_<NAME>_IMAGE:-ghcr.io/pklnx/nuntius-<name>:VERSION@sha256:…}` and no
 `build:`) and `scripts/release-notes.sh VERSION LAST DIGESTS LICENCES`.
 `tools/release-sources` (test 21 in `go test`)
 writes each row's SBOM and source list and the release's `sources.json`
@@ -1058,7 +1058,7 @@ lives, also under a skipped path.
    reported, because BuildKit expands variables in `ADD` sources;
 4. a Compose file: a service without `build:` has `image:
    name:tag@sha256:<64 hex>`; a service with `build:` names its image
-   exactly `${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail[-<name>]`, with an
+   exactly `${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius[-<name>]`, with an
    optional tag that is literal or `${NUNTIUS_VERSION:-<tag>}` (the whole
    name is matched, so `${NUNTIUS_REGISTRY:-docker.io/…}` or
    `${NUNTIUS_REGISTRYX:-…}` fails, #61), or as
@@ -1073,8 +1073,8 @@ lives, also under a skipped path.
    template is started only with `--pull never`, but a plain `up` without
    it would honour the key, and `always` would pull an own image by tag
    over the verified one. Dovecot runs only from the source-built
-   `mail-dovecot` (pklnx/nuntius#38): `edge-addresses`, `edge-dovecot` and
-   `store-dovecot` must name `${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot`
+   `nuntius-dovecot` (pklnx/nuntius#38): `edge-addresses`, `edge-dovecot` and
+   `store-dovecot` must name `${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-dovecot`
    (or `${NUNTIUS_DOVECOT_IMAGE:-<that name>}`), and any other image that
    names Dovecot, such as the vendor `dovecot/dovecot` pinned by digest,
    is reported;
@@ -1402,17 +1402,17 @@ lives, also under a skipped path.
      `eval`, `sh -c`, `source` or `xargs` (the findings name the form).
      `push-rehearsal` is `push` without the login, with the local registry
      service and a host-network builder (#75): it pushes by digest too,
-     to `localhost:5000/keepia/…` on the runner, so BuildKit's push path
+     to `localhost:5000/pklnx/…` on the runner, so BuildKit's push path
      runs in every dry run. Its setup-buildx step adds `network=host` to
      `driver-opts`; every other job keeps CI's bridge builder.
      The bake jobs' `BAKE_SET` holds exactly the release cache line, and in
      the push jobs the target's tags (the bare repository:
-     `ghcr.io/keepia/mail[-<name>]` in `push`,
-     `localhost:5000/keepia/mail[-<name>]` in `push-rehearsal`), the two
+     `ghcr.io/pklnx/nuntius[-<name>]` in `push`,
+     `localhost:5000/pklnx/nuntius[-<name>]` in `push-rehearsal`), the two
      outputs (`type=image,push-by-digest=true,name-canonical=true,push=true`
      and `type=oci,dest=pushed.tar`) and `attest=type=provenance,mode=max`;
      build mode checks what they resolve to (the build job's tags
-     `ghcr.io/keepia/mail[-<name>]:VERSION`, a push job's tags one of the
+     `ghcr.io/pklnx/nuntius[-<name>]:VERSION`, a push job's tags one of the
      two bare repositories, `push=true` and `push-by-digest=true`), and
      `VERSION` as X.Y.Z, and refuses a `pushed.tar` that exists in any
      form. The tags are bare because BuildKit refuses push-by-digest of a
@@ -1426,7 +1426,7 @@ lives, also under a skipped path.
      every arm64 row starts after every amd64 row has created its
      package; `push-rehearsal` runs the build job's whole strategy (each
      row pushes to its own runner's registry). In run 43420238830 two
-     rows of `mail-unbound` pushed while GHCR created the package, and
+     rows of one image pushed while GHCR created the package, and
      the arm64 row was refused with `denied`;
    - **`attest`, `attest-assets` and `release` have exact steps too**
      (#27 part 4b, #71 review B N2), the same way: the `dist` and `digest-*`
@@ -1521,9 +1521,9 @@ fixed lines above, and take no argument and no tag name:
   it; its config is the tested config, the build row's
   `containerimage.config.digest` (`$RUNNER_TEMP/tested/metadata.json`;
   `-verify-built` requires it and `-save` holds exactly it). The push
-  step's metadata must name exactly `<R>/mail[-<name>]:latest` (buildx's
-  name for the bare repository), with `R` `ghcr.io/keepia` or
-  `localhost:5000/keepia`. Then, once the tar has passed, it reads the row
+  step's metadata must name exactly `<R>/nuntius[-<name>]:latest` (buildx's
+  name for the bare repository), with `R` `ghcr.io/pklnx` or
+  `localhost:5000/pklnx`. Then, once the tar has passed, it reads the row
   back from that registry, the same check `-publish-index` runs per row:
   the index has its digest and the tar's bytes, holds the tar's
   `linux/<arch>` manifest, and its config is the tested config (anonymous
@@ -1534,7 +1534,7 @@ fixed lines above, and take no argument and no tag name:
   runbook treats the two differently (process.md, "Releases", step 5).
   The success line names the registry. It writes
   `$RUNNER_TEMP/digest/<target>-<arch>.json`, whose `repository` is where
-  the row was pushed: a rehearsal's `localhost:5000/keepia/…` record is
+  the row was pushed: a rehearsal's `localhost:5000/pklnx/…` record is
   refused by `-publish-index` and by `attest`'s subjects step.
 - `-publish-index` (`index`): checks every row's index and config in
   GHCR, then creates `<image>:X.Y.Z` with the version annotation; an
@@ -1714,9 +1714,9 @@ publishes a release from `main`, started by hand; the runbook is in
 | `version` | both | started on main; the pull requests since the last release, the version (`scripts/version-policy.sh LAST INPUT < prs.tsv`); the tag and release do not exist yet; the images and their tags |
 | `build` | both | each image × amd64/arm64, cold: CI's build row (check, bake, verify, image tests, the saved and checked tar), `packages.txt`, syft v1.57.1 on the tar, `tools/release-sources row`; writes the release cache (`mode=min` for SOGo/Dovecot, `max` for the other four) |
 | `push-rehearsal` | dry run | `push` without the login: pushes by digest to its own `registry` service on `127.0.0.1:5000` (pinned, loopback only, host-network builder), so BuildKit's push path runs; nothing leaves the runner |
-| `push` | real run | the amd64 rows: rebuilds from the release cache and pushes by digest under the bare repository `ghcr.io/keepia/mail[-<name>]` (no tag); `-verify-pushed`: the pushed config is the tested config, read back from GHCR |
+| `push` | real run | the amd64 rows: rebuilds from the release cache and pushes by digest under the bare repository `ghcr.io/pklnx/nuntius[-<name>]` (no tag); `-verify-pushed`: the pushed config is the tested config, read back from GHCR |
 | `push-arm64` | real run | `push` for the arm64 rows, after every amd64 row, so the two architectures of a package never push at once (#77) |
-| `index` | real run | `-publish-index`: `ghcr.io/keepia/mail[-<name>]:X.Y.Z` with both platforms |
+| `index` | real run | `-publish-index`: `ghcr.io/pklnx/nuntius[-<name>]:X.Y.Z` with both platforms |
 | `bundle` | both | `tools/release-sources release` (12 SBOMs, `sources.json`, `SOURCES.md`), the bundle, the notes head `notes.md`, and `SHA256SUMS`, which names exactly the other files; a dry run pins the placeholder digest `sha256:0…0`, a real run asserts that none is left |
 | `attest` | real run | provenance of each image index, the SBOM of each platform manifest (`actions/attest`, GitHub's attestation API) |
 | `attest-assets` | real run | provenance of every release asset |
@@ -1731,7 +1731,7 @@ always pins every image by digest. No other tag exists.
 **The provenance subject names `@latest`.** The push rows push by digest
 under the bare repository (BuildKit refuses push-by-digest of a tagged
 name, #75), so BuildKit's own provenance attestation of each platform
-image (`attest=type=provenance,mode=max`) names its subject `pkg:docker/ghcr.io/keepia/mail[-<name>]@latest?platform=linux%2F<arch>`:
+image (`attest=type=provenance,mode=max`) names its subject `pkg:docker/ghcr.io/pklnx/nuntius[-<name>]@latest?platform=linux%2F<arch>`:
 BuildKit's name for a repository without a tag. It moves no tag (the
 push writes none) and the subject's digest is the binding part; a reader
 of an old release's provenance sees `latest` there, not `X.Y.Z`.
@@ -1739,14 +1739,14 @@ of an old release's provenance sees `latest` there, not `X.Y.Z`.
 **Verify** an image's provenance and a platform image's SBOM:
 
 ```sh
-gh attestation verify oci://ghcr.io/keepia/mail-postfix:0.1.0 --owner keepia
-gh attestation verify oci://ghcr.io/keepia/mail-postfix@<platform digest> --owner keepia \
+gh attestation verify oci://ghcr.io/pklnx/nuntius-postfix:0.2.0 --owner pklnx
+gh attestation verify oci://ghcr.io/pklnx/nuntius-postfix@<platform digest> --owner pklnx \
   --predicate-type https://spdx.dev/Document/v2.3
 ```
 
 **Labels.** Each own image carries its own `org.opencontainers.image.licenses`
 (`docker-bake.hcl`; `tools/release-sources` fails on a target without
-one) and `io.github.keepia.sources`, the URL of the release's
+one) and `io.github.pklnx.nuntius.sources`, the URL of the release's
 `SOURCES.md`.
 
 **Pinned by hand.** The actions of `release.yml` are pinned in the tool too

@@ -28,12 +28,12 @@ jobs:
       - name: Smoke, health and reload tests
         run: |
           docker pull mirror.gcr.io/library/busybox:latest
-          docker tag mirror.gcr.io/library/busybox:latest ghcr.io/keepia/mail-postfix:dev
+          docker tag mirror.gcr.io/library/busybox:latest ghcr.io/pklnx/nuntius-postfix:dev
           make image-test IMAGE=postfix VERSION=dev
       - env:
           BAKE_METADATA: ${{ steps.build.outputs.metadata }}
         run: GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
       - name: Save the image
         run: |
-          docker tag mirror.gcr.io/library/busybox:latest ghcr.io/keepia/mail-postfix:dev
-          docker save ghcr.io/keepia/mail-postfix:dev | zstd -q -T0 -o "$RUNNER_TEMP/image-postfix.tar.zst"
+          docker tag mirror.gcr.io/library/busybox:latest ghcr.io/pklnx/nuntius-postfix:dev
+          docker save ghcr.io/pklnx/nuntius-postfix:dev | zstd -q -T0 -o "$RUNNER_TEMP/image-postfix.tar.zst"

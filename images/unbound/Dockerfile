@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # Unbound for the edge, filter and control roles:
-# ghcr.io/keepia/mail-unbound (#5 plan, "Per-image decisions"). Build
+# ghcr.io/pklnx/nuntius-unbound (#5 plan, "Per-image decisions"). Build
 # context: images/ (docker-bake.hcl).
 #
 # It runs as the fixed uid 10053 with no capabilities: Docker sets

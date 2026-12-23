@@ -6,11 +6,11 @@ services:
     image: ${NUNTIUS_IMAGE:-busybox:latest}
     build: .
   b:
-    image: ${NUNTIUS_B_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-b:dev}-x
+    image: ${NUNTIUS_B_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-b:dev}-x
     build: .
   c:
-    image: ${OTHER_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-c:dev}
+    image: ${OTHER_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-c:dev}
     build: .
   d:
-    image: ${NUNTIUS_D_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-d:dev}
+    image: ${NUNTIUS_D_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-d:dev}
 # want-lines: 5 8 11 14

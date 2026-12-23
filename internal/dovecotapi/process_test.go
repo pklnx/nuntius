@@ -10,7 +10,7 @@ import (
 	"github.com/pklnx/nuntius/internal/testwait"
 )
 
-// The answer shape is the one measured against mail-dovecot 2.4.5
+// The answer shape is the one measured against nuntius-dovecot 2.4.5
 // (pklnx/nuntius#40): every column a string.
 func processRow(name string, pid int) string {
 	return fmt.Sprintf(`{"name":%q,"pid":"%d","available_count":"63","total_count":"64","idle_start":"0","last_status_update":"1797320577","last_kill_sent":"0"}`, name, pid)

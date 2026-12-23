@@ -150,7 +150,7 @@ payload or exception text:
 | `verdict` | `tempfail`, or `auth_failed` to an LMTP lookup |
 | `exception` | any other Lua error |
 
-The JSON code comes from the `mail-dovecot` image, loaded as text from
+The JSON code comes from the `nuntius-dovecot` image, loaded as text from
 fixed root-owned paths and never through `package.path`: rxi/json.lua
 behind Keepia's adapter (`images/dovecot/json-adapter.lua`,
 [Dovecot source](dovecot-source.md)), which encodes only the request
@@ -188,7 +188,7 @@ step 0, cause H1). The counters `closes_client_first` and
 `closes_server_idle` (status socket) record who closed each connection,
 classified from the last read (end of file or the idle deadline); a close
 after a `Connection: close` answer counts as neither.
-`TestDovecotIdleCloseOrder` checks the order with `mail-dovecot`.
+`TestDovecotIdleCloseOrder` checks the order with `nuntius-dovecot`.
 
 ### Admission and resource limits
 
@@ -670,7 +670,7 @@ lookup within 1 s holds. Most of the flood's answers are immediate
 production-cost Argon2id hashes (`edge-probe -mode init-local
 -argon2id`; the writer hashes each distinct password once and returns
 each 64 MiB array before the next, peak 68–70 MiB in its 128 MiB
-container) and `mail-dovecot` with the production `dovecot.conf` in
+container) and `nuntius-dovecot` with the production `dovecot.conf` in
 `edge-dovecot`'s runtime and limits (256 MiB, pids 128; "Privileges"). After one LMTP
 lookup, for 30 s, 40 real IMAP connections log in and stay open (served
 by the `process_min_avail` `imap-login` processes, up to 64 connections
@@ -824,11 +824,11 @@ the `compose` job with the verified Keepia, Postfix and Dovecot images:
 ```sh
 NUNTIUS_EDGE_TEST_IMAGE=sha256:<verified nuntius image ID> \
 NUNTIUS_POSTFIX_TEST_IMAGE=sha256:<verified postfix image ID> \
-NUNTIUS_DOVECOT_TEST_IMAGE=sha256:<verified mail-dovecot image ID> \
+NUNTIUS_DOVECOT_TEST_IMAGE=sha256:<verified nuntius-dovecot image ID> \
   sh scripts/edge-postfix-test.sh
 ```
 
-With `mail-dovecot` (the verified image Compose runs) as Postfix's SASL server
+With `nuntius-dovecot` (the verified image Compose runs) as Postfix's SASL server
 over the service's auth socket and the shipped `nuntius.lua`, it also checks
 on a submission-style port: SMTP SASL (`235`; `535 5.7.8` for alias,
 alias-domain, catch-all-only, disabled, inactive-domain, SMTP-off, unknown
@@ -840,7 +840,7 @@ send-as `250`; an alias, an unlisted name and a mailbox of another group
 authenticated external recipient, deferred with `450` for the canonical and
 the null sender (there is no outbound delivery yet).
 
-`scripts/edge-test.sh` runs `mail-dovecot` with the shipped Lua against
+`scripts/edge-test.sh` runs `nuntius-dovecot` with the shipped Lua against
 a fake peer (`TestDovecotAdapter`, `TestDovecotAdapterWithoutService`: every
 contract violation, route field, transport failure and timeout is
 temporary and logged by class only) and against the real service
@@ -869,7 +869,7 @@ log:
 
 ```sh
 NUNTIUS_EDGE_TEST_IMAGE=sha256:<verified nuntius image ID> \
-NUNTIUS_DOVECOT_TEST_IMAGE=sha256:<verified mail-dovecot image ID> sh scripts/edge-test.sh
+NUNTIUS_DOVECOT_TEST_IMAGE=sha256:<verified nuntius-dovecot image ID> sh scripts/edge-test.sh
 NUNTIUS_EDGE_TEST_IMAGE=sha256:<verified nuntius image ID> bash scripts/edge-throughput-test.sh
 ```
 

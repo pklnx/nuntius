@@ -3,10 +3,10 @@
 # registry name.
 services:
   nuntius:
-    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
     build: .
   edge-postfix:
-    image: ${NUNTIUS_POSTFIX_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-postfix:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_POSTFIX_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-postfix:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: postfix/Dockerfile

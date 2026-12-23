@@ -27,7 +27,7 @@ jobs:
           file: build.txt
           build-contexts: base=docker-image://debian:trixie-slim
       - run: docker buildx build --build-context base=docker-image://debian:trixie-slim -f build.txt https://example.invalid/repo.git#main
-      - run: docker buildx build --load -f build.txt -t ghcr.io/keepia/mail-postfix:dev .
+      - run: docker buildx build --load -f build.txt -t ghcr.io/pklnx/nuntius-postfix:dev .
       - run: docker buildx ba""ke --load --file=m.txt postfix
       - id: verify
         env:

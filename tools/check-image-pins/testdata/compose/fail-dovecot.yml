@@ -1,16 +1,16 @@
-# Dovecot only from mail-dovecot (pklnx/nuntius#38): a consumer on the vendor
+# Dovecot only from nuntius-dovecot (pklnx/nuntius#38): a consumer on the vendor
 # image (pinned, so rule 4 alone passes it), on another own image or on a
 # look-alike name, and a vendor Dovecot in any other service.
 services:
   edge-addresses:
     image: dovecot/dovecot:2.4.5@sha256:43c14def08a57f25107593cbcf64a0a6fbae84a7b9de7aa038513c9b21e91914
   edge-dovecot:
-    image: ${NUNTIUS_POSTFIX_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-postfix:${NUNTIUS_VERSION:-dev}}
+    image: ${NUNTIUS_POSTFIX_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-postfix:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: postfix/Dockerfile
   store-dovecot:
-    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecotx:dev}
+    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-dovecotx:dev}
     build:
       context: images
       dockerfile: dovecot/Dockerfile
