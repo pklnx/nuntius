@@ -40,6 +40,7 @@ type fixture struct {
 	s                *Service
 	p                *desiredstate.Publisher
 	keys             *secrets.Keyring
+	cfg              secrets.Config
 	clock            atomic.Int64
 	leaf             *x509.Certificate
 	sid              int64
@@ -67,7 +68,8 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{st: st, sql: conn}
 	f.clock.Store(time.Now().UTC().Truncate(time.Second).Unix())
 	now := f.now()
-	keys, err := secrets.Bootstrap(ctx, st, secrets.Config{KEKFile: filepath.Join(t.TempDir(), "kek"), Now: f.now})
+	f.cfg = secrets.Config{KEKFile: filepath.Join(t.TempDir(), "kek"), Now: f.now}
+	keys, err := secrets.Bootstrap(ctx, st, f.cfg)
 	must(t, err)
 	f.keys = keys.Keyring
 	must(t, pki.Reissue(ctx, st, f.keys, now))
