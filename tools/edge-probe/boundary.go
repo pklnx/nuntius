@@ -31,7 +31,7 @@ var edgeSockets = []edgeSocket{
 // its own credentials. Every other caller (-service other) reaches none.
 // In edge Dovecot the probe runs as the container's root, which has neither
 // group 2526 nor DAC_OVERRIDE: only the auth workers reach the auth socket
-// (keepia/mail#49; -mode identities replays them).
+// (pklnx/nuntius#49; -mode identities replays them).
 var boundaryReach = map[string][]string{
 	"keepia-edge":  {"auth", "maps", "status"},
 	"edge-dovecot": {},

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/mail/internal/desiredstate"
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 func TestAgentUsersStreaming(t *testing.T) {

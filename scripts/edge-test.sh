@@ -1,13 +1,13 @@
 #!/bin/sh
 # The source-built Dovecot (mail-dovecot) with the shipped Lua passdb
 # against the real edge service (keepia-mail edge), synthetic signed
-# replicas only (keepia/mail#34): the adapter and service matrices, the
+# replicas only (pklnx/nuntius#34): the adapter and service matrices, the
 # configuration and include hardening, the idle close order regression test,
 # the login flood through the production dovecot.conf (#46 B1), the edge
 # pair under load with Argon2id hashes, real IMAP connections and LMTP
-# latency (TestDovecotWorkload, keepia/mail#35), edge Dovecot's privilege
+# latency (TestDovecotWorkload, pklnx/nuntius#35), edge Dovecot's privilege
 # split under the production runtime (TestEdgeDovecotPrivileges with the
-# kick and forged-CONNECT checks, TestEdgeDovecotListeners; keepia/mail#49)
+# kick and forged-CONNECT checks, TestEdgeDovecotListeners; pklnx/nuntius#49)
 # and the short soak (KEEPIA_EDGE_SOAK rounds, default 5; 0 skips it).
 # Both images are used by their verified IDs; nothing is pulled.
 set -eu

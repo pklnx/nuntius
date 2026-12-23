@@ -11,7 +11,7 @@ import (
 
 	"testing"
 
-	"github.com/keepia/mail/tools/internal/dockerfile"
+	"github.com/pklnx/nuntius/tools/internal/dockerfile"
 )
 
 // Test 21 (#27): release-sources on fixtures shaped like syft v1.57.1's
@@ -46,7 +46,7 @@ func syftJSON(t *testing.T, config string, debs []deb, gomods ...string) []byte 
 	for _, m := range gomods {
 		name, version, _ := strings.Cut(m, "@")
 		arts = append(arts, map[string]any{"type": "go-module", "name": name, "version": version, "metadataType": "go-module-buildinfo-entry",
-			"metadata": map[string]any{"goCompiledVersion": "go1.27.4", "h1Digest": "h1:x=", "mainModule": "github.com/keepia/mail"}})
+			"metadata": map[string]any{"goCompiledVersion": "go1.27.4", "h1Digest": "h1:x=", "mainModule": "github.com/pklnx/nuntius"}})
 	}
 	return mustJSON(t, map[string]any{"artifacts": arts, "source": map[string]any{"type": "image", "metadata": map[string]any{"imageID": config}}})
 }
@@ -85,7 +85,7 @@ func packagesTxt(debs []deb) []byte {
 }
 
 func labels(version string) map[string]string {
-	return map[string]string{licenceKey: "LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause", sourcesKey: "https://github.com/keepia/mail/releases/download/v" + version + "/SOURCES.md"}
+	return map[string]string{licenceKey: "LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause", sourcesKey: "https://github.com/pklnx/nuntius/releases/download/v" + version + "/SOURCES.md"}
 }
 
 const unboundDockerfile = `# syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
@@ -132,11 +132,11 @@ func TestRow(t *testing.T) {
 		urls[c.Name] = c.URL
 	}
 	for name, want := range map[string]string{
-		"bash":        "https://snapshot.debian.org/package/bash/5.2.37-2/",           // a binNMU: the Source: version
-		"libc6":       "https://snapshot.debian.org/package/glibc/2.41-12%2Bdeb13u4/", // no source version: its own
-		"unbound":     "https://snapshot.debian.org/package/unbound/1.22.0-2/",        // no Source: field
-		"libssl3t64":  "https://snapshot.debian.org/package/openssl/3.5.4-1~deb13u1/", // ~ stays
-		"keepia/mail": "https://github.com/keepia/mail/tree/" + commit,
+		"bash":          "https://snapshot.debian.org/package/bash/5.2.37-2/",           // a binNMU: the Source: version
+		"libc6":         "https://snapshot.debian.org/package/glibc/2.41-12%2Bdeb13u4/", // no source version: its own
+		"unbound":       "https://snapshot.debian.org/package/unbound/1.22.0-2/",        // no Source: field
+		"libssl3t64":    "https://snapshot.debian.org/package/openssl/3.5.4-1~deb13u1/", // ~ stays
+		"pklnx/nuntius": "https://github.com/pklnx/nuntius/tree/" + commit,
 	} {
 		if urls[name] != want {
 			t.Errorf("%s: %q, want %q", name, urls[name], want)
@@ -257,7 +257,7 @@ func TestKeepiaRow(t *testing.T) {
 	}
 	in := rowInput{target: "keepia", platform: "linux/arm64", version: "0.1.0", commit: commit,
 		tested: []byte(`{"keepia":{"containerimage.config.digest":"` + cfgA + `"}}`),
-		syft:   syftJSON(t, cfgA, base, "github.com/jackc/pgx/v5@v5.11.0", "github.com/BurntSushi/toml@v1.5.0", "stdlib@go1.27.4", "github.com/keepia/mail@UNKNOWN"),
+		syft:   syftJSON(t, cfgA, base, "github.com/jackc/pgx/v5@v5.11.0", "github.com/BurntSushi/toml@v1.5.0", "stdlib@go1.27.4", "github.com/pklnx/nuntius@UNKNOWN"),
 		spdx:   spdxJSON(t), dockerfile: root, dockerfilePath: "Dockerfile", labels: labels("0.1.0")}
 	_, src, f := buildRow(in)
 	if len(f) > 0 {

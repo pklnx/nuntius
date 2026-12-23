@@ -6,7 +6,7 @@ import (
 	"net/netip"
 	"testing"
 
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 func configurationState(t *testing.T, d *testDB) [4]int64 {

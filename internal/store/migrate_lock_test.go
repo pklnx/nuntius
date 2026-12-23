@@ -11,9 +11,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/store/storetest"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // holdMigrationLock takes the migration lock on a connection of its own to

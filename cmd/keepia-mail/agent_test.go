@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/mail/internal/agent"
+	"github.com/pklnx/nuntius/internal/agent"
 )
 
 func TestAgentCommandIndependentConfiguration(t *testing.T) {

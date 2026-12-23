@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/agentprotocol"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func TestAgentFetchBoundsRedirectsAndCancellation(t *testing.T) {

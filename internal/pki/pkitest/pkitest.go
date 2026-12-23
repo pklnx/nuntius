@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 // Keys is a set of the four anchors with their keys (pki.AnchorKeys).

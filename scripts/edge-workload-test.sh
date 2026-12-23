@@ -1,5 +1,5 @@
 #!/bin/bash
-# The native workload of keepia-edge (keepia/mail#35): internal/edge's
+# The native workload of keepia-edge (pklnx/nuntius#35): internal/edge's
 # TestEdgeWorkload, compiled from this checkout, in a fresh container per
 # variant with keepia-edge's Compose budget (384 MiB without swap, 2 CPUs
 # at weight 256, pids 128, GOMAXPROCS=2, read-only, uid 65532, no network),

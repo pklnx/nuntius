@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/password"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/password"
 )
 
 // Auth HTTP v1 (edge-service.md, "Dovecot authentication"): the Lua passdb

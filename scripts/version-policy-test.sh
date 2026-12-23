@@ -2,9 +2,9 @@
 # Test 14 (#27): scripts/version-policy.sh with TSV fixtures, and the
 # behaviour of the shared scripts/next-version.sh that the policy and the
 # release workflow rely on (last, base, pr, next, summary), including
-# .github/previous-release in a repository without tags. keepia/archive's
+# .github/previous-release in a repository without tags. pklnx/archivum's
 # next-version-test.sh is not vendored: its last sections test
-# keepia/archive's own release scripts (docs/development/index.md, "Shared
+# pklnx/archivum's own release scripts (docs/development/index.md, "Shared
 # scripts"). No network.
 #
 # Usage: scripts/version-policy-test.sh

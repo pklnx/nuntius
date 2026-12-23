@@ -19,8 +19,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // testMapPolicy is mapPolicy with the test process's group: only the numeric

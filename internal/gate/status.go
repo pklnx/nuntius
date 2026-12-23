@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/keepia/mail/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 // MaxStatusBytes is the maximum status JSON body length.

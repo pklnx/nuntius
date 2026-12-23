@@ -12,13 +12,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/mail/internal/agentapi"
-	"github.com/keepia/mail/internal/config"
-	"github.com/keepia/mail/internal/controlgate"
-	"github.com/keepia/mail/internal/desiredstate"
-	"github.com/keepia/mail/internal/secrets"
-	"github.com/keepia/mail/internal/server"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/agentapi"
+	"github.com/pklnx/nuntius/internal/config"
+	"github.com/pklnx/nuntius/internal/controlgate"
+	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/secrets"
+	"github.com/pklnx/nuntius/internal/server"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 func newServeCmd(o options) *cobra.Command {

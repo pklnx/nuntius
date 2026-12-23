@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please report security problems **privately** through
-[GitHub's private vulnerability reporting](https://github.com/keepia/mail/security/advisories/new).
+[GitHub's private vulnerability reporting](https://github.com/pklnx/nuntius/security/advisories/new).
 Do not open a public issue.
 
 Include what you found, how to reproduce it and what an attacker could do with it.

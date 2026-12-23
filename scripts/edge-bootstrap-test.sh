@@ -1,6 +1,6 @@
 #!/bin/bash
-# Test-only provisioning of keepia-edge (keepia/mail#35). Until the agent
-# (keepia/mail#2) writes the edge's identity and replica, keepia-edge in a
+# Test-only provisioning of keepia-edge (pklnx/nuntius#35). Until the agent
+# (pklnx/nuntius#2) writes the edge's identity and replica, keepia-edge in a
 # started template waits: status `waiting`, health 503, so Docker shows it
 # unhealthy and `up --wait` fails. This writes a synthetic signed replica
 # (tools/edge-probe init-local; all records synthetic) into the project's

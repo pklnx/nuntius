@@ -100,7 +100,7 @@ jobs:
         with:
           go-version-file: go.mod
       # The Go toolchain check that the Dockerfile runs, with its own tests
-      # (scripts/check-go-toolchain.sh, byte-identical with keepia/archive).
+      # (scripts/check-go-toolchain.sh, byte-identical with pklnx/archivum).
       - run: sh scripts/check-go-toolchain-test.sh
       # The shell scripts that are tested without Docker: check-source with
       # source-listing.sh, the SOGo stop wrapper keepia-sogod (#55), the
@@ -306,9 +306,9 @@ jobs:
       matrix:
         arch: [amd64, arm64]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    # About 21 minutes with the edge tests of keepia/mail#34 (CI run
+    # About 21 minutes with the edge tests of pklnx/nuntius#34 (CI run
     # 47558544915: 20.5 on amd64, 21.2 on arm64; 9 before them);
-    # keepia/mail#35's workload, Dovecot pair and tests 12 and 22 add
+    # pklnx/nuntius#35's workload, Dovecot pair and tests 12 and 22 add
     # about 3 minutes locally (arm64: workload 71 s, Dovecot pair 43 s);
     # the Dovecot reload measurement of #37 took 18.6 minutes on arm64 (full
     # run) and 26.6 minutes on amd64 (until an early exit) in CI run
@@ -363,7 +363,7 @@ jobs:
       - id: sogo
         run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-sogo-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
       # mail-dovecot, which edge and store Dovecot and edge-addresses run
-      # (keepia/mail#38).
+      # (pklnx/nuntius#38).
       - id: dovecot
         run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-dovecot-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
       # The Go verifier against mail-dovecot's doveadm pw, both ways, with
@@ -373,9 +373,9 @@ jobs:
           KEEPIA_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
         run: sh scripts/edge-password-test.sh
       # Real Postfix against the edge service built from this checkout
-      # (keepia/mail#33): postmap and unauthenticated RCPT and relay checks;
+      # (pklnx/nuntius#33): postmap and unauthenticated RCPT and relay checks;
       # with mail-dovecot as SASL server over the edge auth socket
-      # (keepia/mail#34): SMTP SASL, sender ownership, cross-group 553, null
+      # (pklnx/nuntius#34): SMTP SASL, sender ownership, cross-group 553, null
       # sender and authenticated external deferral.
       - name: Native Postfix recipient, relay, SASL and sender checks (edge service)
         env:
@@ -384,10 +384,10 @@ jobs:
           KEEPIA_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
         run: sh scripts/edge-postfix-test.sh
       # mail-dovecot with the shipped Lua passdb against the edge
-      # service built from this checkout (keepia/mail#34): the adapter and
+      # service built from this checkout (pklnx/nuntius#34): the adapter and
       # service matrices, the configuration and include hardening, the idle
       # close order regression test (#4 step 0), the edge pair under load
-      # with real IMAP connections and LMTP latency (keepia/mail#35) and the
+      # with real IMAP connections and LMTP latency (pklnx/nuntius#35) and the
       # short soak, 5 rounds with a distinct rip per operation.
       - name: Native Dovecot authentication, idle close order, workload and soak (edge service)
         env:
@@ -403,7 +403,7 @@ jobs:
         env:
           KEEPIA_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
         run: bash scripts/edge-throughput-test.sh
-      # keepia-edge's workload in its Compose budget (keepia/mail#35): the
+      # keepia-edge's workload in its Compose budget (pklnx/nuntius#35): the
       # largest replica, a login flood, six reloads, slow and idle clients
       # at every connection bound; the gc strategy alone and with a CPU
       # competitor must pass, the os fallback is reported.
@@ -411,7 +411,7 @@ jobs:
         env:
           KEEPIA_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
         run: bash scripts/edge-workload-test.sh
-      # Stock Dovecot reload under load (keepia/mail#37, part 1 of #2) with
+      # Stock Dovecot reload under load (pklnx/nuntius#37, part 1 of #2) with
       # the verified mail-dovecot image and the real gates of the verified
       # Keepia image; results in docs/development/dovecot-reload.md.
       - name: Native Dovecot reload measurement
@@ -422,7 +422,7 @@ jobs:
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: bash scripts/dovecot-reload-test.sh
-      # The agent's Dovecot apply primitives (keepia/mail#39, part 3 of #2)
+      # The agent's Dovecot apply primitives (pklnx/nuntius#39, part 3 of #2)
       # against the verified mail-dovecot image: sets and keepia.conf through
       # doveconf -n, the doveadm HTTP API on its Unix socket (allowlist, keys,
       # who, proxyKick), marker and per-start token across reload and
@@ -435,7 +435,7 @@ jobs:
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: bash scripts/dovecot-primitives-test.sh
-      # The agent's Dovecot apply (keepia/mail#40, part 4a): its Dovecot step
+      # The agent's Dovecot apply (pklnx/nuntius#40, part 4a): its Dovecot step
       # as a new agent per phase against real edge and store Dovecots of the
       # verified mail-dovecot image (migration, first apply, data-only G,
       # mail_crypt, deferral, refused set, API key, anvil restart). The test
@@ -544,7 +544,7 @@ jobs:
       # project after the template is down. release-bundle.sh pins
       # placeholder digests; the KEEPIA_*_IMAGE overrides give Compose the
       # verified image IDs, so nothing is pulled or built. keepia-edge is
-      # healthy only with a replica, which the agent (keepia/mail#2) will
+      # healthy only with a replica, which the agent (pklnx/nuntius#2) will
       # write: the test-only bootstrap from the checkout provisions a
       # synthetic one, then starts the bundle with --wait.
       - name: The release bundle starts (test 15b)

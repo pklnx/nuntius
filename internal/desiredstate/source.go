@@ -11,9 +11,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // MaxSourceBytes bounds the serialized durable source before hydration.

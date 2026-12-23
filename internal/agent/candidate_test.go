@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/agentprotocol"
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/gate"
-	"github.com/keepia/mail/internal/gatebundle"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/gate"
+	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 func snapshotOutputs(t *testing.T, c Config) map[string]string {

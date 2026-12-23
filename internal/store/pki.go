@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/keepia/mail/internal/store/db"
+	"github.com/pklnx/nuntius/internal/store/db"
 )
 
 // CRLChannel is the PostgreSQL notification channel of a committed list

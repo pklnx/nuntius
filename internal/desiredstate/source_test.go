@@ -6,7 +6,7 @@ import (
 	"net/netip"
 	"testing"
 
-	"github.com/keepia/mail/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/edgereplica"
 )
 
 func sourceFixture() source {

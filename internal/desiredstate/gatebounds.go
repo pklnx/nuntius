@@ -3,8 +3,8 @@ package desiredstate
 import (
 	"crypto/x509"
 
-	"github.com/keepia/mail/internal/gatebundle"
-	"github.com/keepia/mail/internal/pki"
+	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 // validateStoreGateSize follows the role/chain/list validation in ValidateStore.

@@ -11,8 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // holdLock takes pg_advisory_xact_lock(class, key) in a transaction on a

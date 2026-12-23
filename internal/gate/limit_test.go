@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // U20: at the cap the next connection is closed at once; 25 refusals in

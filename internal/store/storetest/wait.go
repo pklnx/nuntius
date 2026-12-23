@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // LockWaitQuery is true while a backend of the current database other

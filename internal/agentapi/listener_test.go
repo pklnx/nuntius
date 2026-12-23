@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // These are real TCP accepts, including clients that have sent no bytes. The

@@ -9,7 +9,7 @@ import (
 	"encoding/base64"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 type signedMaterial struct {

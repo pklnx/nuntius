@@ -8,9 +8,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/keepia/mail/internal/agent"
-	"github.com/keepia/mail/internal/gatebundle"
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/agent"
+	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 // primitivesProbe runs in the verified mail image at its production uid. It

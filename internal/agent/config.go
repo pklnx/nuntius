@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/keepia/mail/internal/agentprotocol"
-	"github.com/keepia/mail/internal/join"
+	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/join"
 )
 
 // Config contains operator-owned paths and local private gate addresses only.
@@ -29,7 +29,7 @@ type Config struct {
 	// DovecotAPI is the doveadm HTTP API socket of each Dovecot volume's
 	// service; DovecotIMAP its private plain IMAP address (port 143) for the
 	// greeting probe. Without an IMAP address the agent writes sets and the
-	// pointer but never observes a marker, so nothing is applied (keepia/mail#40,
+	// pointer but never observes a marker, so nothing is applied (pklnx/nuntius#40,
 	// design 12).
 	DovecotAPI  map[Volume]string
 	DovecotIMAP map[Volume]netip.Addr

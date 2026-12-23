@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/desiredstate"
-	"github.com/keepia/mail/internal/dovecotapi"
-	"github.com/keepia/mail/internal/dovecotset"
+	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/dovecotapi"
+	"github.com/pklnx/nuntius/internal/dovecotset"
 )
 
-// Counter-proof rows (plan of keepia/mail#40, part 4a): a reload on a
+// Counter-proof rows (plan of pklnx/nuntius#40, part 4a): a reload on a
 // data-only G, or a digest that does not leave out set, marker and key, fails
 // this test.
 func TestApplyReloadByDigest(t *testing.T) {

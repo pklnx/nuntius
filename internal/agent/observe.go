@@ -11,9 +11,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/keepia/mail/internal/desiredstate"
-	"github.com/keepia/mail/internal/gate"
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/gate"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 func (a *Agent) observe(ctx context.Context, v Volume, role gate.Role, n uint64, digest string) error {

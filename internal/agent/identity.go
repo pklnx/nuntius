@@ -14,8 +14,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 // Identity material has a separate private volume, never the journal or a gate.

@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/mail/internal/edge"
+	"github.com/pklnx/nuntius/internal/edge"
 )
 
 func newEdgeCmd(o options) *cobra.Command {

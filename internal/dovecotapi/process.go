@@ -15,7 +15,7 @@ const MaxProcessRows = 64
 
 // Process is one row of `process status`: the service name and the pid of a
 // process of the current configuration generation. After a reload only the
-// current generation's processes are listed (keepia/mail#40, measured), so a
+// current generation's processes are listed (pklnx/nuntius#40, measured), so a
 // session whose login pid is missing here belongs to an old generation.
 type Process struct {
 	Service string

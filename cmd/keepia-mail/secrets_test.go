@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/mail/internal/config"
-	"github.com/keepia/mail/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/config"
+	"github.com/pklnx/nuntius/internal/store/storetest"
 )
 
 // logLines are the lines of log that contain s.

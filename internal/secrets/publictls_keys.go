@@ -7,8 +7,8 @@ import (
 	"crypto/x509"
 	"slices"
 
-	"github.com/keepia/mail/internal/publictls"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/publictls"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // OptionalSecretName is a closed key-purpose vocabulary, separate from PKI.

@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/secrets"
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/secrets"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/store/storetest"
 )
 
 // A joining store still belongs to the complete source. Without a configured

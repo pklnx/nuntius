@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 // ParseLists takes the revocation lists out of a lists response: the DER

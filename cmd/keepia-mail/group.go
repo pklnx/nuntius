@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // The data-model commands (#95 part 2): group, domain, alias-domain,

@@ -52,7 +52,7 @@ for n in $names; do
 	fi
 done
 
-base=https://github.com/keepia/mail/releases/download/v$version
+base=https://github.com/pklnx/nuntius/releases/download/v$version
 echo "## Images"
 echo
 echo "| Image | Tags | Index digest | Platforms |"
@@ -80,7 +80,7 @@ Needs **Docker Engine 28 or later**: the internal networks use the gateway mode 
 EOF
 prev_file=${KEEPIA_PREVIOUS_RELEASE_FILE:-$(cd "$(dirname "$0")/.." && pwd)/.github/previous-release}
 if [ -n "$last" ] && [ -f "$prev_file" ] && [ "$(cat "$prev_file")" = "$last" ]; then
-	echo "First release from the public repository keepia/mail, which starts with a fresh history after $last. This and later versions are licensed under the PolyForm Strict License 1.0.0 (\`LICENSE\`, \`NOTICE\`). The images of $last are no longer available, so there is nothing to upgrade from: install as described above."
+	echo "First release from the public repository pklnx/nuntius, which starts with a fresh history after $last. This and later versions are licensed under the PolyForm Strict License 1.0.0 (\`LICENSE\`, \`NOTICE\`). The images of $last are no longer available, so there is nothing to upgrade from: install as described above."
 elif [ -n "$last" ]; then
 	echo "**Upgrade from $last:** back up, extract \`keepia-mail-$version.tar.gz\` in the directory above your \`keepia-mail/\` directory (it keeps \`.env\` and the volumes), then \`docker compose pull\`, \`./km migrate\` and \`docker compose up -d --no-build\` (read the breaking changes and database migrations below first)."
 else

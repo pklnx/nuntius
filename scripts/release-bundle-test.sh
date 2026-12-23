@@ -91,7 +91,7 @@ else
 fi
 
 # All six artifacts are recorded, and the three Dovecot consumers run this
-# release's mail-dovecot (keepia/mail#38); no vendor Dovecot is left.
+# release's mail-dovecot (pklnx/nuntius#38); no vendor Dovecot is left.
 if cmp -s "$b/images.txt" "$digests"; then pass; else fail "artifact inventory" "images.txt differs from the six exact index digests"; fi
 for service in edge-addresses edge-dovecot store-dovecot; do
 	if [ "$(compose_config "$b" --format json | jq -r --arg s "$service" '.services[$s].image')" = "ghcr.io/keepia/mail-dovecot:99.0.0@$(digest mail-dovecot)" ]; then pass; else fail "mail-dovecot $service" "not this release's mail-dovecot"; fi
@@ -136,7 +136,7 @@ if (cd "$out" && sha256sum -c SHA256SUMS > /dev/null); then pass; else fail "SHA
 for f in .env.example docker-compose.yml; do
 	if grep -q 'KEEPIA_REGISTRY\|KEEPIA_VERSION' "$b/$f"; then fail "$f" "names KEEPIA_REGISTRY or KEEPIA_VERSION"; else pass; fi
 done
-grep -q '^# Keepia Mail 99.0.0: https://github.com/keepia/mail/releases/tag/v99.0.0$' "$b/docker-compose.yml" && pass || fail "header" "no version line"
+grep -q '^# Keepia Mail 99.0.0: https://github.com/pklnx/nuntius/releases/tag/v99.0.0$' "$b/docker-compose.yml" && pass || fail "header" "no version line"
 grep -q 'nothing here builds or pulls them' "$b/docker-compose.yml" && fail "header" "still says nothing pulls" || pass
 grep -q 'Docker Engine 28 or later' "$b/README.txt" && pass || fail "README" "no Docker Engine 28"
 grep -q 'not a working mail server' "$b/README.txt" && fail "README" "99.0.0 is not 0.x" || pass
@@ -276,7 +276,7 @@ if out=$(KEEPIA_PREVIOUS_RELEASE_FILE=$none sh "$notes" 0.2.0 0.1.0 "$digests" "
 	contains "provenance" "gh attestation verify oci://ghcr.io/keepia/mail-postfix:0.2.0 --owner keepia"
 	contains "SBOM" "--predicate-type https://spdx.dev/Document/v2.3"
 	contains "licences" "| \`ghcr.io/keepia/mail-sogo\` | \`LicenseRef-PolyForm-Strict-1.0.0 AND GPL-2.0-or-later\` |"
-	contains "SOURCES.md" "(https://github.com/keepia/mail/releases/download/v0.2.0/SOURCES.md)"
+	contains "SOURCES.md" "(https://github.com/pklnx/nuntius/releases/download/v0.2.0/SOURCES.md)"
 	contains "attribution" "Mechanical snail from Nov 18th 2013 https://stackoverflow.com/a/20260030/4405656"
 	if printf '%s\n' "$out" | grep -Eq '(^|[^&[:alnum:]_/])#[0-9]'; then
 		fail "notes: issue number" "$(printf '%s\n' "$out" | grep -En '(^|[^&[:alnum:]_/])#[0-9]')"
@@ -296,7 +296,7 @@ esac
 # The first release from the public repository: .github/previous-release
 # holds LAST (the release job checks out without tags; LAST comes from the
 # file while no vX.Y.Z tag exists).
-public="First release from the public repository keepia/mail, which starts with a fresh history after 0.1.0. This and later versions are licensed under the PolyForm Strict License 1.0.0 (\`LICENSE\`, \`NOTICE\`). The images of 0.1.0 are no longer available, so there is nothing to upgrade from: install as described above."
+public="First release from the public repository pklnx/nuntius, which starts with a fresh history after 0.1.0. This and later versions are licensed under the PolyForm Strict License 1.0.0 (\`LICENSE\`, \`NOTICE\`). The images of 0.1.0 are no longer available, so there is nothing to upgrade from: install as described above."
 # notes_case NAME FILE_CONTENT LAST WANT: WANT is public, upgrade or first;
 # FILE_CONTENT "-" means no file.
 notes_case() {

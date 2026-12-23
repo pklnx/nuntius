@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 const tlsSchemaSecrets = `INSERT INTO control_secrets(name,version,public,kek_id,sealed) VALUES

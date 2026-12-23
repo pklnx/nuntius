@@ -8,7 +8,7 @@ import (
 
 	"github.com/moby/buildkit/frontend/dockerfile/parser"
 
-	"github.com/keepia/mail/tools/internal/dockerfile"
+	"github.com/pklnx/nuntius/tools/internal/dockerfile"
 )
 
 // platformVars are the only variables a FROM --platform flag may carry.

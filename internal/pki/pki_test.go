@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 // now is the tests' fixed clock.

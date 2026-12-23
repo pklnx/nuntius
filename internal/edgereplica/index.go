@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/keepia/mail/internal/password"
+	"github.com/pklnx/nuntius/internal/password"
 )
 
 // Status distinguishes deliberate absence from a backend failure. Consumers must

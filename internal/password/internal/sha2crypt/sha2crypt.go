@@ -6,7 +6,7 @@ import (
 	"errors"
 	"hash"
 
-	"github.com/keepia/mail/internal/password/internal/cryptoutil"
+	"github.com/pklnx/nuntius/internal/password/internal/cryptoutil"
 )
 
 // Encrypt performs raw SHA-2 family crypt calculation.

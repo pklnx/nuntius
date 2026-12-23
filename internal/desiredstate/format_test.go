@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/pki/pkitest"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki/pkitest"
 )
 
 func TestStoreCertificateMustMatchPublishedGate(t *testing.T) {

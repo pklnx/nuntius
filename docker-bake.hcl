@@ -41,10 +41,10 @@ target "_common" {
   # the licence decision 6835095391); a dev build names a URL that does
   # not resolve, which is right for an unreleased build.
   labels = {
-    "org.opencontainers.image.source"  = "https://github.com/keepia/mail"
+    "org.opencontainers.image.source"  = "https://github.com/pklnx/nuntius"
     "org.opencontainers.image.version" = VERSION
     "org.opencontainers.image.vendor"  = "Keepia"
-    "io.github.keepia.sources"         = "https://github.com/keepia/mail/releases/download/v${VERSION}/SOURCES.md"
+    "io.github.keepia.sources"         = "https://github.com/pklnx/nuntius/releases/download/v${VERSION}/SOURCES.md"
   }
 }
 
@@ -137,7 +137,7 @@ target "sogo" {
 }
 
 # Coherent source image (#156): edge and store Dovecot and edge-addresses
-# run it (keepia/mail#38). Their own licences apply to Dovecot, to rxi/json.lua and to the build
+# run it (pklnx/nuntius#38). Their own licences apply to Dovecot, to rxi/json.lua and to the build
 # patches in dovecot/patches/ (they modify Dovecot's files);
 # LicenseRef-PolyForm-Strict-1.0.0 to Keepia's own files (keepia-health,
 # loader.conf, json-adapter.lua and the recipe files).

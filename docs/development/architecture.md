@@ -115,8 +115,8 @@ Prototype files are cited by their path in this repository's `prototypes/`.
 - **Decision: the Go binary is one image with modes** (`serve`, `edge`,
   `gate`, `agent`, CLI). **Rejected:** separate images per Go component,
   because the release pipeline (#5) and pinning are simpler with one Go
-  image, and keepia/archive ships one binary too
-  (keepia/archive's `docs/development/architecture.md:3`).
+  image, and pklnx/archivum ships one binary too
+  (pklnx/archivum's `docs/development/architecture.md:3`).
 - **Decision: the HTTPS front on the edge is the Go service.** **Rejected:**
   nginx or Caddy as an extra image (mailcow uses nginx), because the routes
   are few and the Go service has the per-domain data. SOGo's static files get
@@ -251,7 +251,7 @@ their source and the milestone test that proves them.
   container can connect (measured as enforceable, review 3, probe 1).
   Inside edge Dovecot only the auth workers have the HTTP auth socket's
   group 2526; the login processes run as their own uid in a chroot and get
-  `EACCES` (keepia/mail#49; [edge service](edge-service.md#privileges);
+  `EACCES` (pklnx/nuntius#49; [edge service](edge-service.md#privileges);
   `TestEdgeDovecotPrivileges`, compose test 22).
 - **R-STORE-KEY-EDGE-DOVECOT** (review 2, B4): the edge's client key for
   the stores' listeners (section 4) is mounted **only** into the edge Dovecot
@@ -519,11 +519,11 @@ image has it (review 1, measured).
 
 The bounded version1 replica and read-only lookup primitives are specified in
 [Edge contracts](edge-contracts.md) (#99 part1). The service is
-`keepia-mail edge` ([Edge service](edge-service.md), keepia/mail#4): its core,
-socketmaps and status socket are part 1 (keepia/mail#33), Dovecot
-authentication over the Lua passdb part 2 (keepia/mail#34); the Compose role
-(keepia/mail#35), real agent publication (keepia/mail#2) and production
-Postfix wiring (keepia/mail#5) remain separate acceptance work.
+`keepia-mail edge` ([Edge service](edge-service.md), pklnx/nuntius#4): its core,
+socketmaps and status socket are part 1 (pklnx/nuntius#33), Dovecot
+authentication over the Lua passdb part 2 (pklnx/nuntius#34); the Compose role
+(pklnx/nuntius#35), real agent publication (pklnx/nuntius#2) and production
+Postfix wiring (pklnx/nuntius#5) remain separate acceptance work.
 
 ## 4. Authentication: who verifies passwords
 
@@ -613,7 +613,7 @@ These risks are accepted by the maintainer: M1 (comment
   reaching Valkey and the quarantine intake (N18). Egress gates never hold
   the `edge-dovecot` or front keys. On the edge, Dovecot's login processes
   run as their own uid (`dovenull`) in a chroot under a root master with
-  five capabilities (keepia/mail#49; [edge
+  five capabilities (pklnx/nuntius#49; [edge
   service](edge-service.md#privileges)): they cannot open the auth socket,
   the agent's files or the doveadm socket. What remains of N18 there:
   every login process maps the whole configuration Dovecot parsed
@@ -621,11 +621,11 @@ These risks are accepted by the maintainer: M1 (comment
   `doveadm_api_key` are in its memory), so with the master credential
   from any session it serves it has what R-STORE-KEY-EDGE-DOVECOT says
   opens a store, and only the doveadm socket's group keeps it from using
-  the API key; in the high-performance login mode (keepia/mail#2) one
+  the API key; in the high-performance login mode (pklnx/nuntius#2) one
   login process serves up to 64 connections, a limit the process enforces
   itself, not one against a compromised process, and it sees the master
   credential in the proxy replies of the sessions it serves (per-mailbox
-  credentials: keepia/mail#69). Login processes can write anvil's `who`,
+  credentials: pklnx/nuntius#69). Login processes can write anvil's `who`,
   so the agent treats it as untrusted, and kick type A is self-reported:
   a compromised login process can drop a session from `who`
   (`DISCONNECT`) or answer a kick as done without closing it. A forged
@@ -633,12 +633,12 @@ These risks are accepted by the maintainer: M1 (comment
   included, which empties `who`. So a kick is best effort: a revocation
   that must hold uses the forced close unconditionally (reload with
   `shutdown_clients = yes` or a restart of edge Dovecot,
-  keepia/mail#44). Lateral paths stay from the login chroot to vmail
+  pklnx/nuntius#44). Lateral paths stay from the login chroot to vmail
   processes: `login/stats-writer` (stats), `login/dns-client`
   (dns-client) and `login/login` (the auth process, which takes the
   login processes' authentication requests); a defect in one of them
   gives uid 1000, and as its owner the auth process could query
-  `auth-userdb` with `PASS`. Also known and unchanged by keepia/mail#49:
+  `auth-userdb` with `PASS`. Also known and unchanged by pklnx/nuntius#49:
   each login process's anvil connection (fd 3, `anvil-connect-limit`;
   its `LOOKUP` tells whether a user has sessions), its log pipe (stderr)
   and its status pipe to the root master, and LMTP on port 24 over
@@ -867,12 +867,12 @@ maintainer (M1, 6816994463).
 - Postfix and the other images: the image's entrypoint watches a generation
   file the agent writes and reloads its own service; #5 builds this.
 - Image upgrades and `docker compose up` stay operator actions on each
-  server, as in keepia/archive.
+  server, as in pklnx/archivum.
 
 ### Dovecot reload and apply
 
-Amended by keepia/mail#2 (plan revision 2 with the maintainer's decisions on
-Q1, Q2 and the part 1 results of 2026-12-06; built from keepia/mail#39). Stock
+Amended by pklnx/nuntius#2 (plan revision 2 with the maintainer's decisions on
+Q1, Q2 and the part 1 results of 2026-12-06; built from pklnx/nuntius#39). Stock
 Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
 
 - **Old sessions survive a reload:** every Dovecot role sets
@@ -921,7 +921,7 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   (2528), `mode = 0660`, in a volume directory root:2528 0750 that only
   the agent (`group_add: ["2528"]`) shares; `service doveadm` stays root
   (`reload` needs it). The login processes (uid 2527, chrooted) and the
-  vmail processes get `EACCES` (keepia/mail#49). The agent's volume with `keepia.conf` and the
+  vmail processes get `EACCES` (pklnx/nuntius#49). The agent's volume with `keepia.conf` and the
   client key is 65532:1000 0750 with files 0640, read-only in edge
   Dovecot, read there by the root `config` process through its vmail
   group. A kick reaches proxied sessions over each login process's own
@@ -959,7 +959,7 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   in high-performance mode with `client_limit = 64` and the per-class caps of
   Q2 (b) (`docs/development/dovecot-reload.md`).
 
-**The agent's apply** (keepia/mail#40, part 4a; the need reloads, pair
+**The agent's apply** (pklnx/nuntius#40, part 4a; the need reloads, pair
 kicks and their unknown policy follow in part 4b). Details, the phase and
 crash tables: `docs/development/agent.md`, "Dovecot apply".
 
@@ -1746,7 +1746,7 @@ control 896 MiB, edge 896 MiB, store 512 MiB, filter 3840 MiB, groupware
 
 ## 10. Data model sketch
 
-Control plane, Postgres. It follows keepia/archive's customer-group pattern
+Control plane, Postgres. It follows pklnx/archivum's customer-group pattern
 (its `internal/store/migrations/00034_customer_groups.sql:3-6`): every row reaches its group
 through one owner, so the two can never disagree. The operating model is one
 shared instance run by the operator, with customers separated by groups.
@@ -1772,7 +1772,7 @@ mailbox of an inactive domain (R-DISABLED-AS-UNKNOWN).
 | `public_tls_profile`, `public_tls_edge`, `public_tls_certificate`, `public_tls_status`, `acme_account`, `acme_order` | Single local public-mail-TLS profile, assigned edges, immutable public certificate/selected sealed-key references, bounded observations and local account/order state. Independent T/epoch; no runtime ACME or delivery activation in part 1. |
 | `admins`, `admin_totp`, `admin_passkeys` | Operator admins with TOTP and WebAuthn credentials (no domain admins in 1.0). |
 | `quarantine` | Quarantined message: recipient mailbox, rspamd result, body encrypted at rest, expiry. |
-| `audit_log` | As in keepia/archive, kept at most 30 days. |
+| `audit_log` | As in pklnx/archivum, kept at most 30 days. |
 
 There is no `group_id` on mailboxes, aliases or app passwords: they reach
 their group through the domain. The schema itself comes with #6 and 0.2.0,

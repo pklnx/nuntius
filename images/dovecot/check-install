@@ -20,7 +20,7 @@ while IFS= read -r f; do
     case $out in *'not found'*) echo 'missing ELF dependency' >&2; exit 1 ;; esac
 done < "$base/native-files.txt"
 test -z "$(find /usr/lib/dovecot /usr/libexec/dovecot /usr/bin/doveadm /usr/bin/doveconf /usr/sbin/dovecot \( -type f -o -type d \) \( -perm /022 -o -perm /6000 \))"
-# No setuid or setgid file anywhere in the image (keepia/mail#49: the edge
+# No setuid or setgid file anywhere in the image (pklnx/nuntius#49: the edge
 # master runs as root). find must read every directory: a failed scan fails.
 suid=$(find / -xdev -type f -perm /6000 -print)
 [ -z "$suid" ] || { printf 'setuid or setgid files: %s\n' "$suid" >&2; exit 1; }

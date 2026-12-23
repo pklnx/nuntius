@@ -8,7 +8,7 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // ReissueAge is the age of the oldest current list at which

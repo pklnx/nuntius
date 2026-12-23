@@ -25,7 +25,7 @@ const (
 	// 384 MiB container limit.
 	memoryLimit = 256 << 20
 	// authIdleTimeout is far above the Lua client's 1 s idle close, so the
-	// client always closes an idle auth connection first (keepia/mail#4,
+	// client always closes an idle auth connection first (pklnx/nuntius#4,
 	// step 0: with 2 s, equal to auth_failure_delay, a request could meet
 	// the service's close and fail with 9005).
 	authIdleTimeout  = 10 * time.Second

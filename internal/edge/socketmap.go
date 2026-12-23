@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/mail/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/edgereplica"
 )
 
 const (

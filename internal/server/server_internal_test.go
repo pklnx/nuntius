@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // hangingDB is a database whose ping blocks until its context ends.

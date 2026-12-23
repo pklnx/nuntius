@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func pointer[T any](v T) *T { return &v }

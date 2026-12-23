@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/mail/internal/config"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/config"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 func newMigrateCmd(o options) *cobra.Command {

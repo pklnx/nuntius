@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 // statusListener accounts for raw accepted connections before any HTTP parsing.

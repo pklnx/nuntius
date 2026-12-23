@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func TestEdgeCommandRegistrationAndLocalFlags(t *testing.T) {
@@ -23,7 +23,7 @@ func TestEdgeCommandRegistrationAndLocalFlags(t *testing.T) {
 		}
 	}
 	// The rehash placeholder of the earlier branch is not taken over
-	// (keepia/mail#3 builds rehash): no agent socket flag.
+	// (pklnx/nuntius#3 builds rehash): no agent socket flag.
 	if strings.Contains(out, "--agent-socket") {
 		t.Fatal("edge exposes an agent socket flag")
 	}

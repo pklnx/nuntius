@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/mail/internal/dovecotapi"
-	"github.com/keepia/mail/internal/dovecotset"
-	"github.com/keepia/mail/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/dovecotapi"
+	"github.com/pklnx/nuntius/internal/dovecotset"
+	"github.com/pklnx/nuntius/internal/edgereplica"
 )
 
-// Apply of the agent's Dovecot sets (plan of keepia/mail#40, part 4a, designs
+// Apply of the agent's Dovecot sets (plan of pklnx/nuntius#40, part 4a, designs
 // 3 to 6, 8, 9 and 14). One record per Dovecot volume in the journal carries
 // the apply across restarts; a pass never waits on Dovecot for data: a
 // deferred, failed or pending apply only sets the volume's status. Only a

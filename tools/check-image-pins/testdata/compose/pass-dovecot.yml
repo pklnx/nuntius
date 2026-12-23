@@ -1,5 +1,5 @@
 # The three Dovecot consumers run the source-built mail-dovecot
-# (keepia/mail#38), behind its override variable or by itself.
+# (pklnx/nuntius#38), behind its override variable or by itself.
 services:
   edge-addresses:
     image: ${KEEPIA_DOVECOT_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${KEEPIA_VERSION:-dev}}

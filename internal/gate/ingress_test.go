@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/proxyproto"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/proxyproto"
 )
 
 // sendCert makes the client present cert whatever the server's

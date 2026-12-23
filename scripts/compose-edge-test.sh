@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sourced by compose-test.sh: keepia-edge in the template (keepia/mail#35),
+# Sourced by compose-test.sh: keepia-edge in the template (pklnx/nuntius#35),
 # tests 12 and 22. Needs compose-test.sh's config, project, container,
 # client, smtp_talk, imap_login, pass and fail. All records are synthetic.
 #
@@ -18,13 +18,13 @@
 #     and edge Postfix (as root, as postfix and as nobody), with each
 #     container's own uid, groups, capabilities and mounts, which sockets
 #     connect, their owners and modes, read-only consumer mounts, and edge
-#     Dovecot's process table (keepia/mail#49: group 2526 on the auth worker
+#     Dovecot's process table (pklnx/nuntius#49: group 2526 on the auth worker
 #     only, no Compose group, edge-vmail and edge-auth-http read-only); each
 #     identity of edge Dovecot's processes replayed (edge-probe -mode
 #     identities: only the auth worker reaches the auth socket, the login
 #     processes get no userdb answer); a wrong password through edge Dovecot
 #     is refused by keepia-edge (AUTHENTICATIONFAILED) and a valid one
-#     verified there (the proxy then cannot start without keepia/mail#2's
+#     verified there (the proxy then cannot start without pklnx/nuntius#2's
 #     TLS material: NO [SERVERBUG] Account is temporarily unavailable.);
 #     Postfix's user reads the maps; after a doveadm reload
 #     edge Dovecot listens exactly as in test 8 and its identities are
@@ -109,7 +109,7 @@ edge_checks() {
 			fail "test 22: $v is mounted as [$got], want [${want_mounts[$v]}]"
 	done
 	# keepia-edge mounts nothing else (never the store-client key of
-	# keepia/mail#2), apart from the test's probe.
+	# pklnx/nuntius#2), apart from the test's probe.
 	c=$(container keepia-edge)
 	got=$(docker inspect "$c" | jq -r '[.[0].Mounts[] | select(.Destination != "/edge-probe") | .Destination] | sort | join(" ")')
 	want="/run/keepia-edge-auth /run/keepia-edge-maps /run/keepia-edge-status /var/lib/keepia-edge"
@@ -120,7 +120,7 @@ edge_checks() {
 	want='["65532:65532",["2525","2526"],"none",["none"],true,["ALL"],null,["no-new-privileges:true"],402653184,402653184,2000000000,256,128,["GOMAXPROCS=2","GOMEMLIMIT=256MiB"]]'
 	[ "$got" = "$want" ] && pass "test 22: keepia-edge runtime $got" || fail "test 22: keepia-edge runtime $got, want $want"
 	# Edge Dovecot's master runs as root without a Compose group; only its
-	# auth worker gets 2526 (keepia/mail#49). Its two volumes are read-only.
+	# auth worker gets 2526 (pklnx/nuntius#49). Its two volumes are read-only.
 	got=$(docker inspect "$(container edge-dovecot)" | jq -c --arg p "$project" '.[0] | [.HostConfig.GroupAdd,
 		([.Mounts[] | select(.Name == "\($p)_edge-vmail" or .Name == "\($p)_edge-auth-http") | "\(.Destination):\(.RW)"] | sort)]')
 	want='[null,["/run/keepia-edge-auth:false","/srv/vmail:false"]]'
@@ -138,13 +138,13 @@ edge_checks() {
 	fi
 	before=$(edge_counter auth_ok)
 	out=$(client edge-private imap_login "$edge_addr" 143 one@example.test short) || true
-	# Verified at the edge; the store-client TLS material of keepia/mail#2 is
+	# Verified at the edge; the store-client TLS material of pklnx/nuntius#2 is
 	# missing, so the proxy to the gate cannot be set up and Dovecot ends the
 	# login with "NO [SERVERBUG] Account is temporarily unavailable." (its
 	# answer for a proxy it cannot start; the same on main before
-	# keepia/mail#49, both architectures), never OK.
+	# pklnx/nuntius#49, both architectures), never OK.
 	if [ "$(edge_counter auth_ok)" = $((before + 1)) ] && grep -q '^a NO \[SERVERBUG\] Account is temporarily unavailable\.' <<<"$out"; then
-		pass "test 22: a valid password through edge-dovecot is verified by keepia-edge; without keepia/mail#2's store TLS material the proxy cannot start: $(grep -m1 '^a ' <<<"$out")"
+		pass "test 22: a valid password through edge-dovecot is verified by keepia-edge; without pklnx/nuntius#2's store TLS material the proxy cannot start: $(grep -m1 '^a ' <<<"$out")"
 	else
 		fail "test 22: a valid password through edge-dovecot: $(tr '\n' ' ' <<<"$out" | cut -c1-300) (auth_ok $before -> $(edge_counter auth_ok))"
 	fi
@@ -167,7 +167,7 @@ edge_checks() {
 	done
 	[[ $out == *"maps=EACCES"* ]] || fail "test 22: nobody in edge-postfix was not refused the map socket by its group: $out"
 	# Every identity edge Dovecot's processes run with, replayed by the probe
-	# as root in the container (keepia/mail#49, design 5).
+	# as root in the container (pklnx/nuntius#49, design 5).
 	if out=$(timeout 60 docker exec "$(container edge-dovecot)" /edge-probe -mode identities -user one@example.test 2>&1); then
 		pass "test 22: edge-dovecot identities: $out"
 	else

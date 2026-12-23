@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func mapSocket(t *testing.T, s *service) string {

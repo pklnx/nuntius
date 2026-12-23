@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // AnchorKeys hands out the anchors with their keys; secrets.Keyring is

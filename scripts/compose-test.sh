@@ -33,7 +33,7 @@
 #     want_listen below), and every planned listener is there; so a bind on another of
 #     the container's own addresses fails too (#61). Dovecot has nothing on
 #     8080 or 9090. Test 22 runs the same check (check_listeners) for
-#     edge-dovecot again after a doveadm reload (keepia/mail#49).
+#     edge-dovecot again after a doveadm reload (pklnx/nuntius#49).
 #  9  networks: every network but edge-public is internal, with the gateway
 #     mode isolated; the host has no address in their subnets and cannot
 #     reach rspamd, clamd, olefy or memcached, which a container on the
@@ -49,7 +49,7 @@
 #     no-new-privileges, not privileged, no host network, no Docker socket,
 #     the template's pids_limit; every process runs as a non-zero uid,
 #     except Postfix's master and its launchers and edge Dovecot's root set
-#     (keepia/mail#49: tini, dovecot, config; anvil as vmail, the login
+#     (pklnx/nuntius#49: tini, dovecot, config; anvil as vmail, the login
 #     processes as dovenull 2527 without group 2526, which only the auth
 #     worker has); edge Dovecot runs read-only, its command is the start
 #     check and its health probe drops to nobody first. The same for
@@ -322,7 +322,7 @@ imap_login() {
 
 # ---- start -------------------------------------------------------------
 
-# keepia-edge waits for the agent's replica (keepia/mail#2) and is unhealthy
+# keepia-edge waits for the agent's replica (pklnx/nuntius#2) and is unhealthy
 # until then: start without waiting, run test 12, provision it (test-only),
 # then wait for every service.
 echo "---- start: project $project"
@@ -726,7 +726,7 @@ done
 # ---- test 10: privileges ----------------------------------------------------
 
 # edge_dovecot_audit <container>: edge Dovecot's privilege split
-# (keepia/mail#49, design 3 and 6): read-only root, the start check as
+# (pklnx/nuntius#49, design 3 and 6): read-only root, the start check as
 # command after tini, the health probe as nobody, root only for tini, the
 # master and config (and the health probe's setpriv for the moment before
 # it drops to nobody, with exactly the probe's arguments), anvil as vmail,

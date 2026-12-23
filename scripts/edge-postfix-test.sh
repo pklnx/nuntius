@@ -1,9 +1,9 @@
 #!/bin/sh
 # Real Postfix against the real edge service (keepia-mail edge, built from
 # this checkout), synthetic signed replicas only: postmap, unauthenticated
-# RCPT and relay checks (keepia/mail#33), and SMTP SASL through the
+# RCPT and relay checks (pklnx/nuntius#33), and SMTP SASL through the
 # source-built Dovecot (mail-dovecot) with the shipped keepia.lua, sender ownership, cross-group 553,
-# null sender and authenticated external deferral (keepia/mail#34). The
+# null sender and authenticated external deferral (pklnx/nuntius#34). The
 # Keepia, Postfix and Dovecot images must be verified IDs
 # (tools/check-image-pins -verify-built); nothing is pulled.
 set -eu

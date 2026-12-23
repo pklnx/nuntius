@@ -12,9 +12,9 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"github.com/keepia/mail/internal/config"
-	"github.com/keepia/mail/internal/password"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/config"
+	"github.com/pklnx/nuntius/internal/password"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // terminal is keepia-mail's standard input as a terminal: whether it is

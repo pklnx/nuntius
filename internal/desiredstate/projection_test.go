@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/secrets"
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/secrets"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func TestProjectionWorkersJoinOnCancellationAndFailure(t *testing.T) {

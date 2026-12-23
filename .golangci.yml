@@ -28,4 +28,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/keepia/mail
+        - github.com/pklnx/nuntius

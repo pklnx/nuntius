@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/dovecotset"
+	"github.com/pklnx/nuntius/internal/dovecotset"
 )
 
 // TestApplyRandomInterleavings runs random sequences of agent passes

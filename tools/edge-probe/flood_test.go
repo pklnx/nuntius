@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // edgeAdmission is keepia-edge's crypto admission: 2 workers and 8 queued
@@ -83,7 +83,7 @@ func (p *floodPeer) state() (held, refused, lookups, abandoned int) {
 }
 
 // startProductionDovecot runs mail-dovecot with the production
-// dovecot.conf and keepia.lua under the production runtime (keepia/mail#49),
+// dovecot.conf and keepia.lua under the production runtime (pklnx/nuntius#49),
 // edge-dovecot's Compose limits (256 MiB, pids 128) and keepia-edge's auth
 // socket volume authVol.
 func startProductionDovecot(t *testing.T, authVol string) *dovecotProbe {
@@ -117,7 +117,7 @@ func relayPeer(t *testing.T, dir string) string {
 	return vol
 }
 
-// TestDovecotLoginFlood is review finding B1 of keepia/mail#46 through the
+// TestDovecotLoginFlood is review finding B1 of pklnx/nuntius#46 through the
 // production dovecot.conf: password verifications and LMTP lookups share
 // Dovecot's auth workers. While a login flood above keepia-edge's admission
 // holds every admitted verification, the excess still reaches the edge and
@@ -156,7 +156,7 @@ func TestDovecotLoginFlood(t *testing.T) {
 	// learns the auth workers' process limit from its first worker, and a
 	// burst before that opens more worker connections than the limit, whose
 	// requests the master aborts as temporary failures without reaching the
-	// edge (edge-service.md, "Workload"; keepia/mail#37).
+	// edge (edge-service.md, "Workload"; pklnx/nuntius#37).
 	if f := fields(p.auth("lookup", "lmtp", "rcpt@example.test", "", 0)); f["port"] != "20002" {
 		t.Fatalf("warm-up lookup: %v", f)
 	}

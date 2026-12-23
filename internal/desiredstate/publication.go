@@ -12,12 +12,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/gate"
-	"github.com/keepia/mail/internal/password"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/secrets"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/gate"
+	"github.com/pklnx/nuntius/internal/password"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/secrets"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 type certificateRecord struct {

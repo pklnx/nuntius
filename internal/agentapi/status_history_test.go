@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/keepia/mail/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/agentprotocol"
 )
 
 func TestStatusCannotForgetComponentHighWater(t *testing.T) {

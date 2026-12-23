@@ -9,10 +9,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/keepia/mail/internal/publictls"
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/testfixtures/publictlsfixture"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/publictls"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/testfixtures/publictlsfixture"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func TestTLSImportAdditionalSANPreservesAllState(t *testing.T) {

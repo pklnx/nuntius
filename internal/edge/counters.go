@@ -49,7 +49,7 @@ func (c *counters) verdict(v string) {
 // Who closed an auth connection first. The HTTP server reads the next
 // request with the idle deadline set; that read ends with EOF when the client
 // closed first and with a deadline error when the server's idle timeout fired
-// first (keepia/mail#4, step 0).
+// first (pklnx/nuntius#4, step 0).
 const (
 	readOpen int32 = iota
 	readEOF

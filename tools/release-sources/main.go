@@ -87,7 +87,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/keepia/mail/tools/internal/dockerfile"
+	"github.com/pklnx/nuntius/tools/internal/dockerfile"
 )
 
 func main() {
@@ -98,7 +98,7 @@ const (
 	registry   = "ghcr.io/keepia"
 	syftTool   = "Tool: syft-v1.57.1"
 	ownTool    = "Tool: keepia-release-sources"
-	repoURL    = "https://github.com/keepia/mail"
+	repoURL    = "https://github.com/pklnx/nuntius"
 	licenceKey = "org.opencontainers.image.licenses"
 	sourcesKey = "io.github.keepia.sources"
 )
@@ -567,7 +567,7 @@ func buildRowWith(in rowInput, table map[string][]vendoredPath) ([]byte, rowSour
 				continue
 			}
 			if a.Name == m.MainModule {
-				continue // Keepia's own code: the keepia/mail component
+				continue // Keepia's own code: the pklnx/nuntius component
 			}
 			comps = append(comps, component{Kind: "go-module", Name: a.Name, Version: a.Version, H1: m.H1Digest,
 				URL: "https://proxy.golang.org/" + moduleEscape(a.Name) + "/@v/" + moduleEscape(a.Version) + ".zip"})
@@ -614,7 +614,7 @@ func buildRowWith(in rowInput, table map[string][]vendoredPath) ([]byte, rowSour
 	adds, df := checkDockerfile(in.dockerfilePath, in.dockerfile)
 	findings = append(findings, df...)
 	comps = append(comps, adds...)
-	own := component{Kind: "keepia", Name: "keepia/mail", Version: in.commit, URL: repoURL + "/tree/" + in.commit, License: "LicenseRef-PolyForm-Strict-1.0.0"}
+	own := component{Kind: "keepia", Name: "pklnx/nuntius", Version: in.commit, URL: repoURL + "/tree/" + in.commit, License: "LicenseRef-PolyForm-Strict-1.0.0"}
 	comps = append(comps, own)
 
 	have := map[string]bool{}

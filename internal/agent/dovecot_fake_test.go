@@ -23,11 +23,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/dovecotapi"
-	"github.com/keepia/mail/internal/dovecotset"
+	"github.com/pklnx/nuntius/internal/dovecotapi"
+	"github.com/pklnx/nuntius/internal/dovecotset"
 )
 
-// fakeDovecot models what the apply relies on (keepia/mail#40, measured in
+// fakeDovecot models what the apply relies on (pklnx/nuntius#40, measured in
 // the plan): a reload rereads keepia.conf through the config process (a set
 // it cannot read refuses the whole configuration; the marker, S and pids
 // stay), a new generation gets new login pids, old sessions keep their pids,

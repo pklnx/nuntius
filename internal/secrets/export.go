@@ -21,8 +21,8 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // The export format, version 1 (CD25 with N6): a PEM block of this type

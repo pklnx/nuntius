@@ -15,11 +15,11 @@ import (
 	"time"
 )
 
-// imapHold runs inside edge Dovecot's container (keepia/mail#35, the
+// imapHold runs inside edge Dovecot's container (pklnx/nuntius#35, the
 // Dovecot workload): it opens -count real IMAP connections to the loopback
 // listener at once, logs each in with -user and -password-b64, keeps every
 // connection open for -hold (one imap-login process serves up to 64 of
-// them, keepia/mail#49) and then requires
+// them, pklnx/nuntius#49) and then requires
 // each to still answer NOOP. It prints the tagged LOGIN replies by class.
 func imapHold(s settings) error {
 	pw, err := base64.StdEncoding.DecodeString(s.password64)

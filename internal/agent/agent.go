@@ -18,14 +18,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/mail/internal/agentprotocol"
-	"github.com/keepia/mail/internal/desiredstate"
-	"github.com/keepia/mail/internal/dovecotapi"
-	"github.com/keepia/mail/internal/dovecotset"
-	"github.com/keepia/mail/internal/gate"
-	"github.com/keepia/mail/internal/gatebundle"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/dovecotapi"
+	"github.com/pklnx/nuntius/internal/dovecotset"
+	"github.com/pklnx/nuntius/internal/gate"
+	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 // Options injects time and local fixture transports, never wire-selected targets.
@@ -59,7 +59,7 @@ type Agent struct {
 	dovecot    map[Volume]*dovecotMemory
 	// pendingSeen holds, per key kind, the digest of a pending key whose leaf
 	// a validated publication carried: its CSR is not posted again until the
-	// agent restarts (keepia/mail#40, design 8).
+	// agent restarts (pklnx/nuntius#40, design 8).
 	pendingSeen map[string]string
 	// hook is the unexported crash hook of the Dovecot apply; nil in production.
 	hook func(Volume, string) error
@@ -246,7 +246,7 @@ func (a *Agent) applyStaged(ctx context.Context, manifest agentprotocol.Manifest
 			}
 		}
 		// A deferred set must apply later: same-G passes re-run the Dovecot
-		// steps (keepia/mail#40, design 1). Data is already written.
+		// steps (pklnx/nuntius#40, design 1). Data is already written.
 		if e = a.dovecotSteps(ctx, c); e != nil {
 			return e
 		}
@@ -501,7 +501,7 @@ func (a *Agent) outputDir(v Volume) (*privatefile.Dir, error) {
 	return privatefile.Open(a.cfg.Volumes[v])
 }
 
-// publish writes one changed G (keepia/mail#40, design 1). Data never waits
+// publish writes one changed G (pklnx/nuntius#40, design 1). Data never waits
 // for a Dovecot set: a deferred, failed or pending Dovecot step only sets that
 // volume's status, and only ErrRecovery (a foreign write) stops the pass.
 func (a *Agent) publish(ctx context.Context, c *candidate) error {
@@ -652,7 +652,7 @@ func (a *Agent) publishGate(ctx context.Context, c *candidate, v Volume) error {
 }
 
 // publishStoreData writes the store's users and master files, each only when
-// its bytes changed (keepia/mail#40, design 10). A rewrite raises the mtime
+// its bytes changed (pklnx/nuntius#40, design 10). A rewrite raises the mtime
 // to max(now, previous + 1 s) on the temporary file, so Dovecot's passwd-file
 // rereads also an equal-size rewrite within the same second.
 func (a *Agent) publishStoreData() error {

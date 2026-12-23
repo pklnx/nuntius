@@ -66,7 +66,7 @@ import (
 
 // releaseRepoURL is the repository whose tags step 0 reads (public, no
 // token).
-const releaseRepoURL = "https://github.com/keepia/mail"
+const releaseRepoURL = "https://github.com/pklnx/nuntius"
 
 // lsRemoteTimeout bounds step 0's git call.
 var lsRemoteTimeout = 2 * time.Minute

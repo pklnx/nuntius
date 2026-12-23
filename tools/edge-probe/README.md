@@ -50,7 +50,7 @@ synthetic `a` bytes, using the same network-none invocation as
 `scripts/edge-password-test.sh`. These independently reproduced both original
 upstream Go checker panics before the repair.
 
-## Edge service fixtures (keepia/mail#33, #34, #35)
+## Edge service fixtures (pklnx/nuntius#33, #34, #35)
 
 The Go command is a **test-only** helper, built with `CGO_ENABLED=0 go build
 -o <owned-output> ./tools/edge-probe` and mounted into verified images by
@@ -89,7 +89,7 @@ for the agent's authenticated replica delivery. All records are synthetic.
   modes, every other is refused with `ENOENT` or `EACCES`, consumers' socket
   directories are read-only; in `keepia-edge` the replica directory is
   read-only and `lo` the only interface, in edge Dovecot the process table
-  of keepia/mail#49 (root only tini, the master, `config` and
+  of pklnx/nuntius#49 (root only tini, the master, `config` and
   `doveadm-server` with exactly the five capabilities, everything else
   without; login processes 2527:2527 [2527]; anvil 1000; group 2526 only on
   the auth workers; `scripts/compose-edge-test.sh`, test 22).
@@ -136,13 +136,13 @@ for the agent's authenticated replica delivery. All records are synthetic.
 Passwords are `short` for every mailbox except `unicode@` (`päss🔐`) and
 `maximum@` (1024 times `x`).
 
-## Dovecot tests (keepia/mail#34)
+## Dovecot tests (pklnx/nuntius#34)
 
 `scripts/edge-test.sh` runs the `TestDovecot*` and `TestEdgeDovecot*` tests
 with the Dovecot image Compose pins (`docker-compose.yml`) and the verified
 Keepia image as runtime root for the `keepia-mail` binary built from the
 checkout. The tests of the production `dovecot.conf` start it as Compose
-does since keepia/mail#49 (`runtime_test.go`: 0:0 with CHOWN KILL SETGID
+does since pklnx/nuntius#49 (`runtime_test.go`: 0:0 with CHOWN KILL SETGID
 SETUID SYS_CHROOT, read-only with the two tmpfs, `edge-vmail` and the auth
 directory read-only, `keepia-dovecot-start edge`). The adapter and soak
 tests run a rootless fixture configuration as 1000 with only the auth
@@ -162,7 +162,7 @@ and after a reload, forged `CONNECT` with the master's and anvil's pid, a
 clean stop); `TestEdgeDovecotListeners` checks its services and listeners
 statically and in a running container. `TestDovecotWorkload` runs it against the
 real service with Argon2id hashes under a login flood from one process,
-40 held IMAP connections and LMTP probes (keepia/mail#35).
+40 held IMAP connections and LMTP probes (pklnx/nuntius#35).
 `TestDovecotSoak` is opt-in (`KEEPIA_EDGE_SOAK=<rounds>`); its factor arms
 (`KEEPIA_EDGE_SOAK_ARM`) and the per-operation record
 (`KEEPIA_EDGE_SOAK_OUT`) are step 0's investigation of #4.

@@ -17,7 +17,7 @@ import (
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/keepia/mail/internal/password/internal/sha2crypt"
+	"github.com/pklnx/nuntius/internal/password/internal/sha2crypt"
 )
 
 func TestVerifyPinnedVectors(t *testing.T) {

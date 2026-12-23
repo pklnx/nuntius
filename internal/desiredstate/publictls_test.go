@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/secrets"
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/store/storetest"
-	"github.com/keepia/mail/internal/testfixtures/publictlsfixture"
+	"github.com/pklnx/nuntius/internal/secrets"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/testfixtures/publictlsfixture"
 )
 
 func TestPublicTLSKeepsRealBasePublication(t *testing.T) {

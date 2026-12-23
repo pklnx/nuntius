@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 // Bundle is one generation's TLS material as the loader read it from the

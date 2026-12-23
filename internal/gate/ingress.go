@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/proxyproto"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/proxyproto"
 )
 
 // errNoMaterial refuses a handshake that has no material to use.

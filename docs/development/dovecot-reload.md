@@ -93,7 +93,7 @@ The edge limits are the maintainer's decision of 2026-12-06 on #2 (they
 supersede 256 MiB and pids 160 of Q2); the store keeps its limits, with the
 same 32 MiB `base_dir` tmpfs. Production Compose today has no read-only root
 and no tmpfs there. The figures under Results were measured at the first
-limits, where marked. Since keepia/mail#49 the production edge
+limits, where marked. Since pklnx/nuntius#49 the production edge
 (`deploy/edge/dovecot/dovecot.conf`, read-only root with tmpfs, root master)
 uses these login values; no new figures were measured.
 
@@ -316,7 +316,7 @@ reload after the first", not "a few long-lived sessions"; #40 should
 account for it (kick, reload, then let clients reconnect, if the reconnect
 timing can be steered).
 
-### keepia/mail#40: window, classifier and kick masks
+### pklnx/nuntius#40: window, classifier and kick masks
 
 - **Window after a reload** (maintainer, #40 Q1 (a)): the temporary
   authentication and LMTP lookup failures for some seconds after a reload

@@ -1,5 +1,5 @@
 // Package dovecotapi is the agent's client for the stock Dovecot 2.4.5 doveadm
-// HTTP API (plan of keepia/mail#2, revision 2, design 1; maintainer decision
+// HTTP API (plan of pklnx/nuntius#2, revision 2, design 1; maintainer decision
 // on #2, 2026-12-06). The API is served only on a Unix socket that only the
 // agent can open: any peer that reaches it can block it (dovecot-reload.md,
 // M4). Every request uses its own connection, closed after the answer, and

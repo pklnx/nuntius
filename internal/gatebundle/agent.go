@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"strconv"
 
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 // MaxGeneration is the local writer counter bound, independent of logical G's

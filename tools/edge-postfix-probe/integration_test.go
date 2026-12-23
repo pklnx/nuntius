@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func docker(t *testing.T, args ...string) (string, int) {

@@ -1,4 +1,4 @@
-module github.com/keepia/mail
+module github.com/pklnx/nuntius
 
 go 1.26.8
 

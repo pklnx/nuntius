@@ -1,7 +1,7 @@
 #!/bin/sh
 # The version rules of Keepia Mail before 1.0.0 (#5 decision Q2, #27 plan
 # section 5), over the shared scripts/next-version.sh (byte-identical with
-# keepia/archive's, which has no 0.x rules). It prints the version on
+# pklnx/archivum's, which has no 0.x rules). It prints the version on
 # stdout and one line on stderr that names the rule that applied, for the
 # release summary.
 #

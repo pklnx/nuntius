@@ -12,7 +12,7 @@ In short (LICENSE is the binding text):
 - Configuring the software as its documentation describes (for example
   filling in .env) counts as use, not as a change.
 - No redistribution of the software.
-For other uses, open an issue: https://github.com/keepia/mail/issues
+For other uses, open an issue: https://github.com/pklnx/nuntius/issues
 
 Third-party files and files that modify third-party code stay under their
 own licence or under the licence of the code they modify:

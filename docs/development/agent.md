@@ -27,7 +27,7 @@ deployment/server identity, the first accepted store ID, held public trust and a
 most one active and one pending P-256 key/CSR per purpose. Unknown files/fields,
 noncanonical bytes, wrong identity, unsafe permissions and a missing state beside
 the initialization marker refuse recovery. The separate journal is bounded to
-64KiB (schema version 2 since keepia/mail#39, below) and holds no private key or
+64KiB (schema version 2 since pklnx/nuntius#39, below) and holds no private key or
 delivered role secret.
 
 A pending key and CSR are durably written before redemption. `join.Join` retains
@@ -152,10 +152,10 @@ configuration is written yet. Their eventual reports must retain the accepted
 `applied_generation:null` watcher contract, never infer application from a greeting.
 The ordinary full Compose template is not activated by this part.
 
-## Dovecot apply primitives (keepia/mail#39)
+## Dovecot apply primitives (pklnx/nuntius#39)
 
-Part 3 of keepia/mail#2 adds the pieces the agent applies Dovecot with; part 4
-(keepia/mail#40) wires them into reconciliation ("Dovecot apply" below).
+Part 3 of pklnx/nuntius#2 adds the pieces the agent applies Dovecot with; part 4
+(pklnx/nuntius#40) wires them into reconciliation ("Dovecot apply" below).
 Architecture, section 5, "Dovecot reload and apply", has the design.
 
 - `internal/dovecotset` validates material before any write (PEM, key and leaf,
@@ -190,7 +190,7 @@ Architecture, section 5, "Dovecot reload and apply", has the design.
 - `scripts/dovecot-primitives-test.sh` runs these against the real
   `mail-dovecot` image in both compose jobs.
 
-## Dovecot apply (keepia/mail#40, part 4a)
+## Dovecot apply (pklnx/nuntius#40, part 4a)
 
 The agent applies the edge and store Dovecot sets on the normal path. Need
 reloads (a revoked or expiring loaded leaf), pair kicks and the remnant check

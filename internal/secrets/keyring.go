@@ -9,8 +9,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // Keyring is the opened control secrets, held in memory by serve (CD10).

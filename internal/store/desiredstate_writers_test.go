@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/store/db"
-	"github.com/keepia/mail/internal/store/storetest"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/store/db"
+	"github.com/pklnx/nuntius/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // Inventory the transaction entry points, including deliberate exclusions. A

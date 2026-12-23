@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 // ErrRefused is an unsafe or unexpected volume state, or a failed write. The

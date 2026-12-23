@@ -3,7 +3,7 @@
 -- JSON comes from the mail-dovecot image (images/dovecot): rxi/json.lua behind
 -- Keepia's narrow adapter, which encodes only the request schema below and
 -- decodes only ASCII JSON strings. Loaded as text from fixed root-owned image
--- paths, never through package.path (keepia/mail#38).
+-- paths, never through package.path (pklnx/nuntius#38).
 local function image_lua(path) return assert(loadfile(path, "t")) end
 local json = image_lua("/usr/share/dovecot/keepia/json-adapter.lua")()(image_lua("/usr/share/dovecot/keepia/rxi-json.lua")())
 local client

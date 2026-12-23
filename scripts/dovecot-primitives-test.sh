@@ -1,6 +1,6 @@
 #!/bin/bash
 # Dovecot apply primitives against the real mail-dovecot image
-# (keepia/mail#39, part 3 of #2; plan of #2, revision 2, part 3). The probe
+# (pklnx/nuntius#39, part 3 of #2; plan of #2, revision 2, part 3). The probe
 # (tools/dovecot-primitives-probe, the agent's internal/dovecotset and
 # internal/dovecotapi) writes material sets and keepia.conf into the agent's
 # volumes as uid 65532 with group 1000, and talks to the doveadm HTTP API on

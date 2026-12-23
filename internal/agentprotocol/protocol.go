@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/keepia/mail/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/desiredstate"
 )
 
 // Wire and admission sizes are shared by the control and future agent client.

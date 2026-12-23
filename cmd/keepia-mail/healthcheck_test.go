@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/mail/internal/config"
-	"github.com/keepia/mail/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/config"
+	"github.com/pklnx/nuntius/internal/store/storetest"
 )
 
 func healthcheck(t *testing.T, addr string) int {

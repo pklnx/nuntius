@@ -25,14 +25,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/mail/internal/desiredstate"
-	"github.com/keepia/mail/internal/password"
-	"github.com/keepia/mail/internal/proxyproto"
-	"github.com/keepia/mail/internal/secrets"
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/testfixtures/publicationfixture"
-	"github.com/keepia/mail/internal/testfixtures/publictlsfixture"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/password"
+	"github.com/pklnx/nuntius/internal/proxyproto"
+	"github.com/pklnx/nuntius/internal/secrets"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/testfixtures/publicationfixture"
+	"github.com/pklnx/nuntius/internal/testfixtures/publictlsfixture"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 type resourceTB struct {

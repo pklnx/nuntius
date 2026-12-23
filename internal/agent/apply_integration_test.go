@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/dovecotset"
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/store"
+	"github.com/pklnx/nuntius/internal/dovecotset"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/store"
 
 	"golang.org/x/sys/unix"
 )

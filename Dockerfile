@@ -56,7 +56,7 @@ COPY --from=build --chown=65532:1000 --chmod=0750 /out/dovecot /var/lib/keepia
 # named volume takes these owners and modes, which the edge service checks
 # before it binds. The replica 65532 0700 (the agent writes it); the auth
 # socket's parent 65532:2526 0750 (in edge Dovecot only the auth workers
-# have group 2526, keepia/mail#49); the
+# have group 2526, pklnx/nuntius#49); the
 # map socket's parent 65532:2525 0750 (Postfix's group); the status
 # socket's parent 65532 0700 (the agent reads it as 65532).
 COPY --from=build --chown=65532:65532 --chmod=0700 /out/edge-replica /var/lib/keepia-edge

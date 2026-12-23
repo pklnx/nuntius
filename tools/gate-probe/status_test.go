@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/gate"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/gate"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func TestReadStatusWireBounds(t *testing.T) {

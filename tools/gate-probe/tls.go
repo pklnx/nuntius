@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/mail/internal/gatebundle"
-	"github.com/keepia/mail/internal/pki"
+	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 // Join must reject even an optional CertificateRequest. Authenticated control

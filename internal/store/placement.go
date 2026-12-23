@@ -7,8 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/mail/internal/password"
-	"github.com/keepia/mail/internal/store/db"
+	"github.com/pklnx/nuntius/internal/password"
+	"github.com/pklnx/nuntius/internal/store/db"
 )
 
 // AddMailboxRequest is the mailbox that AddMailbox places and adds, in

@@ -209,7 +209,7 @@ func checkService(line int, name string, svc map[string]any, add func(int, strin
 }
 
 // dovecotConsumers are the template's services that run Dovecot (its
-// binaries or its image's shell): since keepia/mail#38 all of them run the
+// binaries or its image's shell): since pklnx/nuntius#38 all of them run the
 // source-built mail-dovecot, never a vendor image.
 var dovecotConsumers = map[string]bool{"edge-addresses": true, "edge-dovecot": true, "store-dovecot": true}
 
@@ -229,7 +229,7 @@ func isMailDovecot(image string) bool {
 }
 
 // checkDovecot applies rule 4b: Dovecot runs only from the source-built
-// mail-dovecot (keepia/mail#38). A Dovecot consumer whose image is not
+// mail-dovecot (pklnx/nuntius#38). A Dovecot consumer whose image is not
 // mail-dovecot (by itself or behind ${KEEPIA_DOVECOT_IMAGE:-…}), and any
 // service whose image names Dovecot otherwise (such as the vendor
 // dovecot/dovecot, pinned or not), is reported. Whether it builds and how
@@ -239,9 +239,9 @@ func checkDovecot(line int, name string, svc map[string]any, add func(int, strin
 	own := isMailDovecot(image)
 	switch {
 	case dovecotConsumers[name] && !own:
-		add(line, "service %s runs Dovecot: its image must be the source-built mail-dovecot, ${KEEPIA_DOVECOT_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${KEEPIA_VERSION:-<tag>}} (keepia/mail#38), not %q", name, image)
+		add(line, "service %s runs Dovecot: its image must be the source-built mail-dovecot, ${KEEPIA_DOVECOT_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${KEEPIA_VERSION:-<tag>}} (pklnx/nuntius#38), not %q", name, image)
 	case !own && strings.Contains(strings.ToLower(image), "dovecot"):
-		add(line, "service %s: image %q names Dovecot; Dovecot runs only from the source-built mail-dovecot (keepia/mail#38)", name, image)
+		add(line, "service %s: image %q names Dovecot; Dovecot runs only from the source-built mail-dovecot (pklnx/nuntius#38)", name, image)
 	}
 }
 

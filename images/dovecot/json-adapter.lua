@@ -1,6 +1,6 @@
 -- Fixed narrow adapter for rxi/json.lua d1e3b0f5. The edge's passdb
 -- (deploy/edge/dovecot/keepia.lua) loads it from this fixed image path
--- (keepia/mail#38); scripts/image-test.sh also runs it through the synthetic
+-- (pklnx/nuntius#38); scripts/image-test.sh also runs it through the synthetic
 -- Lua script images/dovecot/fixtures/provider-test.lua.
 return function(provider)
   local function reject() error("invalid JSON transport", 0) end

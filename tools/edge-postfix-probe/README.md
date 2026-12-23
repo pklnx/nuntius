@@ -2,8 +2,8 @@
 
 `TestPostfixIntegration` runs real Postfix against the real edge service
 (`keepia-mail edge`, built from the checkout under test) over the private map
-socket (keepia/mail#33), with mail-dovecot and the shipped `keepia.lua`
-as its SASL server over the edge auth socket (keepia/mail#34). It is test tooling, never in a production image, and
+socket (pklnx/nuntius#33), with mail-dovecot and the shipped `keepia.lua`
+as its SASL server over the edge auth socket (pklnx/nuntius#34). It is test tooling, never in a production image, and
 never sends `DATA`, so no mail is accepted or delivered.
 
 ```sh

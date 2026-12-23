@@ -13,12 +13,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sys/unix"
 
-	"github.com/keepia/mail/internal/config"
-	"github.com/keepia/mail/internal/secrets"
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/store/storetest"
-	"github.com/keepia/mail/internal/testfixtures/publictlsfixture"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/config"
+	"github.com/pklnx/nuntius/internal/secrets"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/testfixtures/publictlsfixture"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func TestTLSActualCLI(t *testing.T) {

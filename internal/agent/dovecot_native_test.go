@@ -25,18 +25,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/desiredstate"
-	"github.com/keepia/mail/internal/dovecotapi"
-	"github.com/keepia/mail/internal/dovecotset"
-	"github.com/keepia/mail/internal/gate"
-	"github.com/keepia/mail/internal/gatebundle"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/privatefile"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/dovecotapi"
+	"github.com/pklnx/nuntius/internal/dovecotset"
+	"github.com/pklnx/nuntius/internal/gate"
+	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // TestDovecotApplyNative is one phase of scripts/dovecot-apply-test.sh
-// (keepia/mail#40, part 4a) against real edge and store Dovecots: the
+// (pklnx/nuntius#40, part 4a) against real edge and store Dovecots: the
 // agent's Dovecot step with the real doveadm HTTP client and the real
 // greeting probe, its journal and material on the fixture's volumes. Each
 // phase is a new Agent (an agent restart); the script starts, restarts and

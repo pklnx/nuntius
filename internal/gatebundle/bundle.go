@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/keepia/mail/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 // Bundle is a gate's TLS material (X108-2).

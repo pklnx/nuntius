@@ -40,6 +40,6 @@ The [PolyForm Strict License 1.0.0](LICENSE); see [NOTICE](NOTICE). In short
   filling in `.env`) counts as use, not as a change.
 - No redistribution of the software.
 
-For other uses, [open an issue](https://github.com/keepia/mail/issues).
+For other uses, [open an issue](https://github.com/pklnx/nuntius/issues).
 Third-party files and files that modify third-party code are not under that
 licence; [NOTICE](NOTICE) names them and their licences.

@@ -5,8 +5,8 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/store/storetest"
 )
 
 func TestServicePoolBudgetOverridesURLMinimums(t *testing.T) {

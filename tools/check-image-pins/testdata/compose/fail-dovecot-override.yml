@@ -1,6 +1,6 @@
 # A Dovecot consumer names mail-dovecot only behind its own variable,
 # KEEPIA_DOVECOT_IMAGE: behind another image's variable CI would hand it
-# that image's verified ID (keepia/mail#38).
+# that image's verified ID (pklnx/nuntius#38).
 services:
   edge-dovecot:
     image: ${KEEPIA_SOGO_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${KEEPIA_VERSION:-dev}}

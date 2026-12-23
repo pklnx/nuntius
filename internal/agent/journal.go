@@ -12,10 +12,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/keepia/mail/internal/agentprotocol"
-	"github.com/keepia/mail/internal/dovecotset"
-	"github.com/keepia/mail/internal/gatebundle"
-	"github.com/keepia/mail/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/dovecotset"
+	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
 // MaxJournal bounds the on-disk journal in bytes.
@@ -67,7 +67,7 @@ type Progress struct {
 
 // JournalVersion is the journal schema. Version 1 is upgraded once on open;
 // an older image refuses a version 2 journal, so the upgrade blocks an image
-// downgrade (plan of keepia/mail#2, design 6, N12).
+// downgrade (plan of pklnx/nuntius#2, design 6, N12).
 const JournalVersion = 2
 
 // Dovecot apply phases of one Dovecot volume (plan, design 6).
@@ -82,7 +82,7 @@ const (
 const MaxReloadPIDs = 32
 
 // DovecotProgress is the apply record of one Dovecot volume (plan of
-// keepia/mail#40, design 4): the target G; the set the pointer names (or is
+// pklnx/nuntius#40, design 4): the target G; the set the pointer names (or is
 // about to name) with its digest and marker T; the previous configuration,
 // always the last one observed loaded (the rollback target); the set and
 // marker of a rolled-back attempt, kept for late acceptance until the next
@@ -170,8 +170,8 @@ type stateV1 struct {
 // journalNames is the closed name set of the journal directory: the journal,
 // its initialization marker and the revocation files (design 9), each with its
 // temporary name. Anything else refuses recovery. The session snapshot names
-// of keepia/mail#39 are gone: the login pids live in the apply record
-// (keepia/mail#40, design 14).
+// of pklnx/nuntius#39 are gone: the login pids live in the apply record
+// (pklnx/nuntius#40, design 14).
 var journalNames = []string{
 	"journal.json", "journal.json.tmp", "initialized", "initialized.tmp",
 	"revocation-applied.idx", "revocation-applied.idx.tmp",

@@ -18,20 +18,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/mail/internal/agentapi"
-	"github.com/keepia/mail/internal/agentprotocol"
-	"github.com/keepia/mail/internal/controlgate"
-	"github.com/keepia/mail/internal/desiredstate"
-	"github.com/keepia/mail/internal/dovecotapi"
-	"github.com/keepia/mail/internal/edgereplica"
-	"github.com/keepia/mail/internal/gate"
-	"github.com/keepia/mail/internal/gatebundle"
-	"github.com/keepia/mail/internal/join"
-	"github.com/keepia/mail/internal/pki"
-	"github.com/keepia/mail/internal/secrets"
-	"github.com/keepia/mail/internal/store"
-	"github.com/keepia/mail/internal/store/storetest"
-	"github.com/keepia/mail/internal/testwait"
+	"github.com/pklnx/nuntius/internal/agentapi"
+	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/controlgate"
+	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/dovecotapi"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/gate"
+	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/join"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/secrets"
+	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/store/storetest"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 func must(t testing.TB, e error) {
@@ -106,7 +106,7 @@ type producerFixture struct {
 	logs    chan struct{}
 	calls   atomic.Int64
 	storeID int64
-	// dc are the fake Dovecots (keepia/mail#40); not started, they are
+	// dc are the fake Dovecots (pklnx/nuntius#40); not started, they are
 	// unreachable and every set stays pending.
 	dc map[Volume]*fakeDovecot
 }

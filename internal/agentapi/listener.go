@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/mail/internal/agentprotocol"
-	"github.com/keepia/mail/internal/proxyproto"
+	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/proxyproto"
 )
 
 const headerLimit = 4096
