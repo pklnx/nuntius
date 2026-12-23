@@ -251,9 +251,9 @@ type rowSources struct {
 // imageName is the GHCR repository name of a target.
 func imageName(target string) string {
 	if target == "nuntius" {
-		return "mail"
+		return "nuntius"
 	}
-	return "mail-" + target
+	return "nuntius-" + target
 }
 
 func run(args []string, stdout, stderr io.Writer) int {

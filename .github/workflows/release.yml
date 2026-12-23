@@ -381,7 +381,7 @@ jobs:
       DOCKER_BUILD_RECORD_UPLOAD: "false"
       BAKE_SET: |
         ${{ matrix.image }}.cache-from=type=gha,scope=release-${{ matrix.image }}-${{ matrix.arch }}
-        ${{ matrix.image }}.tags=localhost:5000/pklnx/${{ matrix.image == 'nuntius' && 'mail' || format('mail-{0}', matrix.image) }}
+        ${{ matrix.image }}.tags=localhost:5000/pklnx/${{ matrix.image == 'nuntius' && 'nuntius' || format('nuntius-{0}', matrix.image) }}
         ${{ matrix.image }}.output=type=image,push-by-digest=true,name-canonical=true,push=true
         ${{ matrix.image }}.output=type=oci,dest=pushed.tar
         ${{ matrix.image }}.attest=type=provenance,mode=max
@@ -462,7 +462,7 @@ jobs:
       DOCKER_BUILD_RECORD_UPLOAD: "false"
       BAKE_SET: |
         ${{ matrix.image }}.cache-from=type=gha,scope=release-${{ matrix.image }}-${{ matrix.arch }}
-        ${{ matrix.image }}.tags=ghcr.io/pklnx/${{ matrix.image == 'nuntius' && 'mail' || format('mail-{0}', matrix.image) }}
+        ${{ matrix.image }}.tags=ghcr.io/pklnx/${{ matrix.image == 'nuntius' && 'nuntius' || format('nuntius-{0}', matrix.image) }}
         ${{ matrix.image }}.output=type=image,push-by-digest=true,name-canonical=true,push=true
         ${{ matrix.image }}.output=type=oci,dest=pushed.tar
         ${{ matrix.image }}.attest=type=provenance,mode=max
@@ -531,7 +531,7 @@ jobs:
       DOCKER_BUILD_RECORD_UPLOAD: "false"
       BAKE_SET: |
         ${{ matrix.image }}.cache-from=type=gha,scope=release-${{ matrix.image }}-${{ matrix.arch }}
-        ${{ matrix.image }}.tags=ghcr.io/pklnx/${{ matrix.image == 'nuntius' && 'mail' || format('mail-{0}', matrix.image) }}
+        ${{ matrix.image }}.tags=ghcr.io/pklnx/${{ matrix.image == 'nuntius' && 'nuntius' || format('nuntius-{0}', matrix.image) }}
         ${{ matrix.image }}.output=type=image,push-by-digest=true,name-canonical=true,push=true
         ${{ matrix.image }}.output=type=oci,dest=pushed.tar
         ${{ matrix.image }}.attest=type=provenance,mode=max
@@ -678,7 +678,7 @@ jobs:
               echo "::error::the index job's digests are not exactly the six images: $INDEX_DIGESTS"
               exit 1
             fi
-            if grep -qvE '^mail(-[a-z]+)? sha256:[0-9a-f]{64}$' "$out" || grep -qF "$zero" "$out"; then
+            if grep -qvE '^nuntius(-[a-z]+)? sha256:[0-9a-f]{64}$' "$out" || grep -qF "$zero" "$out"; then
               echo "::error::an index digest is not sha256:<64 hex>, or it is the placeholder: $INDEX_DIGESTS"
               exit 1
             fi

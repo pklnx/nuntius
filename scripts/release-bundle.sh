@@ -19,7 +19,7 @@
 # Usage: scripts/release-bundle.sh VERSION OUTDIR DIGESTS [SOURCES_MD]
 #   VERSION     X.Y.Z
 #   DIGESTS     a file of lines "<name> sha256:<64 hex>", exactly one for
-#               each of mail, nuntius-postfix, nuntius-unbound, nuntius-olefy,
+#               each of nuntius, nuntius-postfix, nuntius-unbound, nuntius-olefy,
 #               nuntius-sogo and nuntius-dovecot (the index digests -publish-index put out)
 #   SOURCES_MD  the release's SOURCES.md (tools/release-sources)
 #
@@ -151,7 +151,7 @@ fi
 # scalar or through a merge key is not seen here. tools/check-image-pins
 # (rule 4) parses the Compose file and reports those forms; it runs on
 # every pull request and on main, from which a release is built.
-dovecot_image="    image: \${NUNTIUS_DOVECOT_IMAGE:-ghcr.io/pklnx/nuntius-dovecot:$version@$digest_mail_dovecot}"
+dovecot_image="    image: \${NUNTIUS_DOVECOT_IMAGE:-ghcr.io/pklnx/nuntius-dovecot:$version@$digest_nuntius_dovecot}"
 if ! awk -v want="$dovecot_image" '
 	/^  [a-z][a-z0-9-]*:/ { service = $1; sub(/:$/, "", service) }
 	/^    image:/ {

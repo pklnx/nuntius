@@ -244,9 +244,9 @@ func TestRowRefused(t *testing.T) {
 	}
 }
 
-// TestKeepiaRow: the distroless image has no packages.txt; it needs the
+// TestNuntiusRow: the distroless image has no packages.txt; it needs the
 // base's packages, its Go modules and the toolchain.
-func TestKeepiaRow(t *testing.T) {
+func TestNuntiusRow(t *testing.T) {
 	var base []deb
 	for _, n := range distrolessBase {
 		base = append(base, deb{n, "1", "all", "", ""})
@@ -493,7 +493,7 @@ func TestRelease(t *testing.T) {
 		if !strings.Contains(string(files["sources.json"]), "\"attributed\": []") {
 			t.Errorf("sources.json has no empty attributed list:\n%s", files["sources.json"])
 		}
-		if string(files["licences.txt"]) != "nuntius-postfix LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause\nmail-unbound LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause\n" {
+		if string(files["licences.txt"]) != "nuntius-postfix LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause\nnuntius-unbound LicenseRef-PolyForm-Strict-1.0.0 AND BSD-3-Clause\n" {
 			t.Errorf("licences.txt %q", files["licences.txt"])
 		}
 		var sj struct {

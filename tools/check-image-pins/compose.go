@@ -14,7 +14,7 @@ import (
 
 // ownImageForm is how an own image is named in the Compose file, so the
 // release bundle can pin it (part 4): under the registry variable with
-// exactly the default ghcr.io/pklnx, as mail or mail-<name>, with an
+// exactly the default ghcr.io/pklnx, as nuntius or nuntius-<name>, with an
 // optional literal tag or ${NUNTIUS_VERSION:-<tag>}. The whole name must
 // match: a check of only the prefix ${NUNTIUS_REGISTRY let
 // ${NUNTIUS_REGISTRY:-docker.io/evil} and ${NUNTIUS_REGISTRYX:-busybox}
@@ -213,19 +213,19 @@ func checkService(line int, name string, svc map[string]any, add func(int, strin
 // source-built nuntius-dovecot, never a vendor image.
 var dovecotConsumers = map[string]bool{"edge-addresses": true, "edge-dovecot": true, "store-dovecot": true}
 
-// mailDovecotRE is the own nuntius-dovecot name (ownImageForm with the name
+// ownDovecotRE is the own nuntius-dovecot name (ownImageForm with the name
 // dovecot); rule 4 checks the rest of the name.
-var mailDovecotRE = regexp.MustCompile(`^\$\{NUNTIUS_REGISTRY:-ghcr\.io/pklnx\}/nuntius-dovecot(?::|$)`)
+var ownDovecotRE = regexp.MustCompile(`^\$\{NUNTIUS_REGISTRY:-ghcr\.io/pklnx\}/nuntius-dovecot(?::|$)`)
 
-// isMailDovecot reports whether image is the own nuntius-dovecot, by itself or
+// isOwnDovecot reports whether image is the own nuntius-dovecot, by itself or
 // behind exactly its own override, ${NUNTIUS_DOVECOT_IMAGE:-<name>}: another
 // image's variable (${NUNTIUS_SOGO_IMAGE:-…nuntius-dovecot…}) would give the
 // consumer that image's verified ID in CI.
-func isMailDovecot(image string) bool {
+func isOwnDovecot(image string) bool {
 	if m := ownImageOverride.FindStringSubmatch(image); m != nil {
-		return strings.HasPrefix(image, "${NUNTIUS_DOVECOT_IMAGE:-") && mailDovecotRE.MatchString(m[1])
+		return strings.HasPrefix(image, "${NUNTIUS_DOVECOT_IMAGE:-") && ownDovecotRE.MatchString(m[1])
 	}
-	return mailDovecotRE.MatchString(image)
+	return ownDovecotRE.MatchString(image)
 }
 
 // checkDovecot applies rule 4b: Dovecot runs only from the source-built
@@ -236,7 +236,7 @@ func isMailDovecot(image string) bool {
 // it is pinned is rule 4's.
 func checkDovecot(line int, name string, svc map[string]any, add func(int, string, ...any)) {
 	image, _ := svc["image"].(string)
-	own := isMailDovecot(image)
+	own := isOwnDovecot(image)
 	switch {
 	case dovecotConsumers[name] && !own:
 		add(line, "service %s runs Dovecot: its image must be the source-built nuntius-dovecot, ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius-dovecot:${NUNTIUS_VERSION:-<tag>}} (pklnx/nuntius#38), not %q", name, image)

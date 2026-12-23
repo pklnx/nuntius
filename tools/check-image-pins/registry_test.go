@@ -111,7 +111,7 @@ func pushRow(t *testing.T, reg *fakeRegistry, repo, arch, seed, version string) 
 		reg.refs[repo+"@"+d] = b
 	}
 	reg.configs[repo+"@"+img.manifest] = mustJSON(t, map[string]any{"config": map[string]any{"Labels": map[string]string{versionKey: version}}})
-	target := strings.TrimPrefix(strings.TrimPrefix(repo, releaseRegistry+"/mail"), "-")
+	target := strings.TrimPrefix(strings.TrimPrefix(repo, releaseRegistry+"/nuntius"), "-")
 	if target == "" {
 		target = "nuntius"
 	}

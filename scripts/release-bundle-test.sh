@@ -28,7 +28,7 @@ pass() { passed=$((passed + 1)); }
 # digest NAME: a fixed fake digest per name.
 digest() {
 	case $1 in
-	mail) d=1 ;; nuntius-postfix) d=2 ;; nuntius-unbound) d=3 ;; nuntius-olefy) d=4 ;; nuntius-sogo) d=5 ;; nuntius-dovecot) d=6 ;;
+	nuntius) d=1 ;; nuntius-postfix) d=2 ;; nuntius-unbound) d=3 ;; nuntius-olefy) d=4 ;; nuntius-sogo) d=5 ;; nuntius-dovecot) d=6 ;;
 	esac
 	printf 'sha256:%064d\n' "$d"
 }
@@ -175,8 +175,8 @@ refused() {
 	fi
 }
 grep -v '^nuntius-olefy ' "$digests" > "$tmp/missing.txt"
-{ cat "$digests"; echo "mail-other $(digest mail)"; } > "$tmp/unknown.txt"
-{ cat "$digests"; echo "mail $(digest nuntius-sogo)"; } > "$tmp/twice.txt"
+{ cat "$digests"; echo "nuntius-other $(digest nuntius)"; } > "$tmp/unknown.txt"
+{ cat "$digests"; echo "nuntius $(digest nuntius-sogo)"; } > "$tmp/twice.txt"
 sed 's/^nuntius-sogo .*/nuntius-sogo sha256:abc/' "$digests" > "$tmp/short.txt"
 refused "missing digest" 99.0.0 "$tmp/r" "$tmp/missing.txt"
 grep -v '^nuntius-dovecot ' "$digests" > "$tmp/missing-dovecot.txt"

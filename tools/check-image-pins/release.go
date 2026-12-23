@@ -130,10 +130,10 @@ const (
 	// job env cannot read the job context for a random one).
 	rehearsalRegistry = "localhost:5000/pklnx"
 
-	// bakeRepoExpr is the repository name of a matrix row, mail or
-	// mail-<image> (imageRepo without the registry); it reads only matrix.*
+	// bakeRepoExpr is the repository name of a matrix row, nuntius or
+	// nuntius-<image> (imageRepo without the registry); it reads only matrix.*
 	// and format, as exprProblem allows.
-	bakeRepoExpr = "${{ matrix.image == 'nuntius' && 'mail' || format('mail-{0}', matrix.image) }}"
+	bakeRepoExpr = "${{ matrix.image == 'nuntius' && 'nuntius' || format('nuntius-{0}', matrix.image) }}"
 )
 
 // rehearsalServices is push-rehearsal's exact `services` value (#75,
@@ -221,7 +221,7 @@ if [ -n "$BASE" ]; then
   start=(--notes-start-tag "$BASE")
 fi
 gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
-  --title "Keepia Mail $VERSION" --notes-file notes.md --generate-notes "${start[@]}" ./*`
+  --title "Nuntius $VERSION" --notes-file notes.md --generate-notes "${start[@]}" ./*`
 
 	// lineRemoveTag removes the tag this run created, and the draft gh
 	// leaves when an upload fails, so the next run can start over; also

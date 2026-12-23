@@ -97,9 +97,9 @@ func releaseBuildOf(sets []string) (*releaseBuild, []string) {
 // ghcr.io/pklnx/nuntius for nuntius, ghcr.io/pklnx/nuntius-<target> otherwise.
 func imageRepo(target string) string {
 	if target == "nuntius" {
-		return releaseRegistry + "/mail"
+		return releaseRegistry + "/nuntius"
 	}
-	return releaseRegistry + "/mail-" + target
+	return releaseRegistry + "/nuntius-" + target
 }
 
 // pushRepos are the bare repositories a push job may push a target to:

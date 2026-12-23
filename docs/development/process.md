@@ -264,7 +264,7 @@ the exact commit proposed for release.
    - `docker buildx imagetools inspect ghcr.io/pklnx/nuntius-<name>:latest`
      names the same digest as `X.Y.Z`;
    - **after the first release from the public repository, the maintainer
-     makes the six GHCR packages** (`mail`, `nuntius-postfix`, `nuntius-unbound`,
+     makes the six GHCR packages** (`nuntius`, `nuntius-postfix`, `nuntius-unbound`,
      `nuntius-olefy`, `nuntius-sogo`, `nuntius-dovecot`) **public and checks that
      each is linked to pklnx/nuntius** (package settings). That release
      creates them fresh. New packages may start private; until then the bundle's
@@ -281,7 +281,7 @@ the exact commit proposed for release.
      nothing; "Re-run failed jobs". A failed `push` row skips all of
      `push-arm64`; the re-run runs the failed row, then `push-arm64`.
    - **`push` or `push-arm64` failed inside its bake step with `denied`**
-     (#77; run 43420238830 had it while two rows of `nuntius-unbound` pushed
+     (#77; run 43420238830 had it while two rows of one image pushed
      as GHCR created the package): that row wrote no digest file, and
      nothing is tagged, attested or released. The coordinator stops and
      reports to the maintainer the bake log's `exporting manifest`,

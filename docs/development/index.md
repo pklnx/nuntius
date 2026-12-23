@@ -1426,7 +1426,7 @@ lives, also under a skipped path.
      every arm64 row starts after every amd64 row has created its
      package; `push-rehearsal` runs the build job's whole strategy (each
      row pushes to its own runner's registry). In run 43420238830 two
-     rows of `nuntius-unbound` pushed while GHCR created the package, and
+     rows of one image pushed while GHCR created the package, and
      the arm64 row was refused with `denied`;
    - **`attest`, `attest-assets` and `release` have exact steps too**
      (#27 part 4b, #71 review B N2), the same way: the `dist` and `digest-*`
@@ -1739,7 +1739,7 @@ of an old release's provenance sees `latest` there, not `X.Y.Z`.
 **Verify** an image's provenance and a platform image's SBOM:
 
 ```sh
-gh attestation verify oci://ghcr.io/pklnx/nuntius-postfix:0.1.0 --owner pklnx
+gh attestation verify oci://ghcr.io/pklnx/nuntius-postfix:0.2.0 --owner pklnx
 gh attestation verify oci://ghcr.io/pklnx/nuntius-postfix@<platform digest> --owner pklnx \
   --predicate-type https://spdx.dev/Document/v2.3
 ```

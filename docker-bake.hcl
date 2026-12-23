@@ -43,8 +43,8 @@ target "_common" {
   labels = {
     "org.opencontainers.image.source"  = "https://github.com/pklnx/nuntius"
     "org.opencontainers.image.version" = VERSION
-    "org.opencontainers.image.vendor"  = "Nuntius"
-    "io.github.pklnx.nuntius.sources"         = "https://github.com/pklnx/nuntius/releases/download/v${VERSION}/SOURCES.md"
+    "org.opencontainers.image.vendor"  = "pklnx"
+    "io.github.pklnx.nuntius.sources"  = "https://github.com/pklnx/nuntius/releases/download/v${VERSION}/SOURCES.md"
   }
 }
 

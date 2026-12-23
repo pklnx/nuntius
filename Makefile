@@ -139,7 +139,7 @@ images:
 
 ## image-test: smoke, health and reload tests of one built image (IMAGE=postfix)
 image-test:
-	bash scripts/image-test.sh $(IMAGE) $(REGISTRY)/$(if $(filter nuntius,$(IMAGE)),mail,mail-$(IMAGE)):$(VERSION)
+	bash scripts/image-test.sh $(IMAGE) $(REGISTRY)/$(if $(filter nuntius,$(IMAGE)),nuntius,nuntius-$(IMAGE)):$(VERSION)
 
 ## image-pins: every image, frontend and download pinned; packages: write only in release.yml
 image-pins:
