@@ -76,7 +76,7 @@ enforce its original signed deadline independently of agent/control health.
 ## Dovecot apply messages
 
 The agent logs these on stderr with `volume=edge-dovecot` or
-`volume=store-dovecot` (pklnx/nuntius#40, part 4a). Mail data (users, master
+`volume=store-dovecot` (pklnx/nuntius#40). Mail data (users, master
 passwords, the replica) never waits for them; only that role's Dovecot set
 waits.
 
@@ -86,12 +86,47 @@ waits.
   once the state is known. Nothing to do unless it persists.
 - Status `deferred`, cause `an old-generation session is still open` (in
   the agent's status, not logged): a session from before the last reload is
-  still connected; the new set applies once it ends. With this release an
-  edge set can wait while any old session lives.
+  still connected; the new set applies once it ends.
+- WARN `the loaded set must be replaced; its next reload does not wait for old
+  sessions` (with `need`): the certificate edge Dovecot has loaded is revoked
+  or ends within 72 h, or a trust anchor changed. The agent kicks the sessions
+  of the older generation (INFO `kicked old sessions`) and reloads at once;
+  those clients reconnect. Nothing to do.
+- WARN `a kick failed` or `the kicks did not finish in time`: the reload goes
+  on, and the agent checks for left-over sessions afterwards.
+- ERROR `sessions of an old generation are left after the reload`, `remnants
+  of an old generation could not be checked` or `the remnant kick was
+  refused`: old sessions may still use the replaced certificate until they
+  end. Restart edge Dovecot to end them now.
+- ERROR `forced close: every session of the edge ends and its Dovecot
+  restarts` (with a cause): such a reload was needed, but the agent could not
+  tell or kick the old sessions. It stops edge Dovecot; Docker starts it again
+  with the new set. Clients reconnect after about 1–2 s, and Postfix retries
+  deliveries. WARN `the forced close is done` follows. If it recurs, look at
+  the cause: it points at an anvil crash, a wrong allowlist or a compromised
+  login process.
+- ERROR `forced close refused: stop not allowed`: `stop` is missing in edge
+  Dovecot's `doveadm_allowed_commands`. The agent put the previous
+  `nuntius.conf` back and does not reload. **A revoked or expiring certificate
+  then stays loaded until you fix the allowlist** and restart edge Dovecot
+  (without a restart the agent tries again after an hour).
+- ERROR `the forced close had no effect; stop is sent again`: edge Dovecot
+  kept running; the agent tries again after 60 s. If it recurs, restart edge
+  Dovecot.
+- ERROR `edge Dovecot did not return after the forced close: check the restart
+  policy`: `edge-dovecot` needs `restart: unless-stopped` or `always`
+  (`on-failure` does not start it again, because it ended normally). Otherwise
+  read the container's log: `nuntius-dovecot-start` names a refused check.
+  Start the container; the agent goes on by itself.
+- WARN `the greeting does not carry the Nuntius marker; no reload is
+  decided`: after a set was once applied, edge Dovecot greets without the
+  agent's marker, so it runs without the agent's `nuntius.conf`. The role is
+  unhealthy and the agent decides nothing until the marker is back; restart
+  edge Dovecot.
 - ERROR `anvil restarted: restart edge Dovecot to restore kicks`: edge
   Dovecot's anvil process has a new pid under the same Dovecot start, so it
   lost its session table and kicks would miss sessions. Normal reloads wait
-  until edge Dovecot is restarted.
+  until edge Dovecot is restarted; a needed one is a forced close (above).
 - ERROR `who refused by the doveadm API …`, `process status refused …` or
   `reload refused by the doveadm API …`: the allowlist lacks a command the
   agent needs, or (`the key is not loaded`) Dovecot has not loaded the

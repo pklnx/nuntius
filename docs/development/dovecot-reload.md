@@ -331,8 +331,8 @@ timing can be steered).
   `processStatus` (`imap-login`, `pop3-login`, `anvil`), so a reload
   between the two calls can only make a current session look old. A changed
   anvil pid under the same start token means anvil restarted and lost its
-  table. Part 4a uses this for normal reloads (an old session defers them);
-  part 4b for the need reload's kicks.
+  table. Normal reloads use this to wait (an old session defers them), need
+  reloads to choose whom to kick.
 - **Kick masks** (`proxyKick`, measured on 2.4.5; 2.4.5 has no kick by pid,
   process or generation):
 
@@ -348,16 +348,35 @@ timing can be steered).
   | `::/1`, `0.0.0.0/1` | 0 (correctly: no such clients) |
   | two IP masks in one call | `error` with `exitCode 64` |
 
-  Part 4b kicks (user, IP) pairs of the old generation, so a user's
+  A need reload kicks (user, IP) pairs of the old generation, so a user's
   sessions from other IPs survive.
+- **Forced close** (measured on 2.4.5, pklnx/nuntius#40, amendment for Q3
+  (c); root master, the five capabilities, `no-new-privileges`, tini as pid
+  1, `restart: unless-stopped`):
+
+  | Way | Result |
+  |---|---|
+  | IP masks and username kicks after an anvil restart | `who` is empty, both `/1` halves kick 0, the old sessions and their 2 store connections stay |
+  | reload with `shutdown_clients = yes` | ends only the generation being replaced, not older ones, and needs a second reload to take `yes` back |
+  | `serviceStop imap-login` | ends no session; new logins are refused until the next reload |
+  | `serviceStop anvil` | the same pid stays, and the master cannot restart anvil later |
+  | `stop` | the root master ends, the container exits 0 and the restart policy starts it: sessions of three generations ended, hidden ones included, store connections 2 → 0, restart count +1, 1.26 s from SIGTERM to the new master |
+
+  `stop` gets no answer (the connection drops) and cannot be probed without
+  running it. After the restart anvil and the login processes had the same
+  pids as before, and `NUNTIUS_START` from the container's environment was
+  the same, so neither proves the restart: the new set's marker does.
 
 **M2 now.** The K = 1 step starts its generation with a 16-wide login burst
 (16 auth-workers, checked) and spreads 48 IMAP and 13 POP3 sessions over
 8 + 3 login processes (filler connections, closed again; maxima taken before
 and after them); once old, every login process of the generation must hold
 a session and at least 10 must remain. Then the kick-then-reload step
-(kicked count equal to g0's live sessions, every g1 user still in `who`),
-then the next M2 step without the kick as the counter-proof. Not measured
+(kicked count equal to g0's live sessions, every g1 user still in `who`).
+Since pklnx/nuntius#40 (Q2 (a)) it reloads right after the kick and then
+checks that generation 0 drained; the figures below waited for the drain
+before the reload. Last comes
+the next M2 step without the kick as the counter-proof. Not measured
 at Q2's ceiling of 16 login processes per generation.
 
 | Step | CI amd64 (run 47690339866) | CI arm64 (runs 47681505464, 47690339866) | Local arm64 (OrbStack) | Result |

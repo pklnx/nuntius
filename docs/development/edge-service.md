@@ -553,9 +553,13 @@ a kick as done without closing the session. A forged pid lets a kick
 signal any uid 1000 process, anvil itself included; the master restarts
 it, but a restarted anvil has an empty `who` and sessions open across it
 can no longer be kicked until they end. So a kick is best effort, and a
-revocation that must hold uses the forced close unconditionally (reload
-with `shutdown_clients = yes` or a restart of edge Dovecot,
-pklnx/nuntius#44). Known and unchanged by pklnx/nuntius#49: each login
+revocation that must hold uses the forced close unconditionally: doveadm
+`stop`, which ends the container, and its restart policy starts it again
+(pklnx/nuntius#40). With `stop` in the edge allowlist, the API key and the
+doveadm socket's group together mean "restart edge Dovecot". The bounds: only
+the agent holds both; the store's allowlist has no `stop`; the agent closes
+at most once per 60 s, only for a need reload whose old generation it cannot
+identify or kick, and logs every close at ERROR. Known and unchanged by pklnx/nuntius#49: each login
 process's anvil connection (`LOOKUP` tells whether a user has sessions),
 log pipe and status pipe to the root master, and LMTP on port 24 over
 edge-private (recipient enumeration, unfiltered delivery). Lateral paths stay from the login chroot to

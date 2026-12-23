@@ -631,9 +631,9 @@ These risks are accepted by the maintainer: M1 (comment
   (`DISCONNECT`) or answer a kick as done without closing it. A forged
   pid there lets a kick signal any uid 1000 process, anvil itself
   included, which empties `who`. So a kick is best effort: a revocation
-  that must hold uses the forced close unconditionally (reload with
-  `shutdown_clients = yes` or a restart of edge Dovecot,
-  pklnx/nuntius#44). Lateral paths stay from the login chroot to vmail
+  that must hold uses the forced close unconditionally (doveadm `stop`:
+  the container ends and its restart policy starts it again; section 5,
+  "Dovecot reload and apply"). Lateral paths stay from the login chroot to vmail
   processes: `login/stats-writer` (stats), `login/dns-client`
   (dns-client) and `login/login` (the auth process, which takes the
   login processes' authentication requests); a defect in one of them
@@ -859,7 +859,8 @@ maintainer (M1, 6816994463).
   `proxyKick` for moves and revocation kicks. It offers every doveadm
   command (review 1, N2, measured), so the agent uses `doveadm_api_key`
   (`X-Dovecot-API`) and `doveadm_allowed_commands` is limited to `reload`,
-  `who`, `proxyKick` (edge only; a store has no kick command),
+  `who`, `proxyKick`, `processStatus` and `stop` (edge only; a store has
+  neither a kick command nor `stop`),
   `authCacheFlush` and quota reading. The listener is the agent-only Unix
   socket of the next subsection, never a network listener. Details,
   measured in `docs/development/dovecot-reload.md`:
@@ -930,8 +931,8 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   (`client_limit > 1`, `mail_max_userip_connections > 0`); after a kick
   the agent checks for an anvil restart (N18) before it relies on it, and
   a revocation that must hold (a disabled mailbox, a changed password)
-  uses the forced close unconditionally: login processes report kicks
-  themselves (N18). On
+  uses the forced close (doveadm `stop`) unconditionally: login processes
+  report kicks themselves (N18). On
   the edge `nuntius.conf` is as privileged as `dovecot.conf`: from the
   first reload on the master takes its settings from the `config`
   process, which reads it (measured: a `service imap-login` block there
@@ -942,12 +943,12 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
 - **Generation budget: one old generation** (maintainer, 2026-12-06,
   replaces "p ≤ K_old−2 with K_old ≥ 3"): on the edge every old generation
   keeps its login processes and their heap, about 100 MB per generation at
-  a realistic load (measured). Before a reload, if an older generation still
-  holds sessions, the agent first kicks that generation's users
-  (`proxyKick`), then reloads. Edge reloads happen only on need: the loaded
-  edge-Dovecot leaf is revoked in the accepted list, the loaded material
-  expires within 72 h, or the trust anchors change (Q1 (a)); stores never
-  kick (Q1 (c)).
+  a realistic load (measured). A reload without a need waits while an older
+  generation still holds sessions. A need reload kicks that generation's
+  sessions (`proxyKick` by user and IP), then reloads at once. A need is: the
+  loaded edge-Dovecot leaf is revoked in the accepted list, the loaded
+  material expires within 72 h, or a trust anchor changes (Q1 (a)); stores
+  never kick (Q1 (c)).
 - **Revocation kicks:** users whose password hash, status, protocol flags,
   domain state or route changed, and removed or renamed users, lose their
   proxied sessions after `nuntius-edge` applies the new replica. The agent
@@ -959,8 +960,7 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   in high-performance mode with `client_limit = 64` and the per-class caps of
   Q2 (b) (`docs/development/dovecot-reload.md`).
 
-**The agent's apply** (pklnx/nuntius#40, part 4a; the need reloads, pair
-kicks and their unknown policy follow in part 4b). Details, the phase and
+**The agent's apply** (pklnx/nuntius#40). Details, the phase and
 crash tables: `docs/development/agent.md`, "Dovecot apply".
 
 - **Data never waits for a set:** per G the agent writes the store gate,
@@ -993,7 +993,7 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
   the digest pinned until G changes), and an unknown marker or a new S gives
   `ErrRecovery`. It cannot show the target marker of a set its generation
   never loaded, so it cannot trigger the key promotion early. A probe that
-  login processes do not serve is a handoff to part 4b and #44. No greeting
+  login processes do not serve is a handoff to #44. No greeting
   means no decision (`pending`): S, the anvil baseline and the persistent
   causes need it. A greeting without the Nuntius marker (no set of ours
   loaded) has no S; the decision then skips the anvil guard.
@@ -1009,11 +1009,34 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
   reloads are at least 60 s apart; a refused set's digest is not retried
   until G changes or the agent restarts. The store has no kick and no
   budget.
+- **Need reloads** wait neither for old sessions nor for the 60 s spacing.
+  The agent classifies the sessions as above, kicks the old generation's
+  (user, IP) pairs right before the reload, and afterwards kicks once more
+  what belongs to neither the replaced nor the new generation.
+- **Forced close** (maintainer, Q3 (c)): when a need reload cannot identify
+  or kick the old generation (state unknown, anvil restarted, `who`,
+  `processStatus` or `proxyKick` refused), the agent writes the pointer,
+  journals `close_sent` and calls doveadm `stop`. The root master ends, the
+  container with it, and Docker's restart policy (`unless-stopped`; `stop`
+  exits 0, so `on-failure` would not do) starts it with the new set. Every
+  session of that edge drops for about 1–2 s; Postfix retries LMTP. The
+  target's marker proves the close. Neither a kick of everything nor a
+  reload without a kick is used: both miss sessions that an anvil restart
+  hid (measured, `dovecot-reload.md`).
+- **What `stop` gives away:** the API key and the socket's group together
+  can restart edge Dovecot. Only the agent holds both; the store's allowlist
+  has no `stop`; the agent closes at most once per 60 s and only for a need
+  reload whose old generation it cannot identify or kick; it logs every close
+  at ERROR. A compromised login process that forges `who` rows or kills anvil
+  can turn a pending need reload into one such restart, but cannot block it.
+- **`stop` refused:** the pointer goes back byte for byte, nothing reloads,
+  the role is unhealthy, and the agent tries again under a new S or hourly.
+  Until the allowlist is fixed, a revoked or expiring leaf stays loaded.
 - **The doveadm API key is immutable per volume:** it is read back from
   `nuntius.conf`, kept in memory, and replaced only when neither exists (a
   pointer lost while the agent was down: Dovecot answers 401 until it
-  restarts, logged at ERROR). The edge allowlist gains `"process status"`:
-  `reload who "proxy kick" "process status"`; the store's is `reload`.
+  restarts, logged at ERROR). The edge allowlist is
+  `reload who "proxy kick" "process status" stop`; the store's is `reload`.
 
 **Where #5 implements the reload paths** (from the coordinator
 note, which records the approved #5 plan, comment 6811730209, approved in

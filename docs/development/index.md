@@ -931,7 +931,7 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   socket, marker and per-start token across reload and restart) and the
   agent's Dovecot apply (`scripts/dovecot-apply-test.sh`, pklnx/nuntius#40:
   migration, first apply, data-only G, mail_crypt, deferral, refused set,
-  API key, anvil restart; [agent](agent.md#native-dovecot-apply-fixture)). Then
+  API key, anvil restart, need reload, SIGKILLs of the agent, forced close; [agent](agent.md#native-dovecot-apply-fixture)). Then
   `scripts/compose-test.sh` (tests 6 and 8–14), `./nuntius migrate` and `./nuntius
   migrate status` (test 7: version 1 applied), `scripts/nuntius-cli-test.sh`
   (test 7b: the [operator CLI](#operator-cli) through `./nuntius`, with a store
