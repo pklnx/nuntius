@@ -68,7 +68,7 @@ if [ "${version%%.*}" = 0 ]; then
 	cat << EOF
 Before 1.0, \`latest\` follows every 0.x release and **can include breaking changes**: pin \`$version\` or a digest.
 
-**$version is not a working mail server.** The 0.x releases build Keepia Mail step by step; do not use this one for mail.
+**$version is not a working mail server.** The 0.x releases build Nuntius step by step; do not use this one for mail.
 EOF
 fi
 cat << EOF

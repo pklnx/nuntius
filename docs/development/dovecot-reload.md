@@ -50,7 +50,7 @@ round give:
 
 ```sh
 NUNTIUS_DOVECOT_TEST_IMAGE=<verified nuntius-dovecot image ID> \
-NUNTIUS_GATE_TEST_IMAGE=<verified Keepia image ID> \
+NUNTIUS_GATE_TEST_IMAGE=<verified Nuntius image ID> \
   bash scripts/dovecot-reload-test.sh
 ```
 
@@ -98,7 +98,7 @@ limits, where marked. Since pklnx/nuntius#49 the production edge
 uses these login values; no new figures were measured.
 
 Material is agent-shaped: `nuntius.conf` (written last, atomically) points to a
-material set directory and carries the API key and `login_greeting = Keepia
+material set directory and carries the API key and `login_greeting = Nuntius
 ready <T> %{env:NUNTIUS_START}`; `users` and `master` are passwd-files. Edge
 passwords are SHA512-CRYPT with 50,000 rounds so that a login burst queues work
 for the auth-workers.

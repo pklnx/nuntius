@@ -10,11 +10,11 @@
 // and syft (v1.57.1, on the saved and checked tar). It writes
 // DIR/sbom-<image>-<arch>.spdx.json (syft's SPDX 2.3 document, its subject
 // the verified config digest and platform, plus one package per ADD
-// download and one for Keepia's own files) and DIR/sources-<image>-<arch>.json
+// download and one for Nuntius's own files) and DIR/sources-<image>-<arch>.json
 // (the row's source list). It fails closed (buildRow): the SBOM's image
 // (syft's source imageID) must be the tested config; every packages.txt
 // row (name, version, arch) a deb package of the SBOM and every deb
-// package in packages.txt, and the Keepia image (distroless, no
+// package in packages.txt, and the Nuntius image (distroless, no
 // packages.txt) must have at least distrolessBase; every ADD --checksum
 // of the target's Dockerfile must match one URL form of addForms and have
 // a licence in addLicences; every RUN of an image Dockerfile without
@@ -567,7 +567,7 @@ func buildRowWith(in rowInput, table map[string][]vendoredPath) ([]byte, rowSour
 				continue
 			}
 			if a.Name == m.MainModule {
-				continue // Keepia's own code: the pklnx/nuntius component
+				continue // Nuntius's own code: the pklnx/nuntius component
 			}
 			comps = append(comps, component{Kind: "go-module", Name: a.Name, Version: a.Version, H1: m.H1Digest,
 				URL: "https://proxy.golang.org/" + moduleEscape(a.Name) + "/@v/" + moduleEscape(a.Version) + ".zip"})
@@ -597,7 +597,7 @@ func buildRowWith(in rowInput, table map[string][]vendoredPath) ([]byte, rowSour
 		}
 	} else {
 		if in.target != "nuntius" {
-			bad("no packages.txt: only the Keepia image (distroless) has none")
+			bad("no packages.txt: only the Nuntius image (distroless) has none")
 		}
 		for _, n := range distrolessBase {
 			found := false
@@ -984,7 +984,7 @@ func addComponent(url, sum string) (component, error) {
 // finishSPDX turns syft's SPDX document into the release SBOM: the creator
 // with syft's version, the image (config digest, platform) as the
 // described package, and a package for every ADD download and for
-// Keepia's own files. It returns the document and its package count.
+// Nuntius's own files. It returns the document and its package count.
 func finishSPDX(raw []byte, in rowInput, image, arch, config string, adds []component, own component) ([]byte, int, error) {
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -1051,7 +1051,7 @@ func finishSPDX(raw []byte, in rowInput, image, arch, config string, adds []comp
 		}
 		if c.Kind == "nuntius" {
 			p["downloadLocation"] = "git+" + repoURL + "@" + c.Version
-			p["comment"] = "Keepia's own files, copied from the repository at the release commit."
+			p["comment"] = "Nuntius's own files, copied from the repository at the release commit."
 		} else {
 			p["comment"] = "Downloaded by ADD --checksum in " + in.dockerfilePath + " and built or installed into the image."
 		}
@@ -1303,8 +1303,8 @@ func summary(version string, rows []rowSources) []byte {
 // the component each is part of.
 func renderSources(version string, rows []rowSources, list []component, attributed []attribution) []byte {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Sources of Keepia Mail %s\n\n", version)
-	fmt.Fprintf(&b, "Every file in the images of this release comes from one of the sources below: a Debian package, an `ADD --checksum` download, a Go module, the Go toolchain, or Keepia's own repository at the release commit; Python and npm packages that syft finds inside those are listed with the component they are part of. The SBOMs (`sbom-<image>-<arch>.spdx.json`, SPDX 2.3) list the same per image and architecture; `sources.json` is this list as data.\n\n")
+	fmt.Fprintf(&b, "# Sources of Nuntius %s\n\n", version)
+	fmt.Fprintf(&b, "Every file in the images of this release comes from one of the sources below: a Debian package, an `ADD --checksum` download, a Go module, the Go toolchain, or Nuntius's own repository at the release commit; Python and npm packages that syft finds inside those are listed with the component they are part of. The SBOMs (`sbom-<image>-<arch>.spdx.json`, SPDX 2.3) list the same per image and architecture; `sources.json` is this list as data.\n\n")
 	b.WriteString("## Licences\n\n| Image | `org.opencontainers.image.licenses` |\n|---|---|\n")
 	seen := map[string]bool{}
 	for _, r := range rows {
@@ -1314,12 +1314,12 @@ func renderSources(version string, rows []rowSources, list []component, attribut
 		}
 	}
 	b.WriteString("\nThe per-package licences of the Debian packages are in the SBOMs.\n\n")
-	b.WriteString("**Dovecot:** `nuntius-dovecot` is a coherent source build and the Dovecot that edge and store run. Its pinned core, release auxiliary data and rxi JSON provider are listed below. The Keepia source commit supplies `images/dovecot/patches`, the closed auxiliary manifest (18 Unicode inputs plus manuals/version/stamp), bootstrap/configure recipe and adapter. Reconstruct with that commit’s checked bake target; every non-download build step is offline. Build package versions, applied patch/result manifests and installed native byte inventory are retained under `/usr/share/doc/nuntius-dovecot/build`; runtime Debian packages remain independently listed. The image retains upstream COPYING/AUTHORS and JSON-LICENSE; Unicode source notices are available in the exact auxiliary archive. The foundation ABI grants no native lifetime capability.\n\n")
+	b.WriteString("**Dovecot:** `nuntius-dovecot` is a coherent source build and the Dovecot that edge and store run. Its pinned core, release auxiliary data and rxi JSON provider are listed below. The Nuntius source commit supplies `images/dovecot/patches`, the closed auxiliary manifest (18 Unicode inputs plus manuals/version/stamp), bootstrap/configure recipe and adapter. Reconstruct with that commit’s checked bake target; every non-download build step is offline. Build package versions, applied patch/result manifests and installed native byte inventory are retained under `/usr/share/doc/nuntius-dovecot/build`; runtime Debian packages remain independently listed. The image retains upstream COPYING/AUTHORS and JSON-LICENSE; Unicode source notices are available in the exact auxiliary archive. The foundation ABI grants no native lifetime capability.\n\n")
 	b.WriteString("The GPL-3.0-only parts of `nuntius-olefy` (pcodedmp, and xxxswf in oletools' `thirdparty/`) ship with their Python sources and licence files in the image; the wheels are listed below with their sha256.\n\n")
 	b.WriteString("**CC-BY-SA-3.0 attribution:** `IterStream` in oletools' `oletools/ppt_record_parser.py` (in `nuntius-olefy`) is, as its docstring says, \"Copied from stackoverflow answer by Mechanical snail from Nov 18th 2013 https://stackoverflow.com/a/20260030/4405656 and extended.\"\n\n")
 	b.WriteString("Verify an image's SBOM attestation with `gh attestation verify oci://ghcr.io/pklnx/<image>@<platform digest> --owner pklnx --predicate-type https://spdx.dev/Document/v2.3`.\n")
 	sections := []struct{ kind, title, head string }{
-		{"nuntius", "Keepia Mail", "| Component | Commit | Licence |\n|---|---|---|\n"},
+		{"nuntius", "Nuntius", "| Component | Commit | Licence |\n|---|---|---|\n"},
 		{"download", "Downloads (`ADD --checksum`)", "| Component | Version | Source | sha256 | Licence | Images |\n|---|---|---|---|---|---|\n"},
 		{"go-toolchain", "Go toolchain", "| Version | Source | Images |\n|---|---|---|\n"},
 		{"go-module", "Go modules", "| Module | Version | Hash | Source |\n|---|---|---|---|\n"},

@@ -11,7 +11,7 @@ def run(lab):
     data.mkdir(mode=0o777)
     data.chmod(0o777)
     signature = data / "initial.ndb"
-    signature.write_text("Keepia.Fixture.Initial:0:*:496e697469616c2073796e746865746963207369676e6174757265\n")
+    signature.write_text("Nuntius.Fixture.Initial:0:*:496e697469616c2073796e746865746963207369676e6174757265\n")
     signature.chmod(0o644)
     intake = lab.start("olefy", ["python3", "/fixture/intake.py"], mounts=[(ROOT, "/fixture")])
     scanner = lab.start("clamav", ["clamd", "--config-file=/fixture/clamd.conf"], network=intake,
@@ -20,7 +20,7 @@ def run(lab):
     lab.wait(intake, probe + ["ping"], marker="PONG")
 
     def scan(mode):
-        bodies = {"clean": b"Bounded innocent fixture", "updated": b"Keepia synthetic update marker",
+        bodies = {"clean": b"Bounded innocent fixture", "updated": b"Nuntius synthetic update marker",
                   "empty": b"", "oversize": b"X" * 65537}
         lab.message("clamd-" + mode, bodies[mode], scanner_input=True)
         return json.loads(lab.execute(intake, probe + [mode]).stdout)["response"]
@@ -43,7 +43,7 @@ def run(lab):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         answer = scan("updated")
-        if "Keepia.Fixture.Updated.UNOFFICIAL FOUND" in answer:
+        if "Nuntius.Fixture.Updated.UNOFFICIAL FOUND" in answer:
             break
     else:
         raise AssertionError("NotifyClamd did not activate new custom signature: " + answer)

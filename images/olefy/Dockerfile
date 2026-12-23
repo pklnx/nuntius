@@ -52,7 +52,7 @@ RUN --network=none --mount=type=bind,from=wheels,source=/wheels,target=/tmp/whee
 
 COPY --from=source --chmod=0644 /src/olefy/olefy.py /usr/local/bin/olefy.py
 COPY --from=source --chmod=u=rwX,go=rX /src/olefy/LICENSE /usr/share/doc/olefy/LICENSE
-# Keepia's own licence and the notices of what it contains (#16). The build
+# Nuntius's own licence and the notices of what it contains (#16). The build
 # context is images/, so images/common/ holds the copies of the repository's
 # LICENSE and NOTICE (scripts/notice-copies-test.sh keeps them equal).
 COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/nuntius/

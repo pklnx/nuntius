@@ -277,10 +277,10 @@ func startEdgeService(t *testing.T) *edgeService {
 	t.Helper()
 	image := os.Getenv("NUNTIUS_EDGE_TEST_IMAGE")
 	if image == "" {
-		t.Skip("scripts/edge-test.sh supplies the verified Keepia image")
+		t.Skip("scripts/edge-test.sh supplies the verified Nuntius image")
 	}
 	if !strings.HasPrefix(image, "sha256:") || len(image) != 71 {
-		t.Fatal("verified immutable Keepia image ID required")
+		t.Fatal("verified immutable Nuntius image ID required")
 	}
 	dovecotImage(t)
 	prefix := fmt.Sprintf("nuntius-edge-svc-%d-%d", os.Getpid(), time.Now().UnixNano())

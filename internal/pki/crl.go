@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Revocation reasons (RFC 5280 §5.3.1) that Keepia uses (CD17).
+// Revocation reasons (RFC 5280 §5.3.1) that Nuntius uses (CD17).
 const (
 	// ReasonKeyCompromise is reserved: no command revokes for it yet.
 	ReasonKeyCompromise = 1

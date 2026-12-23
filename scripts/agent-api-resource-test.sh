@@ -2,7 +2,7 @@
 # Actual API TCP writers plus maximum publication/hash/export/operator overlap.
 # Image/network/database belong to the calling synthetic Compose fixture.
 set -euo pipefail
-: "${AGENT_API_IMAGE:?verified Keepia image ID required}"
+: "${AGENT_API_IMAGE:?verified Nuntius image ID required}"
 : "${AGENT_API_NETWORK:?existing control-private network required}"
 : "${AGENT_API_PROJECT:?fixture namespace required}"
 : "${TEST_DATABASE_URL:?synthetic test database URL required}"

@@ -4,10 +4,10 @@
 # RCPT and relay checks (pklnx/nuntius#33), and SMTP SASL through the
 # source-built Dovecot (nuntius-dovecot) with the shipped nuntius.lua, sender ownership, cross-group 553,
 # null sender and authenticated external deferral (pklnx/nuntius#34). The
-# Keepia, Postfix and Dovecot images must be verified IDs
+# Nuntius, Postfix and Dovecot images must be verified IDs
 # (tools/check-image-pins -verify-built); nothing is pulled.
 set -eu
-: "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Keepia image ID}"
+: "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Nuntius image ID}"
 : "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified nuntius-dovecot image ID}"
 : "${NUNTIUS_POSTFIX_TEST_IMAGE:?set the verified Postfix image ID}"
 cd "$(dirname "$0")/.."

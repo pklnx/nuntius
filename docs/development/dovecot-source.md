@@ -179,7 +179,7 @@ public-domain exceptions as specified by its `COPYING`; the complete UnicodeV3
 and BSD notices are retained there. `COPYING.MIT`, `COPYING.LGPL`, `AUTHORS` and
 the provider's MIT license accompany the image. Detailed Debian source/license
 attribution comes from the runtime SBOM. Source release entries include all
-three checksum-pinned downloads and the Keepia commit containing patches,
+three checksum-pinned downloads and the Nuntius commit containing patches,
 manifest, adapter and build scripts; reconstruction uses that exact source.
 The six-image/twelve-SBOM inventories stay closed and fail on missing inputs.
 Preparing those inventories does not authorize a release.

@@ -1,4 +1,4 @@
-# Keepia Mail: one Compose file for every role (architecture section 7),
+# Nuntius: one Compose file for every role (architecture section 7),
 # here as the template "all roles on one server" (#5 plan, part 3):
 #
 #   COMPOSE_PROFILES=control,edge,store,filter,groupware
@@ -854,7 +854,7 @@ configs:
   # (a fail-safe default).
   edge-postfix-main:
     content: |
-      # Keepia Mail, edge role (#5 plan, "Compose template").
+      # Nuntius, edge role (#5 plan, "Compose template").
       compatibility_level = 3.10
       myhostname = ${NUNTIUS_HOSTNAME:-mail.example.org}
       myorigin = $$myhostname

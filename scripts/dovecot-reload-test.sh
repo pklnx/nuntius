@@ -7,7 +7,7 @@
 # table in place (mutation → named check fails → restore → passes).
 #
 #   NUNTIUS_DOVECOT_TEST_IMAGE  verified nuntius-dovecot image ID
-#   NUNTIUS_GATE_TEST_IMAGE     verified Keepia image ID (the gates; the
+#   NUNTIUS_GATE_TEST_IMAGE     verified Nuntius image ID (the gates; the
 #                              probe runs in it as a static binary)
 #
 # Synthetic users, keys and certificates only. Every container, network
@@ -15,10 +15,10 @@
 # docs/development/dovecot-reload.md.
 set -euo pipefail
 : "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified nuntius-dovecot image ID}"
-: "${NUNTIUS_GATE_TEST_IMAGE:?set the verified Keepia image ID}"
+: "${NUNTIUS_GATE_TEST_IMAGE:?set the verified Nuntius image ID}"
 cd "$(dirname "$0")/.."
 # Both images by their verified ID (sha256:<64 hex>), never a tag: the
-# source-built nuntius-dovecot and the Keepia image (#50).
+# source-built nuntius-dovecot and the Nuntius image (#50).
 for id in "$NUNTIUS_DOVECOT_TEST_IMAGE" "$NUNTIUS_GATE_TEST_IMAGE"; do
 	id_hex=${id#sha256:}
 	case "$id ${#id_hex}" in
@@ -93,7 +93,7 @@ put() {
 	helper -i --user "$3" -v "$1:/v" --entrypoint sh "$dimg" -c \
 		'umask 077; t="/v/$1.tmp"; cat >"$t" && chmod "$2" "$t" && mv -f "$t" "/v/$1"' _ "$2" "$4"
 }
-# The probe binary in a container of the Keepia image.
+# The probe binary in a container of the Nuntius image.
 probe_run() {
 	docker run --rm --pull never --cap-drop ALL --security-opt no-new-privileges:true --read-only \
 		-v "$p-bin:/probe:ro" --entrypoint /probe/dovecot-reload-probe "$@"

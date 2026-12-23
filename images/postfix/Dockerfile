@@ -42,7 +42,7 @@ RUN --network=none postconf -F '*/*/chroot = n' \
  && postfix check \
  && test -z "$(postconf -F '*/*/chroot' | grep -v ' = n$')"
 
-# Keepia's own licence and the notices of what it contains (#16). The build
+# Nuntius's own licence and the notices of what it contains (#16). The build
 # context is images/, so images/common/ holds the copies of the repository's
 # LICENSE and NOTICE (scripts/notice-copies-test.sh keeps them equal).
 COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/nuntius/

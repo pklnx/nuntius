@@ -1,7 +1,7 @@
 # Native control API fixture
 
 `scripts/agent-api-boundary-test.sh` builds this helper with mode0555 and runs
-the verified Keepia image in the existing synthetic Compose project. It creates
+the verified Nuntius image in the existing synthetic Compose project. It creates
 four disposable filter servers, obtains their real one-use tokens through the
 operator CLI, and removes those servers on exit. No store is activated. The
 script runs after the original gate tests and preserves their assertions.

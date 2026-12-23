@@ -3,7 +3,7 @@
 # TestEdgeWorkload, compiled from this checkout, in a fresh container per
 # variant with nuntius-edge's Compose budget (384 MiB without swap, 2 CPUs
 # at weight 256, pids 128, GOMAXPROCS=2, read-only, uid 65532, no network),
-# run in the verified Keepia image (an ID; nothing is pulled or built).
+# run in the verified Nuntius image (an ID; nothing is pulled or built).
 #
 # Variants:
 #   gc      the service's strategy (GOMEMLIMIT 256 MiB, arrays left to the
@@ -15,7 +15,7 @@
 #           reported, not gated
 # Prints one edge_workload line per variant.
 set -euo pipefail
-: "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Keepia image ID}"
+: "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Nuntius image ID}"
 [[ $NUNTIUS_EDGE_TEST_IMAGE =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'verified image ID required' >&2; exit 1; }
 gated=" gc gc-cpu "
 variants=${NUNTIUS_EDGE_WORKLOAD_VARIANTS:-"gc gc-cpu os"}
