@@ -73,7 +73,8 @@ closes stalled reads and handshakes.
 
 After all fetches finish, each role is reopened and validated sequentially. The
 edge uses `edgereplica.Inspect`, which calls the consumer's exact decoder and retains
-only routes, public material and counts. Store/TLS use `desiredstate` validation.
+only routes, public material, counts and the user index (32 bytes per mailbox, no
+address; "Revocations" below). Store/TLS use `desiredstate` validation.
 Cross-role trust for G must contain identical signed bytes, held anchors cannot
 change implicitly, local CSR keys must match, and route rendering calls the gate's
 shared validator. A nonempty edge history cannot become empty. All rendered files
@@ -179,11 +180,12 @@ Architecture, section 5, "Dovecot reload and apply", has the design.
   authentication process` as "not yet".
 - **Journal version 2** adds per Dovecot volume the target G, set, set digest,
   marker T, last seen S, previous set and phase; per reported component the
-  floors (written, applied, counter, digest); and the fixed revocation record.
+  floors (written, applied, counter, digest); and the revocation record
+  ("Revocations" below).
   Floors never go down, an equal counter keeps its digest (`Floor.next`, below),
   and none of these
   records is dropped once written. The journal directory's closed name set adds
-  the revocation files, each with its temporary name (#40 dropped the Dovecot
+  the kick set file with its temporary name (#40 dropped the Dovecot
   session snapshot names; the apply record holds the login pids instead). A
   version 1 journal is upgraded once on open, durably, before anything else
   runs; unknown fields, versions and names still refuse recovery.
@@ -542,7 +544,8 @@ report that control refuses (409).
   (Dovecot refused or failed a set, or `nuntius-edge` refused the replica or
   its identity) or `not_ready`. Reports no longer use
   `configuration_incomplete`; the control API still answers HTTP 503 with that name.
-- **When.** At once when a row or G changed, otherwise every 30 s. The bound is
+- **When.** At once when a row or G changed, otherwise every 30 s. A clock
+  that was set back makes the report due at once; it never holds one back. The bound is
   one report per role and pass (5 s): a stuck gate, which gets a new number on
   every pass, and a `nuntius-edge` whose applied generation rises reach it. A
   change of health alone waits for the 30 s, and SMTP, LMTP and Dovecot are
@@ -585,6 +588,87 @@ crash at every hook, with a second statement of this table
 runs `TestReportNative` as a new agent per pass against the status socket of a
 real `nuntius-edge` and the SMTP greeting of the real Postfix, with agents that
 end at the replica's and the report's steps.
+
+## Revocations (pklnx/nuntius#42)
+
+A changed password must also end the sessions that edge Dovecot already proxies.
+This part records who must go; **nothing is kicked yet**, that is part 2 of
+pklnx/nuntius#42. `internal/agent/revocation.go`, `internal/edgereplica/users.go`.
+
+**Who.** `edgereplica.Inspect` returns a `UserIndex`: per mailbox 16 bytes of
+SHA-256 of the canonical address and 16 bytes of SHA-256 over the mailbox ID, the password hash,
+the mailbox state, the three protocol flags, whether the domain is active, the
+store and that store's route. A user is revoked if their entry in the replica on
+the volume (the baseline) is missing from the new one or differs. New users are
+not. The baseline is decoded with every check of a candidate except its dates:
+an expired replica was still served.
+
+**The set.** `revocation-kicks.set` in the journal directory: the line
+`nuntius-kicks-v1`, then entries of 24 bytes, a user key and the big-endian G of
+the change, sorted, each once. The key of zeros means every user. The journal
+names the file by digest.
+
+**The record** (`revocation` in the journal): `baseline_sha256`, `target_sha256`
+and `target_generation` of the replica write, `kicks_sha256`,
+`previous_kicks_sha256`, and the values that divide the entries by their G:
+
+| Group | G of its entries | Waits for |
+|---|---|---|
+| done | up to `done_through` | nothing; the next set leaves them out |
+| closing | up to `closing_through` | pass 2, counted from `closing_since` |
+| next | up to `pass1_through` | the end of the closing group |
+| waiting | above | pass 1; `waiting_since` is when it was first blocked |
+
+The write is open while the baseline and the target differ.
+
+**Order.** Before `replica.json` of a new G is written: compare; build the new
+set; write the record; write the set file; then reserve and rename the replica.
+The journal update that marks the volume staged also closes the write. So the
+entries are durable before `nuntius-edge` can serve the change.
+
+| Stop after | The next pass finds | It does |
+|---|---|---|
+| the record | the old replica, the previous set | compares again |
+| the set file, or the reservation | the old replica, the new set | compares again; the same G gives the same bytes |
+| the rename | the new replica, the new set | same G: closes the write. A newer G: compares with this replica |
+
+If another G comes after a stop, the users of the skipped G may stay in the set.
+They are kicked once without need.
+
+**What counts as lost.** While a write is open the volume may have the baseline
+or the target, afterwards only the target; the previous set file counts only
+while the write is open and the old replica is still there.
+
+| Journal and volume | Result |
+|---|---|
+| no record, no replica, never published | first run: nobody |
+| no record, a replica that decodes | upgrade: it is the baseline |
+| no record, published, no replica | baseline lost |
+| a record, and a replica that is missing or that the record does not name | baseline lost |
+| a replica that does not decode | baseline lost |
+| the set file is missing or not the journal's | set lost |
+
+A lost baseline adds "every user" at the new G, a lost set adds it at the
+record's G, the newest a lost entry can have. Each is logged as ERROR. A lost file
+stands in the record as 64 zeros, so a stop does not turn the loss into a first
+run. A set file the journal does not name is the rest of a finished set: it is
+removed and is no loss.
+
+**A new entry always waits for both passes.** If its G is not above
+`pass1_through`, or something was lost, the group values go back to 0 and every
+entry that is not done waits again. This matters when a lost replica is written
+again at a G that was already served and kicked.
+
+**Bounds.** Per group a user has one entry, in the waiting group two: the oldest,
+so that a newer change cannot postpone the kick, and the newest. A group with more
+than 20,000 users becomes "every user" at its oldest and newest G, with one ERROR.
+So the set has at most 80,000 entries, 1,920,017 bytes.
+
+**Tests.** `TestRevocationRandom` runs random changes, stops, restarts and lost
+files, with a model of both passes, and checks that every change that reached the
+volume is followed by both. Fixed cases: `TestKickSetCrashWithPendingSet`,
+`TestBaselineAcrossReplicaRename`, `TestBaselineTable`, `TestKickSetLost`,
+`TestLostBaselineAtServedGeneration`, `TestBoundKicks`, `TestUserIndexRevoked`.
 
 ## Resource and verification evidence
 
@@ -653,7 +737,7 @@ so its timing/RSS is not a native
 agent resource measurement.
 
 `scripts/agent-resource-test.sh`, called by full Compose on both native architectures,
-runs the actual command in three fresh64MiB cgroups, preserving the same private
+runs the actual command in four fresh64MiB cgroups, preserving the same private
 identity/journal/output volumes across restarts. A dedicated
 `tools/agent-native-supervisor` executable launches only the fixed command and
 flags with validated private IP/prefix values. It imports only the private-file
@@ -681,7 +765,7 @@ remains alive. The child releases its address space before that probe starts,
 but cumulative peak and CPU counters retain the entire workload. Sampled RSS
 must not be added to cgroup anonymous/file counters: those describe overlapping
 pages. Removing unused supervisor dependencies reduces actual fixture footprint;
-it does not subtract the observer's charge or establish native fit. All three
+it does not subtract the observer's charge or establish native fit. All four
 phases must still pass the unchanged kernel peak/OOM/CPU checks on both native
 architectures.
 
@@ -699,6 +783,15 @@ second partial response is cancelled by SIGTERM only after an observer has seen
 private staging-file progress. A separate RO shared Loader must still load the
 preceding exact producer G/bytes/signed CRL. The third process resumes, advances G
 and both gate counters, and the shared consumer verifies the final maximum object.
+
+From the second G on, every G revokes all20,000 users: each password hash changes,
+and every second mailbox is replaced by one with a new address. The third process
+(`upgrade`) starts with a journal without a revocation record, so it compares a
+maximum baseline with a maximum candidate, and is cancelled like the second one.
+The fourth (`restored`) starts with a kick set at its bound,80,000 entries and
+1,920,017 bytes, and must merge20,000 more. Between the processes
+`BenchmarkAgentNativeRevocation` checks the set the last one left and prepares the
+journal, with no agent running and outside the measured cgroups.
 The refusal phase proves RO write refusal/retry: the edge gate's material is read-only, so its first write fails after the store gate, the store's data and the store Dovecot step; the edge gate, the replica and the edge Dovecot step are withheld and G stays pending. The next phase retries the reserved edge gate on its now writable, still pristine volume; injected fsync-error semantics
 remain focused-test evidence rather than a claimed native kernel fault injection.
 

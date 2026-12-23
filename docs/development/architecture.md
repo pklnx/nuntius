@@ -959,9 +959,10 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   never kick (Q1 (c)).
 - **Revocation kicks:** users whose password hash, status, protocol flags,
   domain state or route changed, and removed or renamed users, lose their
-  proxied sessions after `nuntius-edge` applies the new replica. The agent
-  keeps a durable index of the applied replica and the set of users still to
-  kick in its journal directory; a lost baseline ends every proxied session
+  proxied sessions after `nuntius-edge` applies the new replica (the kick
+  itself is not built yet). The agent compares the replica on the volume with
+  the new one before it replaces it, and keeps the set of users still to
+  kick in its journal directory (pklnx/nuntius#42); a lost baseline or set ends every proxied session
   once and is logged, never skipped (plan revision 2, design 9).
 - **Edge Dovecot limits:** 384 MiB, pids 200, a 32 MiB `base_dir` tmpfs
   (maintainer, 2026-12-06, supersedes 256 MiB and pids 160), login services
