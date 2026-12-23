@@ -142,8 +142,8 @@ tokens (#96 part 2), with foreign keys to `servers`.
 ## Public mail TLS
 
 Local `tls configure`, `tls import` and `tls status` commands are documented in
-[Public mail TLS state](public-tls.md). This part adds sealed local state without
-activating ACME, agent delivery or public mail listeners.
+[Public mail TLS state](public-tls.md), with what control answers each edge.
+There is no ACME worker, no asking agent and no public mail listener yet.
 
 ## Control secrets
 
