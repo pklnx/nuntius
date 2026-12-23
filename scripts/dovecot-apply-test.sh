@@ -41,7 +41,9 @@
 #          process itself, then a new agent finishes the apply;
 #   N12    a need while an anvil restart hides the old sessions: one forced
 #          close (doveadm stop, the container's restart policy), every
-#          session ends, no reload; the same with SIGKILLs of the agent; and
+#          session ends, no reload; the same when anvil restarts right
+#          after the kicks or right before the reload is sent (there the
+#          reload has run already); the same with SIGKILLs of the agent; and
 #          with an allowlist without stop: refused, loud, nothing changed.
 #
 # Signals: the script kills only anvil (kill_anvil), inside the edge container
@@ -503,6 +505,8 @@ phase refused-after-deferral "a refused next set rolls back to the last observed
 
 echo '---- N12: forced close'
 phase close "one container restart ends every session and loads the new set; no reload"
+phase close-kick "anvil restarts right after the kicks: one container restart instead of the reload"
+phase close-remnant "anvil restarts right before the reload: the check after it ends in one container restart"
 for point in close-before close-after close-outage; do
 	hold || fail "$point: the holder has no session"
 	phase close-prepare "$point: the held session is an old one, hidden by an anvil restart"

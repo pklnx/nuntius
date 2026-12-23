@@ -130,6 +130,8 @@ const (
 	actKick
 	// actClose: the forced close.
 	actClose
+	// actObserve: the remnant check is done.
+	actObserve
 )
 
 type decision struct {
@@ -228,6 +230,34 @@ func (p *apply) kickOld(ctx context.Context, d decision) (decision, error) {
 	return d, nil
 }
 
+// snapshot runs after the kicks, right before the reload: it takes the login
+// pids of the generation the reload replaces and looks at anvil again. An
+// anvil that restarted during the kicks had an empty table for the rest of
+// them, so the reload would keep sessions nobody can see; a snapshot that
+// cannot tell counts the same. An unreachable API is no answer: as in
+// needDecision the next pass decides again, and no stop could be sent either.
+func (p *apply) snapshot(ctx context.Context, d decision) decision {
+	pids, anvil, cause, err := p.processes(ctx)
+	switch {
+	case refusal(err):
+		p.stateRefused(cause, err, d.start)
+		d.act, d.cause = actClose, p.mem.persistent
+		if errors.Is(err, dovecotapi.ErrUnauthorized) {
+			d.act = actRefused
+		}
+	case errors.Is(err, dovecotapi.ErrUnavailable):
+		p.set(DovecotPending, "doveadm API unreachable", false)
+		d.act = actWait
+	case err != nil:
+		d.act, d.cause = actClose, "session state unknown after the kicks: "+cause
+	case anvil != d.state.anvil:
+		p.anvilRestarted(d.start)
+		d.act, d.cause = actClose, causeAnvilRestarted
+	}
+	p.rec.ReloadPIDs = pids[:min(len(pids), MaxReloadPIDs)]
+	return p.closeGate(d)
+}
+
 func (p *apply) kickRefused(err error, start string) {
 	if errors.Is(err, dovecotapi.ErrUnauthorized) {
 		p.stateRefused("proxyKick", err, start)
@@ -324,8 +354,13 @@ func (p *apply) loadedTarget(ctx context.Context, g dovecotapi.Greeting) error {
 			return err
 		}
 		if need != "" {
-			if err := p.remnants(ctx); err != nil {
+			d, err := p.remnants(ctx)
+			switch {
+			case err != nil || d.act == actWait:
+				// Not observed: the next pass checks again.
 				return err
+			case d.act == actClose:
+				return p.closeLoaded(ctx, d)
 			}
 		}
 	}
@@ -335,14 +370,26 @@ func (p *apply) loadedTarget(ctx context.Context, g dovecotapi.Greeting) error {
 // remnants is step 9: a session whose login pid is neither one of the
 // generation the reload replaced (reload_pids) nor a current one was missed
 // by the kick. It is kicked once more; what is left at the bound is logged.
-func (p *apply) remnants(ctx context.Context) error {
+// who proves nothing unless anvil is the one of the baseline: another one has
+// lost its table, so the check ends in a forced close (Q3 (c)). When the state
+// stays unknown under the same anvil, or its pid too, the kicks before the
+// reload still count (snapshot): that is logged, and the baseline stays for
+// the next decision.
+func (p *apply) remnants(ctx context.Context) (decision, error) {
+	restarted := func() decision {
+		p.anvilRestarted(p.rec.Start)
+		return p.closeGate(decision{act: actClose, start: p.rec.Start, cause: causeAnvilRestarted + " (seen after the reload)"})
+	}
 	deadline := p.a.now().Add(remnantBound)
 	kicked := false
 	for {
 		st, err := p.classifySessions(ctx)
+		if err == nil && st.anvil != p.rec.AnvilPID {
+			return restarted(), nil
+		}
 		left := slices.DeleteFunc(st.old, func(s dovecotapi.Session) bool { return slices.Contains(p.rec.ReloadPIDs, s.PID) })
 		if err == nil && len(left) == 0 {
-			return nil
+			return decision{act: actObserve}, nil
 		}
 		if err == nil && !kicked {
 			kicked = true
@@ -350,21 +397,40 @@ func (p *apply) remnants(ctx context.Context) error {
 				p.a.log().Error("dovecot: the remnant kick was refused", "volume", p.v, "error", kerr)
 			}
 			if e := p.a.step(p.v, "remnant"); e != nil {
-				return e
+				return decision{}, e
 			}
 		}
 		if refusal(err) || !p.a.now().Before(deadline) {
 			if err != nil {
+				if _, anvil, _, perr := p.processes(ctx); perr == nil && anvil != p.rec.AnvilPID {
+					return restarted(), nil
+				}
 				p.a.log().Error("dovecot: remnants of an old generation could not be checked", "volume", p.v, "cause", st.cause, "error", err)
 			} else {
 				p.a.log().Error("dovecot: sessions of an old generation are left after the reload", "volume", p.v, "sessions", len(left))
 			}
-			return nil
+			return decision{act: actObserve}, nil
 		}
 		if e := p.a.wait(ctx, markerPoll); e != nil {
-			return e
+			return decision{}, e
 		}
 	}
+}
+
+// closeLoaded is the forced close after the need reload has loaded the target.
+// Its marker is there already and proves nothing, so the pointer names the
+// same set with a new marker, and the loaded one is the previous.
+func (p *apply) closeLoaded(ctx context.Context, d decision) error {
+	g, err := p.a.greeting(ctx, p.v)
+	if p.classify(g, err) == outTarget && g.Start != p.rec.Start {
+		return p.observed(g, true) // a restart since: every session is gone
+	}
+	marker, err := dovecotset.NewMarker()
+	if err != nil {
+		return ErrRecovery
+	}
+	p.rec.Previous, p.rec.PreviousMarker, p.rec.Marker = p.rec.Set, p.rec.Marker, marker
+	return p.forcedClose(ctx, d)
 }
 
 // forcedClose ends edge Dovecot with doveadm stop. The pointer already names
@@ -375,6 +441,9 @@ func (p *apply) forcedClose(ctx context.Context, d decision) error {
 	g, gerr := p.a.greeting(ctx, p.v)
 	switch p.classify(g, gerr) {
 	case outTarget:
+		if p.rec.Phase == PhaseCloseSent {
+			return p.closed(g)
+		}
 		return p.loadedTarget(ctx, g)
 	case outNone:
 		p.set(DovecotPending, "Dovecot is starting or unreachable", false)
@@ -387,6 +456,16 @@ func (p *apply) forcedClose(ctx context.Context, d decision) error {
 	}
 	if err := p.a.step(p.v, PhaseCloseSent); err != nil {
 		return err
+	}
+	if p.rec.Set == p.rec.Previous {
+		// closeLoaded: the journal knows the new marker first, so a crash
+		// in between resumes the close.
+		if err := p.writePointer(p.rec.Set, p.rec.Marker); err != nil {
+			return err
+		}
+		if err := p.a.step(p.v, "close-pointer"); err != nil {
+			return err
+		}
 	}
 	p.a.log().Error("dovecot: forced close: every session of the edge ends and its Dovecot restarts", "volume", p.v, "cause", d.cause)
 	err := p.api.Stop(ctx)
@@ -406,7 +485,7 @@ func (p *apply) closeRefused(d decision, last int64, err error) error {
 	p.mem.closeRefusedAt, p.mem.closeRefusedS = p.a.now(), d.start
 	p.a.log().Error("dovecot: "+causeCloseRefused, "volume", p.v, "error", errText(err), "cause", d.cause)
 	p.rec.CloseAt = last
-	if p.rec.Set == p.rec.Previous {
+	if p.rec.Marker == p.rec.PreviousMarker {
 		p.rec.Phase = PhasePointerWritten
 		if err := p.save(); err != nil {
 			return err

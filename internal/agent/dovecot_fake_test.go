@@ -67,6 +67,7 @@ type fakeDovecot struct {
 	kicks    []kickCall
 	kickErr  error
 	kickMiss bool
+	noAnvil  bool // processStatus lists no anvil
 	// stopErr refuses the stop; stopLost takes it without effect; after a
 	// stop the Dovecot is back after outage greeting probes, or never.
 	stopErr            error
@@ -274,7 +275,7 @@ func (c fakeClient) ProcessStatus(_ context.Context, services []string) ([]dovec
 	for _, p := range f.login {
 		out = append(out, dovecotapi.Process{Service: "imap-login", PID: p})
 	}
-	if slices.Contains(services, "anvil") {
+	if slices.Contains(services, "anvil") && !f.noAnvil {
 		out = append(out, dovecotapi.Process{Service: "anvil", PID: f.anvil})
 	}
 	err := f.procErr
@@ -477,6 +478,7 @@ type applyFixture struct {
 	g       int64
 	logs    *logBuffer
 	crashAt string
+	onStep  func(step string) // before every step's crash
 	done    int
 	// loadedEdge is the edge set classifierFixture applied first.
 	loadedEdge  dovecotset.Material
@@ -530,6 +532,9 @@ func (f *applyFixture) reopen() {
 		Log:        slog.New(slog.NewTextHandler(f.logs, nil)),
 	}}
 	f.a.hook = func(v Volume, step string) error {
+		if v == f.v && f.onStep != nil {
+			f.onStep(step)
+		}
 		if v == f.v && step == f.crashAt {
 			f.crashAt = ""
 			return errCrash

@@ -536,8 +536,10 @@ func (p *apply) resume(ctx context.Context) error {
 		return p.probe(ctx, false)
 	case PhaseCloseSent:
 		if !target {
-			if hasPtr && ptr.Set == p.rec.Previous && ptr.Marker == p.rec.PreviousMarker {
-				// The rollback of a refused stop without its journal.
+			if hasPtr && p.rec.Set != p.rec.Previous && ptr.Set == p.rec.Previous && ptr.Marker == p.rec.PreviousMarker {
+				// The rollback of a refused stop without its journal. For
+				// a close after the reload (closeLoaded) it is the rename
+				// that did not happen yet, and the close goes on.
 				return p.deferredBack()
 			}
 			if err := p.writePointer(p.rec.Set, p.rec.Marker); err != nil {
@@ -636,7 +638,6 @@ func (p *apply) reload(ctx context.Context, unknown bool) error {
 	if err != nil {
 		return err
 	}
-	var known []int
 	if need == "" {
 		ok, err := p.allowed(ctx)
 		if err != nil {
@@ -645,16 +646,19 @@ func (p *apply) reload(ctx context.Context, unknown bool) error {
 		if !ok {
 			return p.deferralRollback()
 		}
+		p.rec.ReloadPIDs = p.loginPIDs(ctx)
 	} else {
 		d, err := p.needDecision(ctx)
 		if err != nil {
 			return err
 		}
 		if d.act == actKick {
-			known = d.state.loginPIDs
 			if d, err = p.kickOld(ctx, d); err != nil {
 				return err
 			}
+		}
+		if d.act == actKick {
+			d = p.snapshot(ctx, d)
 		}
 		switch d.act {
 		case actWait:
@@ -666,12 +670,6 @@ func (p *apply) reload(ctx context.Context, unknown bool) error {
 		case actClose:
 			return p.forcedClose(ctx, d)
 		}
-	}
-	p.rec.ReloadPIDs = p.loginPIDs(ctx)
-	if p.rec.ReloadPIDs == nil {
-		// The remnant check must not take the generation this reload
-		// replaces for a remnant.
-		p.rec.ReloadPIDs = known
 	}
 	p.rec.Phase = PhaseReloadSent
 	if err := p.save(); err != nil {
@@ -800,7 +798,7 @@ func (p *apply) rolledBack(ctx context.Context) error {
 // deferralRollback writes the previous nuntius.conf byte for byte without a
 // reload: the reload is not allowed now, or the API refused it.
 func (p *apply) deferralRollback() error {
-	if p.rec.Previous == 0 || p.rec.Set == p.rec.Previous {
+	if p.rec.Previous == 0 || p.rec.Marker == p.rec.PreviousMarker {
 		return nil // a first apply has nothing to roll back to
 	}
 	if err := p.writePointer(p.rec.Previous, p.rec.PreviousMarker); err != nil {
@@ -893,7 +891,11 @@ func (p *apply) done() error {
 		}
 		p.doneRun = true
 	}
-	p.set(DovecotApplied, p.mem.persistent, p.mem.persistent == "")
+	cause := p.mem.persistent
+	if cause == "" && p.mem.anvilS != "" && p.mem.anvilS == p.rec.Start {
+		cause = causeAnvilRestarted // it holds until S changes
+	}
+	p.set(DovecotApplied, cause, cause == "")
 	return nil
 }
 
@@ -912,11 +914,10 @@ type sessionState struct {
 	known bool
 	// noIP: a row cannot be kicked, so a need reload cannot either. A row
 	// whose name fails the grammar still can, by its IP alone.
-	noIP      bool
-	old       []dovecotapi.Session
-	loginPIDs []int
-	anvil     int
-	cause     string
+	noIP  bool
+	old   []dovecotapi.Session
+	anvil int
+	cause string
 }
 
 // classifySessions calls who (separate connections), then processStatus
@@ -928,30 +929,11 @@ func (p *apply) classifySessions(ctx context.Context) (sessionState, error) {
 	if err != nil {
 		return sessionState{cause: "who"}, err
 	}
-	procs, err := p.api.ProcessStatus(ctx, []string{loginServiceIMAP, loginServicePOP3, anvilService})
+	logins, anvil, cause, err := p.processes(ctx)
 	if err != nil {
-		return sessionState{cause: "process status"}, err
+		return sessionState{cause: cause}, err
 	}
-	st := sessionState{known: true}
-	current := map[int]bool{}
-	for _, pr := range procs {
-		if pr.Service == anvilService {
-			if st.anvil != 0 {
-				return sessionState{cause: "two anvil processes"}, dovecotapi.ErrProtocol
-			}
-			st.anvil = pr.PID
-			continue
-		}
-		current[pr.PID] = true
-		st.loginPIDs = append(st.loginPIDs, pr.PID)
-	}
-	if st.anvil == 0 {
-		return sessionState{cause: "no anvil process"}, dovecotapi.ErrProtocol
-	}
-	slices.Sort(st.loginPIDs)
-	if len(st.loginPIDs) > MaxReloadPIDs {
-		st.loginPIDs = st.loginPIDs[:MaxReloadPIDs]
-	}
+	st := sessionState{known: true, anvil: anvil}
 	for _, s := range sessions {
 		switch {
 		case !s.IP.IsValid():
@@ -962,11 +944,34 @@ func (p *apply) classifySessions(ctx context.Context) (sessionState, error) {
 				st.cause = "a session username outside the address grammar"
 			}
 		}
-		if !current[s.PID] {
+		if !slices.Contains(logins, s.PID) {
 			st.old = append(st.old, s)
 		}
 	}
 	return st, nil
+}
+
+// processes returns the login pids and anvil's pid, or what is unknown.
+func (p *apply) processes(ctx context.Context) (logins []int, anvil int, cause string, err error) {
+	procs, err := p.api.ProcessStatus(ctx, []string{loginServiceIMAP, loginServicePOP3, anvilService})
+	if err != nil {
+		return nil, 0, "process status", err
+	}
+	for _, pr := range procs {
+		switch {
+		case pr.Service != anvilService:
+			logins = append(logins, pr.PID)
+		case anvil != 0:
+			return nil, 0, "two anvil processes", dovecotapi.ErrProtocol
+		default:
+			anvil = pr.PID
+		}
+	}
+	if anvil == 0 {
+		return nil, 0, "no anvil process", dovecotapi.ErrProtocol
+	}
+	slices.Sort(logins)
+	return logins, anvil, "", nil
 }
 
 // refusal reports whether err is a persistent refusal of the API: the
@@ -1093,10 +1098,7 @@ func (p *apply) anvilBaseline(start string, anvil int) error {
 	}
 	switch {
 	case p.rec.Start == start && p.rec.AnvilPID != 0 && p.rec.AnvilPID != anvil:
-		if p.mem.anvilS != start {
-			p.a.log().Error("dovecot: "+causeAnvilRestarted, "volume", p.v)
-		}
-		p.mem.anvilS = start
+		p.anvilRestarted(start)
 	case p.rec.Start != start || p.rec.AnvilPID == 0:
 		p.rec.Start, p.rec.AnvilPID = start, anvil
 		p.mem.anvilS = ""
@@ -1105,30 +1107,34 @@ func (p *apply) anvilBaseline(start string, anvil int) error {
 	return nil
 }
 
-// loginPIDs takes the current login pids right before the reload (design 4,
-// step 7). The store has none.
+// anvilRestarted records the cause under S; it is logged when it appears.
+func (p *apply) anvilRestarted(start string) {
+	if start == "" || p.mem.anvilS != start {
+		p.a.log().Error("dovecot: "+causeAnvilRestarted, "volume", p.v)
+	}
+	p.mem.anvilS = start
+}
+
+// loginPIDs takes the current login pids right before a normal reload (design
+// 4, step 7), for a need that appears before the reload is observed. The
+// store has none. An anvil restart since allowed hides sessions of the current
+// generation only, the one that may stay; the next decision sees it.
 func (p *apply) loginPIDs(ctx context.Context) []int {
 	if p.v == StoreDovecot {
 		return nil
 	}
-	procs, err := p.api.ProcessStatus(ctx, []string{loginServiceIMAP, loginServicePOP3})
+	pids, _, _, err := p.processes(ctx)
 	if err != nil {
 		return nil // the snapshot serves the remnant check only
 	}
-	var pids []int
-	for _, pr := range procs {
-		pids = append(pids, pr.PID)
-	}
-	slices.Sort(pids)
-	if len(pids) > MaxReloadPIDs {
-		pids = pids[:MaxReloadPIDs]
-	}
-	return pids
+	return pids[:min(len(pids), MaxReloadPIDs)]
 }
 
 // probePersistent probes who, processStatus and proxyKick once at start and
 // after every new S (design 6), so an allowlist refusal is loud even when no
-// reload is pending. reload and stop cannot be probed without running them,
+// reload is pending. Until the session state is known once, every pass probes
+// again: the anvil baseline must not stay unset under an S without notice.
+// reload and stop cannot be probed without running them,
 // and the store's allowlist has only reload; on both roles a new S clears a
 // persistent cause until it reappears.
 func (p *apply) probePersistent(ctx context.Context) error {
@@ -1150,17 +1156,27 @@ func (p *apply) probePersistent(ctx context.Context) error {
 	}
 	p.mem.probedS = g.Start
 	st, err := p.classifySessions(ctx)
+	anvil := st.anvil
+	if err != nil {
+		p.mem.probedS = ""
+		// The baseline needs anvil's pid only. Without it here, an anvil
+		// restart while who fails would go unseen.
+		_, anvil, _, _ = p.processes(ctx)
+	}
+	if anvil != 0 {
+		if err := p.anvilBaseline(g.Start, anvil); err != nil {
+			return err
+		}
+		if err := p.done(); err != nil {
+			return err
+		}
+	}
 	if refusal(err) {
 		p.stateRefused(st.cause, err, g.Start)
 		return nil
 	}
-	if err == nil && p.has {
-		if err := p.anvilBaseline(g.Start, st.anvil); err != nil {
-			return err
-		}
-		if p.mem.anvilS == g.Start {
-			p.set(DovecotApplied, causeAnvilRestarted, false)
-		}
+	if err != nil && !errors.Is(err, dovecotapi.ErrUnavailable) {
+		p.a.log().Warn("dovecot: the session state is unknown; the next pass probes again", "volume", p.v, "cause", st.cause)
 	}
 	// The mask matches nothing: a name the address grammar cannot produce,
 	// from an address no client has.
@@ -1168,7 +1184,7 @@ func (p *apply) probePersistent(ctx context.Context) error {
 	switch {
 	case refusal(kerr):
 		p.kickRefused(kerr, g.Start)
-	case errors.Is(err, dovecotapi.ErrUnavailable) || errors.Is(kerr, dovecotapi.ErrUnavailable):
+	case errors.Is(kerr, dovecotapi.ErrUnavailable):
 		p.mem.probedS = "" // no answer: the next pass probes again
 	}
 	return nil

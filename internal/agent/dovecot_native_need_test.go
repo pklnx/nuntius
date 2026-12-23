@@ -104,6 +104,10 @@ func (n *native) needPhase(phase string) {
 		n.need()
 	case "close": // N12
 		n.close()
+	case "close-kick": // N12, anvil restarts between the kicks and the snapshot
+		n.closeLate("kicked", 0)
+	case "close-remnant": // N12, anvil restarts between the snapshot and the reload
+		n.closeLate(PhaseReloadSent, 1)
 	case "close-refused": // N12, the allowlist without stop
 		s := n.edgeSession("a@example.test")
 		must(t, n.step(EdgeDovecot, "n12r-a"))
@@ -304,6 +308,46 @@ func (n *native) close() {
 	n.untilNoOld()
 }
 
+// closeLate is a need reload whose anvil restarts at the step: the forced
+// close replaces the reload, or follows it when it was already on its way.
+func (n *native) closeLate(step string, reloads int64) {
+	t := n.t
+	name := "n12-" + step
+	old := n.edgeSession("a@example.test")
+	must(t, n.step(EdgeDovecot, name+"-a"))
+	n.observed(EdgeDovecot, 0)
+	n.reloads(1)
+	current := n.edgeSession("b@example.test")
+	n.selected(current, "a session of the loaded generation")
+	restarts, err := strconv.Atoi(n.ask("restarts"))
+	must(t, err)
+	n.revoke(name + "-a")
+	n.a.hook = func(v Volume, at string) error {
+		if v == EdgeDovecot && at == step {
+			n.killAnvil()
+		}
+		return nil
+	}
+	loaded, done := n.rec(EdgeDovecot).Set, n.done
+	must(t, n.step(EdgeDovecot, name+"-b"))
+	n.a.hook = nil
+	n.observed(EdgeDovecot, loaded+1)
+	n.reloads(1 + reloads)
+	if st := n.a.DovecotStatus(EdgeDovecot); !st.Healthy || n.done != done+1 || !slices.Contains(n.calls, "stop") {
+		t.Fatalf("after the close: %+v, done %d, calls %v", st, n.done-done, n.calls)
+	}
+	if !closedByPeer(old) || !closedByPeer(current) {
+		t.Fatal("a session survived the forced close")
+	}
+	if got := n.ask("restarts"); got != strconv.Itoa(restarts+1) {
+		t.Fatalf("container restarts %d → %s, want one", restarts, got)
+	}
+	must(t, n.step(EdgeDovecot, name+"-c")) // a normal reload works again
+	n.observed(EdgeDovecot, 0)
+	n.reloads(2 + reloads)
+	n.untilNoOld()
+}
+
 // closedByPeer reads the session until the server ends it; false at the
 // connection's deadline.
 func closedByPeer(s *imapConn) bool {
@@ -354,7 +398,17 @@ func (n *native) classify() sessionState {
 	return st
 }
 
-func (n *native) loginPIDs() []int { return n.classify().loginPIDs }
+func (n *native) loginPIDs() []int {
+	n.t.Helper()
+	api, err := n.a.dovecotAPI(EdgeDovecot, n.pointerKey(EdgeDovecot))
+	must(n.t, err)
+	var pids []int
+	n.until("the login processes", func() bool {
+		pids, _, _, err = (&apply{a: n.a, v: EdgeDovecot, api: api}).processes(context.Background())
+		return err == nil
+	})
+	return pids
+}
 
 // revoke makes G's store-client list name the leaves of the given steps. The
 // store gate keeps its own list, so only the need signal sees it.

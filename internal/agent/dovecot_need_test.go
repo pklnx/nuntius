@@ -160,25 +160,6 @@ func TestNeedRemnantCheck(t *testing.T) {
 			t.Fatalf("the replaced generation was kicked: %v", f.dc.kicks)
 		}
 	})
-	t.Run("snapshot-failed", func(t *testing.T) {
-		// Without the snapshot the classification's pids serve.
-		f, pki := needFixture(t)
-		f.dc.Open("now@example.test", "192.0.2.2")
-		f.dc.OpenOld("old@example.test", "192.0.2.1")
-		f.dc.afterCall = func(name string) {
-			switch name {
-			case "proxyKick":
-				f.dc.procErr = dovecotapi.ErrProtocol
-			case "reload":
-				f.dc.procErr = nil
-			}
-		}
-		_, _, err := f.nextNeed(pki)
-		must(t, err)
-		if got := f.dc.Users(); !slices.Equal(got, []string{"now@example.test 192.0.2.2"}) {
-			t.Fatalf("sessions %v", got)
-		}
-	})
 	t.Run("who-over-the-cap", func(t *testing.T) {
 		f, pki := needFixture(t)
 		f.dc.afterCall = func(name string) {
@@ -193,6 +174,304 @@ func TestNeedRemnantCheck(t *testing.T) {
 			t.Fatal("a skipped remnant check is not logged")
 		}
 	})
+}
+
+// once runs do after the first API call of that name.
+func (f *applyFixture) once(name string, do func()) {
+	f.dc.afterCall = func(n string) {
+		if n == name {
+			f.dc.afterCall = nil
+			do()
+		}
+	}
+}
+
+// Counter-proof rows: a snapshot after the kicks without anvil, one whose
+// error still reloads, or a missing snapshot fails this test: the need reload
+// would run with old sessions no kick reached.
+func TestNeedAnvilInKickPhase(t *testing.T) {
+	refused := &dovecotapi.CommandError{Type: "unAuthorized"}
+	setup := func(t *testing.T) (*applyFixture, edgePKI) {
+		f, pki := needFixture(t)
+		for i := range 5 {
+			f.dc.OpenOld(fmt.Sprintf("u%d@example.test", i), fmt.Sprintf("192.0.2.%d", i+1))
+		}
+		return f, pki
+	}
+	for name, tc := range map[string]struct {
+		after func(*fakeDovecot)
+		log   string
+	}{
+		"restart":  {(*fakeDovecot).RestartAnvil, causeAnvilRestarted},
+		"unknown":  {func(d *fakeDovecot) { d.procErr = dovecotapi.ErrProtocol }, "session state unknown after the kicks: process status"},
+		"no-anvil": {func(d *fakeDovecot) { d.noAnvil = true }, "session state unknown after the kicks: no anvil process"},
+		"refused":  {func(d *fakeDovecot) { d.procErr = refused }, "process status refused by the doveadm API"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, pki := setup(t)
+			f.once("proxyKick", func() { tc.after(f.dc) })
+			_, _, err := f.nextNeed(pki)
+			must(t, err)
+			r := f.requireObserved(name)
+			if f.dc.stops != 1 || f.dc.reloads != 0 || len(f.dc.hidden) != 0 || r.CloseAt == 0 || f.logs.count(tc.log) == 0 {
+				t.Fatalf("stops %d reloads %d hidden %v %+v", f.dc.stops, f.dc.reloads, f.dc.hidden, r)
+			}
+		})
+	}
+	t.Run("unreachable", func(t *testing.T) {
+		// No answer decides nothing: neither a reload nor a stop.
+		f, pki := setup(t)
+		f.once("proxyKick", func() { f.dc.procErr = dovecotapi.ErrUnavailable })
+		m, tr, err := f.nextNeed(pki)
+		must(t, err)
+		if f.dc.stops != 0 || f.dc.reloads != 0 || f.rec().Phase != PhasePointerWritten || f.status().Healthy {
+			t.Fatalf("stops %d reloads %d %+v", f.dc.stops, f.dc.reloads, f.status())
+		}
+		f.dc.procErr = nil
+		f.dc.RestartAnvil()
+		must(t, f.run(m, tr))
+		if f.requireObserved("next pass"); f.dc.stops != 1 || f.dc.reloads != 0 {
+			t.Fatalf("stops %d reloads %d", f.dc.stops, f.dc.reloads)
+		}
+	})
+	t.Run("key", func(t *testing.T) {
+		// A 401 refuses stop too: the pointer goes back.
+		f, pki := setup(t)
+		before := f.pointer()
+		f.once("proxyKick", func() { f.dc.procErr = dovecotapi.ErrUnauthorized })
+		_, _, err := f.nextNeed(pki)
+		must(t, err)
+		if f.dc.stops != 0 || f.dc.reloads != 0 || !bytes.Equal(f.pointer(), before) || f.status().Healthy {
+			t.Fatalf("stops %d reloads %d %+v", f.dc.stops, f.dc.reloads, f.status())
+		}
+	})
+	t.Run("within-60s", func(t *testing.T) {
+		f, pki := needFixture(t)
+		f.dc.whoErr = dovecotapi.ErrTooLarge
+		m, _, err := f.nextNeed(pki) // the first close
+		must(t, err)
+		f.dc.whoErr = nil
+		at := f.now
+		pki.revoke(t, m)
+		f.needs = pki.needs(t, f.now)
+		f.dc.OpenOld("a@example.test", "192.0.2.1")
+		f.dc.OpenOld("b@example.test", "192.0.2.2")
+		f.once("proxyKick", f.dc.RestartAnvil)
+		m, tr, err := f.nextNeed(pki)
+		must(t, err)
+		if f.dc.stops != 1 || f.dc.reloads != 0 || f.status().Healthy {
+			t.Fatalf("within 60 s: stops %d reloads %d %+v", f.dc.stops, f.dc.reloads, f.status())
+		}
+		f.now = at.Add(closeSpacing)
+		must(t, f.run(m, tr))
+		if f.requireObserved("second close"); f.dc.stops != 2 || f.dc.reloads != 0 {
+			t.Fatalf("stops %d reloads %d", f.dc.stops, f.dc.reloads)
+		}
+	})
+}
+
+// Counter-proof rows: a remnant check that takes the empty who of another
+// anvil for "nothing left", that only logs it, that does not look at anvil
+// when who fails, or whose close reuses the marker that is already there,
+// fails this test.
+func TestNeedAnvilAfterReload(t *testing.T) {
+	refused := &dovecotapi.CommandError{Type: "unAuthorized"}
+	setup := func(t *testing.T) (*applyFixture, edgePKI) {
+		f, pki := needFixture(t)
+		f.dc.OpenOld("old@example.test", "192.0.2.1")
+		f.dc.Open("now@example.test", "192.0.2.2")
+		return f, pki
+	}
+	for name, after := range map[string]func(*fakeDovecot){
+		"restart":            (*fakeDovecot).RestartAnvil,
+		"restart, who fails": func(d *fakeDovecot) { d.RestartAnvil(); d.whoErr = dovecotapi.ErrTooLarge },
+		"restart, who gone":  func(d *fakeDovecot) { d.RestartAnvil(); d.whoErr = refused },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, pki := setup(t)
+			done := f.done
+			loaded := ""
+			f.once("reload", func() { after(f.dc); loaded = f.dc.marker })
+			m, tr, err := f.nextNeed(pki)
+			must(t, err)
+			r := f.requireObserved(name)
+			if f.dc.stops != 1 || f.dc.reloads != 1 || len(f.dc.hidden) != 0 || r.Set != 2 || r.Marker == loaded || f.dc.marker != r.Marker || f.done != done+1 || f.logs.count(causeAnvilRestarted) != 1+1 {
+				t.Fatalf("stops %d reloads %d hidden %v done %d logs %d %+v", f.dc.stops, f.dc.reloads, f.dc.hidden, f.done-done, f.logs.count(causeAnvilRestarted), r)
+			}
+			f.dc.whoErr = nil
+			must(t, f.run(m, tr))
+			if !f.status().Healthy || f.rec().AnvilPID != f.dc.anvil || !slices.Equal(f.sets(), []string{"2"}) {
+				t.Fatalf("after the close: %+v %+v sets %v", f.status(), f.rec(), f.sets())
+			}
+		})
+	}
+	t.Run("within-60s", func(t *testing.T) {
+		f, pki := setup(t)
+		f.dc.whoErr = dovecotapi.ErrTooLarge
+		m, _, err := f.nextNeed(pki) // the first close
+		must(t, err)
+		f.dc.whoErr = nil
+		at := f.now
+		pki.revoke(t, m)
+		f.needs = pki.needs(t, f.now)
+		f.dc.Open("now@example.test", "192.0.2.2")
+		f.once("reload", f.dc.RestartAnvil)
+		m, tr, err := f.nextNeed(pki)
+		must(t, err)
+		done := f.done
+		for _, d := range []time.Duration{time.Second, closeSpacing - time.Second} {
+			if f.dc.stops != 1 || f.rec().Phase != PhaseReloadSent || f.status().Healthy || f.done != done {
+				t.Fatalf("within 60 s: stops %d %+v %+v", f.dc.stops, f.rec(), f.status())
+			}
+			f.now = at.Add(d)
+			must(t, f.run(m, tr))
+		}
+		f.now = at.Add(closeSpacing)
+		must(t, f.run(m, tr))
+		if f.requireObserved("second close"); f.dc.stops != 2 || f.dc.reloads != 1 || len(f.dc.hidden) != 0 {
+			t.Fatalf("stops %d reloads %d", f.dc.stops, f.dc.reloads)
+		}
+	})
+	t.Run("stop-refused", func(t *testing.T) {
+		// The new set is loaded, so the record goes back to the marker the
+		// reload showed, and the role stays unhealthy until S changes.
+		f, pki := setup(t)
+		f.dc.stopErr = refused
+		f.once("reload", f.dc.RestartAnvil)
+		m, tr, err := f.nextNeed(pki)
+		must(t, err)
+		for range 3 {
+			ptr, err := dovecotset.ParsePointer(dovecotset.Edge, f.pointer())
+			must(t, err)
+			if r := f.requireObserved("refused"); f.dc.stops != 1 || f.dc.reloads != 1 || r.Set != 2 || ptr.Marker != f.dc.marker || r.Marker != ptr.Marker || f.status().Healthy {
+				t.Fatalf("stops %d reloads %d %+v %+v", f.dc.stops, f.dc.reloads, r, f.status())
+			}
+			must(t, f.run(m, tr))
+			f.reopen()
+			must(t, f.run(m, tr))
+		}
+		f.dc.Start()
+		must(t, f.run(m, tr))
+		if !f.status().Healthy {
+			t.Fatalf("a new S: %+v", f.status())
+		}
+	})
+	t.Run("restarted-since", func(t *testing.T) {
+		// Dovecot itself restarts before the stop: nothing is left to end.
+		f, pki := setup(t)
+		f.once("reload", func() {
+			f.dc.RestartAnvil()
+			f.once("processStatus", f.dc.Start)
+		})
+		_, _, err := f.nextNeed(pki)
+		must(t, err)
+		if r := f.requireObserved("restart"); f.dc.stops != 0 || r.Start != f.dc.start {
+			t.Fatalf("stops %d %+v", f.dc.stops, r)
+		}
+	})
+}
+
+// Counter-proof rows: a resume that reloads or observes after an anvil
+// restart, or that takes the journaled close for a rollback, fails this test.
+func TestNeedAnvilResume(t *testing.T) {
+	refused := &dovecotapi.CommandError{Type: "unAuthorized"}
+	for _, tc := range []struct {
+		restart, crash string // restart anvil after this call, crash at this step
+		refuse         bool
+		reloads, stops int
+	}{
+		{"proxyKick", "kicked", false, 0, 1},
+		{"processStatus", PhaseReloadSent, false, 0, 1}, // after the snapshot
+		{"reload", "remnant", false, 1, 1},              // anvil is seen on resume or before
+		{"reload", PhaseCloseSent, false, 1, 1},
+		{"reload", "close-pointer", false, 1, 1},
+		{"reload", "stop-sent", false, 1, 1},
+		{"reload", "deferral-rollback", true, 1, 2},
+	} {
+		t.Run(tc.restart+"/"+tc.crash, func(t *testing.T) {
+			f, pki := needFixture(t)
+			f.dc.OpenOld("a@example.test", "192.0.2.1")
+			f.dc.OpenOld("b@example.test", "192.0.2.2")
+			f.dc.Open("now@example.test", "192.0.2.3")
+			if tc.refuse {
+				f.dc.stopErr = refused
+			}
+			switch {
+			case tc.restart == "processStatus":
+				f.once("proxyKick", func() { f.once("processStatus", f.dc.RestartAnvil) })
+			case tc.crash == "remnant":
+				// A remnant is kicked, anvil restarts, then the crash.
+				f.once("reload", func() {
+					f.dc.OpenOld("late@example.test", "192.0.2.9")
+					f.once("proxyKick", f.dc.RestartAnvil)
+				})
+			default:
+				f.once(tc.restart, f.dc.RestartAnvil)
+			}
+			f.crashAt = tc.crash
+			m, tr, err := f.nextNeed(pki)
+			if !errors.Is(err, errCrash) {
+				t.Fatal(err)
+			}
+			f.reopen()
+			f.dc.stopErr = nil
+			for range 8 {
+				must(t, f.run(m, tr))
+				f.now = f.now.Add(15 * time.Second)
+			}
+			if r := f.requireObserved("resumed"); f.dc.reloads != tc.reloads || f.dc.stops != tc.stops || len(f.dc.hidden) != 0 || r.Set != 2 || !f.status().Healthy {
+				t.Fatalf("reloads %d stops %d hidden %v %+v %+v", f.dc.reloads, f.dc.stops, f.dc.hidden, r, f.status())
+			}
+		})
+	}
+}
+
+// Counter-proof rows: a first probe that is not repeated after an error, or
+// that gives up the baseline because who alone fails, fails this test.
+func TestAnvilBaselineAfterFailedProbe(t *testing.T) {
+	refused := &dovecotapi.CommandError{Type: "unAuthorized"}
+	for name, tc := range map[string]struct {
+		who, proc error
+		at        int // 1: the failed probe has the baseline, 2: the next one
+	}{
+		"who-protocol":        {dovecotapi.ErrProtocol, nil, 1},
+		"who-too-large":       {dovecotapi.ErrTooLarge, nil, 1},
+		"who-refused":         {refused, nil, 1},
+		"process-protocol":    {nil, dovecotapi.ErrProtocol, 2},
+		"process-refused":     {nil, refused, 2},
+		"process-unavailable": {nil, dovecotapi.ErrUnavailable, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newApplyFixture(t, EdgeDovecot)
+			pki := newEdgePKI(t, f.now)
+			f.loadedEdge, f.loadedTrust = pki.set(t, f.now)
+			f.dc.whoErr, f.dc.procErr = tc.who, tc.proc
+			f.first(f.loadedEdge, f.loadedTrust) // observed, then probed
+			must(t, f.run(f.loadedEdge, f.loadedTrust))
+			if got := f.rec().AnvilPID != 0; got != (tc.at == 1) {
+				t.Fatalf("baseline after the failed probe: %+v", f.rec())
+			}
+			f.dc.whoErr, f.dc.procErr = nil, nil
+			who := count(f.dc.Calls(), "who")
+			must(t, f.run(f.loadedEdge, f.loadedTrust))
+			if f.rec().AnvilPID != f.dc.anvil || count(f.dc.Calls(), "who") != who+1 {
+				t.Fatalf("not probed again: %+v", f.rec())
+			}
+			must(t, f.run(f.loadedEdge, f.loadedTrust))
+			if count(f.dc.Calls(), "who") != who+1 {
+				t.Fatal("probed again although the state is known")
+			}
+			f.dc.OpenOld("old@example.test", "192.0.2.1")
+			f.dc.RestartAnvil()
+			pki.revoke(t, f.loadedEdge)
+			f.needs = pki.needs(t, f.now)
+			_, _, err := f.nextNeed(pki)
+			must(t, err)
+			if f.dc.reloads != 0 || f.dc.stops != 1 {
+				t.Fatalf("the restart was not seen: reloads %d stops %d", f.dc.reloads, f.dc.stops)
+			}
+		})
+	}
 }
 
 func session(user, ip string) dovecotapi.Session {
@@ -381,10 +660,10 @@ func TestForcedCloseUnknown(t *testing.T) {
 		setup func(*fakeDovecot)
 		loud  string
 	}{
-		"who-too-large":    {func(d *fakeDovecot) { d.whoErr = dovecotapi.ErrTooLarge }, ""},
-		"who-protocol":     {func(d *fakeDovecot) { d.whoErr = dovecotapi.ErrProtocol }, ""},
-		"process-protocol": {func(d *fakeDovecot) { d.procErr = dovecotapi.ErrProtocol }, ""},
-		"row-without-ip":   {func(d *fakeDovecot) { d.Open("a@example.test", "") }, ""},
+		"who-too-large":    {func(d *fakeDovecot) { d.whoErr = dovecotapi.ErrTooLarge }, "session state unknown: who"},
+		"who-protocol":     {func(d *fakeDovecot) { d.whoErr = dovecotapi.ErrProtocol }, "session state unknown: who"},
+		"process-protocol": {func(d *fakeDovecot) { d.procErr = dovecotapi.ErrProtocol }, "session state unknown: process status"},
+		"row-without-ip":   {func(d *fakeDovecot) { d.Open("a@example.test", "") }, "session state unknown: a session row without an IP"},
 		"anvil-restarted":  {func(d *fakeDovecot) { d.RestartAnvil() }, causeAnvilRestarted},
 		"who-refused":      {func(d *fakeDovecot) { d.whoErr = refused }, "who refused by the doveadm API"},
 		"process-refused":  {func(d *fakeDovecot) { d.procErr = refused }, "process status refused by the doveadm API"},
@@ -397,7 +676,7 @@ func TestForcedCloseUnknown(t *testing.T) {
 			_, _, err := f.nextNeed(pki)
 			must(t, err)
 			requireClosed(t, f, from)
-			if tc.loud != "" && f.logs.count(tc.loud) == 0 {
+			if f.logs.count(tc.loud) == 0 {
 				t.Fatalf("%q not logged", tc.loud)
 			}
 		})
