@@ -392,22 +392,26 @@ func (n *native) classify() sessionState {
 	var st sessionState
 	// Right after a reload Dovecot may reset a connection to its API.
 	n.until("the session state", func() bool {
-		st, err = (&apply{a: n.a, v: EdgeDovecot, api: api}).classifySessions(context.Background())
-		return err == nil
+		st, err = (&apply{a: n.a, v: EdgeDovecot, api: api}).classifySessions(context.Background(), "")
+		must(n.t, err)
+		return st.err == nil
 	})
 	return st
 }
 
-func (n *native) loginPIDs() []int {
+func (n *native) loginPIDs() []int { return n.processes().logins }
+
+func (n *native) processes() procState {
 	n.t.Helper()
 	api, err := n.a.dovecotAPI(EdgeDovecot, n.pointerKey(EdgeDovecot))
 	must(n.t, err)
-	var pids []int
-	n.until("the login processes", func() bool {
-		pids, _, _, err = (&apply{a: n.a, v: EdgeDovecot, api: api}).processes(context.Background())
-		return err == nil
+	var st procState
+	n.until("the processes", func() bool {
+		st, err = (&apply{a: n.a, v: EdgeDovecot, api: api}).processes(context.Background(), "")
+		must(n.t, err)
+		return st.err == nil
 	})
-	return pids
+	return st
 }
 
 // revoke makes G's store-client list name the leaves of the given steps. The
@@ -484,7 +488,7 @@ func (n *native) waitFile(path string) string {
 // now, inside the fixture's edge container, and waits for its successor.
 func (n *native) killAnvil() {
 	n.t.Helper()
-	pid := n.classify().anvil
+	pid := n.processes().anvil
 	n.ask("anvil " + strconv.Itoa(pid))
 	api, err := n.a.dovecotAPI(EdgeDovecot, n.pointerKey(EdgeDovecot))
 	must(n.t, err)

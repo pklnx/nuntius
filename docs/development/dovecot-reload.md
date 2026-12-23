@@ -628,10 +628,3 @@ auth-client burst without and with a warm-up, and auth-worker
 - **Classification history.** The token counter-proof changes S, which
   starts a new snapshot history (by design: S marks a new Dovecot start). The
   classification step therefore opens its sessions after it.
-
-## Not yet measured
-
-- amd64: the CI job `compose` runs the same script; its figures are added here
-  from that run.
-- A freshly built image in CI: the local run used images built from this tree
-  with `check-image-pins -bake-local`.

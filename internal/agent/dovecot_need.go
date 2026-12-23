@@ -148,39 +148,32 @@ func (p *apply) needDecision(ctx context.Context) (decision, error) {
 	if !ok {
 		return decision{}, nil
 	}
+	st, err := p.classifySessions(ctx, start)
+	if err != nil {
+		return decision{}, err
+	}
 	if p.mem.persistent != "" && p.mem.persistentKind == kindReload {
 		p.set(DovecotApplyFailed, p.mem.persistent, false)
 		return decision{act: actRefused}, nil
 	}
-	st, err := p.classifySessions(ctx)
 	d := decision{act: actKick, state: st, start: start}
 	switch {
-	case refusal(err):
-		p.stateRefused(st.cause, err, start)
-		if errors.Is(err, dovecotapi.ErrUnauthorized) {
+	case refusal(st.err):
+		p.stateRefused(st.cause, st.err, start)
+		if errors.Is(st.err, dovecotapi.ErrUnauthorized) {
 			return decision{act: actRefused}, nil
 		}
 		d.act, d.cause = actClose, p.mem.persistent
-	case errors.Is(err, dovecotapi.ErrUnavailable):
+	case errors.Is(st.err, dovecotapi.ErrUnavailable):
 		p.set(DovecotPending, "doveadm API unreachable", false)
 		return decision{}, nil
-	case err != nil:
+	case st.restarted:
+		// Kicks go through anvil's table, which the restart emptied.
+		d.act, d.cause = actClose, causeAnvilRestarted
+	case st.err != nil || st.noIP:
 		d.act, d.cause = actClose, "session state unknown: "+st.cause
-	default:
-		if start == "" {
-			p.mem.anvilS = ""
-		} else if err := p.anvilBaseline(start, st.anvil); err != nil {
-			return decision{}, err
-		}
-		switch {
-		case start != "" && p.mem.anvilS == start:
-			// Kicks go through anvil's table, which the restart emptied.
-			d.act, d.cause = actClose, causeAnvilRestarted
-		case st.noIP:
-			d.act, d.cause = actClose, "session state unknown: "+st.cause
-		case p.mem.persistent != "" && p.mem.persistentKind == kindKick:
-			d.act, d.cause = actClose, p.mem.persistent
-		}
+	case p.mem.persistent != "" && p.mem.persistentKind == kindKick:
+		d.act, d.cause = actClose, p.mem.persistent
 	}
 	return p.closeGate(d), nil
 }
@@ -236,26 +229,28 @@ func (p *apply) kickOld(ctx context.Context, d decision) (decision, error) {
 // them, so the reload would keep sessions nobody can see; a snapshot that
 // cannot tell counts the same. An unreachable API is no answer: as in
 // needDecision the next pass decides again, and no stop could be sent either.
-func (p *apply) snapshot(ctx context.Context, d decision) decision {
-	pids, anvil, cause, err := p.processes(ctx)
+func (p *apply) snapshot(ctx context.Context, d decision) (decision, error) {
+	st, err := p.processes(ctx, d.start)
+	if err != nil {
+		return d, err
+	}
 	switch {
-	case refusal(err):
-		p.stateRefused(cause, err, d.start)
+	case refusal(st.err):
+		p.stateRefused(st.cause, st.err, d.start)
 		d.act, d.cause = actClose, p.mem.persistent
-		if errors.Is(err, dovecotapi.ErrUnauthorized) {
+		if errors.Is(st.err, dovecotapi.ErrUnauthorized) {
 			d.act = actRefused
 		}
-	case errors.Is(err, dovecotapi.ErrUnavailable):
+	case errors.Is(st.err, dovecotapi.ErrUnavailable):
 		p.set(DovecotPending, "doveadm API unreachable", false)
 		d.act = actWait
-	case err != nil:
-		d.act, d.cause = actClose, "session state unknown after the kicks: "+cause
-	case anvil != d.state.anvil:
-		p.anvilRestarted(d.start)
+	case st.err != nil:
+		d.act, d.cause = actClose, "session state unknown after the kicks: "+st.cause
+	case st.restarted:
 		d.act, d.cause = actClose, causeAnvilRestarted
 	}
-	p.rec.ReloadPIDs = pids[:min(len(pids), MaxReloadPIDs)]
-	return p.closeGate(d)
+	p.rec.ReloadPIDs = st.logins[:min(len(st.logins), MaxReloadPIDs)]
+	return p.closeGate(d), nil
 }
 
 func (p *apply) kickRefused(err error, start string) {
@@ -371,27 +366,32 @@ func (p *apply) loadedTarget(ctx context.Context, g dovecotapi.Greeting) error {
 // generation the reload replaced (reload_pids) nor a current one was missed
 // by the kick. It is kicked once more; what is left at the bound is logged.
 // who proves nothing unless anvil is the one of the baseline: another one has
-// lost its table, so the check ends in a forced close (Q3 (c)). When the state
-// stays unknown under the same anvil, or its pid too, the kicks before the
-// reload still count (snapshot): that is logged, and the baseline stays for
-// the next decision.
+// lost its table, so the check ends in a forced close (Q3 (c)). So does an
+// anvil that cannot be compared until the bound; if the API is unreachable, the
+// record is not observed and the next pass checks again. When only who fails,
+// the kicks before the reload still count (snapshot): that is logged.
 func (p *apply) remnants(ctx context.Context) (decision, error) {
-	restarted := func() decision {
-		p.anvilRestarted(p.rec.Start)
-		return p.closeGate(decision{act: actClose, start: p.rec.Start, cause: causeAnvilRestarted + " (seen after the reload)"})
+	lost := decision{act: actClose, start: p.rec.Start, cause: causeAnvilRestarted + " (seen after the reload)"}
+	if p.rec.AnvilPID == 0 && p.unmarkedAnvil == 0 {
+		// Decided without an S and resumed: no baseline to compare with.
+		lost.cause = "no anvil baseline after the reload"
+		return p.closeGate(lost), nil
 	}
 	deadline := p.a.now().Add(remnantBound)
 	kicked := false
 	for {
-		st, err := p.classifySessions(ctx)
-		if err == nil && st.anvil != p.rec.AnvilPID {
-			return restarted(), nil
+		st, err := p.classifySessions(ctx, p.rec.Start)
+		if err != nil {
+			return decision{}, err
+		}
+		if st.restarted {
+			return p.closeGate(lost), nil
 		}
 		left := slices.DeleteFunc(st.old, func(s dovecotapi.Session) bool { return slices.Contains(p.rec.ReloadPIDs, s.PID) })
-		if err == nil && len(left) == 0 {
+		if st.err == nil && len(left) == 0 {
 			return decision{act: actObserve}, nil
 		}
-		if err == nil && !kicked {
+		if st.err == nil && !kicked {
 			kicked = true
 			if kerr := p.kick(ctx, left, deadline); kerr != nil {
 				p.a.log().Error("dovecot: the remnant kick was refused", "volume", p.v, "error", kerr)
@@ -400,13 +400,17 @@ func (p *apply) remnants(ctx context.Context) (decision, error) {
 				return decision{}, e
 			}
 		}
-		if refusal(err) || !p.a.now().Before(deadline) {
-			if err != nil {
-				if _, anvil, _, perr := p.processes(ctx); perr == nil && anvil != p.rec.AnvilPID {
-					return restarted(), nil
-				}
-				p.a.log().Error("dovecot: remnants of an old generation could not be checked", "volume", p.v, "cause", st.cause, "error", err)
-			} else {
+		if refusal(st.err) || !p.a.now().Before(deadline) {
+			switch {
+			case errors.Is(st.procErr, dovecotapi.ErrUnavailable):
+				p.set(DovecotPending, "doveadm API unreachable: the check after the reload is open", false)
+				return decision{}, nil
+			case st.procErr != nil:
+				lost.cause = "session state unknown after the reload"
+				return p.closeGate(lost), nil //nolint:nilerr // an API failure is part of the state, not an error of the pass.
+			case st.err != nil:
+				p.a.log().Error("dovecot: remnants of an old generation could not be checked", "volume", p.v, "cause", st.cause, "error", st.err)
+			default:
 				p.a.log().Error("dovecot: sessions of an old generation are left after the reload", "volume", p.v, "sessions", len(left))
 			}
 			return decision{act: actObserve}, nil
@@ -527,7 +531,9 @@ func (p *apply) awaitClose(ctx context.Context) error {
 	return nil
 }
 
-// apiUp tells whether the doveadm API answers at all.
+// apiUp tells whether the doveadm API answers at all. It judges no sessions,
+// and until the close is proven (closed starts the baseline again) no decision
+// uses anvil's pid, so the answer is not compared.
 func (p *apply) apiUp(ctx context.Context) bool {
 	_, err := p.api.ProcessStatus(ctx, []string{anvilService})
 	return !errors.Is(err, dovecotapi.ErrUnavailable)

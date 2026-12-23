@@ -287,8 +287,8 @@ it with a WARN. An anvil pid other than the journaled baseline under the
 same S defers it with an ERROR until S changes ("anvil restarted"). Refusals
 of `who`, `processStatus` or `reload` by the allowlist and 401 are logged at
 ERROR once and make the role unhealthy; on the edge `who` and `processStatus`
-are probed at start and after every new S even with nothing pending, on every
-pass until both answer. On both
+are probed at start and after every new S even with nothing pending or with a
+refused set pinned, on every pass until both answer. On both
 roles a new S clears a persistent cause (the role is healthy again) until a
 probe or a reload sees it again; a cause recorded without a greeting (no S)
 clears on the next greeting. The
@@ -316,14 +316,14 @@ no need. Neither old sessions nor the 60 s spacing hold a need reload back:
 4. After the target marker under the same S, sessions of neither the replaced
    generation (`reload_pids`) nor the current one are kicked once more; what
    is left after 10 s is an ERROR. Every answer counts only with the baseline's
-   anvil. With another one the check ends in a forced close (Q3 (c)), although
+   anvil. With another one, or one that cannot be compared until the bound,
+   the check ends in a forced close (Q3 (c)), although
    the reload has run: `who` can no longer show whether an old generation is
    left, and until a restart every normal reload would wait and every need
-   would be a forced close anyway. If `who` fails to the end, anvil's pid alone
-   decides; if that is unknown too, it is an ERROR and the reload stands, since
-   step 3 has confirmed the kicks and the next decision compares anvil again.
-   Within 60 s of the last close the record stays in `reload_sent` until the
-   close may be sent.
+   would be a forced close anyway. If only `who` fails to the end, it is an
+   ERROR and the reload stands, since step 3 has confirmed the kicks. With an
+   unreachable API, and within 60 s of the last close, the record stays in
+   `reload_sent`, unhealthy, and the next pass checks again.
 
 A need reload ends the sessions of the generation before the loaded one. The
 sessions of the loaded generation keep the replaced leaf until they end or the
@@ -360,11 +360,21 @@ again; the role stays unhealthy ("anvil restarted") until S changes.
 `proxyKick` is probed at start and after every new S with a user that cannot
 exist and 0.0.0.0/32.
 
-**Limit:** the anvil baseline is journaled by the first pass that gets anvil's
-pid under a new S, also when `who` fails in it. An anvil restart between
-Dovecot's start and that pass is not noticed. A normal reload does not compare
-anvil again between its decision and the reload: a restart there hides only
-sessions of the generation that may stay, and the next decision sees it.
+**Anvil baseline:** `processes` is the only place that records and compares
+anvil's pid. Whenever `processStatus` has answered under an S, the pid is
+journaled or compared, whatever `who` said and whatever the caller then decides;
+every session classification asks `processStatus`, also when `who` fails. The
+60 s spacing and a persistent cause hold a normal reload back only after that.
+A restart between the decision of a normal reload and the reload defers it.
+
+**Limits:** an anvil restart between Dovecot's start and the first pass that
+gets anvil's pid under the new S is not noticed. "anvil restarted" is in the
+agent's memory, its baseline in the journal: after an agent restart the role
+reads healthy until `processStatus` answers again. A Docker restart keeps the
+container's environment and so S: the cause then stays although no session is
+hidden, until the next reload decision or an agent restart compares anvil
+again and finds the baseline's pid (pids repeat there, `dovecot-reload.md`).
+pklnx/nuntius#44 ends that with a new S on every start.
 
 **Flags:** `--edge-dovecot-api` and `--store-dovecot-api` (default
 `/run/nuntius/<volume>-api/doveadm.sock`), `--edge-dovecot-imap` and

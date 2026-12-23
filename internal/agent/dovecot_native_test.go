@@ -742,8 +742,8 @@ func (n *native) untilNoOld() {
 		api, err := n.a.dovecotAPI(EdgeDovecot, n.pointerKey(EdgeDovecot))
 		must(n.t, err)
 		p := &apply{a: n.a, v: EdgeDovecot, api: api}
-		st, err := p.classifySessions(context.Background())
-		if err == nil && len(st.old) == 0 {
+		st, err := p.classifySessions(context.Background(), "")
+		if err == nil && st.err == nil && len(st.old) == 0 {
 			return
 		}
 		if time.Now().After(deadline) {

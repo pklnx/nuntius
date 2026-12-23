@@ -97,6 +97,10 @@ waits.
   certificate expires. Nothing to do.
 - WARN `a kick failed` or `the kicks did not finish in time`: the reload goes
   on, and the agent checks for left-over sessions afterwards.
+- Status `pending`, cause `doveadm API unreachable: the check after the reload
+  is open`: the new set is loaded, but the agent could not check for left-over
+  sessions. It checks again on every pass; if it persists, read edge Dovecot's
+  log.
 - ERROR `sessions of an old generation are left after the reload`, `remnants
   of an old generation could not be checked` or `the remnant kick was
   refused`: old sessions may still use the replaced certificate until they
@@ -132,7 +136,9 @@ waits.
   until edge Dovecot is restarted; a needed one is a forced close (above).
   If this appears during a needed reload, the agent closes right away, also
   when the new set was loaded already: the cause of the forced close then
-  ends in `(seen after the reload)`.
+  ends in `(seen after the reload)`. If the role stays unhealthy although
+  edge Dovecot was restarted, restart the agent too: `docker restart` keeps
+  the start token by which the agent tells the restart.
 - WARN `the session state is unknown; the next pass probes again` (with
   `cause`): the check after a start of edge Dovecot got no usable answer. The
   agent repeats it on every pass. If it persists, read edge Dovecot's log.

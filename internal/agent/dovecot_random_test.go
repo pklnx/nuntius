@@ -30,8 +30,10 @@ import (
 // API call. Three more invariants: no need reload while sessions are open
 // that an observable anvil restart hid from the kicks; a need reload is not
 // observed with such sessions either, unless stop is refused; and forced
-// closes are at least 60 s apart. A restart is observable when the journal
-// had anvil's pid and processStatus was answered since.
+// closes are at least 60 s apart. A restart is observable when processStatus
+// was answered both under the current S before it and since. A pass that asked
+// who while processStatus would have answered counts as answered, asked or not:
+// a missing baseline is no excuse, the agent had to take it then.
 func TestApplyRandomInterleavings(t *testing.T) {
 	seeds := uint64(100)
 	if testing.Short() {
@@ -111,15 +113,18 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 	seen := false      // processStatus was answered since the hiding restart
 	var needSet uint64 // the set of the last need reload, until it is observed
 	restartAnvil := func() {
-		known := f.rec().AnvilPID == f.dc.anvil && f.rec().Start == f.dc.start
+		f.dc.mu.Lock()
+		known := f.dc.anvilListed
+		f.dc.mu.Unlock()
 		if hidden() == 0 {
 			seen = false
 		}
 		f.dc.RestartAnvil()
 		trace = append(trace, fmt.Sprintf("anvil known=%v", known))
 		if !known {
-			// No baseline under this S yet: the restart cannot be
-			// seen, whatever the agent does.
+			// processStatus has not answered since this S began, and no
+			// pass skipped it: the restart cannot be seen, whatever the
+			// agent does.
 			f.dc.mu.Lock()
 			f.dc.hidden = nil
 			f.dc.mu.Unlock()
@@ -198,6 +203,9 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 		case err != nil:
 			return fail("pass: %v", err)
 		}
+		f.dc.mu.Lock()
+		f.dc.anvilListed = f.dc.anvilListed || f.dc.whoAsked
+		f.dc.mu.Unlock()
 		if f.done != done {
 			if want := digest(m, f.a.memory(v).key); loaded() != want {
 				return fail("onDone while Dovecot shows another set")
@@ -211,8 +219,15 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 		}
 		return ""
 	}
+	flood := 0 // passes until the flood of who rows takes anvil down
 	for range 40 {
-		switch r.IntN(19) {
+		if flood > 0 {
+			if flood--; flood == 0 {
+				f.dc.whoErr = nil
+				restartAnvil()
+			}
+		}
+		switch r.IntN(20) {
 		case 0, 1:
 			m, tr = newSet()
 			f.g++
@@ -280,6 +295,18 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 			if v == EdgeDovecot {
 				anvilIn = 1 + r.IntN(10)
 				trace = append(trace, fmt.Sprintf("anvil in %d calls", anvilIn))
+			}
+		case 19:
+			// Forged rows: who is above its limit until anvil runs out of
+			// memory and restarts (measured in the first review of #89).
+			if v == EdgeDovecot {
+				if r.IntN(2) == 0 {
+					f.dc.heldConf = nil
+					f.dc.Start()
+				}
+				f.dc.Open("b@example.org", "192.0.2.2")
+				f.dc.whoErr, flood = dovecotapi.ErrTooLarge, 1+r.IntN(3)
+				trace = append(trace, fmt.Sprintf("flood for %d passes", flood))
 			}
 		}
 		if msg := pass(); msg != "" {

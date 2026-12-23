@@ -332,6 +332,40 @@ func TestNeedAnvilAfterReload(t *testing.T) {
 			t.Fatalf("stops %d reloads %d", f.dc.stops, f.dc.reloads)
 		}
 	})
+	t.Run("process-protocol", func(t *testing.T) {
+		// Anvil cannot be compared until the bound: the same close.
+		f, pki := setup(t)
+		f.once("reload", func() {
+			f.dc.procErr = dovecotapi.ErrProtocol
+			f.once("stop", func() { f.dc.procErr = nil })
+		})
+		_, _, err := f.nextNeed(pki)
+		must(t, err)
+		if f.requireObserved("unknown"); f.dc.stops != 1 || f.dc.reloads != 1 {
+			t.Fatalf("stops %d reloads %d", f.dc.stops, f.dc.reloads)
+		}
+	})
+	t.Run("unreachable", func(t *testing.T) {
+		// No answer proves nothing: the check stays open, also for a new agent.
+		f, pki := setup(t)
+		f.once("reload", func() {
+			f.dc.RestartAnvil()
+			f.dc.whoErr, f.dc.procErr = dovecotapi.ErrUnavailable, dovecotapi.ErrUnavailable
+		})
+		done := f.done
+		m, tr, err := f.nextNeed(pki)
+		must(t, err)
+		f.reopen()
+		must(t, f.run(m, tr))
+		if f.rec().Phase != PhaseReloadSent || f.dc.stops != 0 || f.done != done || f.status().Healthy {
+			t.Fatalf("stops %d %+v %+v", f.dc.stops, f.rec(), f.status())
+		}
+		f.dc.whoErr, f.dc.procErr = nil, nil
+		must(t, f.run(m, tr))
+		if f.requireObserved("reachable again"); f.dc.stops != 1 || f.dc.reloads != 1 || len(f.dc.hidden) != 0 {
+			t.Fatalf("stops %d reloads %d", f.dc.stops, f.dc.reloads)
+		}
+	})
 	t.Run("stop-refused", func(t *testing.T) {
 		// The new set is loaded, so the record goes back to the marker the
 		// reload showed, and the role stays unhealthy until S changes.
@@ -472,6 +506,140 @@ func TestAnvilBaselineAfterFailedProbe(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestNormalReloadAnvilRestart: anvil restarts between the decision of a
+// normal reload and the reload.
+// Counter-proof row: a reload although the last answer shows it.
+func TestNormalReloadAnvilRestart(t *testing.T) {
+	f, pki := classifierFixture(t)
+	must(t, f.run(f.loadedEdge, f.loadedTrust))
+	before := f.pointer()
+	f.a.hook = func(_ Volume, step string) error {
+		if step == PhasePointerWritten {
+			f.once("processStatus", f.dc.RestartAnvil)
+		}
+		return nil
+	}
+	must(t, f.nextEdge(pki))
+	if f.dc.reloads != 0 || f.dc.stops != 0 || !bytes.Equal(f.pointer(), before) || f.status().Healthy || f.status().Cause != causeAnvilRestarted {
+		t.Fatalf("reloads %d stops %d %+v", f.dc.reloads, f.dc.stops, f.status())
+	}
+}
+
+// TestAnvilRestartedSameStart: a Docker restart keeps S and repeats the pids.
+// Counter-proof row: a cause that stays although anvil is the baseline's.
+func TestAnvilRestartedSameStart(t *testing.T) {
+	f, pki := classifierFixture(t)
+	must(t, f.run(f.loadedEdge, f.loadedTrust))
+	f.dc.RestartAnvil()
+	must(t, f.nextEdge(pki))
+	if f.dc.reloads != 0 || f.status().Healthy {
+		t.Fatalf("not seen: %+v", f.status())
+	}
+	f.dc.mu.Lock()
+	f.dc.returnLocked()
+	f.dc.mu.Unlock()
+	must(t, f.nextEdge(pki))
+	if f.requireObserved("after the restart"); f.dc.reloads != 1 || !f.status().Healthy {
+		t.Fatalf("reloads %d %+v", f.dc.reloads, f.status())
+	}
+}
+
+// TestAnvilBaselineWithoutWho: a set is pending, or held back by the 60 s
+// after a reload or a forced close, or pinned after a refusal, while who
+// fails under a new S and processStatus answers. Then anvil restarts and who
+// works again: the need must see it.
+// Counter-proof rows: a baseline that waits for who, for the spacing, for a
+// persistent cause or for the end of a pinned set fails this test.
+func TestAnvilBaselineWithoutWho(t *testing.T) {
+	refused := &dovecotapi.CommandError{Type: "unAuthorized"}
+	for _, whoErr := range []error{dovecotapi.ErrTooLarge, dovecotapi.ErrProtocol, dovecotapi.ErrUnavailable, refused} {
+		for name, setup := range map[string]func(*testing.T, *applyFixture, edgePKI) (dovecotset.Material, dovecotset.Trust){
+			"pending": func(t *testing.T, f *applyFixture, pki edgePKI) (dovecotset.Material, dovecotset.Trust) {
+				f.dc.Start()
+				f.g++
+				return pki.set(t, f.now)
+			},
+			"spacing": func(t *testing.T, f *applyFixture, pki edgePKI) (dovecotset.Material, dovecotset.Trust) {
+				must(t, f.nextEdge(pki))
+				f.requireObserved("a normal reload")
+				f.dc.Start()
+				f.g++
+				return pki.set(t, f.now)
+			},
+			"pinned": func(t *testing.T, f *applyFixture, pki edgePKI) (dovecotset.Material, dovecotset.Trust) {
+				f.dc.refuse = true
+				f.g++
+				f.now = f.now.Add(2 * reloadSpacing)
+				m, tr := pki.set(t, f.now)
+				must(t, f.run(m, tr))
+				if f.status().Code != DovecotApplyFailed {
+					t.Fatalf("not pinned: %+v", f.status())
+				}
+				f.dc.refuse = false
+				f.dc.Start()
+				return m, tr
+			},
+			"after-close": func(t *testing.T, f *applyFixture, pki edgePKI) (dovecotset.Material, dovecotset.Trust) {
+				pki.revoke(t, f.loadedEdge)
+				f.needs = pki.needs(t, f.now)
+				f.dc.whoErr = dovecotapi.ErrTooLarge
+				m, _, err := f.nextNeed(pki)
+				must(t, err)
+				f.requireObserved("the first close")
+				pki.revoke(t, m) // the next need waits for the 60 s
+				f.needs = pki.needs(t, f.now)
+				f.g++
+				return pki.set(t, f.now)
+			},
+		} {
+			t.Run(fmt.Sprintf("%s/%v", name, whoErr), func(t *testing.T) {
+				f, pki := classifierFixture(t)
+				must(t, f.run(f.loadedEdge, f.loadedTrust))
+				m, tr := setup(t, f, pki)
+				f.dc.whoErr = whoErr
+				f.dc.Open("victim@example.test", "192.0.2.1")
+				stops, reloads := f.dc.stops, f.dc.reloads
+				must(t, f.run(m, tr))
+				if r := f.rec(); r.Start != f.dc.start || r.AnvilPID != f.dc.anvil || f.dc.stops != stops {
+					t.Fatalf("no baseline after processStatus answered: %+v", r)
+				}
+				f.dc.RestartAnvil()
+				f.dc.whoErr = nil
+				f.now = f.now.Add(5 * time.Second)
+				must(t, f.run(m, tr))
+				if f.status().Healthy {
+					t.Fatalf("anvil restarted, healthy: %+v", f.status())
+				}
+				f.reopen() // the journal has it
+				if f.needs == nil {
+					pki.revoke(t, f.loadedOnVolume())
+					f.needs = pki.needs(t, f.now)
+				}
+				f.now = f.now.Add(closeSpacing)
+				f.g++
+				m, tr = pki.set(t, f.now)
+				for range 3 {
+					must(t, f.run(m, tr))
+				}
+				if f.requireObserved("the need"); f.dc.stops != stops+1 || f.dc.reloads != reloads || len(f.dc.hidden) != 0 || !f.status().Healthy {
+					t.Fatalf("stops +%d reloads +%d hidden %v %+v", f.dc.stops-stops, f.dc.reloads-reloads, f.dc.hidden, f.status())
+				}
+			})
+		}
+	}
+}
+
+// loadedOnVolume reads the observed set.
+func (f *applyFixture) loadedOnVolume() dovecotset.Material {
+	f.t.Helper()
+	vol, err := dovecotset.Open(f.cfg.Volumes[f.v], dovecotRole(f.v))
+	must(f.t, err)
+	defer func() { _ = vol.Close() }()
+	m, err := vol.ReadSet(f.rec().Set)
+	must(f.t, err)
+	return m
 }
 
 func session(user, ip string) dovecotapi.Session {
@@ -664,9 +832,12 @@ func TestForcedCloseUnknown(t *testing.T) {
 		"who-protocol":     {func(d *fakeDovecot) { d.whoErr = dovecotapi.ErrProtocol }, "session state unknown: who"},
 		"process-protocol": {func(d *fakeDovecot) { d.procErr = dovecotapi.ErrProtocol }, "session state unknown: process status"},
 		"row-without-ip":   {func(d *fakeDovecot) { d.Open("a@example.test", "") }, "session state unknown: a session row without an IP"},
-		"anvil-restarted":  {func(d *fakeDovecot) { d.RestartAnvil() }, causeAnvilRestarted},
-		"who-refused":      {func(d *fakeDovecot) { d.whoErr = refused }, "who refused by the doveadm API"},
-		"process-refused":  {func(d *fakeDovecot) { d.procErr = refused }, "process status refused by the doveadm API"},
+		"anvil-restarted": {func(d *fakeDovecot) {
+			d.RestartAnvil()
+			d.OpenOld("seen@example.test", "192.0.2.3") // no reason to kick
+		}, causeAnvilRestarted},
+		"who-refused":     {func(d *fakeDovecot) { d.whoErr = refused }, "who refused by the doveadm API"},
+		"process-refused": {func(d *fakeDovecot) { d.procErr = refused }, "process status refused by the doveadm API"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, pki := needFixture(t)

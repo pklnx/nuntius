@@ -68,6 +68,11 @@ type fakeDovecot struct {
 	kickErr  error
 	kickMiss bool
 	noAnvil  bool // processStatus lists no anvil
+	// Since Dovecot started, and while it showed one of the agent's markers:
+	// anvilListed: processStatus listed anvil, so the agent could have
+	// journaled its pid; whoAsked: who was asked while processStatus would
+	// have answered.
+	anvilListed, whoAsked bool
 	// stopErr refuses the stop; stopLost takes it without effect; after a
 	// stop the Dovecot is back after outage greeting probes, or never.
 	stopErr            error
@@ -123,7 +128,7 @@ func (f *fakeDovecot) Start() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.up, f.start, f.sessions, f.hidden, f.anvil = true, randomHex16(), nil, nil, f.pid()
-	f.key, f.marker = "", ""
+	f.key, f.marker, f.anvilListed, f.whoAsked = "", "", false, false
 	f.loadConf(f.readConf())
 	f.newGeneration()
 	f.bootLogin, f.bootAnvil = slices.Clone(f.login), f.anvil
@@ -133,7 +138,7 @@ func (f *fakeDovecot) Start() {
 // disk is loaded, S and the pids repeat.
 func (f *fakeDovecot) returnLocked() {
 	f.up, f.sessions, f.hidden, f.heldConf = true, nil, nil, nil
-	f.key, f.marker = "", ""
+	f.key, f.marker, f.anvilListed, f.whoAsked = "", "", false, false
 	f.loadConf(f.readConf())
 	f.login, f.anvil = slices.Clone(f.bootLogin), f.bootAnvil
 }
@@ -257,6 +262,7 @@ func (c fakeClient) Who(context.Context) ([]dovecotapi.Session, error) {
 		return nil, err
 	}
 	out, err := slices.Clone(f.sessions), f.whoErr
+	f.whoAsked = f.whoAsked || f.marker != "" && f.procErr == nil && !f.noAnvil
 	f.record("who")
 	if err != nil {
 		return nil, err
@@ -279,6 +285,9 @@ func (c fakeClient) ProcessStatus(_ context.Context, services []string) ([]dovec
 		out = append(out, dovecotapi.Process{Service: "anvil", PID: f.anvil})
 	}
 	err := f.procErr
+	if err == nil && !f.noAnvil && slices.Contains(services, "anvil") && f.marker != "" {
+		f.anvilListed = true
+	}
 	f.record("processStatus")
 	if err != nil {
 		return nil, err
