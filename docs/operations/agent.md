@@ -79,6 +79,81 @@ After a long control outage, public-list recovery can restore strict agent TLS.
 It does not refresh an already-published consumer replica: the edge continues to
 enforce its original signed deadline independently of agent/control health.
 
+## Store addresses
+
+`server configure` on control sets the address at which every edge reaches a
+store's gate:
+
+```sh
+nuntius server configure mail-one --store-gate-ipv4 172.29.8.30
+```
+
+**Every edge must accept the address of every store.** The `--mesh-net` of each
+edge must contain it, both the agent's and the edge gate's. Check this before you
+set or change an address, and also before a store becomes active for the first
+time. Control checks an address only against its own `NUNTIUS_MESH_PREFIXES`, not
+against the edges.
+
+- If the agent's `--mesh-net` does not contain the address of an active store, the
+  agent refuses the whole publication (`agent publication refused`). That edge then
+  takes no updates **for any store**: new mailboxes are unknown there and their mail
+  is rejected, and changed passwords and disabled mailboxes do not arrive.
+- If only the gate's `--mesh-net` does not contain it, the gate refuses the new
+  route file, for every store. While it runs, it keeps its old routes. After a
+  restart it has none, and that edge reaches **no store**. The agent waits for the
+  gate (`agent not ready`), so this edge takes no other updates either: no new
+  mailboxes, changed passwords or disabled mailboxes.
+
+Correct the address, or the edge's `--mesh-net`, to end this. The gate and the
+agent read `--mesh-net` only at start.
+
+**Correct a wrong address** with the same command. This also works for an active
+store with mailboxes. Always give every address the store has, also those that do
+not change:
+
+```sh
+nuntius server configure mail-one --store-gate-ipv4 172.29.8.31 --store-gate-ipv6 fd00:8::30
+```
+
+- For an active store, a call that leaves out an address it has is refused, and the
+  message names that address. A store that is not active yet loses the address
+  without a message. To remove one, say so with `--remove-store-gate-ipv4` or
+  `--remove-store-gate-ipv6`, and give the other one. The last address cannot be
+  removed.
+- If a store has both, the edges use only the IPv4 address.
+- The open connections of this store close once when an edge applies the change;
+  clients connect again. Postfix retries a delivery that was in progress. If the
+  connection broke just after the store saved a mail, that mail can arrive twice.
+- A wrong address cuts off the whole store. Its users cannot log in, and its mail
+  waits on the edges for up to 7 days, then it bounces. The same command corrects
+  it. Mail and logins do not go to another store at that address, because the edge
+  checks the name in the gate's certificate.
+
+**Move a store to a new address** (a new mesh address for its server, not a typo).
+The store's own gate must listen on the new address. It binds the addresses in its
+`--mesh` flag: at most one IPv4 and one IPv6 address, so it cannot listen on the old
+and the new address of one family at the same time. The store is unreachable from
+step 2 until the edges have applied step 3; mail waits on the edges.
+
+1. Make sure that the new address is inside `--mesh-net` of every edge (agent and
+   gate) and of the store's gate, and inside `NUNTIUS_MESH_PREFIXES` on control. All
+   of them are read only at start, so restart what you change. **Add** a new
+   network and keep the old one, until every edge has applied step 3 and no other
+   store has an address in it. On control, stores of removed servers count too
+   (pklnx/nuntius#94). Without the old network, an edge gate has no routes after its
+   restart, and control cannot publish while a store still has an address there
+   (`publication_invalid`). The store's gate does not start if its `--mesh` address
+   is outside its `--mesh-net`.
+2. Give the store's server the new address and start its gate again with the new
+   `--mesh`. Its log must show `listening` with the new address for `imap`, `pop3`
+   and `lmtp`. Until step 3 the edges still have the old address, so you can go back.
+3. Run `server configure` with the new address.
+
+**Swap the addresses of two stores** in three calls, because an address can belong
+to only one store: move the first store to a free third address, then the second
+store to the first one's old address, then the first store to the second one's old
+address. Both stores are unreachable for part of that time.
+
 ## Health messages
 
 The agent logs one line when the health of a role changes (pklnx/nuntius#41):
