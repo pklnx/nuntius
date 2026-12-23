@@ -32,7 +32,7 @@ RUN --network=none CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
  && mkdir -p /out/lib/kek /out/lib/control-gate /out/lib/gate /out/lib/gate-status \
       /out/lib/agent-identity /out/lib/agent-journal /out/lib/agent-staging \
       /out/lib/agent-token /out/lib/agent-proof /out/lib/edge-replica \
-      /out/lib/store-gate /out/lib/edge-gate \
+      /out/lib/store-gate /out/lib/edge-gate /out/lib/postfix \
       /out/lib/store-gate-status /out/lib/edge-gate-status \
       /out/dovecot/store-dovecot /out/dovecot/edge-dovecot \
  && mkdir -p /out/edge-replica /out/edge-auth /out/edge-maps /out/edge-status

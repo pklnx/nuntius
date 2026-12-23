@@ -69,7 +69,7 @@ func ParseFlags(args []string, release string) (Config, error) {
 	f.StringVar(&c.TokenFile, "token-file", "", "private token file; never a token value")
 	paths := map[Volume]*string{}
 	status := map[Volume]*string{}
-	for _, v := range []Volume{StoreGate, EdgeGate, EdgeReplica, EdgeDovecot, StoreDovecot} {
+	for _, v := range []Volume{StoreGate, EdgeGate, EdgeReplica, EdgeDovecot, Postfix, StoreDovecot} {
 		paths[v] = f.String(string(v)+"-dir", "/var/lib/nuntius/"+string(v), "fixed role output directory")
 	}
 	for _, v := range []Volume{StoreGate, EdgeGate} {
@@ -199,7 +199,7 @@ func (c Config) Check() error {
 func (c Config) requiredVolumes() []Volume {
 	var v []Volume
 	if slices.Contains(c.Roles, "edge") {
-		v = append(v, EdgeGate, EdgeReplica, EdgeDovecot)
+		v = append(v, EdgeGate, EdgeReplica, EdgeDovecot, Postfix)
 	}
 	if slices.Contains(c.Roles, "store") {
 		v = append(v, StoreGate, StoreDovecot)

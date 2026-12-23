@@ -13,8 +13,6 @@ import (
 	"net"
 	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -61,7 +59,12 @@ type Agent struct {
 	// a validated publication carried: its CSR is not posted again until the
 	// agent restarts (pklnx/nuntius#40, design 8).
 	pendingSeen map[string]string
-	// hook is the unexported crash hook of the Dovecot apply; nil in production.
+	// postfixFiles is the compiled file list of the Postfix volume; tests
+	// put a fixture list here.
+	postfixFiles []postfixFile
+	postfix      postfixMemory
+	// hook is the unexported crash hook of the Dovecot apply and the Postfix
+	// writer; nil in production.
 	hook func(Volume, string) error
 }
 
@@ -74,7 +77,7 @@ func Open(cfg Config, opt Options) (*Agent, error) {
 	if e != nil {
 		return nil, e
 	}
-	a := &Agent{cfg: cfg, opt: opt, id: id, now: opt.Now}
+	a := &Agent{cfg: cfg, opt: opt, id: id, now: opt.Now, postfixFiles: postfixFiles}
 	if a.now == nil {
 		a.now = time.Now
 	}
@@ -227,6 +230,9 @@ func (a *Agent) applyStaged(ctx context.Context, manifest agentprotocol.Manifest
 	if e = c.buildEdgeSet(a.now()); e != nil {
 		return e
 	}
+	if e = a.buildPostfixSet(c); e != nil {
+		return e
+	}
 	if e = a.preflightOutputs(); e != nil {
 		return e
 	}
@@ -246,9 +252,15 @@ func (a *Agent) applyStaged(ctx context.Context, manifest agentprotocol.Manifest
 			}
 		}
 		// A deferred set must apply later: same-G passes re-run the Dovecot
-		// steps (pklnx/nuntius#40, design 1). Data is already written.
+		// steps (pklnx/nuntius#40, design 1). Data is already written. The
+		// Postfix step repeats a failed write and repairs its volume.
 		if e = a.dovecotSteps(ctx, c); e != nil {
 			return e
+		}
+		if c.routes != nil {
+			if e = a.postfixStep(c); e != nil {
+				return e
+			}
 		}
 		if a.lastReport.IsZero() || a.now().Sub(a.lastReport) >= 30*time.Second {
 			if e = a.report(ctx, c); e != nil {
@@ -407,6 +419,12 @@ func (a *Agent) ensureCertificates(ctx context.Context) error {
 }
 func (a *Agent) preflightOutputs() error {
 	for _, v := range a.cfg.requiredVolumes() {
+		if v == Postfix {
+			if e := a.preflightPostfix(); e != nil {
+				return e
+			}
+			continue
+		}
 		if v == StoreGate || v == EdgeGate {
 			d, e := privatefile.Open(a.cfg.Volumes[v])
 			if e != nil {
@@ -418,8 +436,7 @@ func (a *Agent) preflightOutputs() error {
 			}
 			e = d.CheckNames([]string{name, name + ".tmp", "generation", "generation.tmp", "publication.pending", "publication.pending.tmp"})
 			if e == nil {
-				raw, readErr := d.Read("generation", 20, 0444)
-				if errors.Is(readErr, fs.ErrNotExist) {
+				if _, readErr := gatebundle.ReadCounter(d); errors.Is(readErr, fs.ErrNotExist) {
 					// Wiped only if a write reached it: a first write that
 					// failed (read-only) leaves a reservation and retries.
 					if p := a.journal.State().Volumes[v]; p.Reserved > 0 && p.Published {
@@ -427,12 +444,6 @@ func (a *Agent) preflightOutputs() error {
 					}
 				} else if readErr != nil {
 					e = ErrRecovery
-				} else {
-					text := strings.TrimSuffix(string(raw), "\n")
-					n, parseErr := strconv.ParseUint(text, 10, 64)
-					if parseErr != nil || n == 0 || n > gatebundle.MaxGeneration || strconv.FormatUint(n, 10) != text {
-						e = ErrRecovery
-					}
 				}
 			}
 			_ = d.Close()
@@ -503,7 +514,8 @@ func (a *Agent) outputDir(v Volume) (*privatefile.Dir, error) {
 
 // publish writes one changed G (pklnx/nuntius#40, design 1). Data never waits
 // for a Dovecot set: a deferred, failed or pending Dovecot step only sets that
-// volume's status, and only ErrRecovery (a foreign write) stops the pass.
+// volume's status, and only ErrRecovery (a foreign write) stops the pass. The
+// same holds for a failed write of the Postfix volume, which comes last.
 func (a *Agent) publish(ctx context.Context, c *candidate) error {
 	if c.gateBundle != nil {
 		if e := a.publishGate(ctx, c, StoreGate); e != nil {
@@ -544,6 +556,9 @@ func (a *Agent) publish(ctx context.Context, c *candidate) error {
 			if e := a.publishReplica(); e != nil {
 				return e
 			}
+		}
+		if e := a.postfixStep(c); e != nil {
+			return e
 		}
 	}
 	return a.promoteKey("agent", c.certificates["agent"])
@@ -712,10 +727,11 @@ func (a *Agent) finishWritten(v Volume) error {
 	s.Volumes[v] = p
 	return a.journal.Update(s)
 }
+
+// publishReplica writes G's replica once. While G stays pending (a crash or a
+// failure after this step), a retry finds the staged write and the same bytes
+// on the volume and changes neither the file nor its counter.
 func (a *Agent) publishReplica() error {
-	if e := a.reserveWritten(EdgeReplica); e != nil {
-		return e
-	}
 	d, e := a.outputDir(EdgeReplica)
 	if e != nil {
 		return ErrRecovery
@@ -726,6 +742,18 @@ func (a *Agent) publishReplica() error {
 		Server     int64  `json:"edge_server_id"`
 	}{a.id.state.DeploymentID, a.id.state.ServerID})
 	old, e := d.Read("identity.json", 4096, 0400)
+	if e == nil && bytes.Equal(old, id) && a.journal.State().Volumes[EdgeReplica].Staged {
+		staged, _, stageErr := a.staging.Digest("edge.json", 8<<20, 0600)
+		if stageErr != nil {
+			return ErrRecovery
+		}
+		if current, _, readErr := d.Digest("replica.json", 8<<20, 0400); readErr == nil && current == staged {
+			return a.retireStage("edge.json")
+		}
+	}
+	if reserveErr := a.reserveWritten(EdgeReplica); reserveErr != nil {
+		return reserveErr
+	}
 	if errors.Is(e, fs.ErrNotExist) {
 		if d.Write("identity.json", id, 0400) != nil {
 			return ErrRecovery

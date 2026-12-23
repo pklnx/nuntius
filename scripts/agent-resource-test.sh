@@ -68,7 +68,7 @@ store_mesh="${mesh_net%.*}.213"
 agent_control="${control_net%.*}.214"
 agent_edge="${edge_net%.*}.214"
 agent_store="${store_net%.*}.214"
-for suffix in identity journal staging token proof edge-replica edge-dovecot store-dovecot edge-gate store-gate edge-status store-status; do
+for suffix in identity journal staging token proof edge-replica edge-dovecot store-dovecot postfix edge-gate store-gate edge-status store-status; do
  volume="$agent_prefix-$suffix"
  if docker volume inspect "$volume" >/dev/null 2>&1; then echo 'FAIL existing agent fixture volume' >&2; exit 1; fi
  docker volume create "$volume" >/dev/null
@@ -121,6 +121,7 @@ docker create --name "$agent" --pull never --network "${AGENT_PROJECT}_control-p
  -v "$agent_prefix-identity:/var/lib/nuntius/agent-identity" -v "$agent_prefix-journal:/var/lib/nuntius/agent-journal" \
  -v "$agent_prefix-staging:/var/lib/nuntius/agent-staging" -v "$agent_prefix-token:/var/lib/nuntius/agent-token:ro" \
  -v "$agent_prefix-edge-replica:/var/lib/nuntius/edge-replica" \
+ -v "$agent_prefix-postfix:/var/lib/nuntius/postfix" \
  -v "$agent_prefix-edge-dovecot:/var/lib/nuntius/edge-dovecot" -v "$agent_prefix-store-dovecot:/var/lib/nuntius/store-dovecot" \
  -v "$agent_prefix-edge-gate:/var/lib/nuntius/edge-gate:$edge_gate_mode" -v "$agent_prefix-store-gate:/var/lib/nuntius/store-gate" \
  -v "$agent_prefix-edge-status:/var/lib/nuntius/edge-gate-status:ro" -v "$agent_prefix-store-status:/var/lib/nuntius/store-gate-status:ro" \
