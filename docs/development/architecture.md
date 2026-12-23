@@ -1679,7 +1679,7 @@ cached yet).
 | groupware | memcached | measured idle 2.1 MiB (#26) | 64 MiB |
 | groupware | groupware-web | predicted | 64 MiB |
 | every role | gate | Go TLS/passthrough proxy; measured store peaks below 19 MiB at 192 sessions and edge peaks below 25 MiB at 512 sessions on native amd64/arm64, including stalled readers (details below). 0.2.0 runs three: control, edge and store. Filter (0.3.0) and groupware (0.5.0) follow. | 32 MiB each, 160 MiB for five roles |
-| every server | agent | measured peak up to 67 MB with 20,000 users revoked at once (#42) | 96 MiB |
+| every server | agent | measured peak up to 67 MB with a replica of 20,000 users (#42) | 96 MiB |
 | edge, filter, control | unbound | measured idle 8.5 MiB each (#26) | 128 MiB each, 384 MiB for three |
 
 

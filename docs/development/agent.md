@@ -681,12 +681,13 @@ values. No new capability, Docker socket, host/public route or mesh attachment i
 permitted for the agent. The0.2 all-role total is7040MiB, the eventual one7424MiB and
 store-only640MiB.
 
-The hard budget was64MiB until pklnx/nuntius#42. When one G revokes all20,000
-users, the agent also reads the old replica, and the peak on arm64 came to between
-54.0MB and the64MiB limit itself (67.1MB). At one such peak38.8MB of63.4MB were
-page cache of the staged files and the old and new replica. That case is rare, but
-it must not end the agent, so the limit is now96MiB; the figures below about
-64MiB are the history of the soft target.
+The hard budget was64MiB until pklnx/nuntius#42. Since then the agent also reads
+the old replica for every new G, and with a maximum replica and all20,000 users
+revoked the peak on arm64 came to between54.0MB and the64MiB limit itself (67.1MB).
+At one such peak38.8MB of63.4MB were page cache, mostly of the staged files and the
+old and new replica. The size of the replica counts, not the number of revoked users: one
+revoked user of20,000 peaked at58.7MB. The limit is now96MiB; the figures below
+about64MiB are the history of the soft target.
 
 The former32MiB soft target passed the final PR run with only4KiB/24KiB reserve,
 then hit the64MiB hard limit during ARM cancellation on the first main run.
