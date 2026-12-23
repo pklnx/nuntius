@@ -17,8 +17,13 @@ func TestStatExact(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "Dir", "sub", "File.sh"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("Dir", filepath.Join(root, "Link")); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "Dir", "Beside.sh"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"Link": "Dir", "Deep": "Dir/sub"} {
+		if err := os.Symlink(filepath.FromSlash(target), filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, c := range []struct {
 		rel  string
@@ -35,8 +40,14 @@ func TestStatExact(t *testing.T) {
 		{"link/sub/File.sh", false},
 		{"Link/sub/file.sh", false},
 		{"Dir/missing", false},
+		// ".." after a symlink: next to the target, not next to the link.
+		{"Deep/../Beside.sh", true},
+		{"Deep/../beside.sh", false},
+		{"Deep/../Deep", false},
+		{"Dir//sub/", true},
 	} {
-		_, err := statExact(filepath.Join(root, filepath.FromSlash(c.rel)))
+		// Not filepath.Join: it would clean the path before statExact sees it.
+		_, err := statExact(root + string(filepath.Separator) + filepath.FromSlash(c.rel))
 		if (err == nil) != c.want {
 			t.Errorf("statExact(%q): found = %v, want %v (%v)", c.rel, err == nil, c.want, err)
 		}
