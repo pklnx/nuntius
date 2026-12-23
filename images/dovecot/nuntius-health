@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+addr=${NUNTIUS_HEALTH_ADDR-127.0.0.1}
+# No option injection, wildcard, DNS lookup, shell word splitting or fallback.
+case $addr in ''|*[!0-9.]*|0.*|.*|*.|*..*) exit 1 ;; esac
+old_ifs=$IFS; IFS=.
+# shellcheck disable=SC2086 # split the already validated dotted quad
+set -- $addr
+IFS=$old_ifs
+[ "$#" = 4 ] || exit 1
+for octet do
+    case $octet in ''|????*|0[0-9]*) exit 1 ;; esac
+    [ "$octet" -le 255 ] || exit 1
+done
+# An empty stdin makes nc half-close at once, and an imap-login process that
+# reads that EOF before its auth connection is ready closes without a
+# greeting (about 1 in 4 probes failed). Hold stdin open for a second after
+# LOGOUT and require the tagged reply: only an answered auth connection lets
+# imap-login process the command. The "* OK Waiting for authentication
+# process to respond.." banner is not enough and must not count.
+reply=$( { printf 'a LOGOUT\r\n'; sleep 1; } | nc -q 1 -w 2 "$addr" 143) || exit 1
+case $reply in *'a OK '*) ;; *) exit 1 ;; esac
+reply=$(nc -q 1 -w 2 "$addr" 24 </dev/null) || exit 1
+case $reply in '220 '*) ;; *) exit 1 ;; esac

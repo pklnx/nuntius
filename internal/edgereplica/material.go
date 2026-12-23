@@ -60,7 +60,7 @@ func verifyMaterial(m Material, id Identity, generation uint64, now time.Time) (
 		len(a.ExtKeyUsage) != 0 || len(a.UnknownExtKeyUsage) != 0 || len(a.UnhandledCriticalExtensions) != 0 || len(a.SubjectKeyId) != 20 ||
 		a.SerialNumber.Sign() <= 0 || a.SerialNumber.BitLen() != 128 || a.NotAfter.Sub(a.NotBefore) != pki.AnchorLifetime ||
 		len(a.DNSNames) != 0 || len(a.EmailAddresses) != 0 || len(a.IPAddresses) != 0 || len(a.URIs) != 0 ||
-		a.Subject.CommonName != "Keepia Mail store-client anchor" || len(a.Subject.Organization) != 1 || a.Subject.Organization[0] != id.DeploymentID ||
+		a.Subject.CommonName != "Nuntius store-client anchor" || len(a.Subject.Organization) != 1 || a.Subject.Organization[0] != id.DeploymentID ||
 		!bytes.Equal(a.RawSubject, a.RawIssuer) || a.CheckSignatureFrom(a) != nil || now.Before(a.NotBefore) || !now.Before(a.NotAfter) {
 		return bad()
 	}

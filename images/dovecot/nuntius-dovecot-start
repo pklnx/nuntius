@@ -1,0 +1,305 @@
+#!/bin/sh
+# shellcheck disable=SC2086 # /proc fields are split on purpose; no globbing (set -f)
+# nuntius-dovecot-start edge: the edge Dovecot's start check (pklnx/nuntius#49,
+# design 4; edge-service.md, "Privileges"). It refuses a runtime that is not
+# the template's and never repairs one: one line
+# "nuntius-dovecot-start: <check>: <observed>" on stderr, exit 1. Then it runs
+# the root master in the foreground. Process state comes from /proc/self by
+# shell redirection; any helper that fails is a refusal.
+#
+# The runtime it requires (docker-compose.yml, edge-dovecot): uid and gid 0
+# with no supplementary group; exactly CHOWN KILL SETGID SETUID SYS_CHROOT
+# (effective, permitted and bounding), nothing inheritable or ambient,
+# no-new-privileges; a read-only root file system; /run/dovecot (0:0 0755)
+# and /tmp as nosuid,nodev,noexec tmpfs; only the expected mounts (check 3),
+# read-only; tini as pid 1 of the container's own pid namespace; the empty
+# edge-vmail (1000:1000, no group or other write); nuntius-edge's auth
+# socket directory 65532:2526 0750; the agent directory, when present,
+# readable by the config process's identity; NUNTIUS_DOVECOT_LISTEN one IPv4
+# address; the image's users and groups. The check runs only as the
+# container's command: a command override skips it (compose-test.sh,
+# test 10, checks the command).
+set -uf
+
+refuse() {
+	printf 'nuntius-dovecot-start: %s: %s\n' "$1" "$2" >&2
+	exit 1
+}
+
+[ "$#" = 1 ] && [ "$1" = edge ] || refuse role "want exactly the argument edge"
+
+caps=00000000000400e1 # CHOWN KILL SETGID SETUID SYS_CHROOT
+
+# 1, 2: identity and capabilities of this process (and so of the master).
+uid='' gid='' groups=x ppid='' nnp='' capinh='' capprm='' capeff='' capbnd='' capamb=''
+while IFS= read -r line; do
+	case $line in
+	Uid:*) uid=${line#Uid:} ;;
+	Gid:*) gid=${line#Gid:} ;;
+	Groups:*) groups=${line#Groups:} ;;
+	PPid:*) ppid=${line#PPid:} ;;
+	NoNewPrivs:*) nnp=${line#NoNewPrivs:} ;;
+	CapInh:*) capinh=${line#CapInh:} ;;
+	CapPrm:*) capprm=${line#CapPrm:} ;;
+	CapEff:*) capeff=${line#CapEff:} ;;
+	CapBnd:*) capbnd=${line#CapBnd:} ;;
+	CapAmb:*) capamb=${line#CapAmb:} ;;
+	esac
+done </proc/self/status || refuse identity "/proc/self/status unreadable"
+set -- $uid
+[ "$*" = '0 0 0 0' ] || refuse identity "uid $*, want 0"
+set -- $gid
+[ "$*" = '0 0 0 0' ] || refuse identity "gid $*, want 0"
+set -- $groups
+[ "$*" = 0 ] || refuse identity "supplementary groups [$*], want [0]"
+for pair in "CapEff $capeff" "CapPrm $capprm" "CapBnd $capbnd"; do
+	set -- $pair
+	[ "${2:-}" = "$caps" ] || refuse capabilities "$1 ${2:-none}, want $caps"
+done
+for pair in "CapAmb $capamb" "CapInh $capinh"; do
+	set -- $pair
+	[ "${2:-}" = 0000000000000000 ] || refuse capabilities "$1 ${2:-none}, want 0"
+done
+set -- $nnp
+[ "${1:-}" = 1 ] || refuse no-new-privileges "NoNewPrivs ${1:-none}, want 1"
+
+# 3: mounts, an allowlist. mountinfo: id parent dev root mountpoint
+# options [optional] - fstype source superoptions. Mount points with blanks
+# are escaped (\040) and match nothing below. Allowed: the template's
+# mounts (read-only but the two tmpfs), pklnx/nuntius#44's doveadm socket
+# directory (writable, nosuid,nodev,noexec, owner checked below), Docker's
+# own /etc/hosts, /etc/hostname and /etc/resolv.conf (read-only) and
+# Docker's kernel file systems under /proc, /sys and /dev (its masks
+# included), and the tests' probe binaries (/probe, /edge-probe; read-only
+# regular files). Any other mount is refused, read-only or not. No mount
+# may be a socket.
+root_ro='' run_ok='' tmp_ok='' api='' proc_sys='' proc_sysrq='' masks=' '
+while read -r _ _ _ mroot point options rest; do
+	fstype=${rest#*- }
+	fstype=${fstype%% *}
+	case ,$options, in *,ro,*) ro=1 ;; *) ro='' ;; esac
+	# connect() works on a read-only mount, and a device node opens by its
+	# owner: no socket bind anywhere, and a device node only as Docker's
+	# masks (a bind of /dev's null) and the tty's /dev/console.
+	[ ! -S "$point" ] || refuse mounts "$point is a socket"
+	if [ -c "$point" ] || [ -b "$point" ]; then
+		case $fstype:$mroot:$point in
+		tmpfs:/null:/proc/* | tmpfs:/null:/sys/* | devpts:*:/dev/console) ;;
+		*) refuse mounts "$point is a device node" ;;
+		esac
+	fi
+	case $point in
+	/)
+		[ -n "$ro" ] || refuse mounts "/ is $options, want ro"
+		root_ro=1
+		;;
+	/run/dovecot | /tmp)
+		[ "$fstype" = tmpfs ] || refuse mounts "$point is $fstype, want tmpfs"
+		for o in nosuid nodev noexec; do
+			case ,$options, in *,$o,*) ;; *) refuse mounts "$point is $options, want $o" ;; esac
+		done
+		[ "$point" = /tmp ] && tmp_ok=1 || run_ok=1
+		;;
+	/srv/vmail | /run/nuntius-edge-auth | /var/lib/nuntius/edge-dovecot | /etc/dovecot/dovecot.conf | /etc/dovecot/nuntius.lua | \
+		/etc/hosts | /etc/hostname | /etc/resolv.conf)
+		[ -n "$ro" ] || refuse mounts "$point is $options, want ro"
+		;;
+	/run/nuntius/dovecot-api)
+		for o in nosuid nodev noexec; do
+			case ,$options, in *,$o,*) ;; *) refuse mounts "$point is $options, want $o" ;; esac
+		done
+		api=1
+		;;
+	/proc | /proc/* | /sys | /sys/* | /dev | /dev/*)
+		# Docker's kernel file systems and masks, each type only where
+		# Docker puts it: cgroup2, or cgroup v1 (a read-only tmpfs at
+		# /sys/fs/cgroup holding only the controller mounts and their
+		# links); /dev/console with tty; a tmpfs only as /dev and /dev/shm
+		# (fresh), as a mask of a file (a bind of /dev's null) or as an
+		# empty read-only mask of a directory under /proc or /sys.
+		# Docker's /sys and cgroup mounts and its proc sub-mounts are
+		# read-only (systempaths=unconfined, privileged or a rw bind make
+		# them writable).
+		case $fstype:$point in
+		proc:/proc) ;;
+		proc:/proc/* | sysfs:/sys | sysfs:/sys/* | cgroup2:/sys/fs/cgroup | cgroup2:/sys/fs/cgroup/unified | cgroup:/sys/fs/cgroup/*)
+			[ -n "$ro" ] || refuse mounts "$point is $options, want ro"
+			[ "$point" != /proc/sys ] || proc_sys=1
+			[ "$point" != /proc/sysrq-trigger ] || proc_sysrq=1
+			;;
+		devpts:/dev/pts | devpts:/dev/console | mqueue:/dev/mqueue) ;;
+		tmpfs:/dev | tmpfs:/dev/shm)
+			[ "$mroot" = / ] || refuse mounts "$point is a tmpfs bind, want Docker's own"
+			;;
+		tmpfs:/sys/fs/cgroup)
+			[ "$mroot" = / ] && [ -n "$ro" ] && [ -z "$(find /sys/fs/cgroup -mindepth 1 -maxdepth 1 ! -type d ! -type l -print -quit 2>&1)" ] ||
+				refuse mounts "/sys/fs/cgroup is a tmpfs, want cgroup v1's read-only one with controllers only"
+			;;
+		tmpfs:/proc/* | tmpfs:/sys/*)
+			[ "$mroot" != /null ] || masks="$masks$point "
+			[ "$mroot" = /null ] || { [ "$mroot" = / ] && [ -n "$ro" ] && [ -d "$point" ] && [ -z "$(find "$point" -mindepth 1 -print -quit 2>&1)" ]; } ||
+				refuse mounts "$point is a tmpfs, want Docker's mask"
+			;;
+		*) refuse mounts "$point is $fstype, want Docker's kernel file system there" ;;
+		esac
+		;;
+	/*/* | /bin | /boot | /etc | /home | /lib* | /media | /mnt | /opt | /root | /run | /sbin | /srv | /usr | /var)
+		refuse mounts "unexpected mount $point"
+		;;
+	/probe | /edge-probe)
+		# The tests' probe binaries (tools/edge-probe): read-only regular
+		# files at paths the image does not have.
+		[ -n "$ro" ] || refuse mounts "$point is $options, want ro"
+		[ -f "$point" ] || refuse mounts "$point is not a regular file"
+		;;
+	*)
+		refuse mounts "unexpected mount $point"
+		;;
+	esac
+done </proc/self/mountinfo || refuse mounts "/proc/self/mountinfo unreadable"
+[ -n "$root_ro" ] || refuse mounts "no root mount"
+[ -n "$run_ok" ] || refuse mounts "/run/dovecot is not a tmpfs mount"
+[ -n "$tmp_ok" ] || refuse mounts "/tmp is not a tmpfs mount"
+# Docker's default protection of /proc (absent with systempaths=unconfined
+# or privileged): /proc/sys and /proc/sysrq-trigger read-only (the latter
+# only where the kernel has it, CONFIG_MAGIC_SYSRQ), and its file masks on
+# every one of these the kernel has.
+[ -n "$proc_sys" ] || refuse mounts "/proc/sys is not Docker's read-only proc mount"
+[ -n "$proc_sysrq" ] || [ ! -e /proc/sysrq-trigger ] ||
+	refuse mounts "/proc/sysrq-trigger is not Docker's read-only proc mount"
+for f in kcore keys latency_stats timer_list timer_stats sched_debug; do
+	[ -e "/proc/$f" ] || continue
+	case $masks in *" /proc/$f "*) ;; *) refuse mounts "/proc/$f is not masked" ;; esac
+done
+# /dev holds Docker's default device nodes only (no --device, no
+# privileged).
+nodes=$(find /dev -xdev \( -type c -o -type b \) -print 2>&1) || refuse mounts "/dev unreadable"
+for node in $nodes; do
+	case $node in
+	/dev/null | /dev/zero | /dev/full | /dev/random | /dev/urandom | /dev/tty | /dev/console) ;;
+	*) refuse mounts "device node $node, want Docker's default set" ;;
+	esac
+done
+owner=$(stat -c '%u:%g %a' /run/dovecot) || refuse mounts "/run/dovecot: stat failed"
+[ "$owner" = '0:0 755' ] || refuse mounts "/run/dovecot is $owner, want 0:0 755"
+if [ -n "$api" ]; then
+	owner=$(stat -c '%u:%g %a' /run/nuntius/dovecot-api) || refuse mounts "/run/nuntius/dovecot-api: stat failed"
+	[ "$owner" = '0:2528 750' ] || refuse mounts "/run/nuntius/dovecot-api is $owner, want 0:2528 750"
+fi
+
+# 3b: tini is pid 1 of the container's own pid namespace and this script
+# its child: KILL must not reach processes outside the container (pid: host
+# or another container's pid namespace).
+read -r comm </proc/1/comm || refuse pid-namespace "/proc/1/comm unreadable"
+[ "$comm" = tini ] || refuse pid-namespace "pid 1 is $comm, want tini"
+set -- $ppid
+[ "${1:-}" = 1 ] || refuse pid-namespace "parent pid ${1:-none}, want 1 (tini)"
+
+# 4: edge-vmail stays empty (R-EDGE-NO-STORAGE): owner 1000:1000, no group
+# or other write, nothing in it that vmail can see. Both historical shapes
+# (0700, 0750) pass.
+owner=$(stat -c '%u:%g %a' /srv/vmail) || refuse vmail "/srv/vmail: stat failed"
+case $owner in
+'1000:1000 '[0-7][0145][0145]) ;;
+*) refuse vmail "/srv/vmail is $owner, want 1000:1000 without group or other write" ;;
+esac
+found=$(setpriv --reuid=1000 --regid=1000 --clear-groups find /srv/vmail -mindepth 1 -print -quit 2>&1) ||
+	refuse vmail "find as vmail failed: $(printf '%s\n' "$found" | head -n 1 | cut -b 1-200)"
+[ -z "$found" ] || refuse vmail "/srv/vmail is not empty"
+
+# 5: nuntius-edge's auth socket directory.
+owner=$(stat -c '%u:%g %a' /run/nuntius-edge-auth) || refuse auth-socket "/run/nuntius-edge-auth: stat failed"
+[ "$owner" = '65532:2526 750' ] || refuse auth-socket "/run/nuntius-edge-auth is $owner, want 65532:2526 750"
+
+# 6: the agent directory (pklnx/nuntius#44), checked only with the config
+# process's identity (uid 0, groups 0 and vmail), its presence included:
+# the root shell itself cannot see into a 65532:1000 0750 directory. Check 3
+# refuses any mount under /var/lib/nuntius but exactly this one.
+#
+# From the first reload on, the master takes its settings from the config
+# process, nuntius.conf's included: nuntius.conf is as privileged as
+# dovecot.conf. So it must be pklnx/nuntius#44's closed edge template
+# (internal/dovecotset): comments and the template's global keys only, no
+# block, no include, no other setting. A refusal names the line number,
+# never the content.
+agent=/var/lib/nuntius/edge-dovecot
+seen=$(setpriv --groups=0,1000 sh -c 'if [ -e "$1" ]; then echo present; else echo absent; fi' sh "$agent" 2>&1)
+case $seen in
+absent) ;;
+present)
+	setpriv --groups=0,1000 test -x "$agent" ||
+		refuse agent "agent directory not searchable by the config identity"
+	seen=$(setpriv --groups=0,1000 sh -c 'if [ -e "$1" ]; then echo present; else echo absent; fi' sh "$agent/nuntius.conf" 2>&1)
+	case $seen in absent | present) ;; *) refuse agent "nuntius.conf presence unknown" ;; esac
+	;;
+*) refuse agent "agent directory presence unknown" ;;
+esac
+if [ "$seen" = present ]; then
+	# Size and NUL bytes first: the shell drops NULs from a command
+	# substitution, so a NUL-padded file would read shorter than it is.
+	size=$(setpriv --groups=0,1000 sh -c 'wc -c <"$1"' sh "$agent/nuntius.conf" 2>/dev/null) ||
+		refuse agent "nuntius.conf not readable by the config identity"
+	size=$((size + 0))
+	[ "$size" -le 65536 ] || refuse agent "nuntius.conf larger than 64 KiB"
+	text=$(setpriv --groups=0,1000 sh -c 'tr -d "\\000" <"$1" | wc -c' sh "$agent/nuntius.conf" 2>/dev/null) ||
+		refuse agent "nuntius.conf not readable by the config identity"
+	[ "$((text + 0))" = "$size" ] || refuse agent "nuntius.conf contains a NUL byte"
+	conf=$(setpriv --groups=0,1000 cat "$agent/nuntius.conf" 2>/dev/null) ||
+		refuse agent "nuntius.conf not readable by the config identity"
+	[ "${#conf}" -le 65536 ] || refuse agent "nuntius.conf larger than 64 KiB"
+	n=0
+	while IFS= read -r line; do
+		n=$((n + 1))
+		case $line in
+		'' | '#'*) continue ;;
+		*\\) refuse agent "nuntius.conf line $n: a continuation, want the closed template's lines" ;;
+		esac
+		key=${line%% = *}
+		case $key in
+		ssl_client_cert_file | ssl_client_key_file | ssl_client_ca_file | doveadm_api_key | login_greeting)
+			[ "$key = ${line#* = }" = "$line" ] || refuse agent "nuntius.conf line $n: not a template key"
+			;;
+		*) refuse agent "nuntius.conf line $n: not a template key" ;;
+		esac
+	done <<EOF_CONF
+$conf
+EOF_CONF
+	err=$(setpriv --groups=0,1000 doveconf -x -c /etc/dovecot/dovecot.conf 2>&1 >/dev/null) ||
+		refuse agent "doveconf: $(printf '%s\n' "$err" | head -n 1 | cut -b 1-200)"
+	ca=$(setpriv --groups=0,1000 doveconf -c /etc/dovecot/dovecot.conf -h ssl_client_ca_file 2>/dev/null) ||
+		refuse agent "doveconf -h ssl_client_ca_file failed"
+	[ -n "$ca" ] || refuse agent "nuntius.conf not read (ssl_client_ca_file empty)"
+fi
+
+# 7: the listen address (docker-compose.yml: one IPv4 literal).
+listen=${NUNTIUS_DOVECOT_LISTEN:-}
+case $listen in
+*[!0-9.]* | '' | .* | *. | *..*) refuse listen "NUNTIUS_DOVECOT_LISTEN [$listen], want one IPv4 address" ;;
+esac
+old_ifs=$IFS
+IFS=.
+set -- $listen
+IFS=$old_ifs
+[ "$#" = 4 ] || refuse listen "NUNTIUS_DOVECOT_LISTEN [$listen], want one IPv4 address"
+for o in "$@"; do
+	case $o in 0 | [1-9] | [1-9][0-9] | 1[0-9][0-9] | 2[0-4][0-9] | 25[0-5]) ;;
+	*) refuse listen "NUNTIUS_DOVECOT_LISTEN [$listen], want one IPv4 address" ;;
+	esac
+done
+[ "$listen" != 0.0.0.0 ] || refuse listen "NUNTIUS_DOVECOT_LISTEN [$listen], want the container's own address"
+
+# 8: the image's names and ids, which dovecot.conf uses by name.
+for want in passwd:vmail:1000:1000 passwd:dovenull:2527:2527 group:nuntius-edge-auth:2526 group:nuntius-dovecot-api:2528; do
+	db=${want%%:*}
+	rest=${want#*:}
+	name=${rest%%:*}
+	ids=${rest#*:}
+	entry=$(getent "$db" "$name") || refuse identities "$db $name missing"
+	case $db in
+	passwd) got=$(printf '%s\n' "$entry" | cut -d: -f3,4) ;;
+	group) got=$(printf '%s\n' "$entry" | cut -d: -f3) ;;
+	esac
+	[ "$got" = "$ids" ] || refuse identities "$db $name is $got, want $ids"
+done
+
+exec /usr/sbin/dovecot -F -c /etc/dovecot/dovecot.conf

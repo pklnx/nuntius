@@ -158,10 +158,10 @@ var mesh8 = []netip.Prefix{netip.MustParsePrefix("10.20.8.0/24"), netip.MustPars
 
 // U17, V6: egress.json's checks; no refusal quotes the file.
 func TestEgressFileRefuses(t *testing.T) {
-	ok := egressEntry{Port: 20000, Remote: "10.20.8.40:7143", Store: "s1.store.keepia.internal"}
+	ok := egressEntry{Port: 20000, Remote: "10.20.8.40:7143", Store: "s1.store.nuntius.internal"}
 	if routes, err := parseEgress(egressJSON(t, ok,
-		egressEntry{Port: 20001, Remote: "10.20.8.40:7110", Store: "s1.store.keepia.internal"},
-		egressEntry{Port: 20006, Remote: "[fd00:20:8::40]:7024", Store: "s2.store.keepia.internal"},
+		egressEntry{Port: 20001, Remote: "10.20.8.40:7110", Store: "s1.store.nuntius.internal"},
+		egressEntry{Port: 20006, Remote: "[fd00:20:8::40]:7024", Store: "s2.store.nuntius.internal"},
 	), mesh8); err != nil || len(routes) != 3 {
 		t.Fatalf("a valid file: %v %v", routes, err)
 	}
@@ -261,7 +261,7 @@ func TestEgressFileSafeRead(t *testing.T) {
 // edgeRoute is a route of the edge harness to a remote stand-in.
 func (h *harness) edgeRoute(port int, remote netip.AddrPort) egressEntry {
 	h.targetAt(remote)
-	return egressEntry{Port: port, Remote: remote.String(), Store: "s1.store.keepia.internal"}
+	return egressEntry{Port: port, Remote: remote.String(), Store: "s1.store.nuntius.internal"}
 }
 
 // passthrough opens a session through a route and checks one echo.

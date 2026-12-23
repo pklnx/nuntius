@@ -15,14 +15,14 @@ import (
 // ownImageForm is how an own image is named in the Compose file, so the
 // release bundle can pin it (part 4): under the registry variable with
 // exactly the default ghcr.io/keepia, as mail or mail-<name>, with an
-// optional literal tag or ${KEEPIA_VERSION:-<tag>}. The whole name must
-// match: a check of only the prefix ${KEEPIA_REGISTRY let
-// ${KEEPIA_REGISTRY:-docker.io/evil} and ${KEEPIA_REGISTRYX:-busybox}
+// optional literal tag or ${NUNTIUS_VERSION:-<tag>}. The whole name must
+// match: a check of only the prefix ${NUNTIUS_REGISTRY let
+// ${NUNTIUS_REGISTRY:-docker.io/evil} and ${NUNTIUS_REGISTRYX:-busybox}
 // through (#61). The values set at run time are not checked here.
-const ownImageForm = "${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail[-<name>][:<tag>|:${KEEPIA_VERSION:-<tag>}]"
+const ownImageForm = "${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail[-<name>][:<tag>|:${NUNTIUS_VERSION:-<tag>}]"
 
-var ownImageNameRE = regexp.MustCompile(`^\$\{KEEPIA_REGISTRY:-ghcr\.io/keepia\}/mail(?:-[a-z0-9]+)?` +
-	`(?::(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|\$\{KEEPIA_VERSION:-[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\}))?$`)
+var ownImageNameRE = regexp.MustCompile(`^\$\{NUNTIUS_REGISTRY:-ghcr\.io/keepia\}/mail(?:-[a-z0-9]+)?` +
+	`(?::(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|\$\{NUNTIUS_VERSION:-[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\}))?$`)
 
 // parseYAML parses every document of src. It returns the document nodes,
 // or an error when src does not parse.
@@ -161,7 +161,7 @@ func checkService(line int, name string, svc map[string]any, add func(int, strin
 		return ""
 	}
 	if !ownImageNameRE.MatchString(ownImageName(imageStr)) {
-		add(line, "service %s builds an image; name it exactly %s (or as ${KEEPIA_<NAME>_IMAGE:-<that name>})", name, ownImageForm)
+		add(line, "service %s builds an image; name it exactly %s (or as ${NUNTIUS_<NAME>_IMAGE:-<that name>})", name, ownImageForm)
 	}
 	context, dockerfile := ".", "Dockerfile"
 	switch b := build.(type) {
@@ -215,22 +215,22 @@ var dovecotConsumers = map[string]bool{"edge-addresses": true, "edge-dovecot": t
 
 // mailDovecotRE is the own mail-dovecot name (ownImageForm with the name
 // dovecot); rule 4 checks the rest of the name.
-var mailDovecotRE = regexp.MustCompile(`^\$\{KEEPIA_REGISTRY:-ghcr\.io/keepia\}/mail-dovecot(?::|$)`)
+var mailDovecotRE = regexp.MustCompile(`^\$\{NUNTIUS_REGISTRY:-ghcr\.io/keepia\}/mail-dovecot(?::|$)`)
 
 // isMailDovecot reports whether image is the own mail-dovecot, by itself or
-// behind exactly its own override, ${KEEPIA_DOVECOT_IMAGE:-<name>}: another
-// image's variable (${KEEPIA_SOGO_IMAGE:-…mail-dovecot…}) would give the
+// behind exactly its own override, ${NUNTIUS_DOVECOT_IMAGE:-<name>}: another
+// image's variable (${NUNTIUS_SOGO_IMAGE:-…mail-dovecot…}) would give the
 // consumer that image's verified ID in CI.
 func isMailDovecot(image string) bool {
 	if m := ownImageOverride.FindStringSubmatch(image); m != nil {
-		return strings.HasPrefix(image, "${KEEPIA_DOVECOT_IMAGE:-") && mailDovecotRE.MatchString(m[1])
+		return strings.HasPrefix(image, "${NUNTIUS_DOVECOT_IMAGE:-") && mailDovecotRE.MatchString(m[1])
 	}
 	return mailDovecotRE.MatchString(image)
 }
 
 // checkDovecot applies rule 4b: Dovecot runs only from the source-built
 // mail-dovecot (pklnx/nuntius#38). A Dovecot consumer whose image is not
-// mail-dovecot (by itself or behind ${KEEPIA_DOVECOT_IMAGE:-…}), and any
+// mail-dovecot (by itself or behind ${NUNTIUS_DOVECOT_IMAGE:-…}), and any
 // service whose image names Dovecot otherwise (such as the vendor
 // dovecot/dovecot, pinned or not), is reported. Whether it builds and how
 // it is pinned is rule 4's.
@@ -239,19 +239,19 @@ func checkDovecot(line int, name string, svc map[string]any, add func(int, strin
 	own := isMailDovecot(image)
 	switch {
 	case dovecotConsumers[name] && !own:
-		add(line, "service %s runs Dovecot: its image must be the source-built mail-dovecot, ${KEEPIA_DOVECOT_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${KEEPIA_VERSION:-<tag>}} (pklnx/nuntius#38), not %q", name, image)
+		add(line, "service %s runs Dovecot: its image must be the source-built mail-dovecot, ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-<tag>}} (pklnx/nuntius#38), not %q", name, image)
 	case !own && strings.Contains(strings.ToLower(image), "dovecot"):
 		add(line, "service %s: image %q names Dovecot; Dovecot runs only from the source-built mail-dovecot (pklnx/nuntius#38)", name, image)
 	}
 }
 
 // ownImageOverride is an own image's name behind a variable that can
-// replace it as a whole: ${KEEPIA_<NAME>_IMAGE:-<default>}, or
-// ${KEEPIA_IMAGE:-<default>}. The CI compose job sets it to the verified
+// replace it as a whole: ${NUNTIUS_<NAME>_IMAGE:-<default>}, or
+// ${NUNTIUS_IMAGE:-<default>}. The CI compose job sets it to the verified
 // image ID of the loaded image, so nothing goes by tag after the
 // verification (#26; .claude/rules/docker.md). The default is checked as
 // the name.
-var ownImageOverride = regexp.MustCompile(`^\$\{KEEPIA_(?:[A-Z0-9]+_)?IMAGE:-(.+)\}$`)
+var ownImageOverride = regexp.MustCompile(`^\$\{NUNTIUS_(?:[A-Z0-9]+_)?IMAGE:-(.+)\}$`)
 
 // ownImageName is the name rule 4 checks for a service that builds: the
 // default of an ownImageOverride, or image itself.

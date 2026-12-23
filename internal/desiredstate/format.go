@@ -138,7 +138,7 @@ func validateTrust(trust []Trust, dep string, g int64, allowed []string, now tim
 			return 0, e
 		}
 		a, e := x509.ParseCertificate(der)
-		if e != nil || len(a.Subject.Organization) != 1 || a.Subject.Organization[0] != dep || a.Subject.CommonName != "Keepia Mail "+t.Anchor+" anchor" || a.CheckSignatureFrom(a) != nil || now.Before(a.NotBefore) || !now.Before(a.NotAfter) {
+		if e != nil || len(a.Subject.Organization) != 1 || a.Subject.Organization[0] != dep || a.Subject.CommonName != "Nuntius "+t.Anchor+" anchor" || a.CheckSignatureFrom(a) != nil || now.Before(a.NotBefore) || !now.Before(a.NotAfter) {
 			return 0, ErrInvalid
 		}
 		der, e = boundedDER(t.CRLDER, 32768)
@@ -238,7 +238,7 @@ func DecodeStore(data []byte, dep string, server, storeID, g int64, now time.Tim
 	if strictJSON(e.Payload, &p) != nil {
 		return StorePayload{}, ErrInvalid
 	}
-	if len(p.Users) > 20000 || p.MasterUser != "keepia-master" {
+	if len(p.Users) > 20000 || p.MasterUser != "nuntius-master" {
 		return StorePayload{}, ErrInvalid
 	}
 	serverName, ok := strings.CutSuffix(p.GateName, ".store."+pki.InternalDomain)

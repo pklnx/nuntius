@@ -10,7 +10,7 @@ import (
 func TestParseGreeting(t *testing.T) {
 	tt := strings.Repeat("a", 32)
 	ss := strings.Repeat("0", 31) + "1"
-	g := parseGreeting("* OK [CAPABILITY IMAP4rev1] Keepia ready " + tt + " " + ss + "\r\n")
+	g := parseGreeting("* OK [CAPABILITY IMAP4rev1] Nuntius ready " + tt + " " + ss + "\r\n")
 	if g.T != tt || g.S != ss || g.Waiting {
 		t.Fatalf("got %+v", g)
 	}
@@ -19,9 +19,9 @@ func TestParseGreeting(t *testing.T) {
 	}
 	for _, bad := range []string{
 		"* OK Dovecot ready.",
-		"* OK Keepia ready " + strings.Repeat("A", 32) + " " + ss, // upper case
-		"* OK Keepia ready " + tt[:31] + " " + ss,                 // short marker
-		"* OK Keepia ready " + tt,                                 // no S
+		"* OK Nuntius ready " + strings.Repeat("A", 32) + " " + ss, // upper case
+		"* OK Nuntius ready " + tt[:31] + " " + ss,                 // short marker
+		"* OK Nuntius ready " + tt,                                 // no S
 	} {
 		if g = parseGreeting(bad); g.T != "" || g.S != "" {
 			t.Errorf("%q parsed as %+v", bad, g)

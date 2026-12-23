@@ -21,7 +21,7 @@ import (
 )
 
 // TokenPrefix starts every join token (CD20).
-const TokenPrefix = "keepia-join-v1." //nolint:gosec // G101: the token's fixed prefix, not a credential
+const TokenPrefix = "nuntius-join-v1." //nolint:gosec // G101: the token's fixed prefix, not a credential
 
 // Token is a join token: a 16-byte id, a 32-byte secret, and the pin, the
 // SHA-256 of the service anchor's SubjectPublicKeyInfo (CD31). Control
@@ -35,7 +35,7 @@ type Token struct {
 // tokenBytes is the length of a token's binary form.
 const tokenBytes = 16 + 32 + 32
 
-// String is the token: keepia-join-v1. and base64url without padding of
+// String is the token: nuntius-join-v1. and base64url without padding of
 // id ‖ secret ‖ pin, 107 characters after the prefix. It is printed once
 // and never logged.
 func (t Token) String() string {

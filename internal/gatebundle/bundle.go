@@ -42,12 +42,12 @@ func (b *Bundle) Leaf() *x509.Certificate { return b.Chain[0] }
 // The PEM form of bundle.pem, in this order: the leaf (CERTIFICATE), the
 // service anchor as presented (CERTIFICATE), the leaf's key (PRIVATE KEY,
 // PKCS#8), then for each anchor, sorted by name, its certificate and its
-// list (CERTIFICATE and X509 CRL), each with the header Keepia-Anchor.
+// list (CERTIFICATE and X509 CRL), each with the header Nuntius-Anchor.
 const (
 	pemCertificate = "CERTIFICATE"
 	pemKey         = "PRIVATE KEY"
 	pemCRL         = "X509 CRL"
-	headerAnchor   = "Keepia-Anchor"
+	headerAnchor   = "Nuntius-Anchor"
 )
 
 // encode checks b and returns bundle.pem's content.
@@ -228,7 +228,7 @@ func Read(dir string) (*Bundle, error) {
 		name := pki.AnchorName(cb.Headers[headerAnchor])
 		if cb.Type != pemCertificate || lb.Type != pemCRL || len(cb.Headers) != 1 || len(lb.Headers) != 1 ||
 			lb.Headers[headerAnchor] != string(name) {
-			return nil, bad("each anchor must be a certificate and its list, with the same Keepia-Anchor")
+			return nil, bad("each anchor must be a certificate and its list, with the same Nuntius-Anchor")
 		}
 		if _, dup := b.Anchors[name]; dup {
 			return nil, bad("an anchor appears twice")

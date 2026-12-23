@@ -64,4 +64,4 @@
 +++ b/build-aux/git-abi-version-gen
 @@ -39 +39 @@
 -mangle_version $VERSION
-+echo '"2.4.ABIv5-keepia-foundation-v1"'
++echo '"2.4.ABIv5-nuntius-foundation-v1"'

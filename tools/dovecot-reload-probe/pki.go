@@ -57,7 +57,7 @@ func writePKI(dir string) error {
 	if err != nil {
 		return err
 	}
-	caTmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Keepia reload probe public test CA"},
+	caTmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Nuntius reload probe public test CA"},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(30 * 24 * time.Hour), IsCA: true, BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
 	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, caKey.Public(), caKey)
@@ -246,7 +246,7 @@ func leafCheck(ctx context.Context, s settings) error {
 
 // writeGatePKI writes the synthetic mesh PKI of the fixture, in the form
 // of tools/gate-probe's: anchors, the store gates' leaf for
-// s1.store.keepia.internal, three edge-Dovecot client leaves and three
+// s1.store.nuntius.internal, three edge-Dovecot client leaves and three
 // store gate bundles whose store-client lists revoke none (1), leaf 1 (2)
 // and leaves 1 and 2 (3). The leaves and the service anchor are readable
 // by group 1000 (Dovecot); bundles and keys of the gates stay 0600.

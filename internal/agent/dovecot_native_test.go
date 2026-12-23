@@ -42,19 +42,19 @@ import (
 // phase is a new Agent (an agent restart); the script starts, restarts and
 // signals the Dovecots between phases. Skipped unless the script runs it.
 //
-//	KEEPIA_DOVECOT_APPLY_PHASE  the phase (below)
-//	KEEPIA_APPLY_STATE          the fixture's state directory (journal, material)
-//	KEEPIA_EDGE_IMAP, KEEPIA_STORE_IMAP  the Dovecots' plain IMAP addresses
-//	KEEPIA_APPLY_PASSWORD       the fixture users' edge password
-//	KEEPIA_APPLY_MASTER         the store master user's password
-//	KEEPIA_EDGE_GATE            the edge gate's private address (port 20000)
-//	KEEPIA_MESH                 the mesh prefix and KEEPIA_STORE_GATE_MESH the
+//	NUNTIUS_DOVECOT_APPLY_PHASE  the phase (below)
+//	NUNTIUS_APPLY_STATE          the fixture's state directory (journal, material)
+//	NUNTIUS_EDGE_IMAP, NUNTIUS_STORE_IMAP  the Dovecots' plain IMAP addresses
+//	NUNTIUS_APPLY_PASSWORD       the fixture users' edge password
+//	NUNTIUS_APPLY_MASTER         the store master user's password
+//	NUNTIUS_EDGE_GATE            the edge gate's private address (port 20000)
+//	NUNTIUS_MESH                 the mesh prefix and NUNTIUS_STORE_GATE_MESH the
 //	                            store gate's mesh address (the edge gate's route)
 //
 // The gates' material is written at /gate/{edge,store} and their status
 // read at /status/{edge,store}, as the agent does.
 func TestDovecotApplyNative(t *testing.T) {
-	phase := os.Getenv("KEEPIA_DOVECOT_APPLY_PHASE")
+	phase := os.Getenv("NUNTIUS_DOVECOT_APPLY_PHASE")
 	if phase == "" {
 		t.Skip("run by scripts/dovecot-apply-test.sh")
 	}
@@ -62,9 +62,9 @@ func TestDovecotApplyNative(t *testing.T) {
 	switch phase {
 	case "gates": // the store gate's bundle 1 and the edge gate's route
 		n.storeBundle(1, nil)
-		mesh, err := netip.ParsePrefix(os.Getenv("KEEPIA_MESH"))
+		mesh, err := netip.ParsePrefix(os.Getenv("NUNTIUS_MESH"))
 		must(t, err)
-		raw := []byte(`{"version":1,"listeners":[{"port":20000,"remote":"` + os.Getenv("KEEPIA_STORE_GATE_MESH") + `:7143","store":"s1.store.keepia.internal"}]}`)
+		raw := []byte(`{"version":1,"listeners":[{"port":20000,"remote":"` + os.Getenv("NUNTIUS_STORE_GATE_MESH") + `:7143","store":"s1.store.nuntius.internal"}]}`)
 		routes, err := gate.ValidateEgress(raw, []netip.Prefix{mesh})
 		must(t, err)
 		g, err := gatebundle.PublishWithFloor("/gate/edge", "egress.json", raw, 0, 1, func(uint64) error { return nil })
@@ -214,7 +214,7 @@ func TestDovecotApplyNative(t *testing.T) {
 		key := n.pointerKey(StoreDovecot)
 		must(t, n.step(StoreDovecot, "m4"))
 		n.observed(StoreDovecot, 0)
-		must(t, os.Remove(filepath.Join(n.dir(StoreDovecot), "keepia.conf")))
+		must(t, os.Remove(filepath.Join(n.dir(StoreDovecot), "nuntius.conf")))
 		must(t, n.step(StoreDovecot, "m5"))
 		n.observed(StoreDovecot, 0)
 		if n.pointerKey(StoreDovecot) != key {
@@ -222,11 +222,11 @@ func TestDovecotApplyNative(t *testing.T) {
 		}
 	case "key-down": // N7, lost while the agent is down
 		key := n.pointerKey(StoreDovecot)
-		must(t, os.Remove(filepath.Join(n.dir(StoreDovecot), "keepia.conf")))
+		must(t, os.Remove(filepath.Join(n.dir(StoreDovecot), "nuntius.conf")))
 		n.restart()
 		p := n.rec(StoreDovecot)
 		must(t, n.step(StoreDovecot, "m6"))
-		// Dovecot refused the reload (401): keepia.conf names the previous
+		// Dovecot refused the reload (401): nuntius.conf names the previous
 		// set again, with the new key, in the same pass.
 		if r := n.rec(StoreDovecot); n.pointerKey(StoreDovecot) == key || n.a.DovecotStatus(StoreDovecot).Healthy || n.a.DovecotStatus(StoreDovecot).Code != DovecotApplyFailed || r.Set != p.Set || r.Phase != PhaseObserved {
 			t.Fatalf("lost key not loud: %+v %+v", n.rec(StoreDovecot), n.a.DovecotStatus(StoreDovecot))
@@ -268,8 +268,8 @@ type native struct {
 }
 
 func newNative(t *testing.T) *native {
-	n := &native{t: t, state: os.Getenv("KEEPIA_APPLY_STATE"), pass: os.Getenv("KEEPIA_APPLY_PASSWORD"), master: os.Getenv("KEEPIA_APPLY_MASTER"), ips: map[Volume]netip.Addr{}}
-	for v, env := range map[Volume]string{EdgeDovecot: "KEEPIA_EDGE_IMAP", StoreDovecot: "KEEPIA_STORE_IMAP"} {
+	n := &native{t: t, state: os.Getenv("NUNTIUS_APPLY_STATE"), pass: os.Getenv("NUNTIUS_APPLY_PASSWORD"), master: os.Getenv("NUNTIUS_APPLY_MASTER"), ips: map[Volume]netip.Addr{}}
+	for v, env := range map[Volume]string{EdgeDovecot: "NUNTIUS_EDGE_IMAP", StoreDovecot: "NUNTIUS_STORE_IMAP"} {
 		ip, err := netip.ParseAddr(os.Getenv(env))
 		must(t, err)
 		n.ips[v] = ip
@@ -278,7 +278,7 @@ func newNative(t *testing.T) *native {
 	return n
 }
 
-func (n *native) dir(v Volume) string { return "/var/lib/keepia/" + string(v) }
+func (n *native) dir(v Volume) string { return "/var/lib/nuntius/" + string(v) }
 
 // restart is an agent restart: memory is lost, the journal reopened.
 func (n *native) restart() {
@@ -298,7 +298,7 @@ func (n *native) restart() {
 	n.j = j
 	cfg := Config{Volumes: map[Volume]string{EdgeDovecot: n.dir(EdgeDovecot), StoreDovecot: n.dir(StoreDovecot)}, DovecotIMAP: n.ips,
 		Status:     map[Volume]string{EdgeGate: "/status/edge", StoreGate: "/status/store"},
-		DovecotAPI: map[Volume]string{EdgeDovecot: "/run/keepia/edge-dovecot-api/doveadm.sock", StoreDovecot: "/run/keepia/store-dovecot-api/doveadm.sock"}}
+		DovecotAPI: map[Volume]string{EdgeDovecot: "/run/nuntius/edge-dovecot-api/doveadm.sock", StoreDovecot: "/run/nuntius/store-dovecot-api/doveadm.sock"}}
 	// The clock runs ahead by skew: a phase with two reloads skips the
 	// 60 s spacing (TestApplyReloadSpacing proves it) without waiting.
 	n.a = &Agent{cfg: cfg, journal: j, now: func() time.Time { return time.Now().Add(time.Duration(n.skew.Load())) }, opt: Options{Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}}
@@ -334,7 +334,7 @@ func (n *native) reloads(want int64) {
 func (n *native) rec(v Volume) DovecotProgress { return n.a.journal.State().Dovecot[v] }
 
 func (n *native) pointer(v Volume) []byte {
-	raw, err := os.ReadFile(filepath.Join(n.dir(v), "keepia.conf"))
+	raw, err := os.ReadFile(filepath.Join(n.dir(v), "nuntius.conf"))
 	must(n.t, err)
 	return raw
 }
@@ -464,8 +464,8 @@ func (n *native) gateTLS(leaf *testPair) error {
 	roots := x509.NewCertPool()
 	roots.AddCert(n.anchor(pki.AnchorService).Cert)
 	d := &net.Dialer{Timeout: testwait.Limit(n.t)}
-	c, err := tls.DialWithDialer(d, "tcp", net.JoinHostPort(os.Getenv("KEEPIA_EDGE_GATE"), "20000"), &tls.Config{
-		ServerName: "s1.store.keepia.internal", RootCAs: roots, MinVersion: tls.VersionTLS12,
+	c, err := tls.DialWithDialer(d, "tcp", net.JoinHostPort(os.Getenv("NUNTIUS_EDGE_GATE"), "20000"), &tls.Config{
+		ServerName: "s1.store.nuntius.internal", RootCAs: roots, MinVersion: tls.VersionTLS12,
 		Certificates: []tls.Certificate{{Certificate: [][]byte{leaf.cert.Raw}, PrivateKey: leaf.key, Leaf: leaf.cert}}})
 	if err != nil {
 		return err
@@ -536,7 +536,7 @@ func (n *native) flat() {
 	for _, v := range []Volume{EdgeDovecot, StoreDovecot} {
 		d, err := privatefile.OpenDovecot(n.dir(v))
 		must(n.t, err)
-		names := map[string][]byte{"trust.pem": []byte("flat\n"), "keepia.conf": dovecotsetOldRendering(v)}
+		names := map[string][]byte{"trust.pem": []byte("flat\n"), "nuntius.conf": dovecotsetOldRendering(v)}
 		if v == EdgeDovecot {
 			names["client.pem"] = []byte("flat\n")
 		} else {
@@ -549,10 +549,10 @@ func (n *native) flat() {
 	}
 }
 
-// dovecotsetOldRendering is main's flat keepia.conf of the role.
+// dovecotsetOldRendering is main's flat nuntius.conf of the role.
 func dovecotsetOldRendering(v Volume) []byte {
 	if v == EdgeDovecot {
-		return []byte("# Agent material interface; service activation is incomplete.\nssl_client_cert_file = /var/lib/keepia/edge-dovecot/client.pem\nssl_client_key_file = /var/lib/keepia/edge-dovecot/client.pem\nssl_client_ca_file = /var/lib/keepia/edge-dovecot/trust.pem\n")
+		return []byte("# Agent material interface; service activation is incomplete.\nssl_client_cert_file = /var/lib/nuntius/edge-dovecot/client.pem\nssl_client_key_file = /var/lib/nuntius/edge-dovecot/client.pem\nssl_client_ca_file = /var/lib/nuntius/edge-dovecot/trust.pem\n")
 	}
 	return []byte("# Agent material interface; full mail policy belongs to role configuration.\nmail_uid = 1000\nmail_gid = 1000\n")
 }

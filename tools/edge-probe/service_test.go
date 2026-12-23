@@ -33,7 +33,7 @@ func TestDovecotService(t *testing.T) {
 					t.Fatalf("SMTP reply carries %q: %s", key, out)
 				}
 			}
-			if protocol != "smtp" && (f["proxy"] != "y" || f["master"] != "keepia-master" || len(f["pass"]) != 43 || f["hostip"] != "172.30.1.2") {
+			if protocol != "smtp" && (f["proxy"] != "y" || f["master"] != "nuntius-master" || len(f["pass"]) != 43 || f["hostip"] != "172.30.1.2") {
 				t.Fatalf("%s reply without the route: %s", protocol, out)
 			}
 			if _, found := f["nopassword"]; found {

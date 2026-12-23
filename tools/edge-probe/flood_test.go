@@ -21,12 +21,12 @@ import (
 	"github.com/pklnx/nuntius/internal/testwait"
 )
 
-// edgeAdmission is keepia-edge's crypto admission: 2 workers and 8 queued
+// edgeAdmission is nuntius-edge's crypto admission: 2 workers and 8 queued
 // verifications (internal/edge/admission.go); a login beyond it is refused
 // at once as temporary (queue_full).
 const edgeAdmission = 10
 
-// floodPeer stands in for keepia-edge under a login flood: it holds up to
+// floodPeer stands in for nuntius-edge under a login flood: it holds up to
 // edgeAdmission verifications until released, refuses every further one at
 // once as temporary, and answers LMTP lookups at once.
 type floodPeer struct {
@@ -53,7 +53,7 @@ func (p *floodPeer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case body.Protocol == "lmtp":
 		p.lookups++
 		response["verdict"], response["user"] = "ok", strings.ToLower(body.User)
-		response["proxy"] = map[string]any{"host": "s1.store.keepia.internal", "hostip": "172.30.1.2", "port": 20002, "master": "keepia-master", "pass": base64.RawURLEncoding.EncodeToString(make([]byte, 32))}
+		response["proxy"] = map[string]any{"host": "s1.store.nuntius.internal", "hostip": "172.30.1.2", "port": 20002, "master": "nuntius-master", "pass": base64.RawURLEncoding.EncodeToString(make([]byte, 32))}
 		p.mu.Unlock()
 	case p.held < edgeAdmission:
 		p.held++
@@ -83,8 +83,8 @@ func (p *floodPeer) state() (held, refused, lookups, abandoned int) {
 }
 
 // startProductionDovecot runs mail-dovecot with the production
-// dovecot.conf and keepia.lua under the production runtime (pklnx/nuntius#49),
-// edge-dovecot's Compose limits (256 MiB, pids 128) and keepia-edge's auth
+// dovecot.conf and nuntius.lua under the production runtime (pklnx/nuntius#49),
+// edge-dovecot's Compose limits (256 MiB, pids 128) and nuntius-edge's auth
 // socket volume authVol.
 func startProductionDovecot(t *testing.T, authVol string) *dovecotProbe {
 	t.Helper()
@@ -93,7 +93,7 @@ func startProductionDovecot(t *testing.T, authVol string) *dovecotProbe {
 
 // relayPeer puts a socket in the host directory dir (where the test's
 // in-process peer listens on peer.sock) behind auth.sock in a fresh volume
-// with keepia-edge's owner and group (65532:2526 0750): the production
+// with nuntius-edge's owner and group (65532:2526 0750): the production
 // runtime's start check requires them, and only the auth workers (group
 // 2526) reach the socket.
 func relayPeer(t *testing.T, dir string) string {
@@ -104,8 +104,8 @@ func relayPeer(t *testing.T, dir string) string {
 	name := fixtureName("relay")
 	must(t, "run", "-d", "--pull", "never", "--name", name, "--network", "none", "--user", "65532:65532", "--group-add", "2526", "--cap-drop", "ALL",
 		"--security-opt", "no-new-privileges", "--read-only", "--no-healthcheck", "--memory", "64m", "--pids-limit", "64",
-		"-v", vol+":/run/keepia-edge-auth", "-v", dir+":/host", "-v", probe+":/probe:ro", "--entrypoint", "/probe", image,
-		"-mode", "relay", "-listen", "/run/keepia-edge-auth/auth.sock", "-target", "/host/peer.sock")
+		"-v", vol+":/run/nuntius-edge-auth", "-v", dir+":/host", "-v", probe+":/probe:ro", "--entrypoint", "/probe", image,
+		"-mode", "relay", "-listen", "/run/nuntius-edge-auth/auth.sock", "-target", "/host/peer.sock")
 	t.Cleanup(func() {
 		if t.Failed() {
 			out, _ := docker(t, "logs", name)
@@ -119,7 +119,7 @@ func relayPeer(t *testing.T, dir string) string {
 
 // TestDovecotLoginFlood is review finding B1 of pklnx/nuntius#46 through the
 // production dovecot.conf: password verifications and LMTP lookups share
-// Dovecot's auth workers. While a login flood above keepia-edge's admission
+// Dovecot's auth workers. While a login flood above nuntius-edge's admission
 // holds every admitted verification, the excess still reaches the edge and
 // is refused at once as temporary, and an LMTP lookup is answered: it does
 // not wait behind the held verifications. With too few auth workers the
@@ -266,7 +266,7 @@ func TestDovecotLoginFlood(t *testing.T) {
 	if err := logins.Wait(); err != nil {
 		t.Fatalf("the flood probe: %v", err)
 	}
-	// keepia-edge-dovecot's memory with every auth worker started, against
+	// nuntius-edge-dovecot's memory with every auth worker started, against
 	// its 256 MiB Compose limit.
 	mem := map[string]string{}
 	for _, line := range strings.Fields(must(t, "exec", p.name, "/probe", "-mode", "cgroup")) {

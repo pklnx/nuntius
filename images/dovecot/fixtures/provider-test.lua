@@ -1,6 +1,6 @@
 -- Isolated component proof, not the production #129 auth template or HTTP path.
-local provider = assert(loadfile("/usr/share/dovecot/keepia/rxi-json.lua"))()
-local adapter = assert(loadfile("/usr/share/dovecot/keepia/json-adapter.lua"))()(provider)
+local provider = assert(loadfile("/usr/share/dovecot/nuntius/rxi-json.lua"))()
+local adapter = assert(loadfile("/usr/share/dovecot/nuntius/json-adapter.lua"))()(provider)
 package.preload["json"] = function() return adapter end
 package.loaded["json"] = nil
 local json = require "json"
@@ -43,7 +43,7 @@ function script_init()
       {version=1.0, user="x", protocol="lmtp"},
       {version=1, user="x", protocol="lmtp", extra="no"},
       setmetatable({version=1, user="x", protocol="lmtp"}, {})}) do refused(json.encode, bad) end
-  dovecot.i_info("keepia foundation JSON component checks passed")
+  dovecot.i_info("nuntius foundation JSON component checks passed")
 end
 function auth_password_verify(request, password)
   -- The fixture never grants authentication or mail access, even on success

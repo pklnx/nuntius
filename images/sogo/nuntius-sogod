@@ -1,0 +1,103 @@
+#!/bin/bash
+# nuntius-sogod: runs sogod (its arguments) under tini and stops it within a
+# bounded time (#25).
+#
+# sogod's watchdog (the master) answers SIGTERM by sending SIGTERM to its
+# workers and waiting for them. A worker only sets a flag on SIGTERM and
+# checks it when its run loop next wakes; once the master stops handing it
+# connections, only its next timer wakes it (SOGo's cache cleanup, every
+# 300 s). Measured in #25: an idle worker kept a `docker stop -t 20` hanging
+# until SIGKILL in 5 of 6 runs (exit 137).
+#
+# So on SIGTERM or SIGINT this script forwards SIGTERM to the master, waits
+# up to $NUNTIUS_SOGOD_GRACE seconds (default 5, below Docker's default stop
+# timeout of 10 s) for it to exit, then sends SIGKILL to the workers still
+# running. A worker in the middle of a request finishes it within the grace
+# time or loses it, as it would at Docker's SIGKILL. The master then sees
+# its workers gone and exits by itself; this script exits with its status.
+#
+# NUNTIUS_SOGOD_GRACE must be a whole number of seconds from 0 to 300 (#55):
+# anything else ends the script with status 2 before sogod starts, because
+# bash would evaluate the raw value as an arithmetic expression (one that
+# could run a command, or kill the workers at once).
+set -u
+
+# workers [PROC]: the pids whose parent is the master (no procps in the
+# image), from PROC (default /proc; another directory only in
+# scripts/nuntius-sogod-test.sh). A process may exit between the glob and
+# the read: its entry is skipped without a message. The braces put the
+# input redirect itself under 2>/dev/null (#59); on the read alone, bash
+# reports the failed open before it applies 2>/dev/null.
+workers() {
+	local proc=${1:-/proc} stat rest
+	for stat in "$proc"/[0-9]*/stat; do
+		{ read -r rest <"$stat"; } 2>/dev/null || continue
+		# Field 4 (ppid) follows the command in parentheses, which may
+		# contain spaces: cut at the last ") ".
+		rest=${rest##*) }
+		set -- $rest
+		if [ "${2:-}" = "$master" ]; then
+			stat=${stat#"$proc"/}
+			echo "${stat%/stat}"
+		fi
+	done
+}
+
+stop() {
+	if [ -z "$master" ]; then
+		# The signal came before the fork: stop sogod once it is started.
+		# The trap stays, so the fork does not inherit an ignored TERM.
+		pending=1
+		return 0
+	fi
+	trap '' TERM INT
+	interrupted=1
+	echo "nuntius-sogod: stopping sogod (pid $master)"
+	kill -TERM "$master" 2>/dev/null || return 0
+	local i
+	for ((i = 0; i < grace * 10; i++)); do
+		kill -0 "$master" 2>/dev/null || return 0
+		sleep 0.1
+	done
+	local pids
+	pids=$(workers)
+	if [ -n "$pids" ]; then
+		echo "nuntius-sogod: worker(s) $(echo $pids) still running ${grace} s after SIGTERM, sending SIGKILL"
+		# shellcheck disable=SC2086 # one pid per word
+		kill -KILL $pids 2>/dev/null || true
+	fi
+}
+
+# Sourced by scripts/nuntius-sogod-test.sh: the functions only.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+	return 0
+fi
+
+grace=${NUNTIUS_SOGOD_GRACE:-5}
+if [[ ! $grace =~ ^[0-9]{1,3}$ ]] || ((10#$grace > 300)); then
+	echo "nuntius-sogod: NUNTIUS_SOGOD_GRACE must be a whole number of seconds from 0 to 300, not $(printf '%q' "$grace")" >&2
+	exit 2
+fi
+grace=$((10#$grace))
+if [ $# -eq 0 ]; then
+	echo "usage: nuntius-sogod SOGOD-COMMAND..." >&2
+	exit 2
+fi
+
+# The trap is set before the fork (#55), so a signal in between is not lost.
+master= pending=0
+trap stop TERM INT
+"$@" &
+master=$!
+if [ "$pending" = 1 ]; then
+	stop
+fi
+
+# wait returns early when a trapped signal arrives (stop sets
+# interrupted); then it waits again, for the master's own exit status.
+while :; do
+	interrupted=0
+	rc=0
+	wait "$master" || rc=$?
+	[ "$interrupted" = 1 ] || exit "$rc"
+done

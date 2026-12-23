@@ -15,7 +15,7 @@ func sourceFixture() source {
 		Groups:       []edgereplica.Group{{ID: 1, Name: "customer"}},
 		Domains:      []edgereplica.Domain{{ID: 1, GroupID: 1, Name: "example.test", Active: false}},
 		AliasDomains: []edgereplica.AliasDomain{},
-		Stores:       []edgereplica.Store{{ID: 1, ServerID: 1, GateName: "store-one.store.keepia.internal", State: "joining"}},
+		Stores:       []edgereplica.Store{{ID: 1, ServerID: 1, GateName: "store-one.store.nuntius.internal", State: "joining"}},
 		Mailboxes:    []sourceMailbox{{Mailbox: edgereplica.Mailbox{ID: 1, DomainID: 1, StoreID: 1, LocalPart: "disabled", PasswordHash: hash, State: "disabled"}, Quota: 1}},
 		Aliases:      []edgereplica.Alias{{ID: 1, DomainID: 1, Active: false, Targets: []int64{1}}},
 		SendAs:       []edgereplica.SendAs{},
@@ -29,7 +29,7 @@ func TestPublisherChecksJoiningServerConfiguration(t *testing.T) {
 		"edge-outside-allocation": func(s *source) { *s.Servers[1].EdgeIP = "172.21.0.2" },
 		"store-wrong-role":        func(s *source) { s.Servers[0].Roles = []string{"edge"} },
 		"edge-wrong-role":         func(s *source) { s.Servers[1].Roles = []string{"store"} },
-		"wrong-gate-name":         func(s *source) { s.Stores[0].GateName = "another.store.keepia.internal" },
+		"wrong-gate-name":         func(s *source) { s.Stores[0].GateName = "another.store.nuntius.internal" },
 		"duplicate-role":          func(s *source) { s.Servers[0].Roles = []string{"store", "store"} },
 		"removed-mismatch":        func(s *source) { s.Servers[0].Removed = true },
 	} {

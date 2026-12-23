@@ -64,13 +64,13 @@ jobs:
         # same digest as Docker Hub's postgres:18.7-trixie (#5 plan).
         image: mirror.gcr.io/library/postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
         env:
-          POSTGRES_USER: keepia
-          POSTGRES_PASSWORD: keepia
-          POSTGRES_DB: keepia
+          POSTGRES_USER: nuntius
+          POSTGRES_PASSWORD: nuntius
+          POSTGRES_DB: nuntius
         # Random host port on loopback; the test step reads it below.
         ports: ["127.0.0.1::5432"]
         options: >-
-          --health-cmd "pg_isready -U keepia"
+          --health-cmd "pg_isready -U nuntius"
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,7 +85,7 @@ jobs:
       # -test.shuffle N; rerun it with go test -shuffle=N.
       - run: go test -race -shuffle=on -count=1 ./...
         env:
-          TEST_DATABASE_URL: postgres://keepia:keepia@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/keepia?sslmode=disable
+          TEST_DATABASE_URL: postgres://nuntius:nuntius@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/nuntius?sslmode=disable
 
   # golangci-lint (.golangci.yml) at the version the Makefile pins.
   lint:
@@ -103,8 +103,8 @@ jobs:
       # (scripts/check-go-toolchain.sh, byte-identical with pklnx/archivum).
       - run: sh scripts/check-go-toolchain-test.sh
       # The shell scripts that are tested without Docker: check-source with
-      # source-listing.sh, the SOGo stop wrapper keepia-sogod (#55), the
-      # edge address guard (#61) and test 7's km failure cause (#69).
+      # source-listing.sh, the SOGo stop wrapper nuntius-sogod (#55), the
+      # edge address guard (#61) and test 7's wrapper failure cause (#69).
       - run: make image-scripts-test
       - run: python3 images/dovecot/source_test.py
       # The release scripts (#27 tests 14 and 15): scripts/version-policy.sh
@@ -293,7 +293,7 @@ jobs:
   # build. Each native job loads its matching image tar, verifies the loaded image against
   # its build's metadata (-verify-built) and gives Compose that image ID,
   # so nothing between the load and its use goes by tag. Then
-  # scripts/compose-test.sh starts every role (tests 6, 8-14) and ./km
+  # scripts/compose-test.sh starts every role (tests 6, 8-14) and ./nuntius
   # migrate runs in the template (test 7).
   compose:
     needs: docker-build
@@ -320,7 +320,7 @@ jobs:
     # database password exists only for this run.
     env:
       COMPOSE_PROFILES: control,edge,store,filter,groupware
-      KEEPIA_POSTGRES_PASSWORD: compose-ci-only
+      NUNTIUS_POSTGRES_PASSWORD: compose-ci-only
       EDGE_IPV4: 192.0.2.10
       EDGE_IPV6: 2001:db8::10
     steps:
@@ -370,7 +370,7 @@ jobs:
       # the parameter and length bounds.
       - name: Native Dovecot password interoperability and bounds
         env:
-          KEEPIA_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
+          NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
         run: sh scripts/edge-password-test.sh
       # Real Postfix against the edge service built from this checkout
       # (pklnx/nuntius#33): postmap and unauthenticated RCPT and relay checks;
@@ -379,9 +379,9 @@ jobs:
       # sender and authenticated external deferral.
       - name: Native Postfix recipient, relay, SASL and sender checks (edge service)
         env:
-          KEEPIA_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
-          KEEPIA_POSTFIX_TEST_IMAGE: ${{ steps.postfix.outputs.image }}
-          KEEPIA_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
+          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_POSTFIX_TEST_IMAGE: ${{ steps.postfix.outputs.image }}
+          NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
         run: sh scripts/edge-postfix-test.sh
       # mail-dovecot with the shipped Lua passdb against the edge
       # service built from this checkout (pklnx/nuntius#34): the adapter and
@@ -391,46 +391,46 @@ jobs:
       # short soak, 5 rounds with a distinct rip per operation.
       - name: Native Dovecot authentication, idle close order, workload and soak (edge service)
         env:
-          KEEPIA_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
-          KEEPIA_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
-          KEEPIA_EDGE_SOAK: "5"
+          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
+          NUNTIUS_EDGE_SOAK: "5"
         run: sh scripts/edge-test.sh
-      # Login throughput in keepia-edge's budget (384 MiB, 2 CPUs, pids
+      # Login throughput in nuntius-edge's budget (384 MiB, 2 CPUs, pids
       # 128), one fresh container per variant (workers, memory release,
       # GOMEMLIMIT): the production variant must pass, the others are the
       # figures for edge-service.md, "Throughput tuning".
       - name: Native edge login throughput (384 MiB, 2 CPUs)
         env:
-          KEEPIA_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
         run: bash scripts/edge-throughput-test.sh
-      # keepia-edge's workload in its Compose budget (pklnx/nuntius#35): the
+      # nuntius-edge's workload in its Compose budget (pklnx/nuntius#35): the
       # largest replica, a login flood, six reloads, slow and idle clients
       # at every connection bound; the gc strategy alone and with a CPU
       # competitor must pass, the os fallback is reported.
       - name: Native edge workload (384 MiB, 2 CPUs, reloads, slow clients)
         env:
-          KEEPIA_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
         run: bash scripts/edge-workload-test.sh
       # Stock Dovecot reload under load (pklnx/nuntius#37, part 1 of #2) with
       # the verified mail-dovecot image and the real gates of the verified
       # Keepia image; results in docs/development/dovecot-reload.md.
       - name: Native Dovecot reload measurement
         env:
-          KEEPIA_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
-          KEEPIA_GATE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
+          NUNTIUS_GATE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
           GOENV: "off"
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: bash scripts/dovecot-reload-test.sh
       # The agent's Dovecot apply primitives (pklnx/nuntius#39, part 3 of #2)
-      # against the verified mail-dovecot image: sets and keepia.conf through
+      # against the verified mail-dovecot image: sets and nuntius.conf through
       # doveconf -n, the doveadm HTTP API on its Unix socket (allowlist, keys,
       # who, proxyKick), marker and per-start token across reload and
       # restart. The probe runs in the verified Keepia image.
       - name: Native Dovecot apply primitives
         env:
-          KEEPIA_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
-          KEEPIA_GATE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
+          NUNTIUS_GATE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
           GOENV: "off"
           GOFLAGS: -mod=readonly
           GOWORK: "off"
@@ -442,97 +442,97 @@ jobs:
       # binary runs in the verified Keepia image.
       - name: Native Dovecot apply (agent)
         env:
-          KEEPIA_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
-          KEEPIA_GATE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
+          NUNTIUS_GATE_TEST_IMAGE: ${{ steps.keepia.outputs.image }}
           GOENV: "off"
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: bash scripts/dovecot-apply-test.sh
       - name: Compose template (tests 6, 8-14, 22)
         env:
-          KEEPIA_IMAGE: ${{ steps.keepia.outputs.image }}
-          KEEPIA_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
-          KEEPIA_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
-          KEEPIA_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
-          KEEPIA_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
-          KEEPIA_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
+          NUNTIUS_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
+          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
+          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
+          NUNTIUS_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
+          NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
         run: bash scripts/compose-test.sh
-      # Test 7: km runs keepia-mail in the running template. serve has
+      # Test 7: the wrapper runs nuntius in the running template. serve has
       # applied the migrations at its start, so migrate finds none to
       # apply, and status lists version 1 as applied.
-      - name: ./km migrate (test 7)
+      - name: ./nuntius migrate (test 7)
         env:
-          KEEPIA_IMAGE: ${{ steps.keepia.outputs.image }}
-          KEEPIA_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
-          KEEPIA_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
-          KEEPIA_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
-          KEEPIA_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
-          KEEPIA_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
+          NUNTIUS_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
+          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
+          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
+          NUNTIUS_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
+          NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
         run: |
-          ./km migrate
-          status=$(./km migrate status)
+          ./nuntius migrate
+          status=$(./nuntius migrate status)
           echo "$status"
           grep -E '^00001_baseline\.sql +applied ' <<<"$status"
-      # Test 7b (#95 part 2): the operator CLI through ./km in the running
+      # Test 7b (#95 part 2): the operator CLI through ./nuntius in the running
       # template. A mailbox is placed on an active store with an Argon2id
       # hash that the store's Dovecot verifies, and a hash that Dovecot
       # writes is imported; a usage error exits 64; two password adds run
-      # at once; keepia is not OOM-killed and its cgroup's memory.peak
+      # at once; nuntius is not OOM-killed and its cgroup's memory.peak
       # stays under 192 MiB. Before the counter-case, which recreates
       # postgres.
-      - name: ./km operator CLI (test 7b)
+      - name: ./nuntius operator CLI (test 7b)
         env:
-          KEEPIA_IMAGE: ${{ steps.keepia.outputs.image }}
-          KEEPIA_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
-          KEEPIA_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
-          KEEPIA_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
-          KEEPIA_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
-          KEEPIA_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
-        run: bash scripts/km-cli-test.sh
-      # Test 7's counter-case: with a wrong database password km must fail.
-      # Compose recreates postgres (same volume, so the old password
-      # stays) and keepia, whose serve then cannot log in, so Docker
-      # restarts keepia again and again. km's exec meets that loop (#61):
-      # the step asserts each link of that chain, in the new keepia
+          NUNTIUS_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
+          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
+          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
+          NUNTIUS_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
+          NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
+        run: bash scripts/nuntius-cli-test.sh
+      # Test 7's counter-case: with a wrong database password the wrapper must
+      # fail. Compose recreates postgres (same volume, so the old password
+      # stays) and nuntius, whose serve then cannot log in, so Docker
+      # restarts nuntius again and again. The wrapper's exec meets that loop
+      # (#61): the step asserts each link of that chain, in the new nuntius
       # container only. How the exec fails depends on where it lands in
-      # the loop (#69), so scripts/km-failure-cause.sh decides by what
-      # does not: km reached its exec (its sh -x trace), keepia-mail did
+      # the loop (#69), so scripts/nuntius-failure-cause.sh decides by what
+      # does not: the wrapper reached its exec (its sh -x trace), nuntius did
       # not crash (exit 2, panic), and its own error, if it printed one,
       # is SQLSTATE 28P01. Any other exec failure counts as the loop.
-      - name: ./km with a wrong database password fails (test 7)
+      - name: ./nuntius with a wrong database password fails (test 7)
         env:
-          KEEPIA_IMAGE: ${{ steps.keepia.outputs.image }}
-          KEEPIA_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
-          KEEPIA_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
-          KEEPIA_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
-          KEEPIA_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
-          KEEPIA_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
-          KEEPIA_POSTGRES_PASSWORD: wrong-password
+          NUNTIUS_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
+          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
+          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
+          NUNTIUS_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
+          NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
+          NUNTIUS_POSTGRES_PASSWORD: wrong-password
         run: |
           since=$(date +%s)
           rc=0
-          out=$(PS4='+ ' sh -x ./km migrate status 2>&1) || rc=$?
-          echo "km exited $rc: $out"
-          # Why km failed: at its exec, because of keepia's restart loop.
-          # Anything else, also before the exec, fails the step.
-          sh scripts/km-failure-cause.sh "$rc" "$out"
-          # keepia restarts because serve cannot log in. Docker counts a
+          out=$(PS4='+ ' sh -x ./nuntius migrate status 2>&1) || rc=$?
+          echo "the wrapper exited $rc: $out"
+          # Why the wrapper failed: at its exec, because of nuntius's restart
+          # loop. Anything else, also before the exec, fails the step.
+          sh scripts/nuntius-failure-cause.sh "$rc" "$out"
+          # nuntius restarts because serve cannot log in. Docker counts a
           # restart, after the run's log is copied, before it reports the
           # run's "die"; the exec may have met the first run's exit before
           # that, so wait for the first "die" if none is counted yet.
-          c=$(docker compose ps -aq keepia)
+          c=$(docker compose ps -aq nuntius)
           if [ "$(docker inspect -f '{{.RestartCount}}' "$c")" = 0 ]; then
             timeout 120 docker events --since "$since" --filter "container=$c" --filter event=die \
-              --format 'keepia exited {{index .Actor.Attributes "exitCode"}}' | head -n 1 || true
+              --format 'nuntius exited {{index .Actor.Attributes "exitCode"}}' | head -n 1 || true
           fi
-          # In the loop Docker shows keepia as running or restarting (never
+          # In the loop Docker shows nuntius as running or restarting (never
           # exited): the recreated container has restarted, and its own
           # log names the wrong password (SQLSTATE 28P01).
           read -r status restarts < <(docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$c")
-          echo "keepia: $status, restarts $restarts"
+          echo "nuntius: $status, restarts $restarts"
           case $status in
           running | restarting) ;;
-          *) echo "keepia is out of its restart loop"; exit 1 ;;
+          *) echo "nuntius is out of its restart loop"; exit 1 ;;
           esac
           test "$restarts" -gt 0
           logs=$(docker logs "$c" 2>&1)
@@ -542,39 +542,39 @@ jobs:
         run: docker compose down --volumes --timeout 30
       # Test 15b (#27): the release bundle starts healthy, in its own
       # project after the template is down. release-bundle.sh pins
-      # placeholder digests; the KEEPIA_*_IMAGE overrides give Compose the
-      # verified image IDs, so nothing is pulled or built. keepia-edge is
+      # placeholder digests; the NUNTIUS_*_IMAGE overrides give Compose the
+      # verified image IDs, so nothing is pulled or built. nuntius-edge is
       # healthy only with a replica, which the agent (pklnx/nuntius#2) will
       # write: the test-only bootstrap from the checkout provisions a
       # synthetic one, then starts the bundle with --wait.
       - name: The release bundle starts (test 15b)
         env:
-          KEEPIA_IMAGE: ${{ steps.keepia.outputs.image }}
-          KEEPIA_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
-          KEEPIA_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
-          KEEPIA_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
-          KEEPIA_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
-          KEEPIA_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
+          NUNTIUS_IMAGE: ${{ steps.keepia.outputs.image }}
+          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
+          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
+          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
+          NUNTIUS_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
+          NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
         run: |
           digests=$RUNNER_TEMP/bundle-digests.txt
           for n in mail mail-postfix mail-unbound mail-olefy mail-sogo mail-dovecot; do
             echo "$n sha256:0000000000000000000000000000000000000000000000000000000000000000"
           done >"$digests"
           sh scripts/release-bundle.sh 99.0.0 "$RUNNER_TEMP/bundle" "$digests"
-          tar -xzf "$RUNNER_TEMP/bundle/keepia-mail-99.0.0.tar.gz" -C "$RUNNER_TEMP/bundle"
+          tar -xzf "$RUNNER_TEMP/bundle/nuntius-99.0.0.tar.gz" -C "$RUNNER_TEMP/bundle"
           edge_bootstrap=$PWD/scripts/edge-bootstrap-test.sh
-          cd "$RUNNER_TEMP/bundle/keepia-mail"
-          bash "$edge_bootstrap" keepia-bundle
-          docker compose -p keepia-bundle ps
+          cd "$RUNNER_TEMP/bundle/nuntius"
+          bash "$edge_bootstrap" nuntius-bundle
+          docker compose -p nuntius-bundle ps
       - name: Stop and remove the bundle
         if: always()
-        run: docker compose -p keepia-bundle down --volumes --timeout 30
+        run: docker compose -p nuntius-bundle down --volumes --timeout 30
       - name: Protection compatibility fixtures (native)
         id: protection_contracts
         env:
-          KEEPIA_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
-          KEEPIA_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
-          KEEPIA_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
+          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
+          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
+          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
         run: bash scripts/protection-contracts-test.sh
       - name: Protection compatibility evidence
         if: always() && (steps.protection_contracts.outcome == 'success' || steps.protection_contracts.outcome == 'failure')

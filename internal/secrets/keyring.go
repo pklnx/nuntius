@@ -117,7 +117,7 @@ const (
 
 // Config configures Bootstrap and Read.
 type Config struct {
-	// KEKFile is the KEK file's path (KEEPIA_KEK_FILE); its kek.new is
+	// KEKFile is the KEK file's path (NUNTIUS_KEK_FILE); its kek.new is
 	// KEKFile + ".new" in the same directory.
 	KEKFile string
 	// LockTimeout bounds the wait for the bootstrap lock; zero is
@@ -271,10 +271,10 @@ func Read(ctx context.Context, st *store.Store, c Config) (*Keyring, error) {
 func (s *state) readable(c Config) error {
 	switch {
 	case s.kek == nil && s.kekErr == nil && s.keyring == nil:
-		return locked(ErrNotInitialized, "the database holds no control secrets and %s does not exist; is keepia running?", c.KEKFile)
+		return locked(ErrNotInitialized, "the database holds no control secrets and %s does not exist; is nuntius running?", c.KEKFile)
 	case s.kek == nil && s.kekErr == nil && s.newMatchesKeyring():
 		return locked(ErrBootstrapInProgress,
-			"%s is not linked to %s yet; keepia serve finishes it at its next start", c.newPath(), c.KEKFile)
+			"%s is not linked to %s yet; nuntius serve finishes it at its next start", c.newPath(), c.KEKFile)
 	}
 	return s.lockedState(c)
 }
@@ -340,7 +340,7 @@ func (s *state) lockedState(c Config) error {
 		return locked(ErrNotInitialized, "no secrets")
 	case s.kek == nil && !s.newPresent:
 		return locked(ErrKEKMissing,
-			"the database holds control secrets under the KEK %x, but %s does not exist; restore the volume keepia-kek from a backup or the KEK from an export (./km secrets restore), or restore the database that belongs to the lost KEK",
+			"the database holds control secrets under the KEK %x, but %s does not exist; restore the volume nuntius-kek from a backup or the KEK from an export (./nuntius secrets restore), or restore the database that belongs to the lost KEK",
 			s.keyring.KEKID, c.KEKFile)
 	case s.kek == nil:
 		return locked(ErrStrayKEKNew,
@@ -348,7 +348,7 @@ func (s *state) lockedState(c Config) error {
 			c.KEKFile, c.newPath(), newDesc(), s.keyring.KEKID)
 	case s.keyring == nil:
 		return locked(ErrKEKWithoutSecrets,
-			"%s holds the KEK %s, but the database holds no control secrets; restore the matching database, or remove the volume keepia-kek for a fresh install",
+			"%s holds the KEK %s, but the database holds no control secrets; restore the matching database, or remove the volume nuntius-kek for a fresh install",
 			c.KEKFile, s.kek.id)
 	case !slices.Equal(s.kek.id[:], s.keyring.KEKID):
 		return locked(ErrWrongKEK,

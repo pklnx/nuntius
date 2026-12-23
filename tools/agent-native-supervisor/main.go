@@ -51,7 +51,7 @@ func withDeadline(limit time.Duration, work func(context.Context) error) error {
 }
 
 func run(ctx context.Context, signals <-chan os.Signal) error {
-	if os.Getenv("KEEPIA_AGENT_NATIVE") != "1" {
+	if os.Getenv("NUNTIUS_AGENT_NATIVE") != "1" {
 		return fmt.Errorf("native supervisor requires dedicated invocation")
 	}
 	phase := os.Getenv("AGENT_NATIVE_PHASE")
@@ -70,12 +70,12 @@ func run(ctx context.Context, signals <-chan os.Signal) error {
 		}
 		networks = append(networks, prefix.String())
 	}
-	args := []string{"agent", "--name", "store-one", "--roles", "control,edge,store", "--gates", edge.String(), "--private-net", strings.Join(networks[:3], ","), "--mesh-net", networks[3], "--edge-gate-ipv4", edge.String(), "--token-file", "/var/lib/keepia/agent-token/token"}
-	cmd := exec.CommandContext(ctx, "/usr/local/bin/keepia-mail", args...) // #nosec G204 G702 -- fixed executable/flags; only validated fixture IPs and prefixes vary.
+	args := []string{"agent", "--name", "store-one", "--roles", "control,edge,store", "--gates", edge.String(), "--private-net", strings.Join(networks[:3], ","), "--mesh-net", networks[3], "--edge-gate-ipv4", edge.String(), "--token-file", "/var/lib/nuntius/agent-token/token"}
+	cmd := exec.CommandContext(ctx, "/usr/local/bin/nuntius", args...) // #nosec G204 G702 -- fixed executable/flags; only validated fixture IPs and prefixes vary.
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	probe := exec.CommandContext(ctx, "/agent-resource-probe")
 	probe.Stdout, probe.Stderr = os.Stdout, os.Stderr
-	return supervise(ctx, signals, phase, "/var/lib/keepia", cmd, probe, observeNativeMemory)
+	return supervise(ctx, signals, phase, "/var/lib/nuntius", cmd, probe, observeNativeMemory)
 }
 
 // CommandContext kills a hung child at the overall deadline. WaitDelay also

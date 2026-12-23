@@ -35,12 +35,12 @@ import (
 // TestEdgeWorkload is the native workload of pklnx/nuntius#35 (plan revision
 // 2 of pklnx/nuntius#4, part 3): the real service with the largest replica
 // (100,000 records, Argon2id at today's parameters) under everything at
-// once, inside keepia-edge's budget. Opt-in, run by
-// scripts/edge-workload-test.sh in a fresh container with keepia-edge's
+// once, inside nuntius-edge's budget. Opt-in, run by
+// scripts/edge-workload-test.sh in a fresh container with nuntius-edge's
 // limits (384 MiB without swap, 2 CPUs, pids 128, GOMAXPROCS=2):
 //
-//	KEEPIA_EDGE_WORKLOAD  seconds of the flood before the first reload
-//	KEEPIA_EDGE_FREE      os or gc, as in TestEdgeThroughput
+//	NUNTIUS_EDGE_WORKLOAD  seconds of the flood before the first reload
+//	NUNTIUS_EDGE_FREE      os or gc, as in TestEdgeThroughput
 //
 // While a distributed login flood (16 clients, Dovecot's auth worker limit,
 // half of them with wrong passwords) runs and six higher publications are
@@ -59,14 +59,14 @@ import (
 // most 90 % of it without an OOM event. The bounds are literals here, so changing a constant in the
 // service fails this test.
 func TestEdgeWorkload(t *testing.T) {
-	floodFor, err := strconv.Atoi(os.Getenv("KEEPIA_EDGE_WORKLOAD"))
+	floodFor, err := strconv.Atoi(os.Getenv("NUNTIUS_EDGE_WORKLOAD"))
 	if err != nil {
 		t.Skip("opt-in: scripts/edge-workload-test.sh")
 	}
-	strategy := os.Getenv("KEEPIA_EDGE_FREE")
+	strategy := os.Getenv("NUNTIUS_EDGE_FREE")
 	free := map[string]func(){"os": debug.FreeOSMemory, "gc": leaveToGC}[strategy]
 	if free == nil || floodFor < 1 {
-		t.Fatal("KEEPIA_EDGE_FREE must be os or gc, KEEPIA_EDGE_WORKLOAD positive")
+		t.Fatal("NUNTIUS_EDGE_FREE must be os or gc, NUNTIUS_EDGE_WORKLOAD positive")
 	}
 	limit := readMemoryMax(t)
 	oomBefore := readMemoryEvents(t)
@@ -347,11 +347,11 @@ func TestEdgeWorkload(t *testing.T) {
 	}
 }
 
-// TestEdgeCPUCompetitor spins GOMAXPROCS goroutines for KEEPIA_EDGE_SPIN
+// TestEdgeCPUCompetitor spins GOMAXPROCS goroutines for NUNTIUS_EDGE_SPIN
 // seconds: the CPU competitor scripts/edge-workload-test.sh runs next to
 // the workload, standing in for edge Dovecot and Postfix on the same CPUs.
 func TestEdgeCPUCompetitor(t *testing.T) {
-	seconds, err := strconv.Atoi(os.Getenv("KEEPIA_EDGE_SPIN"))
+	seconds, err := strconv.Atoi(os.Getenv("NUNTIUS_EDGE_SPIN"))
 	if err != nil {
 		t.Skip("opt-in: scripts/edge-workload-test.sh")
 	}

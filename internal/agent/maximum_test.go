@@ -33,7 +33,7 @@ func BenchmarkAgentMaximumLocal(b *testing.B) {
 	if renewed.NotBefore.Before(f.clock.Now().Add(-24 * time.Hour)) {
 		b.Fatal("due bootstrap leaf was not renewed")
 	}
-	must(b, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.keepia.internal", store.StoreActive))
+	must(b, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.nuntius.internal", store.StoreActive))
 	_, e = f.st.CreateGroup(f.ctx, "maximum")
 	must(b, e)
 	domain := strings.Repeat("a", 59) + "." + strings.Repeat("b", 59) + "." + strings.Repeat("c", 59) + ".test"

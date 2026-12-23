@@ -23,7 +23,7 @@ func TestAgentControlRollbackDiagnostic(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			f := newProducerFixture(t)
 			f.provision()
-			must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.keepia.internal", store.StoreActive))
+			must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.nuntius.internal", store.StoreActive))
 			_, e := f.st.CreateGroup(f.ctx, "rollback")
 			must(t, e)
 			_, e = f.st.CreateDomain(f.ctx, "example.test", "rollback")

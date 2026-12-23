@@ -1,6 +1,6 @@
 // Package edge serves the private, bounded Dovecot authentication socket,
 // the Postfix socketmaps, the loopback health endpoint and the agent's status
-// socket of `keepia-mail edge`. It has no database client, no network
+// socket of `nuntius edge`. It has no database client, no network
 // listener beyond loopback health, and writes no credentials.
 package edge
 
@@ -30,7 +30,7 @@ const (
 	// mapGroup is Postfix's supplementary group for the map socket.
 	mapGroup = 2525
 	// authGroup is the dedicated auth-socket group, shared only by the edge
-	// Dovecot and keepia-edge (not 1000, which owns Dovecot's key files).
+	// Dovecot and nuntius-edge (not 1000, which owns Dovecot's key files).
 	authGroup = 2526
 )
 

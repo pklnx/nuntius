@@ -2,17 +2,17 @@
 # (pklnx/nuntius#38), behind its override variable or by itself.
 services:
   edge-addresses:
-    image: ${KEEPIA_DOVECOT_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: dovecot/Dockerfile
   edge-dovecot:
-    image: ${KEEPIA_DOVECOT_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: dovecot/Dockerfile
   store-dovecot:
-    image: ${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecot
+    image: ${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot
     build:
       context: images
       dockerfile: dovecot/Dockerfile

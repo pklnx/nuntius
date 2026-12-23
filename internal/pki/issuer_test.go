@@ -119,7 +119,7 @@ func TestIssueByRole(t *testing.T) {
 	e.addServer(t, "s1", pki.RoleStore)
 	e.addServer(t, "e1", pki.RoleEdge)
 	gate := e.issue(t, "s1", pki.PurposeGate, pki.RoleStore)
-	if len(gate.DNSNames) != 1 || gate.DNSNames[0] != "s1.store.keepia.internal" || len(gate.URIs) != 0 ||
+	if len(gate.DNSNames) != 1 || gate.DNSNames[0] != "s1.store.nuntius.internal" || len(gate.URIs) != 0 ||
 		len(gate.ExtKeyUsage) != 1 || gate.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth {
 		t.Errorf("store gate: DNS %v URI %v EKU %v", gate.DNSNames, gate.URIs, gate.ExtKeyUsage)
 	}
@@ -128,15 +128,15 @@ func TestIssueByRole(t *testing.T) {
 	if err := e.obs.QueryRow(context.Background(), "SELECT id FROM servers WHERE name = 'e1'").Scan(&e1); err != nil {
 		t.Fatal(err)
 	}
-	if len(edge.URIs) != 1 || edge.URIs[0].String() != "keepia:edge-dovecot:"+big.NewInt(e1).String() || len(edge.DNSNames) != 0 {
+	if len(edge.URIs) != 1 || edge.URIs[0].String() != "nuntius:edge-dovecot:"+big.NewInt(e1).String() || len(edge.DNSNames) != 0 {
 		t.Errorf("edge-dovecot: URI %v DNS %v", edge.URIs, edge.DNSNames)
 	}
-	// The CSR asked for control.keepia.internal: only its key is used.
+	// The CSR asked for control.nuntius.internal: only its key is used.
 	agent := e.issue(t, "s1", pki.PurposeAgent, "")
 	if len(agent.DNSNames) != 0 || agent.Subject.CommonName == pki.ControlGateName {
 		t.Errorf("agent certificate took the CSR's names: %v %q", agent.DNSNames, agent.Subject.CommonName)
 	}
-	if n := e.scalar(t, "SELECT count(*) FROM certificates WHERE purpose = 'gate' AND dns_name = 's1.store.keepia.internal' AND anchor = 'service'"); n != 1 {
+	if n := e.scalar(t, "SELECT count(*) FROM certificates WHERE purpose = 'gate' AND dns_name = 's1.store.nuntius.internal' AND anchor = 'service'"); n != 1 {
 		t.Errorf("%d gate rows recorded", n)
 	}
 	// The control server's gate certificate comes from serve (CD34).
@@ -166,7 +166,7 @@ func TestIssueRefused(t *testing.T) {
 		role    string
 	}{
 		{"s1", pki.PurposeEdgeDovecot, ""},
-		{"s1", pki.PurposeKeepiaEdge, ""},
+		{"s1", pki.PurposeNuntiusEdge, ""},
 		{"s1", pki.PurposeGate, pki.RoleEdge},
 		{"c1", pki.PurposeGate, pki.RoleControl},
 		{"s1", pki.PurposeStore, ""},
@@ -315,7 +315,7 @@ func mailboxStore(t *testing.T, e *env, server string) {
 	if _, err := e.st.CreateDomain(ctx, "example.org", "acme"); err != nil && !errors.Is(err, store.ErrExists) {
 		t.Fatal(err)
 	}
-	gate := server + ".store.keepia.internal"
+	gate := server + ".store.nuntius.internal"
 	if _, err := e.st.CreateStore(ctx, store.NewStore{Server: server, GateName: gate, GateIPv4: netip.MustParseAddr("192.0.2.10"), EgressPort: 2000}); err != nil {
 		t.Fatal(err)
 	}

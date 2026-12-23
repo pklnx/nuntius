@@ -63,22 +63,22 @@ func ParseFlags(args []string, release string) (Config, error) {
 	private := f.String("private-net", "", "local role private CIDRs")
 	mesh := f.String("mesh-net", "", "store mesh CIDRs for route validation only")
 	f.StringVar(&c.EdgeGateIP, "edge-gate-ipv4", "", "pinned edge private IPv4")
-	f.StringVar(&c.IdentityDir, "identity-dir", "/var/lib/keepia/agent-identity", "private identity directory")
-	f.StringVar(&c.JournalDir, "journal-dir", "/var/lib/keepia/agent-journal", "private journal directory")
-	f.StringVar(&c.StagingDir, "staging-dir", "/var/lib/keepia/agent-staging", "private staging directory")
+	f.StringVar(&c.IdentityDir, "identity-dir", "/var/lib/nuntius/agent-identity", "private identity directory")
+	f.StringVar(&c.JournalDir, "journal-dir", "/var/lib/nuntius/agent-journal", "private journal directory")
+	f.StringVar(&c.StagingDir, "staging-dir", "/var/lib/nuntius/agent-staging", "private staging directory")
 	f.StringVar(&c.TokenFile, "token-file", "", "private token file; never a token value")
 	paths := map[Volume]*string{}
 	status := map[Volume]*string{}
 	for _, v := range []Volume{StoreGate, EdgeGate, EdgeReplica, EdgeDovecot, StoreDovecot} {
-		paths[v] = f.String(string(v)+"-dir", "/var/lib/keepia/"+string(v), "fixed role output directory")
+		paths[v] = f.String(string(v)+"-dir", "/var/lib/nuntius/"+string(v), "fixed role output directory")
 	}
 	for _, v := range []Volume{StoreGate, EdgeGate} {
-		status[v] = f.String(string(v)+"-status-dir", "/var/lib/keepia/"+string(v)+"-status", "private gate status directory")
+		status[v] = f.String(string(v)+"-status-dir", "/var/lib/nuntius/"+string(v)+"-status", "private gate status directory")
 	}
 	api := map[Volume]*string{}
 	imap := map[Volume]*string{}
 	for _, v := range []Volume{EdgeDovecot, StoreDovecot} {
-		api[v] = f.String(string(v)+"-api", "/run/keepia/"+string(v)+"-api/doveadm.sock", "doveadm HTTP API socket of the role's Dovecot")
+		api[v] = f.String(string(v)+"-api", "/run/nuntius/"+string(v)+"-api/doveadm.sock", "doveadm HTTP API socket of the role's Dovecot")
 		imap[v] = f.String(string(v)+"-imap", "", "private IP literal of the role's Dovecot plain IMAP listener (port 143)")
 	}
 	if err := f.Parse(args); err != nil {

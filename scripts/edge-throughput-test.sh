@@ -1,7 +1,7 @@
 #!/bin/bash
 # Login throughput of the edge service (pklnx/nuntius#34, plan "Login
 # throughput"): internal/edge's TestEdgeThroughput, compiled from this
-# checkout, in a fresh container per variant with keepia-edge's budget
+# checkout, in a fresh container per variant with nuntius-edge's budget
 # (384 MiB without swap, 2 CPUs, pids 128, GOMAXPROCS=2), run in the
 # verified Keepia image (an ID; nothing is pulled or built into an image).
 #
@@ -12,14 +12,14 @@
 # variant above 90 % of the memory limit fails by design). Prints one
 # edge_throughput line per variant.
 set -euo pipefail
-: "${KEEPIA_EDGE_TEST_IMAGE:?set the verified Keepia image ID}"
-[[ $KEEPIA_EDGE_TEST_IMAGE =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'verified image ID required' >&2; exit 1; }
+: "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Keepia image ID}"
+[[ $NUNTIUS_EDGE_TEST_IMAGE =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'verified image ID required' >&2; exit 1; }
 production=2:gc:256
-variants=${KEEPIA_EDGE_TUNING_VARIANTS:-"1:os:256 1:gc:256 2:os:256 2:gc:256 2:gc:320"}
-logins=${KEEPIA_EDGE_THROUGHPUT:-60}
+variants=${NUNTIUS_EDGE_TUNING_VARIANTS:-"1:os:256 1:gc:256 2:os:256 2:gc:256 2:gc:320"}
+logins=${NUNTIUS_EDGE_THROUGHPUT:-60}
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-name="keepia-edge-throughput-$$"
+name="nuntius-edge-throughput-$$"
 cleanup() {
   docker rm -f "$name" >/dev/null 2>&1 || true
   rm -rf "$tmp"
@@ -36,8 +36,8 @@ for variant in $variants; do
   docker run --name "$name" --pull never --network none --cap-drop ALL --security-opt no-new-privileges \
     --user 65532:65532 --read-only --memory 384m --memory-swap 384m --cpus 2 --pids-limit 128 \
     --tmpfs /tmp:rw,noexec,nosuid,size=16m,mode=1777 \
-    -e GOMAXPROCS=2 -e "GOMEMLIMIT=${limit}MiB" -e "KEEPIA_EDGE_THROUGHPUT=$logins" -e "KEEPIA_EDGE_WORKERS=$workers" -e "KEEPIA_EDGE_FREE=$free" \
-    -v "$tmp/edge-test:/edge-test:ro" --entrypoint /edge-test "$KEEPIA_EDGE_TEST_IMAGE" \
+    -e GOMAXPROCS=2 -e "GOMEMLIMIT=${limit}MiB" -e "NUNTIUS_EDGE_THROUGHPUT=$logins" -e "NUNTIUS_EDGE_WORKERS=$workers" -e "NUNTIUS_EDGE_FREE=$free" \
+    -v "$tmp/edge-test:/edge-test:ro" --entrypoint /edge-test "$NUNTIUS_EDGE_TEST_IMAGE" \
     -test.run '^TestEdgeThroughput$' -test.count=1 -test.timeout=300s -test.v >"$tmp/result.log" 2>&1 || rc=$?
   state=$(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' "$name")
   docker rm -f "$name" >/dev/null

@@ -127,13 +127,13 @@ func runDoveconf(t *testing.T, config []byte, args ...string) string {
 	if err := os.Chmod(etc, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for name, data := range map[string][]byte{"dovecot.conf": config, "keepia.lua": productionFile(t, "keepia.lua")} {
+	for name, data := range map[string][]byte{"dovecot.conf": config, "nuntius.lua": productionFile(t, "nuntius.lua")} {
 		if err := os.WriteFile(filepath.Join(etc, name), data, 0o644); err != nil { // #nosec G306 -- synthetic fixture configuration
 			t.Fatal(err)
 		}
 	}
 	return must(t, append([]string{"run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--user", "1000:1000", "--memory", "128m", "--pids-limit", "32", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "-e", "KEEPIA_DOVECOT_LISTEN=127.0.0.1",
+		"--user", "1000:1000", "--memory", "128m", "--pids-limit", "32", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "-e", "NUNTIUS_DOVECOT_LISTEN=127.0.0.1",
 		"-v", etc + ":/etc/dovecot:ro", "--entrypoint", "doveconf", image, "-c", "/etc/dovecot/dovecot.conf"}, args...)...)
 }
 
@@ -308,7 +308,7 @@ func newTestPKI(t *testing.T) testPKI {
 	}
 	now := time.Now()
 	caKey, _ := key()
-	caTmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "keepia-49 test CA"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
+	caTmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "nuntius-49 test CA"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
 	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
 	if err != nil {
@@ -327,8 +327,8 @@ func newTestPKI(t *testing.T) testPKI {
 	}
 	var p testPKI
 	p.ca = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
-	p.serverCert, p.serverKey = leaf(2, "s1.store.keepia.internal", x509.ExtKeyUsageServerAuth)
-	p.clientCert, p.clientKey = leaf(3, "edge.keepia.internal", x509.ExtKeyUsageClientAuth)
+	p.serverCert, p.serverKey = leaf(2, "s1.store.nuntius.internal", x509.ExtKeyUsageServerAuth)
+	p.clientCert, p.clientKey = leaf(3, "edge.nuntius.internal", x509.ExtKeyUsageClientAuth)
 	return p
 }
 
@@ -400,25 +400,25 @@ service managesieve-login {
 `
 
 // privilegesFixture is the doveadm listener in pklnx/nuntius#49's design 5
-// form (root, group keepia-dovecot-api, 0660, in a root:2528 0750
+// form (root, group nuntius-dovecot-api, 0660, in a root:2528 0750
 // directory) and #2's lifecycle setting, appended to the production file.
 const privilegesFixture = `
 # Fixture of TestEdgeDovecotPrivileges (never production).
 shutdown_clients = no
 doveadm_api_key = @KEY@
 service doveadm {
-  unix_listener /run/keepia/dovecot-api/doveadm.sock {
+  unix_listener /run/nuntius/dovecot-api/doveadm.sock {
     type = http
     user = root
-    group = keepia-dovecot-api
+    group = nuntius-dovecot-api
     mode = 0660
   }
 }
 `
 
 // TestEdgeDovecotPrivileges runs the production configuration under the
-// production runtime against the real keepia-edge and a TLS store Dovecot
-// that accepts the master user, with the agent's files (keepia.conf with a
+// production runtime against the real nuntius-edge and a TLS store Dovecot
+// that accepts the master user, with the agent's files (nuntius.conf with a
 // greeting marker and the CA, the client key) and a doveadm socket in
 // pklnx/nuntius#49's form on read-only and fixture mounts. It checks the
 // process table and replays every process identity (-mode identities), the
@@ -429,7 +429,7 @@ service doveadm {
 func TestEdgeDovecotPrivileges(t *testing.T) {
 	image := dovecotImage(t)
 	e := startEdgeService(t)
-	// keepia-edge routes every store through the edge gate's address
+	// nuntius-edge routes every store through the edge gate's address
 	// (startEdgeService: 172.30.1.2); the TLS store stands in for the gate
 	// there, on an internal network of the test.
 	network := fixtureName("net")
@@ -449,7 +449,7 @@ func TestEdgeDovecotPrivileges(t *testing.T) {
 	for name, data := range map[string][]byte{
 		"dovecot.conf": []byte(strings.ReplaceAll(storeConfig, "@LISTEN@", storeIP)),
 		"store.crt":    pki.serverCert, "store.key": pki.serverKey,
-		"master": []byte("keepia-master:{PLAIN}" + master + "\n"),
+		"master": []byte("nuntius-master:{PLAIN}" + master + "\n"),
 		"users":  []byte(fmt.Sprintf("one@example.test:{PLAIN}%s::::::\nunicode@example.test:{PLAIN}%s::::::\n", unused, unused)),
 	} {
 		if err := os.WriteFile(filepath.Join(store, name), data, 0o644); err != nil { // #nosec G306 -- synthetic test fixture
@@ -469,14 +469,14 @@ func TestEdgeDovecotPrivileges(t *testing.T) {
 	})
 	waitLog(t, storeName, "starting up")
 
-	marker := "keepia-49-" + randomHex(t, 8)
+	marker := "nuntius-49-" + randomHex(t, 8)
 	agent := newVolume(t, "agent")
-	keepiaConf := fmt.Sprintf("login_greeting = %s\nssl_client_ca_file = /var/lib/keepia/edge-dovecot/ca.pem\nssl_client_cert_file = /var/lib/keepia/edge-dovecot/client.crt\nssl_client_key_file = /var/lib/keepia/edge-dovecot/client.key\n", marker)
+	nuntiusConf := fmt.Sprintf("login_greeting = %s\nssl_client_ca_file = /var/lib/nuntius/edge-dovecot/ca.pem\nssl_client_cert_file = /var/lib/nuntius/edge-dovecot/client.crt\nssl_client_key_file = /var/lib/nuntius/edge-dovecot/client.key\n", marker)
 	initVolume(t, agent, "65532:1000", "0750", map[string]fixtureFile{
-		"keepia.conf": {[]byte(keepiaConf), "0640", "65532:1000"},
-		"ca.pem":      {pki.ca, "0640", "65532:1000"},
-		"client.crt":  {pki.clientCert, "0640", "65532:1000"},
-		"client.key":  {pki.clientKey, "0640", "65532:1000"},
+		"nuntius.conf": {[]byte(nuntiusConf), "0640", "65532:1000"},
+		"ca.pem":       {pki.ca, "0640", "65532:1000"},
+		"client.crt":   {pki.clientCert, "0640", "65532:1000"},
+		"client.key":   {pki.clientKey, "0640", "65532:1000"},
 	})
 	api := apiVolume(t)
 	apiKey := randomHex(t, 16)
@@ -490,7 +490,7 @@ func TestEdgeDovecotPrivileges(t *testing.T) {
 	}
 	audit := func(when string) {
 		t.Helper()
-		out := must(t, "exec", p.name, "/probe", "-mode", "identities", "-user", "one@example.test", "-api-socket", "/run/keepia/dovecot-api/doveadm.sock",
+		out := must(t, "exec", p.name, "/probe", "-mode", "identities", "-user", "one@example.test", "-api-socket", "/run/nuntius/dovecot-api/doveadm.sock",
 			"-api-key", base64.StdEncoding.EncodeToString([]byte(apiKey)))
 		t.Logf("%s: %s", when, out)
 		if !strings.Contains(out, "auth_workers_with_2526=") || strings.Contains(out, "auth_workers_with_2526=0 ") {
@@ -545,7 +545,7 @@ func TestEdgeDovecotPrivileges(t *testing.T) {
 	one := session("one@example.test", "short")
 	two := session("unicode@example.test", "päss🔐")
 	if logs := must(t, "logs", one); !regexp.MustCompile(`(?m)^greeting \* OK .*`+marker+`$`).MatchString(logs) || !strings.Contains(logs, "login a OK") {
-		t.Fatalf("the greeting lacks keepia.conf's marker or the login failed: %s", logs)
+		t.Fatalf("the greeting lacks nuntius.conf's marker or the login failed: %s", logs)
 	}
 	noops := func(name string) int {
 		n := 0
@@ -602,7 +602,7 @@ func TestEdgeDovecotPrivileges(t *testing.T) {
 		t.FailNow()
 	}
 	// On a reload the master takes its settings from the config process,
-	// which reads keepia.conf: the whole audit again, on the processes of
+	// which reads nuntius.conf: the whole audit again, on the processes of
 	// the new generation (an LMTP lookup starts its auth worker).
 	if f := fields(p.auth("lookup", "lmtp", "one@example.test", "", 0)); f["port"] != "20002" {
 		t.Fatalf("LMTP lookup after the reload: %v", f)

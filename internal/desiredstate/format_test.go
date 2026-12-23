@@ -34,7 +34,7 @@ func TestStoreCertificateMustMatchPublishedGate(t *testing.T) {
 	if err := validateCerts(certs, trust, 1, "store", profile.DNSName, now); err != nil {
 		t.Fatalf("matching certificate: %v", err)
 	}
-	if err := validateCerts(certs, trust, 1, "store", "store-two.store.keepia.internal", now); err == nil {
+	if err := validateCerts(certs, trust, 1, "store", "store-two.store.nuntius.internal", now); err == nil {
 		t.Fatal("a valid certificate for another gate was accepted")
 	}
 }

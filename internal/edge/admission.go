@@ -21,7 +21,7 @@ const (
 	cryptoWorkers = 2
 	// memoryLimit is the Go memory limit the edge needs when the environment
 	// sets none: with the verifications' 64 MiB arrays left to the garbage
-	// collector, the limit is what keeps the heap below keepia-edge's
+	// collector, the limit is what keeps the heap below nuntius-edge's
 	// 384 MiB container limit.
 	memoryLimit = 256 << 20
 	// authIdleTimeout is far above the Lua client's 1 s idle close, so the

@@ -132,7 +132,7 @@ def main():
     (output / "source.sha256").write_text(listing(destination))
     (output / "identity.txt").write_text(
         "upstream=0cbb641e3e88d1616c2e8c1ff109c67c0985ddc6\n"
-        "abi=2.4.ABIv5-keepia-foundation-v1\n"
+        "abi=2.4.ABIv5-nuntius-foundation-v1\n"
         "lifetime-capability=none\npatch-series-sha256=" + digest(series.encode()) + "\n")
 
 

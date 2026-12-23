@@ -43,7 +43,7 @@ echo "# Sources of Keepia Mail 99.0.0" > "$tmp/SOURCES.md"
 compose_config() {
 	d=$1
 	shift
-	COMPOSE_PROFILES=control,edge,store,filter,groupware KEEPIA_POSTGRES_PASSWORD=x \
+	COMPOSE_PROFILES=control,edge,store,filter,groupware NUNTIUS_POSTGRES_PASSWORD=x \
 		docker compose --project-directory "$d" -f "$d/docker-compose.yml" --env-file "$d/.env.example" config "$@"
 }
 
@@ -57,10 +57,10 @@ if sh "$bundle" 99.0.0 "$out" "$tmp/shuffled.txt" "$tmp/SOURCES.md" > "$tmp/log"
 else
 	fail "bundle 99.0.0" "$(cat "$tmp/log")"
 fi
-tarball=$out/keepia-mail-99.0.0.tar.gz
+tarball=$out/nuntius-99.0.0.tar.gz
 mkdir "$tmp/x"
 tar -xzf "$tarball" -C "$tmp/x"
-b=$tmp/x/keepia-mail
+b=$tmp/x/nuntius
 
 # Every own image by digest, every upstream image unchanged.
 images=$(compose_config "$b" --images | sort -u)
@@ -70,7 +70,7 @@ for n in $names; do
 	*) fail "image $n" "not pinned: $images" ;;
 	esac
 done
-upstream=$(COMPOSE_PROFILES=control,edge,store,filter,groupware KEEPIA_POSTGRES_PASSWORD=x \
+upstream=$(COMPOSE_PROFILES=control,edge,store,filter,groupware NUNTIUS_POSTGRES_PASSWORD=x \
 	docker compose --project-directory "$repo" -f "$repo/docker-compose.yml" --env-file "$repo/.env.example" config --images | grep '@sha256:' | sort -u)
 own=$(printf '%s\n' "$images" | grep -c '^ghcr.io/keepia/mail')
 if [ "$(printf '%s\n' "$images" | grep -v '^ghcr.io/keepia/mail' | sort -u)" = "$upstream" ] && [ "$own" -eq 6 ]; then
@@ -84,10 +84,10 @@ else
 	fail "no build" "a service has build"
 fi
 # The override variable stays: a verified local ID replaces the default.
-if KEEPIA_POSTFIX_IMAGE=sha256:abc compose_config "$b" --images | grep -qx 'sha256:abc'; then
+if NUNTIUS_POSTFIX_IMAGE=sha256:abc compose_config "$b" --images | grep -qx 'sha256:abc'; then
 	pass
 else
-	fail "override" "KEEPIA_POSTFIX_IMAGE does not replace the image"
+	fail "override" "NUNTIUS_POSTFIX_IMAGE does not replace the image"
 fi
 
 # All six artifacts are recorded, and the three Dovecot consumers run this
@@ -97,20 +97,20 @@ for service in edge-addresses edge-dovecot store-dovecot; do
 	if [ "$(compose_config "$b" --format json | jq -r --arg s "$service" '.services[$s].image')" = "ghcr.io/keepia/mail-dovecot:99.0.0@$(digest mail-dovecot)" ]; then pass; else fail "mail-dovecot $service" "not this release's mail-dovecot"; fi
 done
 if printf '%s\n' "$images" | grep -v '^ghcr.io/keepia/' | grep -qi dovecot; then fail "vendor Dovecot" "$images"; else pass; fi
-if KEEPIA_DOVECOT_IMAGE=sha256:abc compose_config "$b" --images | grep -qx 'sha256:abc'; then
+if NUNTIUS_DOVECOT_IMAGE=sha256:abc compose_config "$b" --images | grep -qx 'sha256:abc'; then
 	pass
 else
-	fail "override" "KEEPIA_DOVECOT_IMAGE does not replace the image"
+	fail "override" "NUNTIUS_DOVECOT_IMAGE does not replace the image"
 fi
 
-# The exact file list, owner 0/0, km executable, SHA256SUMS.
+# The exact file list, owner 0/0, nuntius executable, SHA256SUMS.
 want_files=$(
 	cd "$repo"
-	echo keepia-mail
-	for f in .env.example LICENSE NOTICE README.txt SOURCES.md docker-compose.yml images.txt km; do
-		echo "keepia-mail/$f"
+	echo nuntius
+	for f in .env.example LICENSE NOTICE README.txt SOURCES.md docker-compose.yml images.txt nuntius; do
+		echo "nuntius/$f"
 	done
-	find deploy | sed 's|^|keepia-mail/|'
+	find deploy | sed 's|^|nuntius/|'
 )
 want_files=$(printf '%s\n' "$want_files" | sort)
 got_files=$(tar -tzf "$tarball" | sed 's|/$||' | sort)
@@ -127,14 +127,14 @@ if tar -tvzf "$tarball" | awk '{ print $2 }' | grep -vqx '0/0'; then
 else
 	pass
 fi
-if [ -x "$b/km" ] && cmp -s "$b/km" "$repo/km"; then pass; else fail "km" "not executable or changed"; fi
+if [ -x "$b/nuntius" ] && cmp -s "$b/nuntius" "$repo/nuntius"; then pass; else fail "nuntius" "not executable or changed"; fi
 for f in LICENSE NOTICE; do
 	if cmp -s "$b/$f" "$repo/$f"; then pass; else fail "$f" "missing or changed in the bundle"; fi
 done
 grep -q 'PolyForm Strict License 1.0.0' "$b/README.txt" && pass || fail "README" "no licence line"
 if (cd "$out" && sha256sum -c SHA256SUMS > /dev/null); then pass; else fail "SHA256SUMS" "does not match"; fi
 for f in .env.example docker-compose.yml; do
-	if grep -q 'KEEPIA_REGISTRY\|KEEPIA_VERSION' "$b/$f"; then fail "$f" "names KEEPIA_REGISTRY or KEEPIA_VERSION"; else pass; fi
+	if grep -q 'NUNTIUS_REGISTRY\|NUNTIUS_VERSION' "$b/$f"; then fail "$f" "names NUNTIUS_REGISTRY or NUNTIUS_VERSION"; else pass; fi
 done
 grep -q '^# Keepia Mail 99.0.0: https://github.com/pklnx/nuntius/releases/tag/v99.0.0$' "$b/docker-compose.yml" && pass || fail "header" "no version line"
 grep -q 'nothing here builds or pulls them' "$b/docker-compose.yml" && fail "header" "still says nothing pulls" || pass
@@ -147,12 +147,12 @@ grep -q '^EDGE_IPV4=192.0.2.10$' "$b/.env.example" && pass || fail ".env.example
 
 # A 0.x bundle carries the 0.x notes.
 if sh "$bundle" 0.1.0 "$tmp/dist0" "$digests" > "$tmp/log" 2>&1; then
-	r=$(tar -xzOf "$tmp/dist0/keepia-mail-0.1.0.tar.gz" keepia-mail/README.txt)
+	r=$(tar -xzOf "$tmp/dist0/nuntius-0.1.0.tar.gz" nuntius/README.txt)
 	case $r in
 	*"0.1.0 is not a working mail server"*"latest"*|*"latest"*"0.1.0 is not a working mail server"*) pass ;;
 	*) fail "0.x README" "$r" ;;
 	esac
-	tar -tzf "$tmp/dist0/keepia-mail-0.1.0.tar.gz" | grep -q SOURCES.md && fail "no SOURCES.md" "listed" || pass
+	tar -tzf "$tmp/dist0/nuntius-0.1.0.tar.gz" | grep -q SOURCES.md && fail "no SOURCES.md" "listed" || pass
 else
 	fail "bundle 0.1.0" "$(cat "$tmp/log")"
 fi
@@ -199,21 +199,21 @@ source_copy() {
 	s=$tmp/src-$1
 	mkdir -p "$s"
 	cp -R "$repo/deploy" "$s/deploy"
-	cp -p "$repo/km" "$repo/.env.example" "$repo/docker-compose.yml" "$repo/LICENSE" "$repo/NOTICE" "$s/"
+	cp -p "$repo/nuntius" "$repo/.env.example" "$repo/docker-compose.yml" "$repo/LICENSE" "$repo/NOTICE" "$s/"
 	echo "$s"
 }
 s=$(source_copy build)
 # A build: deeper than a service's own keys is not a build section the
 # rewrite drops; the final check must catch it.
 printf '  extra:\n    image: postgres:18.6-trixie@sha256:%064d\n    x-nested:\n      build: { context: x }\n' 0 >> "$s/docker-compose.yml"
-if KEEPIA_BUNDLE_SOURCE=$s sh "$bundle" 99.0.0 "$tmp/c1" "$digests" > "$tmp/log" 2>&1; then
+if NUNTIUS_BUNDLE_SOURCE=$s sh "$bundle" 99.0.0 "$tmp/c1" "$digests" > "$tmp/log" 2>&1; then
 	fail "counter-proof: leftover build" "accepted"
 else
 	grep -q 'still has a build:' "$tmp/log" && pass || fail "counter-proof: leftover build" "$(cat "$tmp/log")"
 fi
 s=$(source_copy digest)
-sed 's|\${KEEPIA_OLEFY_IMAGE:-\${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-olefy:\${KEEPIA_VERSION:-dev}}|${KEEPIA_OLEFY_IMAGE:-ghcr.io/keepia/mail-olefy:latest}|' "$repo/docker-compose.yml" > "$s/docker-compose.yml"
-if KEEPIA_BUNDLE_SOURCE=$s sh "$bundle" 99.0.0 "$tmp/c2" "$digests" > "$tmp/log" 2>&1; then
+sed 's|\${NUNTIUS_OLEFY_IMAGE:-\${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-olefy:\${NUNTIUS_VERSION:-dev}}|${NUNTIUS_OLEFY_IMAGE:-ghcr.io/keepia/mail-olefy:latest}|' "$repo/docker-compose.yml" > "$s/docker-compose.yml"
+if NUNTIUS_BUNDLE_SOURCE=$s sh "$bundle" 99.0.0 "$tmp/c2" "$digests" > "$tmp/log" 2>&1; then
 	fail "counter-proof: own image without a digest" "accepted"
 else
 	grep -q 'has no pinned mail-olefy' "$tmp/log" && pass || fail "counter-proof: own image without a digest" "$(cat "$tmp/log")"
@@ -225,7 +225,7 @@ fi
 # another service. Alter the real input, without a Docker runtime.
 vendor=dovecot/dovecot:2.4.5@sha256:43c14def08a57f25107593cbcf64a0a6fbae84a7b9de7aa038513c9b21e91914
 for service in edge-addresses edge-dovecot store-dovecot; do
-	for image in "$vendor" '${KEEPIA_DOVECOT_IMAGE:-ghcr.io/keepia/mail-dovecot:latest}'; do
+	for image in "$vendor" '${NUNTIUS_DOVECOT_IMAGE:-ghcr.io/keepia/mail-dovecot:latest}'; do
 		s=$(source_copy "$service")
 		awk -v service="$service" -v image="$image" '
 			$0 == "  " service ":" { change = 1 }
@@ -234,7 +234,7 @@ for service in edge-addresses edge-dovecot store-dovecot; do
 			skip && /^      / { next }
 			{ skip = 0; print }
 		' "$repo/docker-compose.yml" > "$s/docker-compose.yml"
-		if KEEPIA_BUNDLE_SOURCE=$s sh "$bundle" 99.0.0 "$tmp/guard-$service" "$digests" > "$tmp/log" 2>&1; then
+		if NUNTIUS_BUNDLE_SOURCE=$s sh "$bundle" 99.0.0 "$tmp/guard-$service" "$digests" > "$tmp/log" 2>&1; then
 			fail "mail-dovecot guard $service" "accepted $image"
 		else
 			grep -q "must run this release's mail-dovecot" "$tmp/log" && pass || fail "mail-dovecot guard $service" "$(cat "$tmp/log")"
@@ -243,7 +243,7 @@ for service in edge-addresses edge-dovecot store-dovecot; do
 done
 s=$(source_copy other)
 printf '  extra:\n    image: %s\n' "$vendor" >> "$s/docker-compose.yml"
-if KEEPIA_BUNDLE_SOURCE=$s sh "$bundle" 99.0.0 "$tmp/guard-other" "$digests" > "$tmp/log" 2>&1; then
+if NUNTIUS_BUNDLE_SOURCE=$s sh "$bundle" 99.0.0 "$tmp/guard-other" "$digests" > "$tmp/log" 2>&1; then
 	fail "mail-dovecot guard: vendor in another service" "accepted"
 else
 	grep -q "must run this release's mail-dovecot" "$tmp/log" && pass || fail "mail-dovecot guard: vendor in another service" "$(cat "$tmp/log")"
@@ -256,10 +256,10 @@ lic=$tmp/licences.txt
 for n in $names; do
 	echo "$n LicenseRef-PolyForm-Strict-1.0.0 AND GPL-2.0-or-later"
 done > "$lic"
-# KEEPIA_PREVIOUS_RELEASE_FILE: no .github/previous-release, as in a
+# NUNTIUS_PREVIOUS_RELEASE_FILE: no .github/previous-release, as in a
 # repository with a release tag.
 none=$tmp/no-previous-release
-if out=$(KEEPIA_PREVIOUS_RELEASE_FILE=$none sh "$notes" 0.2.0 0.1.0 "$digests" "$lic" 2>&1); then
+if out=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" 0.2.0 0.1.0 "$digests" "$lic" 2>&1); then
 	contains() {
 		case $out in
 		*"$2"*) pass ;;
@@ -286,7 +286,7 @@ if out=$(KEEPIA_PREVIOUS_RELEASE_FILE=$none sh "$notes" 0.2.0 0.1.0 "$digests" "
 else
 	fail "notes 0.2.0" "$out"
 fi
-out=$(KEEPIA_PREVIOUS_RELEASE_FILE=$none sh "$notes" 1.0.0 "" "$digests" "$lic")
+out=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" 1.0.0 "" "$digests" "$lic")
 case $out in
 *"not a working mail server"* | *"Upgrade from"* | *"public repository"*) fail "notes 1.0.0" "has the 0.x, upgrade or public-repository text" ;;
 *"This is the first release"*) pass ;;
@@ -304,7 +304,7 @@ notes_case() {
 	f=$tmp/previous-release-case
 	rm -f "$f"
 	[ "$content" = - ] || printf '%s\n' "$content" > "$f"
-	if ! o=$(KEEPIA_PREVIOUS_RELEASE_FILE=$f sh "$notes" 0.2.0 "$l" "$digests" "$lic" 2>&1); then
+	if ! o=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$f sh "$notes" 0.2.0 "$l" "$digests" "$lic" 2>&1); then
 		fail "notes: $name" "$o"
 		return
 	fi
@@ -339,7 +339,7 @@ notes_case "file, LAST empty" 0.1.0 "" first
 notes_case "empty file, LAST empty" "" "" first
 # Where the paragraph stands: after New installation, before Verify.
 printf '0.1.0\n' > "$tmp/previous-release-case"
-o=$(KEEPIA_PREVIOUS_RELEASE_FILE=$tmp/previous-release-case sh "$notes" 0.2.0 0.1.0 "$digests" "$lic")
+o=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$tmp/previous-release-case sh "$notes" 0.2.0 0.1.0 "$digests" "$lic")
 case $o in
 *"**New installation:**"*"$public"*"**Verify**"*) pass ;;
 *) fail "notes: paragraph place" "not between New installation and Verify" ;;

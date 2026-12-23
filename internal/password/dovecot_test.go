@@ -22,7 +22,7 @@ var verifiedImageID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // have no Docker dependency; CI calls scripts/edge-password-test.sh. Every
 // invocation is network-none with synthetic inputs and bounded memory.
 func TestDovecotInterop(t *testing.T) {
-	image := os.Getenv("KEEPIA_DOVECOT_TEST_IMAGE")
+	image := os.Getenv("NUNTIUS_DOVECOT_TEST_IMAGE")
 	if image == "" {
 		t.Skip("run scripts/edge-password-test.sh for mail-dovecot interoperability")
 	}

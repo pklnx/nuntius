@@ -212,7 +212,7 @@ func TestDesiredStateSchemaComponents(t *testing.T) {
 
 func TestDesiredStateSchemaRoutes(t *testing.T) {
 	d := newTestDB(t)
-	setup := desiredSchemaServers + `INSERT INTO stores (server_id, gate_name) VALUES (11,'schema-one.store.keepia.internal');`
+	setup := desiredSchemaServers + `INSERT INTO stores (server_id, gate_name) VALUES (11,'schema-one.store.nuntius.internal');`
 	desiredSchemaFields(t, d, "stores", setup, []desiredSchemaField{
 		{"joining route", "egress_port = %s", []string{"NULL", "4", "20000", "29996", "65532"}, []string{"1", "20001", "65533", "65534", "65535", "65536", "0", "-4"}, ""},
 	})
@@ -291,7 +291,7 @@ func TestDesiredStateSchemaMigrationRoundTrip(t *testing.T) {
 	for _, sql := range []string{
 		desiredSchemaComponent, desiredSchemaPublication,
 		`INSERT INTO server_desired_config VALUES (11,'192.0.2.11')`,
-		`INSERT INTO stores (server_id,gate_name,egress_port) VALUES (11,'schema-one.store.keepia.internal',65532)`,
+		`INSERT INTO stores (server_id,gate_name,egress_port) VALUES (11,'schema-one.store.nuntius.internal',65532)`,
 		`UPDATE desired_state_head SET data_revision=2,published_revision=2,generation=1,published_at=now()`,
 	} {
 		if _, err := d.conn.Exec(ctx, sql); err != nil {
@@ -340,7 +340,7 @@ func TestDesiredStateSchemaRefusesExistingInvalidRoutes(t *testing.T) {
 			cancel()
 			t.Fatal(err)
 		}
-		if _, err = d.conn.Exec(ctx, `INSERT INTO stores (server_id,gate_name,egress_port) VALUES (11,'unchanged-route.store.keepia.internal',$1)`, port); err != nil {
+		if _, err = d.conn.Exec(ctx, `INSERT INTO stores (server_id,gate_name,egress_port) VALUES (11,'unchanged-route.store.nuntius.internal',$1)`, port); err != nil {
 			cancel()
 			t.Fatal(err)
 		}

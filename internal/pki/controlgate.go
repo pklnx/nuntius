@@ -14,7 +14,7 @@ import (
 
 // IssueControlGate issues the control gate's server certificate (CD34):
 // a new P-256 key and a leaf of the service anchor with serverAuth, the
-// one DNS SAN control.keepia.internal and no URI SAN, valid 30 days. It
+// one DNS SAN control.nuntius.internal and no URI SAN, valid 30 days. It
 // records the leaf with no server (purpose control-gate) and returns the
 // leaf and its key. Only serve calls it, for the bundle it writes into
 // the volume control-gate-pki; IssueForServer never issues this name.

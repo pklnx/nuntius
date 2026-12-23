@@ -23,20 +23,20 @@ import (
 const KEKSize = 32
 
 // kekPrefix starts the KEK file's one line (CD1).
-const kekPrefix = "keepia-kek-v1 "
+const kekPrefix = "nuntius-kek-v1 "
 
 // kekFileMax bounds what the loader reads of a KEK file.
 const kekFileMax = 128
 
 // HKDF labels of the KEK's uses (CD2, CD3). Every use gets its own;
-// keepia-mail/v1/quarantine is reserved for §12's derived quarantine key.
+// nuntius/v1/quarantine is reserved for §12's derived quarantine key.
 const (
-	labelKEKID   = "keepia-mail/v1/kek-id"
-	labelSecrets = "keepia-mail/v1/secrets" //nolint:gosec // G101: an HKDF label, not a credential
+	labelKEKID   = "nuntius/v1/kek-id"
+	labelSecrets = "nuntius/v1/secrets" //nolint:gosec // G101: an HKDF label, not a credential
 )
 
 // KEKID identifies a KEK without revealing it: 16 bytes of HKDF-SHA256 of
-// the KEK with the label keepia-mail/v1/kek-id (CD3).
+// the KEK with the label nuntius/v1/kek-id (CD3).
 type KEKID [16]byte
 
 // String is the id in hex.
@@ -75,7 +75,7 @@ func GenerateKEK() (*KEK, error) {
 }
 
 // fileContent is the KEK file's content: one line,
-// keepia-kek-v1 <base64url without padding of the 32 bytes>.
+// nuntius-kek-v1 <base64url without padding of the 32 bytes>.
 func (k *KEK) fileContent() []byte {
 	return []byte(kekPrefix + base64.RawURLEncoding.EncodeToString(k.key[:]) + "\n")
 }

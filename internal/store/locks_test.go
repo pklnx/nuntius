@@ -120,7 +120,7 @@ func TestRowShareLocks(t *testing.T) {
 		t.Errorf("server remove after the rollback: %v", err)
 	}
 
-	rollback = openTx(t, d, "INSERT INTO stores (server_id, gate_name) VALUES ($1, 'srv4.store.keepia.internal')", f.srv4)
+	rollback = openTx(t, d, "INSERT INTO stores (server_id, gate_name) VALUES ($1, 'srv4.store.nuntius.internal')", f.srv4)
 	err = d.short.SetServerRoles(ctx, "srv4", []string{"edge"})
 	wantLockTimeout(t, "roles update during a store insert (T8's server FOR SHARE)", err)
 	rollback()
@@ -278,7 +278,7 @@ func TestReadCommittedRequired(t *testing.T) {
 		runRuleCases(t, raw, []ruleCase{
 			{"T1 domain, " + level, []string{"SET TRANSACTION ISOLATION LEVEL " + level, "INSERT INTO domains (group_id, name) SELECT id, 'example.cc' FROM customer_groups WHERE name = 'acme'"}, true, "25001", "read_committed_required"},
 			{"T1 alias domain, " + level, []string{"SET TRANSACTION ISOLATION LEVEL " + level, "INSERT INTO alias_domains (name, domain_id) SELECT 'example.cc', id FROM domains WHERE name = 'example.org'"}, true, "25001", "read_committed_required"},
-			{"T5 mailbox, " + level, []string{"SET TRANSACTION ISOLATION LEVEL " + level, "INSERT INTO mailboxes (domain_id, local_part, password_hash, quota_bytes, store_id) SELECT id, 'grace', '" + testHash + "', 0, (SELECT id FROM stores WHERE gate_name = 'srv1.store.keepia.internal') FROM domains WHERE name = 'example.org'"}, true, "25001", "read_committed_required"},
+			{"T5 mailbox, " + level, []string{"SET TRANSACTION ISOLATION LEVEL " + level, "INSERT INTO mailboxes (domain_id, local_part, password_hash, quota_bytes, store_id) SELECT id, 'grace', '" + testHash + "', 0, (SELECT id FROM stores WHERE gate_name = 'srv1.store.nuntius.internal') FROM domains WHERE name = 'example.org'"}, true, "25001", "read_committed_required"},
 			{"T5 alias, " + level, []string{"SET TRANSACTION ISOLATION LEVEL " + level, "INSERT INTO aliases (domain_id, local_part) SELECT id, 'grace' FROM domains WHERE name = 'example.org'"}, true, "25001", "read_committed_required"},
 			{"T6 target removal, " + level, []string{"SET TRANSACTION ISOLATION LEVEL " + level, "DELETE FROM alias_targets WHERE alias_id = (SELECT id FROM aliases WHERE local_part = 'info')"}, true, "25001", "read_committed_required"},
 			{"T8 roles, " + level, []string{"SET TRANSACTION ISOLATION LEVEL " + level, "UPDATE servers SET roles = '{store,edge}' WHERE name = 'srv4'"}, true, "25001", "read_committed_required"},

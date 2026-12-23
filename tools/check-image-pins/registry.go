@@ -546,7 +546,7 @@ func lsRemote() ([]byte, error) {
 	if git, err = filepath.Abs(git); err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp("", "keepia-ls-remote-")
+	dir, err := os.MkdirTemp("", "nuntius-ls-remote-")
 	if err != nil {
 		return nil, err
 	}

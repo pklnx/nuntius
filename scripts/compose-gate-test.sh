@@ -68,21 +68,21 @@ gate_init() {
  CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$gate_tmp/gate-probe" ./tools/gate-probe || return 1
  echo "gate probe architecture: host=$(uname -m) go=$(go env GOARCH)"
  for phase in write readonly; do
-  primitive_mount="${project}_agent-primitive-test:/var/lib/keepia/gate"
+  primitive_mount="${project}_agent-primitive-test:/var/lib/nuntius/gate"
   [ "$phase" != readonly ] || primitive_mount+=":ro"
   timeout 30 docker run --rm --pull never --network none --cap-drop ALL \
    --security-opt no-new-privileges:true --user 65532:1000 --read-only \
    --entrypoint /gate-probe -v "$gate_tmp/gate-probe:/gate-probe:ro" \
-   -v "$primitive_mount" "$(jq -r '.services.keepia.image' <<<"$config")" \
-   -mode primitives -state /var/lib/keepia/gate -phase "$phase" || return 1
+   -v "$primitive_mount" "$(jq -r '.services.nuntius.image' <<<"$config")" \
+   -mode primitives -state /var/lib/nuntius/gate -phase "$phase" || return 1
  done
 
- docker create --name "${project}-gate-state-init" --pull never --network none --cap-drop ALL --user 65532:65532 --read-only -v "${project}_gate-test-state:/var/lib/keepia/gate" "$(jq -r '.services.keepia.image' <<<"$config")" healthcheck >/dev/null || return 1
+ docker create --name "${project}-gate-state-init" --pull never --network none --cap-drop ALL --user 65532:65532 --read-only -v "${project}_gate-test-state:/var/lib/nuntius/gate" "$(jq -r '.services.nuntius.image' <<<"$config")" healthcheck >/dev/null || return 1
  docker rm "${project}-gate-state-init" >/dev/null
  helper --network none --user 65532:1000 --entrypoint sh -v "${project}_gate-test-state:/state" "$helper_image" -c 'chgrp 1000 /state;chmod 0750 /state' || return 1
  for s in store-gate edge-gate; do
   c=$(container "$s")
-  output=$(docker exec "$c" /usr/local/bin/keepia-mail healthcheck 2>&1) || return 1
+  output=$(docker exec "$c" /usr/local/bin/nuntius healthcheck 2>&1) || return 1
   gate_log_wait "$c" 'waiting for material' || { docker logs --tail 100 "$c"; return 1; }
   if docker logs "$c" 2>&1 | grep -q 'applied generation'; then fail "material precondition: $s was already provisioned"; return 1; fi
   if [ "$s" = store-gate ] && socket_tables "$c" | grep -Eq ':(1BE7|1BC6|1B70) '; then fail "waiting store gate opened ingress"; return 1; fi
@@ -124,10 +124,10 @@ gate_mounts() {
   for other in "${expected_services[@]}" "${oneshot_services[@]}"; do
    if docker inspect "$(container "$other")" | jq -e --arg v "$v" '.[0].Mounts[]|select(.Name==$v)' >/dev/null; then mounted_by+="$other "; fi
   done
-  expected="$s ";[ "$s" != control-gate ] || expected='keepia control-gate '
+  expected="$s ";[ "$s" != control-gate ] || expected='nuntius control-gate '
   [ "$mounted_by" = "$expected" ] || fail "test 18: $v mounted by [$mounted_by], want [$expected]"
   got=$(docker inspect "$c" | jq -r --arg v "$v" '.[0].Mounts[]|select(.Name==$v)|"\(.Destination) \(.RW)"')
-  expected='/var/lib/keepia/gate false';[ "$s" != control-gate ] || expected='/var/lib/keepia/control-gate false'
+  expected='/var/lib/nuntius/gate false';[ "$s" != control-gate ] || expected='/var/lib/nuntius/control-gate false'
   [ "$got" = "$expected" ] || fail "test 18: $s mount [$got], want [$expected]"
   modes=$(helper --network none --user 65532:65532 --entrypoint stat -v "$v:/g:ro" "$helper_image" -c '%a %u' /g)
   [ "$modes" = '700 65532' ] || fail "test 18: $v root [$modes]"
@@ -137,7 +137,7 @@ gate_mounts() {
   done
   [ "$mounted_by" = "$s " ] || fail "test 18: status $v mounted by [$mounted_by], want [$s ]"
   got=$(docker inspect "$c" | jq -r --arg v "$v" '.[0].Mounts[]|select(.Name==$v)|"\(.Destination) \(.RW)"')
-  [ "$got" = '/var/lib/keepia/gate-status true' ] || fail "test 18: status mount [$got]"
+  [ "$got" = '/var/lib/nuntius/gate-status true' ] || fail "test 18: status mount [$got]"
   modes=$(helper --network none --user 65532:65532 --entrypoint stat -v "$v:/g:ro" "$helper_image" -c '%a %u' /g /g/status.sock)
   [ "$modes" = $'700 65532\n600 65532' ] || fail "test 18: status modes [$modes]"
 
@@ -145,7 +145,7 @@ gate_mounts() {
  got=$(helper --network none --user 65532:65532 --entrypoint sh -v "${project}_edge-gate-pki:/g:ro" "$helper_image" -c 'find /g -type f -exec grep -l "PRIVATE KEY" {} +') || true
  [ -z "$got" ] && pass 'test 18: edge material has no private key' || fail "test 18: edge key material in $got"
  # Scan the image directory as well, without opening another role's volume.
- if docker cp "$(container edge-gate):/var/lib/keepia" - | tar -xOf - 2>/dev/null | grep -q 'PRIVATE KEY'; then fail 'test 18: private key in edge image directory';fi
+ if docker cp "$(container edge-gate):/var/lib/nuntius" - | tar -xOf - 2>/dev/null | grep -q 'PRIVATE KEY'; then fail 'test 18: private key in edge image directory';fi
  trusted=$(docker exec "$(container store-dovecot)" doveconf -h login_trusted_networks)
  expected="$(jq -r '.services["store-gate"].networks["store-private"].ipv4_address' <<<"$config")/32 $(jq -r '.services["store-gate"].networks["store-private"].ipv6_address' <<<"$config")/128"
  [ "$trusted" = "$expected" ] && pass "test 18: exact trusted gate addresses $trusted" || fail "test 18: trusted [$trusted], want [$expected]"
@@ -237,16 +237,16 @@ gate_reload() {
  gate_probe "${project}_mesh" -mode check -phase refuse -address "$addr:7143" || fail 'test 20: new revoked handshake accepted'
  gate_publish 3 || fail 'test 20: publish invalid generation'
  gate_log_wait "$c" 'generation 3 refused' || fail 'test 20: invalid generation accepted'
- docker exec "$c" /usr/local/bin/keepia-mail healthcheck || fail 'test 20: invalid generation lost old valid material'
+ docker exec "$c" /usr/local/bin/nuntius healthcheck || fail 'test 20: invalid generation lost old valid material'
  gate_probe "${project}_mesh" -mode check -phase alive -address "$addr:7143" || fail 'test 20: old valid material stopped serving'
  gate_publish 4 || fail 'test 20: publish expired list'
  docker compose restart store-gate >/dev/null
  gate_log_wait "$c" 'applied generation 4' || fail 'test 20: restart expired material'
- if docker exec "$c" /usr/local/bin/keepia-mail healthcheck; then fail 'test 20: expired material reported healthy';fi
+ if docker exec "$c" /usr/local/bin/nuntius healthcheck; then fail 'test 20: expired material reported healthy';fi
  if client mesh tcp_open "$addr" 7143; then fail 'test 20: expired list left IMAP ingress open';fi
  gate_publish 5 || fail 'test 20: publish fresh list'
  gate_log_wait "$c" 'applied generation 5' || fail 'test 20: fresh material not applied'
- docker exec "$c" /usr/local/bin/keepia-mail healthcheck || fail 'test 20: fresh list did not restore health'
+ docker exec "$c" /usr/local/bin/nuntius healthcheck || fail 'test 20: fresh list did not restore health'
 }
 gate_checks() { gate_mounts;gate_matrix;gate_resources;gate_reload;gate_crl; }
 

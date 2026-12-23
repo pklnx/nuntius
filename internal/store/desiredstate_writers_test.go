@@ -201,7 +201,7 @@ func TestDesiredWriterCategoryAtomicity(t *testing.T) {
 			return d.st.SetServerRoles(ctx, "srv2", []string{"edge", "store"})
 		}},
 		{"store-create", func(ctx context.Context, d *testDB, _ fixture) error {
-			_, err := d.st.CreateStore(ctx, store.NewStore{Server: "srv4", GateName: "new.store.keepia.internal"})
+			_, err := d.st.CreateStore(ctx, store.NewStore{Server: "srv4", GateName: "new.store.nuntius.internal"})
 			return err
 		}},
 		{"store-state", func(ctx context.Context, d *testDB, f fixture) error {
@@ -222,7 +222,7 @@ func TestDesiredWriterCategoryAtomicity(t *testing.T) {
 			f := seed(t, d)
 			before, counts := desiredWriterSnapshot(t, d), desiredWriterCounts(t, d)
 			notifications := connect(t, d.url)
-			exec(t, notifications, "LISTEN keepia_desired_state; LISTEN desired_writer_barrier")
+			exec(t, notifications, "LISTEN nuntius_desired_state; LISTEN desired_writer_barrier")
 			nextNotification := func(want string) {
 				t.Helper()
 				wait, stop := context.WithTimeout(context.Background(), testwait.Limit(t))

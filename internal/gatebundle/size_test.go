@@ -36,7 +36,7 @@ func bundlePEMForSizeTest(t *testing.T, b *Bundle) []byte {
 		out = append(out, pem.EncodeToMemory(block)...)
 	}
 	for _, name := range sortedNames(b.Anchors) {
-		header := map[string]string{"Keepia-Anchor": string(name)}
+		header := map[string]string{"Nuntius-Anchor": string(name)}
 		out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Headers: header, Bytes: b.Anchors[name].Raw})...)
 		out = append(out, pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Headers: header, Bytes: b.Lists[name]})...)
 	}

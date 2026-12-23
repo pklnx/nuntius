@@ -45,7 +45,7 @@ const (
 	// waitingEvery repeats the WARN while no material has arrived (V4).
 	waitingEvery = time.Hour
 	// DefaultHealthAddr is where /healthz listens, so the image's
-	// HEALTHCHECK (keepia-mail healthcheck) works unchanged (G12).
+	// HEALTHCHECK (nuntius healthcheck) works unchanged (G12).
 	DefaultHealthAddr = "127.0.0.1:8080"
 )
 

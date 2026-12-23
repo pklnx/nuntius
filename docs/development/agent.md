@@ -1,6 +1,6 @@
 # Agent bootstrap and publication
 
-The `keepia-mail agent` command implements #136,
+The `nuntius agent` command implements #136,
 part 4 of #98 (plan comment 6932447448).
 It uses the accepted [agent API](agent-api.md), [publication primitives](agent-primitives.md)
 and [shared replica](edge-contracts.md). It has no database or KEK configuration.
@@ -15,7 +15,7 @@ The operator supplies a fixed server name, enabled `control,edge,store` roles,
 local role-gate IP literals, private/mesh prefixes and separate volume roots.
 Only configured private gates on ports 7400/7401 are dialed. A gate address in the
 mesh, a public address, DNS name, wildcard, redirect, proxy environment or overlapping
-volume root is refused. The control TLS name is always `control.keepia.internal`.
+volume root is refused. The control TLS name is always `control.nuntius.internal`.
 The command receives its token through `--token-file`; there is no token argument
 or environment input. The token parent must be private0700 and the file0600,
 regular, singly linked and owned by the process uid. An absent initial token
@@ -123,8 +123,8 @@ Cleanup replaces only known owned derived temporary files, never mailbox data.
 | Store gate | Existing `bundle.pem`0400 and `generation`0444; agent RW, only store gate RO |
 | Edge gate | Keyless `egress.json`0400 and `generation`0444; agent RW, only edge gate RO |
 | Edge replica | `identity.json`, `replica.json`, directory0700/files0400; agent RW, only shared edge consumer RO |
-| Edge Dovecot | `client.pem` combines its local key and certificate; `trust.pem`, `keepia.conf`; directory0750/group1000, files0440; only agent RW and edge Dovecot RO |
-| Store Dovecot | `users`, `master`, `mail-crypt-private.pem`, `mail-crypt-public.pem`, `trust.pem`, `keepia.conf`; directory0750/group1000, files0440; only agent RW and store Dovecot RO |
+| Edge Dovecot | `client.pem` combines its local key and certificate; `trust.pem`, `nuntius.conf`; directory0750/group1000, files0440; only agent RW and edge Dovecot RO |
+| Store Dovecot | `users`, `master`, `mail-crypt-private.pem`, `mail-crypt-public.pem`, `trust.pem`, `nuntius.conf`; directory0750/group1000, files0440; only agent RW and store Dovecot RO |
 | Gate status | Gate-owned socket0600 in separate0700 volume; agent RO |
 
 The replica identity file is exactly `{deployment_id,edge_server_id}`. This is the
@@ -145,7 +145,7 @@ The current users interface renders `/var/vmail/<id>`. The full template mounts
 mail at `/srv/vmail` and uses a domain/user layout. Resolving that interface belongs
 to #100/#137 before activation; this part does not select the final mailbox layout.
 
-The small `keepia.conf` includes are typed material interfaces, not complete mail
+The small `nuntius.conf` includes are typed material interfaces, not complete mail
 service configuration. #137 must prove actual native reload/syntax and apply before
 reporting service success; #100 supplies complete policy. No Postfix/Unbound
 configuration is written yet. Their eventual reports must retain the accepted
@@ -161,7 +161,7 @@ Architecture, section 5, "Dovecot reload and apply", has the design.
 - `internal/dovecotset` validates material before any write (PEM, key and leaf,
   chain to an accepted anchor and validity, mail_crypt pair), writes
   `sets/<seq>/` (at most three sets: current, previous, one in progress) and the
-  closed `keepia.conf` template last, reads it back (the doveadm API key lives
+  closed `nuntius.conf` template last, reads it back (the doveadm API key lives
   only there) and computes the set digest without marker and set number.
 - `internal/dovecotapi` talks to the doveadm HTTP API on the agent-only Unix
   socket: one HTTP/1.1 request per connection, never `Connection: close`, a
@@ -214,14 +214,14 @@ must be allowed (below; only with a loaded configuration); (2) the next set
 number is above the pointer's, the failed set's and every set on the volume;
 every set but the observed one and the pointer's is pruned; the set is
 written; (3) the journal
-records `set_written`; (4) `keepia.conf` is renamed; (5) `pointer_written`;
+records `set_written`; (4) `nuntius.conf` is renamed; (5) `pointer_written`;
 (6) the greeting decides (table); (7) the reload decision again, then the
 current login pids and `reload_sent`; (8) `Reload`, then the marker every
 250 ms for up to 10 s (a timeout or a protocol error still polls; an API
 refusal or 401 is a persistent cause, and since Dovecot never loaded the set
-`keepia.conf` goes back in the same pass as below); (9) a refusal rolls back;
+`nuntius.conf` goes back in the same pass as below); (9) a refusal rolls back;
 (10) `observed`, then the sets other than the previous and a failed one are
-pruned. If step 7 no longer allows the reload, `keepia.conf` goes back byte
+pruned. If step 7 no longer allows the reload, `nuntius.conf` goes back byte
 for byte without a reload and the record is observed at the previous set.
 Only a refusal this pass's poll saw keeps the digest from being retried; a
 rollback found on resume may have been a deferral, so the set is tried again.
@@ -239,7 +239,7 @@ S, `previous_set`/`previous_marker` (the last observed configuration),
 | target marker | observed | observed (S and anvil baseline restart) |
 | previous marker | not applied yet: reload | the restart loaded the previous pointer, the disk names the target: reload |
 | failed marker | late acceptance: commit forward | commit forward if the pointer names the failed set, otherwise `ErrRecovery` (also reached when Dovecot restarts in the instant between a delayed load of the failed set and the rollback rename) |
-| other marker or no Keepia greeting | one reload to the current pointer; `ErrRecovery` if it stays | `ErrRecovery` |
+| other marker or no Nuntius greeting | one reload to the current pointer; `ErrRecovery` if it stays | `ErrRecovery` |
 | no connection, `Waiting for authentication process` | no decision, `pending` | no decision |
 
 After the 10 s bound: the previous marker with the same S means refused (the
@@ -256,7 +256,7 @@ is the one read right before the Reload: the store journals the current S
 in the reload decision and on passes with nothing to apply (the edge with
 its anvil baseline), so a store restart since the last observation is not
 mistaken for a new S. No greeting in the reload decision means no decision
-(`pending`). A greeting without the Keepia marker (no keepia.conf loaded, so
+(`pending`). A greeting without the Nuntius marker (no nuntius.conf loaded, so
 no set of ours) is an answer with no S: the decision goes on, but without the
 anvil guard, which needs an S to tell an anvil restart from a Dovecot restart
 (no set of ours means no kick of ours to lose).
@@ -287,14 +287,14 @@ clears on the next greeting. The
 store has no kick and no budget.
 
 **Flags:** `--edge-dovecot-api` and `--store-dovecot-api` (default
-`/run/keepia/<volume>-api/doveadm.sock`), `--edge-dovecot-imap` and
+`/run/nuntius/<volume>-api/doveadm.sock`), `--edge-dovecot-imap` and
 `--store-dovecot-imap` (the Dovecot's private plain IMAP address, an IP
 literal inside the private and outside the mesh networks). Without an IMAP
 address sets and pointer are written but never observed (`pending`).
 
 **Migration:** at start and before each step the flat files of earlier
 builds go (edge `client.pem`, `trust.pem`; store `mail-crypt-*.pem`,
-`trust.pem`; their temporary files), and `keepia.conf` only if it is byte for
+`trust.pem`; their temporary files), and `nuntius.conf` only if it is byte for
 byte one of the two old renderings. A modified one refuses recovery and
 removes nothing. `users` and `master` stay.
 
@@ -324,7 +324,7 @@ writer).
 
 Edge Dovecot runs on the template's runtime: its user, capabilities,
 security options, tmpfs mounts, read-only root, limits, command (the real
-`keepia-dovecot-start edge`) and mounts come from `docker compose config`.
+`nuntius-dovecot-start edge`) and mounts come from `docker compose config`.
 The script checks every difference: the edge `dovecot.conf` differs from
 `deploy/edge/dovecot/dovecot.conf` exactly by
 `scripts/testdata/dovecot-apply/edge.delta`, and a new key or mount of the
@@ -332,13 +332,13 @@ template's `edge-dovecot` service fails until it is mirrored or listed here.
 
 | Delta | From main | Until |
 |---|---|---|
-| Edge `dovecot.conf` | `KEEPIA_START` in `import_environment`; `shutdown_clients = no`; `service doveadm` `unix_listener /run/keepia/dovecot-api/doveadm.sock { type = http; mode = 0660; group = keepia-dovecot-api }`; `doveadm_allowed_commands = reload who "proxy kick" "process status"` | #44 |
-| Edge passdb | fallback: a static passdb with the Lua passdb's proxy reply (`proxy`, `ssl = yes`, `host`, `hostip` of the edge gate, `port` 20000, `master`, `pass`) instead of the Lua passdb with keepia-edge, whose signed replica the fixture would have to provision; no `keepia.lua` mount | stays a fixture delta |
-| Edge mounts | the agent volume read-only at `/var/lib/keepia/edge-dovecot`; the doveadm socket directory, a tmpfs volume (0:2528 0750, nosuid, nodev, noexec) at `/run/keepia/dovecot-api` | #44 |
-| Edge `KEEPIA_START` | from the container's environment, one token per container (the edge is never restarted here) instead of a fresh one from `keepia-dovecot-start` per start | #44 |
+| Edge `dovecot.conf` | `NUNTIUS_START` in `import_environment`; `shutdown_clients = no`; `service doveadm` `unix_listener /run/nuntius/dovecot-api/doveadm.sock { type = http; mode = 0660; group = nuntius-dovecot-api }`; `doveadm_allowed_commands = reload who "proxy kick" "process status"` | #44 |
+| Edge passdb | fallback: a static passdb with the Lua passdb's proxy reply (`proxy`, `ssl = yes`, `host`, `hostip` of the edge gate, `port` 20000, `master`, `pass`) instead of the Lua passdb with nuntius-edge, whose signed replica the fixture would have to provision; no `nuntius.lua` mount | stays a fixture delta |
+| Edge mounts | the agent volume read-only at `/var/lib/nuntius/edge-dovecot`; the doveadm socket directory, a tmpfs volume (0:2528 0750, nosuid, nodev, noexec) at `/run/nuntius/dovecot-api` | #44 |
+| Edge `NUNTIUS_START` | from the container's environment, one token per container (the edge is never restarted here) instead of a fresh one from `nuntius-dovecot-start` per start | #44 |
 | Edge service, not mirrored | image (the verified ID), networks (the fixture's, IPv4 only), healthcheck, logging, restart, dns, depends_on, profiles, build | stays |
-| Store `dovecot.conf` (main has none of these) | `!include_try /var/lib/keepia/store-dovecot/keepia.conf` first; `shutdown_clients = no`; `import_environment { KEEPIA_START }`; master passdb (`passwd-file`, `master = yes`) on `…/store-dovecot/master`; the regular `passdb passwd-file` and the userdb on `…/store-dovecot/users` (with a master passdb alone logins hang waiting for the authentication process); `mail_crypt` in `mail_plugins` (keys from `keepia.conf`); the doveadm `unix_listener` with `doveadm_allowed_commands = reload` | #44 |
-| Store runtime | uid 1000, no capabilities, the reload fixture's start script (a fresh `KEEPIA_START` per start) | #44 |
+| Store `dovecot.conf` (main has none of these) | `!include_try /var/lib/nuntius/store-dovecot/nuntius.conf` first; `shutdown_clients = no`; `import_environment { NUNTIUS_START }`; master passdb (`passwd-file`, `master = yes`) on `…/store-dovecot/master`; the regular `passdb passwd-file` and the userdb on `…/store-dovecot/users` (with a master passdb alone logins hang waiting for the authentication process); `mail_crypt` in `mail_plugins` (keys from `nuntius.conf`); the doveadm `unix_listener` with `doveadm_allowed_commands = reload` | #44 |
+| Store runtime | uid 1000, no capabilities, the reload fixture's start script (a fresh `NUNTIUS_START` per start) | #44 |
 | Store Compose (handoff) | `store-users` at `/etc/dovecot/users` replaced by the agent's store volume, read-only | #44 |
 
 Not in this fixture: the real control API and the agent's 64 MiB cgroup
@@ -472,7 +472,7 @@ Production API/control and role gates occupy separate containers. The agent join
 only the three private networks and each consumer sees only its intended RO
 outputs. Each fixture has its own bounded database, containers and volumes and
 fails on unsuccessful cleanup. The controller database has a unique
-`keepia_agent136_` name; a separate bounded cleanup process drops exactly that
+`nuntius_agent136_` name; a separate bounded cleanup process drops exactly that
 database after stopping the controller, also on timeout or OOM. It never drops
 the setup database. Native peaks/CPU figures, per-process outcomes, negative
 infrastructure proofs, independent reviews and required exact-head CI remain open

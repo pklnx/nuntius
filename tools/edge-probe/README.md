@@ -83,11 +83,11 @@ for the agent's authenticated replica delivery. All records are synthetic.
 - `-mode cgroup` prints the container's `memory.peak` and `memory.max`, and
   `pids.peak` and `pids.max` where the kernel has them (the
   Dovecot image has no `cat`).
-- `-mode boundary -service keepia-edge|edge-dovecot|edge-postfix|other` runs
+- `-mode boundary -service nuntius-edge|edge-dovecot|edge-postfix|other` runs
   inside a container of the Compose template with that container's
   credentials and mounts: the intended sockets connect with their owners and
   modes, every other is refused with `ENOENT` or `EACCES`, consumers' socket
-  directories are read-only; in `keepia-edge` the replica directory is
+  directories are read-only; in `nuntius-edge` the replica directory is
   read-only and `lo` the only interface, in edge Dovecot the process table
   of pklnx/nuntius#49 (root only tini, the master, `config` and
   `doveadm-server` with exactly the five capabilities, everything else
@@ -99,7 +99,7 @@ for the agent's authenticated replica delivery. All records are synthetic.
   2528 when `-api-socket` is given) by running itself as
   `-mode identity-check` under that identity: every socket in
   `/run/dovecot`, the auth socket, a `PASS`
-  lookup on `auth-userdb`, every `srv.*-login/<pid>` socket, `keepia.conf`
+  lookup on `auth-userdb`, every `srv.*-login/<pid>` socket, `nuntius.conf`
   and `client.key` in D, and a `reload` over the doveadm socket S. Only an
   identity with group 2526 reaches the auth socket, no identity reaches an
   admin socket, a login identity gets no userdb answer and cannot read D,
@@ -117,7 +117,7 @@ for the agent's authenticated replica delivery. All records are synthetic.
   `greeting`, `login`, `noop N` and `ended <line>`; it fails if the session
   is still open after D (the kick checks).
 - `-mode relay -listen L -target T` relays connections from the socket L
-  (group 2526, mode 0660, as `keepia-edge` sets it) to the socket T (the flood test's stand-in edge, reached as
+  (group 2526, mode 0660, as `nuntius-edge` sets it) to the socket T (the flood test's stand-in edge, reached as
   uid 65532 with group 2526).
 - `-mode imap-hold -count N -hold D -user U -password-b64 P` opens N IMAP
   connections to `127.0.0.1:143` inside the Dovecot container, logs each in,
@@ -140,15 +140,15 @@ Passwords are `short` for every mailbox except `unicode@` (`päss🔐`) and
 
 `scripts/edge-test.sh` runs the `TestDovecot*` and `TestEdgeDovecot*` tests
 with the Dovecot image Compose pins (`docker-compose.yml`) and the verified
-Keepia image as runtime root for the `keepia-mail` binary built from the
+Keepia image as runtime root for the `nuntius` binary built from the
 checkout. The tests of the production `dovecot.conf` start it as Compose
 does since pklnx/nuntius#49 (`runtime_test.go`: 0:0 with CHOWN KILL SETGID
 SETUID SYS_CHROOT, read-only with the two tmpfs, `edge-vmail` and the auth
-directory read-only, `keepia-dovecot-start edge`). The adapter and soak
+directory read-only, `nuntius-dovecot-start edge`). The adapter and soak
 tests run a rootless fixture configuration as 1000 with only the auth
 socket's group (2526, or the test's own group against the fake peer),
 read-only, `network=none`, without capabilities. The Lua script is always
-`deploy/edge/dovecot/keepia.lua`; fixture-only suffixes wrap its functions
+`deploy/edge/dovecot/nuntius.lua`; fixture-only suffixes wrap its functions
 to feed exact password bytes and to report whether the LMTP lookup's
 password field is `{PLAIN}<pass>` (doveadm does not print that field).
 `TestDovecotLoginFlood` runs the production `dovecot.conf` instead, with
@@ -163,6 +163,6 @@ clean stop); `TestEdgeDovecotListeners` checks its services and listeners
 statically and in a running container. `TestDovecotWorkload` runs it against the
 real service with Argon2id hashes under a login flood from one process,
 40 held IMAP connections and LMTP probes (pklnx/nuntius#35).
-`TestDovecotSoak` is opt-in (`KEEPIA_EDGE_SOAK=<rounds>`); its factor arms
-(`KEEPIA_EDGE_SOAK_ARM`) and the per-operation record
-(`KEEPIA_EDGE_SOAK_OUT`) are step 0's investigation of #4.
+`TestDovecotSoak` is opt-in (`NUNTIUS_EDGE_SOAK=<rounds>`); its factor arms
+(`NUNTIUS_EDGE_SOAK_ARM`) and the per-operation record
+(`NUNTIUS_EDGE_SOAK_OUT`) are step 0's investigation of #4.

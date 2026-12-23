@@ -13,7 +13,7 @@ api_resource_name="${AGENT_API_PROJECT}-api-resource"
 cleanup_api_resource() {
  docker rm -f -v "$api_resource_name" >/dev/null 2>&1 || true
  if [ -f "$api_resource_tmp/api-test" ]; then unlink "$api_resource_tmp/api-test"; fi
- if [ -f "$api_resource_tmp/keepia-mail" ]; then unlink "$api_resource_tmp/keepia-mail"; fi
+ if [ -f "$api_resource_tmp/nuntius" ]; then unlink "$api_resource_tmp/nuntius"; fi
  if [ -f "$api_resource_tmp/check-output" ]; then unlink "$api_resource_tmp/check-output"; fi
  if [ -f "$api_resource_tmp/output" ]; then unlink "$api_resource_tmp/output"; fi
  rmdir "$api_resource_tmp"
@@ -21,9 +21,9 @@ cleanup_api_resource() {
 trap cleanup_api_resource EXIT
 chmod 755 "$api_resource_tmp"
 CGO_ENABLED=0 GOOS=linux go test -c -trimpath -o "$api_resource_tmp/api-test" ./internal/agentapi
-CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$api_resource_tmp/keepia-mail" ./cmd/keepia-mail
+CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$api_resource_tmp/nuntius" ./cmd/nuntius
 go build -trimpath -o "$api_resource_tmp/check-output" ./tools/check-agent-api-resource
-chmod 555 "$api_resource_tmp/api-test" "$api_resource_tmp/keepia-mail"
+chmod 555 "$api_resource_tmp/api-test" "$api_resource_tmp/nuntius"
 echo "agent API resource architecture: host=$(uname -m) go=$(go env GOARCH)"
 # Allocation accounting is intentionally measured without race instrumentation;
 # the unchanged race suite still exercises parser/count/ownership semantics.
@@ -34,8 +34,8 @@ if timeout 240 docker run --name "$api_resource_name" --pull never \
  --memory 256m --memory-swap 256m --cpus 2 --pids-limit 128 \
  --tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777 \
  --env TEST_DATABASE_URL --env CI=true --env GOMAXPROCS=2 --env GOMEMLIMIT="$CONTROL_GOMEMLIMIT" \
- --env KEEPIA_AGENT_API_RESOURCE_NATIVE=1 --env KEEPIA_TLS_RESOURCE_CLI=/keepia-mail \
- --entrypoint /api-test -v "$api_resource_tmp/api-test:/api-test:ro" -v "$api_resource_tmp/keepia-mail:/keepia-mail:ro" \
+ --env NUNTIUS_AGENT_API_RESOURCE_NATIVE=1 --env NUNTIUS_TLS_RESOURCE_CLI=/nuntius \
+ --entrypoint /api-test -v "$api_resource_tmp/api-test:/api-test:ro" -v "$api_resource_tmp/nuntius:/nuntius:ro" \
  "$AGENT_API_IMAGE" -test.run '^$' \
  -test.bench '^Benchmark(AgentAPI|PublicTLS)Overlap$/^edges-64$' \
  -test.benchtime=1x -test.count=1 -test.timeout=180s -test.v 2>&1 | \

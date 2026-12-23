@@ -47,7 +47,7 @@ for benchmark in '^BenchmarkPublicationMaximum$/^edges-1$' '^BenchmarkPublicatio
   --memory "${memory_mib}m" --memory-swap "${memory_mib}m" --cpus 2 --pids-limit 128 \
   --tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777 \
   --env TEST_DATABASE_URL --env CI=true --env GOMAXPROCS=2 --env GOMEMLIMIT="$CONTROL_GOMEMLIMIT" \
-  --env KEEPIA_PUBLICATION_RESOURCE_NATIVE=1 \
+  --env NUNTIUS_PUBLICATION_RESOURCE_NATIVE=1 \
   --entrypoint /publication-test \
   -v "$publication_tmp/publication-test:/publication-test:ro" \
   "$PUBLICATION_IMAGE" -test.run '^$' \

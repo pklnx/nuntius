@@ -31,7 +31,7 @@ import (
 // the ciphertext, a 16-byte tag) under Argon2id(passphrase, salt) with the
 // header text as the additional data, so a changed header does not open.
 const (
-	ExportType     = "KEEPIA MAIL SECRETS EXPORT"
+	ExportType     = "NUNTIUS SECRETS EXPORT"
 	exportKDF      = "argon2id"
 	exportParams   = "m=65536,t=3,p=4"
 	saltSize       = 16
@@ -60,7 +60,7 @@ var (
 	// ErrPassphrase: the passphrase is too short or too long.
 	ErrPassphrase = errors.New("passphrase refused")
 	// ErrExportFormat: the input is not a version 1 export.
-	ErrExportFormat = errors.New("not a keepia-mail secrets export (version 1)")
+	ErrExportFormat = errors.New("not a nuntius secrets export (version 1)")
 	// ErrExportOpen: the export does not open: a wrong passphrase, or a
 	// changed header or body.
 	ErrExportOpen = errors.New("the export does not open: wrong passphrase, or the export was changed")
@@ -252,7 +252,7 @@ func sealExport(h exportHeader, key, plain []byte) ([]byte, error) {
 // hashLockErr names the hash lock in a lock timeout (C9).
 func hashLockErr(err error) error {
 	if errors.Is(err, store.ErrLockTimeout) {
-		return fmt.Errorf("another keepia-mail command is hashing a password; try again: %w", err)
+		return fmt.Errorf("another nuntius command is hashing a password; try again: %w", err)
 	}
 	return err
 }
@@ -342,7 +342,7 @@ func (e *parsedExport) open(key []byte) (*exportPayload, error) {
 //
 // It never replaces a KEK and never writes a database row; every refusal
 // wraps ErrRestoreRefused and leaves the files as they were. The operator
-// then restarts keepia.
+// then restarts nuntius.
 func Restore(ctx context.Context, st *store.Store, c Config, passphrase, export []byte) (KEKID, error) {
 	refuse := func(format string, args ...any) (KEKID, error) {
 		return KEKID{}, fmt.Errorf("%w: %s", ErrRestoreRefused, fmt.Sprintf(format, args...))

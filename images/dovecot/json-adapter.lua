@@ -1,5 +1,5 @@
 -- Fixed narrow adapter for rxi/json.lua d1e3b0f5. The edge's passdb
--- (deploy/edge/dovecot/keepia.lua) loads it from this fixed image path
+-- (deploy/edge/dovecot/nuntius.lua) loads it from this fixed image path
 -- (pklnx/nuntius#38); scripts/image-test.sh also runs it through the synthetic
 -- Lua script images/dovecot/fixtures/provider-test.lua.
 return function(provider)

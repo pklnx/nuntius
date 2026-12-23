@@ -108,7 +108,7 @@ const (
 	// build row reads the package list of the verified image ID (plan
 	// revision 2, D.7). Any other `docker run` is reported (#71 review A,
 	// N2: `docker run anchore/syft:latest` would bypass the syft rule).
-	linePackages = `docker run --rm --entrypoint cat "$VERIFIED_IMAGE" /usr/share/keepia/packages.txt >"$RUNNER_TEMP/tested/packages.txt"`
+	linePackages = `docker run --rm --entrypoint cat "$VERIFIED_IMAGE" /usr/share/nuntius/packages.txt >"$RUNNER_TEMP/tested/packages.txt"`
 
 	// buildkitImage is the BuildKit image of every builder that
 	// docker/setup-buildx-action starts (#71 review B, N6): the push

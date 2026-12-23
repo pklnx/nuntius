@@ -1,13 +1,13 @@
 // Command dovecot-primitives-probe drives the Dovecot apply primitives of
 // pklnx/nuntius#39 (part 3 of #2) against the real mail-dovecot image:
-// internal/dovecotset writes the sets and keepia.conf, internal/dovecotapi
+// internal/dovecotset writes the sets and nuntius.conf, internal/dovecotapi
 // talks to the doveadm HTTP API on its Unix socket and reads the greeting.
 // scripts/dovecot-primitives-test.sh builds it and runs it in fixture
 // containers; it is never copied into a production image. Synthetic keys and
 // certificates only, generated in memory per run. Modes:
 //
 //   - write: validates and writes the next material set and the pointer; the
-//     API key is generated on the first write and read back from keepia.conf
+//     API key is generated on the first write and read back from nuntius.conf
 //     afterwards (plan, design 1, N4); prints the marker;
 //   - marker: waits for a greeting that carries -marker and prints S;
 //   - api: allowlist refusals, wrong and missing key, then a right-key call;
@@ -51,7 +51,7 @@ func main() {
 	flag.StringVar(&s.mode, "mode", "", "write, marker, api, reload, sessions")
 	flag.StringVar(&s.role, "role", "", "edge or store")
 	flag.StringVar(&s.dir, "dir", "", "the role's material volume, as the agent mounts it")
-	flag.StringVar(&s.socket, "socket", "/run/keepia/dovecot-api/doveadm.sock", "doveadm HTTP API socket")
+	flag.StringVar(&s.socket, "socket", "/run/nuntius/dovecot-api/doveadm.sock", "doveadm HTTP API socket")
 	flag.StringVar(&s.imap, "imap", "", "host:port of the private plain IMAP listener")
 	flag.StringVar(&s.marker, "marker", "", "expected marker T (marker)")
 	flag.StringVar(&s.users, "users", "", "comma-separated fixture users: the first is kicked (sessions)")
@@ -195,7 +195,7 @@ func write(s settings) error {
 	return nil
 }
 
-// newClient reads the key back from keepia.conf, as the agent does on start;
+// newClient reads the key back from nuntius.conf, as the agent does on start;
 // key overrides it (wrong-key check).
 func newClient(s settings, key string) (*dovecotapi.Client, error) {
 	r, ar, err := role(s)

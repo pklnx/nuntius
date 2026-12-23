@@ -5,9 +5,9 @@
 #
 # Copy .env.example to .env and fill it in first. The own images
 # (ghcr.io/keepia/mail*) come from `make images` locally, with the tag
-# KEEPIA_VERSION, or from a release; nothing here builds or pulls them
+# NUNTIUS_VERSION, or from a release; nothing here builds or pulls them
 # (start with `docker compose up -d --no-build --pull never`, run commands
-# with ./km; without --pull never, Compose would pull a missing own image's
+# with ./nuntius; without --pull never, Compose would pull a missing own image's
 # mutable tag). The upstream images are pinned by digest
 # (tools/check-image-pins). Needs Docker Engine 28 or later (the internal
 # networks' gateway mode isolated): Engine 27 refuses to create the
@@ -42,25 +42,25 @@
 # authentication, and no container reaches a host service through the
 # bridge (#61). Network 8 (mesh) is internal, isolated and gates-only;
 # the gates carry authenticated inter-role traffic. Every unbound refuses everything but its health
-# zone, so nothing resolves names outside the host. keepia-edge has no
+# zone, so nothing resolves names outside the host. nuntius-edge has no
 # network at all (network_mode: none): it is reached only over its private
 # sockets in the volumes edge-auth-http, edge-socketmaps and edge-status.
 #
-# Subnets: KEEPIA_SUBNET4 is the first two octets of the IPv4 /24s
-# (<prefix>.<n>.0/24), KEEPIA_SUBNET6 the first three groups of the IPv6
+# Subnets: NUNTIUS_SUBNET4 is the first two octets of the IPv4 /24s
+# (<prefix>.<n>.0/24), NUNTIUS_SUBNET6 the first three groups of the IPv6
 # /64s (<prefix>:<n>::/64); <n> is the network's number below, and every
 # container has a fixed host part on each network it joins.
 
-name: keepia-mail
+name: nuntius
 
 x-service: &service
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   restart: unless-stopped
   # journald with the host's 30-day retention (architecture section 7);
-  # KEEPIA_LOG_DRIVER=local where the host has no journald.
+  # NUNTIUS_LOG_DRIVER=local where the host has no journald.
   logging:
-    driver: ${KEEPIA_LOG_DRIVER:-journald}
+    driver: ${NUNTIUS_LOG_DRIVER:-journald}
 
 # The internal networks' bridge gets no address on the host (Docker 28+;
 # the mode needs internal: true). Host processes cannot reach their
@@ -81,12 +81,12 @@ x-health: &health
 services:
   # ---- control (network 1: control-private) ----
 
-  keepia:
+  nuntius:
     <<: *service
     profiles: [control]
-    # KEEPIA_IMAGE replaces the name with an image ID: the CI compose job
+    # NUNTIUS_IMAGE replaces the name with an image ID: the CI compose job
     # sets the verified ID of the loaded image (.claude/rules/docker.md).
-    image: ${KEEPIA_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:${NUNTIUS_VERSION:-dev}}
     # The definition `make images` builds (docker-bake.hcl); this file is
     # only ever used with --no-build.
     build: .
@@ -97,31 +97,31 @@ services:
     mem_limit: 256m
     pids_limit: 128
     environment:
-      KEEPIA_LISTEN: ${KEEPIA_SUBNET4:-172.29}.1.10:8080
+      NUNTIUS_LISTEN: ${NUNTIUS_SUBNET4:-172.29}.1.10:8080
       # A CLI has its own Go runtime in this same cgroup. Reserve room for
       # its serialized 64 MiB Argon array, other CLI heaps and non-Go memory.
       GOMEMLIMIT: 128MiB
-      KEEPIA_CONTROL_PRIVATE_IPS: ${KEEPIA_SUBNET4:-172.29}.1.10,${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:1::10
-      KEEPIA_CONTROL_GATE_IPS: ${KEEPIA_SUBNET4:-172.29}.1.20,${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:1::20
+      NUNTIUS_CONTROL_PRIVATE_IPS: ${NUNTIUS_SUBNET4:-172.29}.1.10,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::10
+      NUNTIUS_CONTROL_GATE_IPS: ${NUNTIUS_SUBNET4:-172.29}.1.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::20
       # The password must be URL-safe (letters, digits, - . _ ~).
-      KEEPIA_DATABASE_URL: postgres://keepia:${KEEPIA_POSTGRES_PASSWORD:-}@${KEEPIA_SUBNET4:-172.29}.1.11:5432/keepia?sslmode=disable
+      NUNTIUS_DATABASE_URL: postgres://nuntius:${NUNTIUS_POSTGRES_PASSWORD:-}@${NUNTIUS_SUBNET4:-172.29}.1.11:5432/nuntius?sslmode=disable
     volumes:
-      # The key-encryption key (#96, CD1), mounted into keepia only: serve
+      # The key-encryption key (#96, CD1), mounted into nuntius only: serve
       # creates it at the first start and logs a warning. Losing it loses
       # all mail; it is not in a database dump. Back up this volume.
-      - keepia-kek:/var/lib/keepia/kek
+      - nuntius-kek:/var/lib/nuntius/kek
       # The control gate's TLS material (#96, CD34): serve writes
-      # bundle.pem and generation here. Read-write only in keepia;
+      # bundle.pem and generation here. Read-write only in nuntius;
       # control-gate (#97 part 2) mounts it read-only.
-      - control-gate-pki:/var/lib/keepia/control-gate
+      - control-gate-pki:/var/lib/nuntius/control-gate
     depends_on:
       postgres:
         condition: service_healthy
-    dns: ["${KEEPIA_SUBNET4:-172.29}.1.53"]
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.1.53"]
     networks:
       control-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.1.10
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:1::10
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.10
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::10
 
   postgres:
     <<: *service
@@ -135,12 +135,12 @@ services:
     # log_error_verbosity=terse: no DETAIL in the server log, where a
     # refused mailboxes row would be quoted with its password hash
     # ("Failing row contains ..."; #95, compose test 16).
-    command: ["postgres", "-c", "listen_addresses=${KEEPIA_SUBNET4:-172.29}.1.11", "-c", "log_error_verbosity=terse"]
+    command: ["postgres", "-c", "listen_addresses=${NUNTIUS_SUBNET4:-172.29}.1.11", "-c", "log_error_verbosity=terse"]
     environment:
-      POSTGRES_USER: keepia
-      POSTGRES_DB: keepia
+      POSTGRES_USER: nuntius
+      POSTGRES_DB: nuntius
       # Unset, the image refuses to create the database (fail-safe).
-      POSTGRES_PASSWORD: ${KEEPIA_POSTGRES_PASSWORD:-}
+      POSTGRES_PASSWORD: ${NUNTIUS_POSTGRES_PASSWORD:-}
     tmpfs:
       - /var/run/postgresql:uid=999,gid=999,mode=0755,size=1m
       - /tmp:uid=999,gid=999,mode=0700,size=16m
@@ -149,14 +149,14 @@ services:
       - postgres-data:/var/lib/postgresql
     healthcheck:
       <<: *health
-      test: ["CMD", "pg_isready", "-q", "-t", "3", "-h", "${KEEPIA_SUBNET4:-172.29}.1.11", "-U", "keepia", "-d", "keepia"]
+      test: ["CMD", "pg_isready", "-q", "-t", "3", "-h", "${NUNTIUS_SUBNET4:-172.29}.1.11", "-U", "nuntius", "-d", "nuntius"]
     # Docker's default 10 s before SIGKILL; SIGINT is a fast shutdown.
     stop_grace_period: 30s
-    dns: ["${KEEPIA_SUBNET4:-172.29}.1.53"]
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.1.53"]
     networks:
       control-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.1.11
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:1::11
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.11
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::11
 
   valkey:
     <<: *service
@@ -169,7 +169,7 @@ services:
     # Protected mode stays on: without a password Valkey answers only
     # loopback and gives every other client DENIED (measured). No client
     # uses it in 0.1.0; its first one comes with its password.
-    command: ["valkey-server", "--bind", "${KEEPIA_SUBNET4:-172.29}.1.12 127.0.0.1", "--protected-mode", "yes"]
+    command: ["valkey-server", "--bind", "${NUNTIUS_SUBNET4:-172.29}.1.12 127.0.0.1", "--protected-mode", "yes"]
     volumes:
       - valkey-data:/data
     healthcheck:
@@ -180,16 +180,16 @@ services:
       # address with AUTH instead, so the probe covers the listener the
       # clients use (#61).
       test: ["CMD-SHELL", "test \"$$(timeout 3 valkey-cli -h 127.0.0.1 ping)\" = PONG"]
-    dns: ["${KEEPIA_SUBNET4:-172.29}.1.53"]
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.1.53"]
     networks:
       control-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.1.12
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:1::12
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.12
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::12
 
   control-unbound:
     <<: *service
     profiles: [control]
-    image: ${KEEPIA_UNBOUND_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-unbound:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_UNBOUND_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-unbound:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: unbound/Dockerfile
@@ -197,14 +197,14 @@ services:
     mem_limit: 128m
     pids_limit: 64
     # The image's configuration plus this container's address (configs).
-    command: ["unbound", "-d", "-p", "-c", "/etc/keepia/unbound.conf"]
+    command: ["unbound", "-d", "-p", "-c", "/etc/nuntius/unbound.conf"]
     configs:
       - source: control-unbound
-        target: /etc/keepia/unbound.conf
+        target: /etc/nuntius/unbound.conf
     networks:
       control-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.1.53
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:1::53
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.53
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::53
 
   # ---- edge (networks 2: edge-private, 3: edge-public) ----
 
@@ -218,11 +218,11 @@ services:
   edge-addresses:
     <<: *service
     profiles: [edge]
-    image: ${KEEPIA_DOVECOT_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: dovecot/Dockerfile
-    entrypoint: ["sh", "/etc/keepia/check-edge-addresses.sh"]
+    entrypoint: ["sh", "/etc/nuntius/check-edge-addresses.sh"]
     user: "65534:65534"
     read_only: true
     restart: "no"
@@ -238,12 +238,12 @@ services:
       EDGE_IPV6: ${EDGE_IPV6:-2001:db8::10}
     configs:
       - source: edge-addresses
-        target: /etc/keepia/check-edge-addresses.sh
+        target: /etc/nuntius/check-edge-addresses.sh
 
   edge-postfix:
     <<: *service
     profiles: [edge]
-    image: ${KEEPIA_POSTFIX_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-postfix:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_POSTFIX_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-postfix:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: postfix/Dockerfile
@@ -257,23 +257,23 @@ services:
     # the first step: with a wildcard the container exits 1 before Postfix
     # runs, however it was started (#61). The check sees the addresses this
     # container was created with, the same ones as its port bindings.
-    entrypoint: ["/usr/bin/tini", "--", "sh", "/etc/keepia/check-edge-addresses.sh", "/usr/local/bin/keepia-reload-watch"]
+    entrypoint: ["/usr/bin/tini", "--", "sh", "/etc/nuntius/check-edge-addresses.sh", "/usr/local/bin/nuntius-watch-reload"]
     command: ["postfix", "start-fg"]
     environment:
-      KEEPIA_HEALTH_ADDR: ${KEEPIA_SUBNET4:-172.29}.2.10
+      NUNTIUS_HEALTH_ADDR: ${NUNTIUS_SUBNET4:-172.29}.2.10
       EDGE_IPV4: ${EDGE_IPV4:-192.0.2.10}
       EDGE_IPV6: ${EDGE_IPV6:-2001:db8::10}
     configs:
       - source: edge-postfix-main
         target: /etc/postfix/main.cf
       - source: edge-addresses
-        target: /etc/keepia/check-edge-addresses.sh
+        target: /etc/nuntius/check-edge-addresses.sh
     volumes:
       - postfix-spool:/var/spool/postfix
-      # keepia-edge's map socket (65532:2525 0660 in a 0750 parent);
+      # nuntius-edge's map socket (65532:2525 0660 in a 0750 parent);
       # Postfix's user is in group 2525 (images/postfix/Dockerfile). The
       # production map wiring in main.cf comes with pklnx/nuntius#5.
-      - edge-socketmaps:/run/keepia-edge-maps:ro
+      - edge-socketmaps:/run/nuntius-edge-maps:ro
     # Only to the edge addresses. Unset, they are documentation addresses
     # (RFC 5737, RFC 3849) that no host has, so nothing is published by
     # accident. A wildcard is refused on `up` by edge-addresses before
@@ -283,23 +283,23 @@ services:
     depends_on:
       edge-addresses:
         condition: service_completed_successfully
-      # Started, not healthy: keepia-edge's health is readiness (below), and
+      # Started, not healthy: nuntius-edge's health is readiness (below), and
       # without it Postfix defers, it does not stop.
-      keepia-edge:
+      nuntius-edge:
         condition: service_started
     ports:
       - "${EDGE_IPV4:-192.0.2.10}:25:25"
       - "[${EDGE_IPV6:-2001:db8::10}]:25:25"
-    dns: ["${KEEPIA_SUBNET4:-172.29}.2.53"]
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.2.53"]
     networks:
       edge-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.2.10
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:2::10
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.2.10
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:2::10
       edge-public:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.3.10
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:3::10
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.3.10
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::10
 
-  # The edge service (keepia-mail edge; docs/development/edge-service.md):
+  # The edge service (nuntius edge; docs/development/edge-service.md):
   # Dovecot's passdb over edge-auth-http, Postfix's socketmaps over
   # edge-socketmaps and the agent's status over edge-status, all from the
   # replica the agent writes into edge-replica (pklnx/nuntius#2). No network,
@@ -308,10 +308,10 @@ services:
   # workers hold 2526 (pklnx/nuntius#49). The health is readiness: 503 until
   # a valid, fresh replica is loaded, so the container shows unhealthy until
   # the agent has provisioned it; nothing waits for it to be healthy and nothing restarts on it.
-  keepia-edge:
+  nuntius-edge:
     <<: *service
     profiles: [edge]
-    image: ${KEEPIA_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:${NUNTIUS_VERSION:-dev}}
     build: .
     user: "65532:65532"
     group_add: ["2525", "2526"]
@@ -328,25 +328,25 @@ services:
     cpus: 2
     cpu_shares: 256
     pids_limit: 128
-    command: ["edge", "--edge-gate-ip", "${KEEPIA_SUBNET4:-172.29}.2.20"]
+    command: ["edge", "--edge-gate-ip", "${NUNTIUS_SUBNET4:-172.29}.2.20"]
     environment:
       GOMAXPROCS: "2"
       GOMEMLIMIT: 256MiB
     volumes:
       # Read-only here; the agent's read-write mount comes with pklnx/nuntius#2.
-      - edge-replica:/var/lib/keepia-edge:ro
-      - edge-auth-http:/run/keepia-edge-auth
-      - edge-socketmaps:/run/keepia-edge-maps
+      - edge-replica:/var/lib/nuntius-edge:ro
+      - edge-auth-http:/run/nuntius-edge-auth
+      - edge-socketmaps:/run/nuntius-edge-maps
       # The agent's read-only mount comes with pklnx/nuntius#2.
-      - edge-status:/run/keepia-edge-status
+      - edge-status:/run/nuntius-edge-status
     healthcheck:
       <<: *health
-      test: ["CMD", "/usr/local/bin/keepia-mail", "healthcheck", "--listen", "127.0.0.1:8083"]
+      test: ["CMD", "/usr/local/bin/nuntius", "healthcheck", "--listen", "127.0.0.1:8083"]
 
   edge-dovecot:
     <<: *service
     profiles: [edge]
-    image: ${KEEPIA_DOVECOT_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: dovecot/Dockerfile
@@ -354,7 +354,7 @@ services:
     # "Privileges"): a root master with exactly these five capabilities
     # starts the login processes as dovenull (2527), chrooted, and the rest
     # as vmail (1000); only the auth workers get the auth socket's group 2526
-    # (dovecot.conf), so there is no group_add. keepia-dovecot-start refuses
+    # (dovecot.conf), so there is no group_add. nuntius-dovecot-start refuses
     # any other user, capability set, mount or listen address, and the
     # command must stay. Read-only root and read-only mounts: root without
     # DAC_OVERRIDE could still change root-owned files, and CHOWN could
@@ -362,10 +362,10 @@ services:
     user: "0:0"
     cap_add: [CHOWN, KILL, SETGID, SETUID, SYS_CHROOT]
     read_only: true
-    command: ["/usr/local/bin/keepia-dovecot-start", "edge"]
+    command: ["/usr/local/bin/nuntius-dovecot-start", "edge"]
     environment:
-      # listen = $$ENV:KEEPIA_DOVECOT_LISTEN (R-BIND-PRIVATE).
-      KEEPIA_DOVECOT_LISTEN: ${KEEPIA_SUBNET4:-172.29}.2.11
+      # listen = $$ENV:NUNTIUS_DOVECOT_LISTEN (R-BIND-PRIVATE).
+      NUNTIUS_DOVECOT_LISTEN: ${NUNTIUS_SUBNET4:-172.29}.2.11
     tmpfs:
       - /run/dovecot:rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0755
       - /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777
@@ -375,21 +375,21 @@ services:
     configs:
       - source: edge-dovecot
         target: /etc/dovecot/dovecot.conf
-      # The Lua passdb (pklnx/nuntius#34): keepia-edge over the auth socket;
-      # without keepia-edge or its replica every lookup is a temporary
+      # The Lua passdb (pklnx/nuntius#34): nuntius-edge over the auth socket;
+      # without nuntius-edge or its replica every lookup is a temporary
       # failure.
       - source: edge-dovecot-lua
-        target: /etc/dovecot/keepia.lua
+        target: /etc/dovecot/nuntius.lua
     volumes:
       # The image's VOLUME /srv/vmail; it stays empty (R-EDGE-NO-STORAGE),
       # read-only.
       - edge-vmail:/srv/vmail:ro
-      # keepia-edge's auth socket (65532:2526 0660 in a 0750 parent).
+      # nuntius-edge's auth socket (65532:2526 0660 in a 0750 parent).
       # pklnx/nuntius#44's agent volume edge-dovecot-tls at
-      # /var/lib/keepia/edge-dovecot must be read-only too.
-      - edge-auth-http:/run/keepia-edge-auth:ro
+      # /var/lib/nuntius/edge-dovecot must be read-only too.
+      - edge-auth-http:/run/nuntius-edge-auth:ro
     depends_on:
-      keepia-edge:
+      nuntius-edge:
         condition: service_started
     healthcheck:
       <<: *health
@@ -408,41 +408,41 @@ services:
         - /bin/sh
         - -c
         - >-
-          r=$$( { printf 'a LOGOUT\r\n'; sleep 1; } | nc -q 1 -w 2 ${KEEPIA_SUBNET4:-172.29}.2.11 143) &&
+          r=$$( { printf 'a LOGOUT\r\n'; sleep 1; } | nc -q 1 -w 2 ${NUNTIUS_SUBNET4:-172.29}.2.11 143) &&
           case $$r in *"a OK "*) ;; *) echo "IMAP: $$r"; exit 1 ;; esac &&
-          r=$$(nc -q 1 -w 2 ${KEEPIA_SUBNET4:-172.29}.2.11 24 </dev/null) &&
+          r=$$(nc -q 1 -w 2 ${NUNTIUS_SUBNET4:-172.29}.2.11 24 </dev/null) &&
           case $$r in "220 "*) echo ok ;; *) echo "LMTP: $$r"; exit 1 ;; esac
-    dns: ["${KEEPIA_SUBNET4:-172.29}.2.53"]
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.2.53"]
     networks:
       edge-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.2.11
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:2::11
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.2.11
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:2::11
 
   edge-unbound:
     <<: *service
     profiles: [edge]
-    image: ${KEEPIA_UNBOUND_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-unbound:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_UNBOUND_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-unbound:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: unbound/Dockerfile
     user: "10053:10053"
     mem_limit: 128m
     pids_limit: 64
-    command: ["unbound", "-d", "-p", "-c", "/etc/keepia/unbound.conf"]
+    command: ["unbound", "-d", "-p", "-c", "/etc/nuntius/unbound.conf"]
     configs:
       - source: edge-unbound
-        target: /etc/keepia/unbound.conf
+        target: /etc/nuntius/unbound.conf
     networks:
       edge-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.2.53
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:2::53
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.2.53
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:2::53
 
   # ---- store (network 4: store-private) ----
 
   store-dovecot:
     <<: *service
     profiles: [store]
-    image: ${KEEPIA_DOVECOT_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_DOVECOT_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: dovecot/Dockerfile
@@ -453,7 +453,7 @@ services:
       - source: store-dovecot
         target: /etc/dovecot/dovecot.conf
       - source: store-dovecot-listen
-        target: /etc/dovecot/keepia-listen.conf
+        target: /etc/dovecot/nuntius-listen.conf
     volumes:
       # Exactly the image's VOLUME /srv/vmail, so mail lands in the named
       # volume and never in an anonymous one (architecture section 8).
@@ -465,14 +465,14 @@ services:
       test:
         - CMD-SHELL
         - >-
-          r=$$( { printf 'a LOGOUT\r\n'; sleep 1; } | nc -q 1 -w 2 ${KEEPIA_SUBNET4:-172.29}.4.10 143) &&
+          r=$$( { printf 'a LOGOUT\r\n'; sleep 1; } | nc -q 1 -w 2 ${NUNTIUS_SUBNET4:-172.29}.4.10 143) &&
           case $$r in *"a OK "*) ;; *) echo "IMAP: $$r"; exit 1 ;; esac &&
-          r=$$(nc -q 1 -w 2 ${KEEPIA_SUBNET4:-172.29}.4.10 24 </dev/null) &&
+          r=$$(nc -q 1 -w 2 ${NUNTIUS_SUBNET4:-172.29}.4.10 24 </dev/null) &&
           case $$r in "220 "*) echo ok ;; *) echo "LMTP: $$r"; exit 1 ;; esac
     networks:
       store-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.4.10
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:4::10
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.4.10
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:4::10
 
   # ---- filter (networks 5: filter-private, 7: filter-olefy) ----
 
@@ -488,10 +488,10 @@ services:
     environment:
       # The normal and proxy workers' address (the image's rspamd.conf);
       # the controller stays on loopback (override.d/worker-controller.inc).
-      RSPAMD_LOCAL_ADDR: ${KEEPIA_SUBNET4:-172.29}.5.10
+      RSPAMD_LOCAL_ADDR: ${NUNTIUS_SUBNET4:-172.29}.5.10
       RSPAMD_LOG_TYPE: console
-      RSPAMD_OLEFY_SERVER: ${KEEPIA_SUBNET4:-172.29}.7.11:10050
-      RSPAMD_CLAMD_SERVER: ${KEEPIA_SUBNET4:-172.29}.5.11:3310
+      RSPAMD_OLEFY_SERVER: ${NUNTIUS_SUBNET4:-172.29}.7.11:10050
+      RSPAMD_CLAMD_SERVER: ${NUNTIUS_SUBNET4:-172.29}.5.11:3310
     configs:
       - source: filter-rspamd-controller
         target: /etc/rspamd/override.d/worker-controller.inc
@@ -513,15 +513,15 @@ services:
         - bash
         - -c
         - exec 3<>"/dev/tcp/$$0/11333" && printf 'GET /ping HTTP/1.0\r\n\r\n' >&3 && timeout 4 cat <&3 | grep -q '^pong'
-        - ${KEEPIA_SUBNET4:-172.29}.5.10
-    dns: ["${KEEPIA_SUBNET4:-172.29}.5.53"]
+        - ${NUNTIUS_SUBNET4:-172.29}.5.10
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.5.53"]
     networks:
       filter-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.5.10
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:5::10
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.10
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:5::10
       filter-olefy:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.7.10
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:7::10
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.7.10
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:7::10
 
   filter-clamd:
     <<: *service
@@ -530,28 +530,28 @@ services:
     user: "1000:1000"
     # clamd itself, not the image's root /init (#5 plan, C3); the
     # signatures are in the image, freshclam comes with 0.3.0.
-    entrypoint: ["clamd", "--foreground", "--config-file=/etc/keepia/clamd.conf"]
+    entrypoint: ["clamd", "--foreground", "--config-file=/etc/nuntius/clamd.conf"]
     mem_limit: 2944m
     pids_limit: 128
     configs:
       - source: filter-clamd
-        target: /etc/keepia/clamd.conf
+        target: /etc/nuntius/clamd.conf
     healthcheck:
       <<: *health
       # The raw zPING must get PONG; clamdscan --ping printed PONG while
       # clamd was stopped (M15). Loading the signatures takes about 12 s.
-      test: ["CMD-SHELL", "test \"$$(printf 'zPING\\0' | nc -q 1 -w 3 ${KEEPIA_SUBNET4:-172.29}.5.11 3310 | tr -d '\\0')\" = PONG"]
+      test: ["CMD-SHELL", "test \"$$(printf 'zPING\\0' | nc -q 1 -w 3 ${NUNTIUS_SUBNET4:-172.29}.5.11 3310 | tr -d '\\0')\" = PONG"]
       start_period: 300s
-    dns: ["${KEEPIA_SUBNET4:-172.29}.5.53"]
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.5.53"]
     networks:
       filter-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.5.11
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:5::11
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.11
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:5::11
 
   filter-olefy:
     <<: *service
     profiles: [filter]
-    image: ${KEEPIA_OLEFY_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-olefy:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_OLEFY_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-olefy:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: olefy/Dockerfile
@@ -563,42 +563,42 @@ services:
     pids_limit: 64
     environment:
       # Explicit: an empty value would bind every interface (#44).
-      OLEFY_BINDADDRESS: ${KEEPIA_SUBNET4:-172.29}.7.11
-      KEEPIA_HEALTH_ADDR: ${KEEPIA_SUBNET4:-172.29}.7.11
+      OLEFY_BINDADDRESS: ${NUNTIUS_SUBNET4:-172.29}.7.11
+      NUNTIUS_HEALTH_ADDR: ${NUNTIUS_SUBNET4:-172.29}.7.11
     # Every scan writes the attachment here; without it every scan fails
     # while the healthcheck stays green (#44).
     tmpfs:
       - /tmp:uid=10055,gid=10055,mode=0700,size=32m
     networks:
       filter-olefy:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.7.11
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:7::11
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.7.11
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:7::11
 
   filter-unbound:
     <<: *service
     profiles: [filter]
-    image: ${KEEPIA_UNBOUND_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-unbound:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_UNBOUND_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-unbound:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: unbound/Dockerfile
     user: "10053:10053"
     mem_limit: 128m
     pids_limit: 64
-    command: ["unbound", "-d", "-p", "-c", "/etc/keepia/unbound.conf"]
+    command: ["unbound", "-d", "-p", "-c", "/etc/nuntius/unbound.conf"]
     configs:
       - source: filter-unbound
-        target: /etc/keepia/unbound.conf
+        target: /etc/nuntius/unbound.conf
     networks:
       filter-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.5.53
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:5::53
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.53
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:5::53
 
   # ---- groupware (network 6: groupware-private) ----
 
   groupware-sogo:
     <<: *service
     profiles: [groupware]
-    image: ${KEEPIA_SOGO_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-sogo:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_SOGO_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-sogo:${NUNTIUS_VERSION:-dev}}
     build:
       context: images
       dockerfile: sogo/Dockerfile
@@ -608,13 +608,13 @@ services:
     pids_limit: 128
     # The image's whole command with the private address as WOPort: the
     # address is part of the argument list (#25).
-    command: ["/usr/local/bin/keepia-sogod", "/usr/sbin/sogod", "-WONoDetach", "YES", "-WOPort", "${KEEPIA_SUBNET4:-172.29}.6.10:20000", "-WOLogFile", "-", "-WOPidFile", "/tmp/sogod.pid"]
+    command: ["/usr/local/bin/nuntius-sogod", "/usr/sbin/sogod", "-WONoDetach", "YES", "-WOPort", "${NUNTIUS_SUBNET4:-172.29}.6.10:20000", "-WOLogFile", "-", "-WOPidFile", "/tmp/sogod.pid"]
     environment:
-      KEEPIA_HEALTH_ADDR: ${KEEPIA_SUBNET4:-172.29}.6.10
-      # keepia-sogod gives sogod's workers this long after SIGTERM, then
+      NUNTIUS_HEALTH_ADDR: ${NUNTIUS_SUBNET4:-172.29}.6.10
+      # nuntius-sogod gives sogod's workers this long after SIGTERM, then
       # kills them; stop_grace_period must stay above it, or Docker's
       # SIGKILL comes first (#55).
-      KEEPIA_SOGOD_GRACE: "10"
+      NUNTIUS_SOGOD_GRACE: "10"
     stop_grace_period: 20s
     tmpfs:
       - /tmp:uid=10060,gid=10060,mode=0700,size=16m
@@ -632,8 +632,8 @@ services:
         required: false
     networks:
       groupware-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.6.10
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:6::10
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.6.10
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:6::10
 
   groupware-memcached:
     <<: *service
@@ -643,7 +643,7 @@ services:
     read_only: true
     mem_limit: 64m
     pids_limit: 64
-    command: ["memcached", "-l", "${KEEPIA_SUBNET4:-172.29}.6.11", "-U", "0", "-m", "48"]
+    command: ["memcached", "-l", "${NUNTIUS_SUBNET4:-172.29}.6.11", "-U", "0", "-m", "48"]
     healthcheck:
       <<: *health
       test:
@@ -651,18 +651,18 @@ services:
         - bash
         - -c
         - exec 3<>"/dev/tcp/$$0/11211" && printf 'version\r\n' >&3 && IFS= read -r -t 3 l <&3 && [[ $$l == VERSION* ]]
-        - ${KEEPIA_SUBNET4:-172.29}.6.11
+        - ${NUNTIUS_SUBNET4:-172.29}.6.11
     networks:
       groupware-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.6.11
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:6::11
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.6.11
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:6::11
 
   # Only these three role gates join network 8. No gate resolves names.
 
   control-gate:
     <<: *service
     profiles: [control]
-    image: ${KEEPIA_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:${NUNTIUS_VERSION:-dev}}
     build: .
     user: "65532:65532"
     read_only: true
@@ -671,22 +671,22 @@ services:
     environment:
       GOMEMLIMIT: 24MiB
       GOMAXPROCS: "2"
-    command: ["gate", "--role", "control", "--private", "${KEEPIA_SUBNET4:-172.29}.1.20,${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:1::20", "--dir", "/var/lib/keepia/control-gate", "--mesh", "${KEEPIA_SUBNET4:-172.29}.8.10,${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:8::10", "--target", "${KEEPIA_SUBNET4:-172.29}.1.10"]
+    command: ["gate", "--role", "control", "--private", "${NUNTIUS_SUBNET4:-172.29}.1.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::20", "--dir", "/var/lib/nuntius/control-gate", "--mesh", "${NUNTIUS_SUBNET4:-172.29}.8.10,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::10", "--target", "${NUNTIUS_SUBNET4:-172.29}.1.10"]
     volumes:
-      - control-gate-pki:/var/lib/keepia/control-gate:ro
-      - control-gate-status:/var/lib/keepia/gate-status
+      - control-gate-pki:/var/lib/nuntius/control-gate:ro
+      - control-gate-status:/var/lib/nuntius/gate-status
     networks:
       control-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.1.20
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:1::20
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.20
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::20
       mesh:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.8.10
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:8::10
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.8.10
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::10
 
   edge-gate:
     <<: *service
     profiles: [edge]
-    image: ${KEEPIA_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:${NUNTIUS_VERSION:-dev}}
     build: .
     user: "65532:65532"
     read_only: true
@@ -695,22 +695,22 @@ services:
     environment:
       GOMEMLIMIT: 24MiB
       GOMAXPROCS: "2"
-    command: ["gate", "--role", "edge", "--private", "${KEEPIA_SUBNET4:-172.29}.2.20,${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:2::20", "--dir", "/var/lib/keepia/gate", "--control", "${KEEPIA_SUBNET4:-172.29}.8.10", "--mesh-net", "${KEEPIA_SUBNET4:-172.29}.8.0/24,${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:8::/64"]
+    command: ["gate", "--role", "edge", "--private", "${NUNTIUS_SUBNET4:-172.29}.2.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:2::20", "--dir", "/var/lib/nuntius/gate", "--control", "${NUNTIUS_SUBNET4:-172.29}.8.10", "--mesh-net", "${NUNTIUS_SUBNET4:-172.29}.8.0/24,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::/64"]
     volumes:
-      - edge-gate-pki:/var/lib/keepia/gate:ro
-      - edge-gate-status:/var/lib/keepia/gate-status
+      - edge-gate-pki:/var/lib/nuntius/gate:ro
+      - edge-gate-status:/var/lib/nuntius/gate-status
     networks:
       edge-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.2.20
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:2::20
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.2.20
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:2::20
       mesh:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.8.20
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:8::20
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.8.20
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::20
 
   store-gate:
     <<: *service
     profiles: [store]
-    image: ${KEEPIA_IMAGE:-${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail:${KEEPIA_VERSION:-dev}}
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail:${NUNTIUS_VERSION:-dev}}
     build: .
     user: "65532:65532"
     read_only: true
@@ -719,17 +719,17 @@ services:
     environment:
       GOMEMLIMIT: 24MiB
       GOMAXPROCS: "2"
-    command: ["gate", "--role", "store", "--private", "${KEEPIA_SUBNET4:-172.29}.4.20,${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:4::20", "--dir", "/var/lib/keepia/gate", "--mesh", "${KEEPIA_SUBNET4:-172.29}.8.40,${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:8::40", "--target", "${KEEPIA_SUBNET4:-172.29}.4.10", "--control", "${KEEPIA_SUBNET4:-172.29}.8.10", "--mesh-net", "${KEEPIA_SUBNET4:-172.29}.8.0/24,${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:8::/64"]
+    command: ["gate", "--role", "store", "--private", "${NUNTIUS_SUBNET4:-172.29}.4.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:4::20", "--dir", "/var/lib/nuntius/gate", "--mesh", "${NUNTIUS_SUBNET4:-172.29}.8.40,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::40", "--target", "${NUNTIUS_SUBNET4:-172.29}.4.10", "--control", "${NUNTIUS_SUBNET4:-172.29}.8.10", "--mesh-net", "${NUNTIUS_SUBNET4:-172.29}.8.0/24,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::/64"]
     volumes:
-      - store-gate-pki:/var/lib/keepia/gate:ro
-      - store-gate-status:/var/lib/keepia/gate-status
+      - store-gate-pki:/var/lib/nuntius/gate:ro
+      - store-gate-status:/var/lib/nuntius/gate-status
     networks:
       store-private:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.4.20
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:4::20
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.4.20
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:4::20
       mesh:
-        ipv4_address: ${KEEPIA_SUBNET4:-172.29}.8.40
-        ipv6_address: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:8::40
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.8.40
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::40
 
 networks:
   control-private:
@@ -738,16 +738,16 @@ networks:
     driver_opts: *isolated
     ipam:
       config:
-        - subnet: ${KEEPIA_SUBNET4:-172.29}.1.0/24
-        - subnet: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:1::/64
+        - subnet: ${NUNTIUS_SUBNET4:-172.29}.1.0/24
+        - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::/64
   edge-private:
     internal: true
     enable_ipv6: true
     driver_opts: *isolated
     ipam:
       config:
-        - subnet: ${KEEPIA_SUBNET4:-172.29}.2.0/24
-        - subnet: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:2::/64
+        - subnet: ${NUNTIUS_SUBNET4:-172.29}.2.0/24
+        - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:2::/64
   # The only network with a way out. Outbound mail leaves from the edge
   # addresses (SNAT to EDGE_IPV4/EDGE_IPV6, which PTR and SPF name), and
   # IPv6 clients are DNATed, so Postfix sees their address (architecture
@@ -759,32 +759,32 @@ networks:
       com.docker.network.host_ipv6: ${EDGE_IPV6:-2001:db8::10}
     ipam:
       config:
-        - subnet: ${KEEPIA_SUBNET4:-172.29}.3.0/24
-        - subnet: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:3::/64
+        - subnet: ${NUNTIUS_SUBNET4:-172.29}.3.0/24
+        - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::/64
   store-private:
     internal: true
     enable_ipv6: true
     driver_opts: *isolated
     ipam:
       config:
-        - subnet: ${KEEPIA_SUBNET4:-172.29}.4.0/24
-        - subnet: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:4::/64
+        - subnet: ${NUNTIUS_SUBNET4:-172.29}.4.0/24
+        - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:4::/64
   filter-private:
     internal: true
     enable_ipv6: true
     driver_opts: *isolated
     ipam:
       config:
-        - subnet: ${KEEPIA_SUBNET4:-172.29}.5.0/24
-        - subnet: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:5::/64
+        - subnet: ${NUNTIUS_SUBNET4:-172.29}.5.0/24
+        - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:5::/64
   groupware-private:
     internal: true
     enable_ipv6: true
     driver_opts: *isolated
     ipam:
       config:
-        - subnet: ${KEEPIA_SUBNET4:-172.29}.6.0/24
-        - subnet: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:6::/64
+        - subnet: ${NUNTIUS_SUBNET4:-172.29}.6.0/24
+        - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:6::/64
   # olefy has no authentication: rspamd is its only client (#44).
   filter-olefy:
     internal: true
@@ -792,20 +792,20 @@ networks:
     driver_opts: *isolated
     ipam:
       config:
-        - subnet: ${KEEPIA_SUBNET4:-172.29}.7.0/24
-        - subnet: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:7::/64
+        - subnet: ${NUNTIUS_SUBNET4:-172.29}.7.0/24
+        - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:7::/64
   mesh:
     internal: true
     enable_ipv6: true
     driver_opts: *isolated
     ipam:
       config:
-        - subnet: ${KEEPIA_SUBNET4:-172.29}.8.0/24
-        - subnet: ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:8::/64
+        - subnet: ${NUNTIUS_SUBNET4:-172.29}.8.0/24
+        - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::/64
 
 volumes:
-  # keepia-edge's (above); the first container that mounts a fresh one,
-  # keepia-edge, gives it its image's owner and mode (Dockerfile).
+  # nuntius-edge's (above); the first container that mounts a fresh one,
+  # nuntius-edge, gives it its image's owner and mode (Dockerfile).
   edge-replica:
   edge-auth-http:
   edge-socketmaps:
@@ -815,7 +815,7 @@ volumes:
   edge-gate-status:
   store-gate-pki:
   edge-gate-pki:
-  keepia-kek:
+  nuntius-kek:
   control-gate-pki:
   postgres-data:
   valkey-data:
@@ -834,20 +834,20 @@ configs:
     content: |
       include: "/etc/unbound/unbound.conf"
       server:
-        interface: ${KEEPIA_SUBNET4:-172.29}.1.53
-        access-control: ${KEEPIA_SUBNET4:-172.29}.1.0/24 allow
+        interface: ${NUNTIUS_SUBNET4:-172.29}.1.53
+        access-control: ${NUNTIUS_SUBNET4:-172.29}.1.0/24 allow
   edge-unbound:
     content: |
       include: "/etc/unbound/unbound.conf"
       server:
-        interface: ${KEEPIA_SUBNET4:-172.29}.2.53
-        access-control: ${KEEPIA_SUBNET4:-172.29}.2.0/24 allow
+        interface: ${NUNTIUS_SUBNET4:-172.29}.2.53
+        access-control: ${NUNTIUS_SUBNET4:-172.29}.2.0/24 allow
   filter-unbound:
     content: |
       include: "/etc/unbound/unbound.conf"
       server:
-        interface: ${KEEPIA_SUBNET4:-172.29}.5.53
-        access-control: ${KEEPIA_SUBNET4:-172.29}.5.0/24 allow
+        interface: ${NUNTIUS_SUBNET4:-172.29}.5.53
+        access-control: ${NUNTIUS_SUBNET4:-172.29}.5.0/24 allow
 
   # Postfix reads no environment and has no include, so main.cf is here
   # whole. It replaces the image's, whose inet_interfaces is loopback-only
@@ -856,14 +856,14 @@ configs:
     content: |
       # Keepia Mail, edge role (#5 plan, "Compose template").
       compatibility_level = 3.10
-      myhostname = ${KEEPIA_HOSTNAME:-mail.example.org}
+      myhostname = ${NUNTIUS_HOSTNAME:-mail.example.org}
       myorigin = $$myhostname
       smtpd_banner = $$myhostname ESMTP
       biff = no
       maillog_file = /dev/stdout
       # R-BIND-PRIVATE: the edge-private address and the two edge-public
       # addresses that port 25 is published to, never a wildcard.
-      inet_interfaces = ${KEEPIA_SUBNET4:-172.29}.2.10, ${KEEPIA_SUBNET4:-172.29}.3.10, [${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:3::10]
+      inet_interfaces = ${NUNTIUS_SUBNET4:-172.29}.2.10, ${NUNTIUS_SUBNET4:-172.29}.3.10, [${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::10]
       inet_protocols = all
       # No domains yet (#2, property 1): nothing is local, nothing relays,
       # and only loopback counts as a trusted network. A recipient gets
@@ -885,13 +885,13 @@ configs:
   edge-dovecot:
     file: ./deploy/edge/dovecot/dovecot.conf
   edge-dovecot-lua:
-    file: ./deploy/edge/dovecot/keepia.lua
+    file: ./deploy/edge/dovecot/nuntius.lua
   store-dovecot:
     file: ./deploy/store/dovecot/dovecot.conf
   store-dovecot-listen:
     content: |
-      listen = ${KEEPIA_SUBNET4:-172.29}.4.10
-      login_trusted_networks = ${KEEPIA_SUBNET4:-172.29}.4.20/32 ${KEEPIA_SUBNET6:-fd7c:3b9e:5a21}:4::20/128
+      listen = ${NUNTIUS_SUBNET4:-172.29}.4.10
+      login_trusted_networks = ${NUNTIUS_SUBNET4:-172.29}.4.20/32 ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:4::20/128
 
   filter-rspamd-controller:
     file: ./deploy/filter/rspamd/override.d/worker-controller.inc
@@ -908,6 +908,6 @@ configs:
       Foreground yes
       DatabaseDirectory /var/lib/clamav
       TCPSocket 3310
-      TCPAddr ${KEEPIA_SUBNET4:-172.29}.5.11
+      TCPAddr ${NUNTIUS_SUBNET4:-172.29}.5.11
       LocalSocket /tmp/clamd.sock
       LogTime yes

@@ -314,7 +314,7 @@ func (t *transport) bootstrap(ctx context.Context) error {
 	return nil
 }
 func anchorIdentity(a *x509.Certificate, dep, name string) bool {
-	return a.IsCA && a.CheckSignatureFrom(a) == nil && len(a.Subject.Organization) == 1 && a.Subject.Organization[0] == dep && a.Subject.CommonName == "Keepia Mail "+name+" anchor"
+	return a.IsCA && a.CheckSignatureFrom(a) == nil && len(a.Subject.Organization) == 1 && a.Subject.Organization[0] == dep && a.Subject.CommonName == "Nuntius "+name+" anchor"
 }
 func (t *transport) recoverLists(ctx context.Context, j *Journal) error {
 	held := map[pki.AnchorName]*x509.Certificate{}

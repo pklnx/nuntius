@@ -13,7 +13,7 @@ import (
 
 func TestReplicaAnchorProfileAndCRLLifetime(t *testing.T) {
 	for name, change := range map[string]func(*x509.Certificate){
-		"name":          func(c *x509.Certificate) { c.Subject.CommonName = "Keepia Mail service anchor" },
+		"name":          func(c *x509.Certificate) { c.Subject.CommonName = "Nuntius service anchor" },
 		"usage":         func(c *x509.Certificate) { c.KeyUsage |= x509.KeyUsageDigitalSignature },
 		"ca":            func(c *x509.Certificate) { c.IsCA = false; c.MaxPathLen = -1; c.MaxPathLenZero = false },
 		"pathlen":       func(c *x509.Certificate) { c.MaxPathLen = 1; c.MaxPathLenZero = false },

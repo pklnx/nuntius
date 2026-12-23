@@ -7,6 +7,6 @@
 !cmd/
 !internal/
 !scripts/check-go-toolchain.sh
-# Shipped in the image under /usr/share/doc/keepia-mail/ (#16).
+# Shipped in the image under /usr/share/doc/nuntius/ (#16).
 !LICENSE
 !NOTICE

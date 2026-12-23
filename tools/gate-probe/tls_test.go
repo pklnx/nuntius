@@ -53,7 +53,7 @@ func TestMatrixIdentities(t *testing.T) {
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		t.Fatal(err)
 	}
-	if leaf.IsCA || len(leaf.URIs) != 1 || leaf.URIs[0].String() != "keepia:edge:7" {
+	if leaf.IsCA || len(leaf.URIs) != 1 || leaf.URIs[0].String() != "nuntius:edge:7" {
 		t.Fatalf("wrong service leaf: %+v", leaf)
 	}
 }

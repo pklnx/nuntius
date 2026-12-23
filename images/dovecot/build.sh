@@ -14,7 +14,7 @@ sh autogen.sh
 for macro in HAVE_LUA BUILTIN_LUA HAVE_LIBSODIUM HAVE_LZ4 HAVE_ZSTD HAVE_LIBCAP HAVE_LIBICU HAVE_LIBPCRE HAVE_OPENSSL3 IOLOOP_EPOLL IOLOOP_NOTIFY_INOTIFY; do
     grep -q "^#define $macro\\b" config.h
 done
-grep -q '^#define DOVECOT_ABI_VERSION "2.4.ABIv5-keepia-foundation-v1"' config.h
+grep -q '^#define DOVECOT_ABI_VERSION "2.4.ABIv5-nuntius-foundation-v1"' config.h
 make -j2 WGET=/bin/false
 # Source-pinned offline codec/encrypted-stream unit checks supplement installed
 # module loading. They do not substitute for #100 mail or lifetime acceptance.
@@ -24,7 +24,7 @@ make -C src/lib-ssl-iostream -j2 check WGET=/bin/false
 make install DESTDIR=/out WGET=/bin/false
 cp config.log config.h /evidence/
 sha256sum src/lib/unicode-data-tables.c src/lib/unicode-data-tables.h src/lib/unicode-data-types.c src/lib/unicode-data-types.h > /evidence/generated-unicode.sha256
-cp /usr/share/keepia/packages.txt /evidence/build-packages.txt
+cp /usr/share/nuntius/packages.txt /evidence/build-packages.txt
 readelf -W -l src/master/.libs/dovecot > /evidence/master-program-headers.txt
 readelf -W -d src/master/.libs/dovecot > /evidence/master-dynamic.txt
 readelf -W -h src/master/.libs/dovecot > /evidence/master-elf-header.txt
@@ -37,23 +37,23 @@ grep -q __stack_chk_fail /evidence/master-symbols.txt
 rm -f /out/etc/dovecot/dovecot.conf
 rm -rf /out/usr/include /out/usr/lib/pkgconfig /out/usr/share/aclocal
 find /out -type f \( -name '*.a' -o -name '*.la' \) -delete
-install -d -m 0755 /out/usr/share/dovecot/keepia /out/usr/share/doc/keepia-dovecot
+install -d -m 0755 /out/usr/share/dovecot/nuntius /out/usr/share/doc/nuntius-dovecot
 for f in COPYING COPYING.MIT COPYING.LGPL AUTHORS; do
-    install -m 0644 "$f" /out/usr/share/doc/keepia-dovecot/
+    install -m 0644 "$f" /out/usr/share/doc/nuntius-dovecot/
 done
-install -m 0644 /src/json/LICENSE /out/usr/share/doc/keepia-dovecot/JSON-LICENSE
-install -m 0644 /src/json/json.lua /out/usr/share/dovecot/keepia/rxi-json.lua
-install -m 0644 /recipe/json-adapter.lua /recipe/check-install /out/usr/share/dovecot/keepia/
-(cd /out && sha256sum usr/share/dovecot/keepia/rxi-json.lua usr/share/dovecot/keepia/json-adapter.lua) > /evidence/json.sha256
+install -m 0644 /src/json/LICENSE /out/usr/share/doc/nuntius-dovecot/JSON-LICENSE
+install -m 0644 /src/json/json.lua /out/usr/share/dovecot/nuntius/rxi-json.lua
+install -m 0644 /recipe/json-adapter.lua /recipe/check-install /out/usr/share/dovecot/nuntius/
+(cd /out && sha256sum usr/share/dovecot/nuntius/rxi-json.lua usr/share/dovecot/nuntius/json-adapter.lua) > /evidence/json.sha256
 find /out -printf '%y %m %U %G %p %l\n' | LC_ALL=C sort > /evidence/install-modes-links.txt
-cp -R /evidence /out/usr/share/doc/keepia-dovecot/build
-cp /recipe/auxiliary.json /recipe/core-source.sha256 /recipe/json-source.sha256 /recipe/configure.args /out/usr/share/doc/keepia-dovecot/build/
-cp -R /recipe/patches /out/usr/share/doc/keepia-dovecot/build/
+cp -R /evidence /out/usr/share/doc/nuntius-dovecot/build
+cp /recipe/auxiliary.json /recipe/core-source.sha256 /recipe/json-source.sha256 /recipe/configure.args /out/usr/share/doc/nuntius-dovecot/build/
+cp -R /recipe/patches /out/usr/share/doc/nuntius-dovecot/build/
 # Keep debug symbols: no separate unaccounted binary artifact. Record every
 # installed program/module's bytes and resolve every ELF in the final stage.
 find /out/usr/bin /out/usr/sbin /out/usr/libexec /out/usr/lib/dovecot -type f -print |
     LC_ALL=C sort | sed 's|^/out||' > /evidence/native-files.txt
 while IFS= read -r f; do
     sha256sum "/out$f" | sed 's|  /out/|  /|'
-done </evidence/native-files.txt > /out/usr/share/doc/keepia-dovecot/build/native.sha256
-cp /evidence/native-files.txt /out/usr/share/doc/keepia-dovecot/build/
+done </evidence/native-files.txt > /out/usr/share/doc/nuntius-dovecot/build/native.sha256
+cp /evidence/native-files.txt /out/usr/share/doc/nuntius-dovecot/build/

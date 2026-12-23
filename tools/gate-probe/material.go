@@ -71,7 +71,7 @@ func initialize(s settings) error {
 	for i, item := range []struct {
 		name string
 		p    pki.Purpose
-	}{{"good", pki.PurposeEdgeDovecot}, {"other", pki.PurposeEdgeDovecot}, {"revoked", pki.PurposeEdgeDovecot}, {"wrong-purpose", pki.PurposeKeepiaEdge}, {"agent", pki.PurposeAgent}, {"service", pki.PurposeEdge}, {"groupware", pki.PurposeKeepiaEdge}} {
+	}{{"good", pki.PurposeEdgeDovecot}, {"other", pki.PurposeEdgeDovecot}, {"revoked", pki.PurposeEdgeDovecot}, {"wrong-purpose", pki.PurposeNuntiusEdge}, {"agent", pki.PurposeAgent}, {"service", pki.PurposeEdge}, {"groupware", pki.PurposeNuntiusEdge}} {
 		l, e := pki.ClientLeaf(item.p, int64(i+2))
 		if e != nil {
 			return e
@@ -148,9 +148,9 @@ func initialize(s settings) error {
 	// The edge material contains routes only, never a bundle or private key.
 	var routes []map[string]any
 	for i, p := range []int{7143, 7110, 7024} {
-		routes = append(routes, map[string]any{"port": 20000 + i, "remote": fmt.Sprintf("%s:%d", s.address, p), "store": "s1.store.keepia.internal"})
+		routes = append(routes, map[string]any{"port": 20000 + i, "remote": fmt.Sprintf("%s:%d", s.address, p), "store": "s1.store.nuntius.internal"})
 	}
-	routes = append(routes, map[string]any{"port": 20004, "remote": fmt.Sprintf("%s.90:7143", s.address[:strings.LastIndex(s.address, ".")]), "store": "load.store.keepia.internal"})
+	routes = append(routes, map[string]any{"port": 20004, "remote": fmt.Sprintf("%s.90:7143", s.address[:strings.LastIndex(s.address, ".")]), "store": "load.store.nuntius.internal"})
 	raw, e := json.Marshal(map[string]any{"version": 1, "listeners": routes})
 	if e != nil {
 		return e

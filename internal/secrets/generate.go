@@ -25,7 +25,7 @@ const (
 	NameMailCrypt = "mail-crypt"
 	// MasterUser is the store master credential's user name; not a
 	// secret.
-	MasterUser = "keepia-master"
+	MasterUser = "nuntius-master"
 )
 
 // AnchorSecretName is the control secret that holds the anchor's key.

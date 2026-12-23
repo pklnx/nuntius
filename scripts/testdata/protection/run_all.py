@@ -26,7 +26,7 @@ def main():
     scratch.mkdir(parents=True, exist_ok=True)
     if any(scratch.iterdir()):
         raise RuntimeError("complete invocation requires an empty private scratch; never reset a ledger")
-    images = {role: os.environ["KEEPIA_" + role.upper() + "_IMAGE"] for role in ("postfix", "olefy", "unbound")}
+    images = {role: os.environ["NUNTIUS_" + role.upper() + "_IMAGE"] for role in ("postfix", "olefy", "unbound")}
     os.environ["PROTECTION_SCRATCH"] = str(scratch)
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     signal.signal(signal.SIGALRM, deadline)

@@ -160,24 +160,24 @@ func claims(lines []logLine) []claim {
 }
 
 // TestDovecotSoak repeats refusal after refusal against the real pinned
-// Dovecot and the real service (step 0 of #4). Opt-in: KEEPIA_EDGE_SOAK is the
+// Dovecot and the real service (step 0 of #4). Opt-in: NUNTIUS_EDGE_SOAK is the
 // number of rounds; each round runs, per protocol in rotated order, one
 // positive and five refusals rotating through the whole matrix.
-// KEEPIA_EDGE_SOAK_ARM selects a factor arm of step 0 (baseline, b, c, d;
+// NUNTIUS_EDGE_SOAK_ARM selects a factor arm of step 0 (baseline, b, c, d;
 // arm a, the 1 s client idle close, is the shipped fix). Any
 // operation whose exit differs from the expected one fails the test; the run
 // continues so that every occurrence is recorded. At most 62500 operations
 // (one synthetic remote address each).
 func TestDovecotSoak(t *testing.T) {
-	raw := os.Getenv("KEEPIA_EDGE_SOAK")
+	raw := os.Getenv("NUNTIUS_EDGE_SOAK")
 	if raw == "" {
-		t.Skip("opt-in: set KEEPIA_EDGE_SOAK to the number of rounds")
+		t.Skip("opt-in: set NUNTIUS_EDGE_SOAK to the number of rounds")
 	}
 	rounds, err := strconv.Atoi(raw)
 	if err != nil || rounds < 1 || rounds > 3000 {
-		t.Fatal("KEEPIA_EDGE_SOAK must be a positive round count")
+		t.Fatal("NUNTIUS_EDGE_SOAK must be a positive round count")
 	}
-	arm := os.Getenv("KEEPIA_EDGE_SOAK_ARM")
+	arm := os.Getenv("NUNTIUS_EDGE_SOAK_ARM")
 	if arm == "" {
 		arm = "baseline"
 	}
@@ -293,7 +293,7 @@ func report(t *testing.T, arm string, ops []*soakOp, lines []logLine) {
 	}
 	t.Logf("soak arm %s: %d operations, %d unexpected exits, classes %v", arm, len(ops), failures, classes)
 	t.Logf("reused connections by idle age (ms bucket: count): %v", ages)
-	dir := os.Getenv("KEEPIA_EDGE_SOAK_OUT")
+	dir := os.Getenv("NUNTIUS_EDGE_SOAK_OUT")
 	if dir == "" {
 		return
 	}

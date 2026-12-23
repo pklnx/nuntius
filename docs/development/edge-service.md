@@ -1,6 +1,6 @@
 # Edge service
 
-`keepia-mail edge` is the local lookup service of the edge role
+`nuntius edge` is the local lookup service of the edge role
 ([architecture](architecture.md) section 3). It reads the
 [validated replica](edge-contracts.md) that the agent writes and serves
 Dovecot authentication, Postfix socketmaps and the agent's status socket,
@@ -20,12 +20,12 @@ wiring is pklnx/nuntius#5.
 
 | Flag | Default and requirement |
 |---|---|
-| `--replica-dir` | `/var/lib/keepia-edge`: agent RW, edge RO; owner 65532, mode 0700 |
-| `--identity-file` | `/var/lib/keepia-edge/identity.json`: exactly `<replica-dir>/identity.json`; owner 65532, mode 0400 |
+| `--replica-dir` | `/var/lib/nuntius-edge`: agent RW, edge RO; owner 65532, mode 0700 |
+| `--identity-file` | `/var/lib/nuntius-edge/identity.json`: exactly `<replica-dir>/identity.json`; owner 65532, mode 0400 |
 | `--edge-gate-ip` | required: canonical IPv4 literal of this edge's private gate |
-| `--auth-socket` | `/run/keepia-edge-auth/auth.sock`: edge RW, edge Dovecot RO |
-| `--map-socket` | `/run/keepia-edge-maps/maps.sock`: edge RW, Postfix RO |
-| `--status-socket` | `/run/keepia-edge-status/status.sock`: edge RW, agent RO |
+| `--auth-socket` | `/run/nuntius-edge-auth/auth.sock`: edge RW, edge Dovecot RO |
+| `--map-socket` | `/run/nuntius-edge-maps/maps.sock`: edge RW, Postfix RO |
+| `--status-socket` | `/run/nuntius-edge-status/status.sock`: edge RW, agent RO |
 | `--health-listen` | `127.0.0.1:8083`: a numeric loopback address only |
 
 The replica directory and the three socket directories are absolute, clean,
@@ -69,7 +69,7 @@ every minute ([edge contracts](edge-contracts.md), "Bounds and atomicity").
 `GET /healthz` on the loopback address is readiness, not liveness: it
 returns JSON with `Generation`, `Loaded`, `StoreReady` and `ReloadError`;
 HTTP 200 needs a loaded replica and a ready store, everything else is
-503. Docker's healthcheck runs it, so `keepia-edge` is unhealthy while it
+503. Docker's healthcheck runs it, so `nuntius-edge` is unhealthy while it
 waits for its first replica and past the store deadline. That is
 deliberate: nothing restarts it (Docker never restarts on unhealthy), no
 service waits for it (edge Dovecot and Postfix depend on it with
@@ -81,7 +81,7 @@ refusal.
 
 ## Dovecot authentication
 
-Edge Dovecot's only passdb is `deploy/edge/dovecot/keepia.lua`. It asks
+Edge Dovecot's only passdb is `deploy/edge/dovecot/nuntius.lua`. It asks
 the service over the auth socket (HTTP/1.1, a fixed authority, no
 network) and turns the answer into a passdb result. Without the service,
 its identity or a valid replica, every login and lookup is a temporary
@@ -94,9 +94,9 @@ accepted or refused by it; a mail client may ask for the password again.
 
 ### Auth HTTP v1
 
-The authority is exactly `keepia-edge.invalid`; the service never resolves
+The authority is exactly `nuntius-edge.invalid`; the service never resolves
 or forwards it. Only `POST` to exactly `/v1/auth` or `/v1/lookup`, in
-origin form or Dovecot's absolute form `http://keepia-edge.invalid/...`,
+origin form or Dovecot's absolute form `http://nuntius-edge.invalid/...`,
 with `Content-Type: application/json` and an explicit `Content-Length`.
 No query, fragment, userinfo, encoded path, other host or method, upgrade
 or transfer encoding. The body is a closed JSON object of at most 4096
@@ -121,14 +121,14 @@ Every 200 answer has exactly `version` (1), `verdict` (`ok`,
 one, and a failure never has one:
 
 ```json
-{"host":"store-one","hostip":"172.30.1.2","port":20000,"master":"keepia-master","pass":"<43 characters of base64url>"}
+{"host":"store-one","hostip":"172.30.1.2","port":20000,"master":"nuntius-master","pass":"<43 characters of base64url>"}
 ```
 
 | Rule | Where it holds |
 |---|---|
 | Only canonical mailboxes log in: alias domains, explicit aliases and catch-all names never do; protocol flags, the mailbox state and the domain state apply | the replica's `BeginAuth`/`FinishAuth` ([edge contracts](edge-contracts.md)) |
 | The LMTP lookup routes canonical recipients, also disabled ones and inactive domains (mail already accepted); unknown and alias recipients stay temporary (4xx, never 5xx; R-EDGE-UNKNOWN-4XX) | `LookupLMTP` |
-| A found route is complete and valid (R-ROUTE-COMPLETE, R-ROUTE-VALID): a lowercase DNS host, `hostip` equal to `--edge-gate-ip`, port `20000 + 4k + offset` (imap 0, pop3 1, lmtp 2) up to 29996 + offset, master `keepia-master`, a 32-byte base64url credential; otherwise `tempfail` | the service (`validRoute`) and the Lua adapter, independently |
+| A found route is complete and valid (R-ROUTE-COMPLETE, R-ROUTE-VALID): a lowercase DNS host, `hostip` equal to `--edge-gate-ip`, port `20000 + 4k + offset` (imap 0, pop3 1, lmtp 2) up to 29996 + offset, master `nuntius-master`, a 32-byte base64url credential; otherwise `tempfail` | the service (`validRoute`) and the Lua adapter, independently |
 | SMTP never carries a route or master credential (R-PROXY-FIELDS-SCOPE) | the service and the Lua adapter |
 | Past the store deadline every login and lookup is `tempfail`, also during a slow verification (`FinishAuth` checks again) | the replica |
 
@@ -139,7 +139,7 @@ credential a Dovecot passdb lookup requires; `nopassword` is never sent.
 `auth_failed` refuses (exit 77, `535 5.7.8`); `auth_failed` to a lookup,
 `tempfail`, any non-200 answer, a transport error, a contract violation or
 a Lua error is a temporary failure. Dovecot logs each one as
-`keepia: temporarily unavailable (<class>)`, with no user, password,
+`nuntius: temporarily unavailable (<class>)`, with no user, password,
 payload or exception text:
 
 | Class | Meaning |
@@ -154,20 +154,20 @@ The JSON code comes from the `mail-dovecot` image, loaded as text from
 fixed root-owned paths and never through `package.path`: rxi/json.lua
 behind Keepia's adapter (`images/dovecot/json-adapter.lua`,
 [Dovecot source](dovecot-source.md)), which encodes only the request
-schema above and decodes only ASCII JSON strings; `keepia.lua` scans the
+schema above and decodes only ASCII JSON strings; `nuntius.lua` scans the
 objects itself.
 
 `deploy/edge/dovecot/dovecot.conf` includes the agent-written
-`/var/lib/keepia/edge-dovecot/keepia.conf` (pklnx/nuntius#2) before every
+`/var/lib/nuntius/edge-dovecot/nuntius.conf` (pklnx/nuntius#2) before every
 other setting and sets afterwards, in global scope, `auth_cache_size = 0`
 (a routing change takes effect at the next login),
 `ssl_client_require_valid_cert = yes`, `auth_mechanisms = plain` (the one
 mechanism the Lua passdb verifies; pklnx/nuntius#38), `auth_failure_delay =
 2 secs` (brute-force pacing) and an auth-worker `process_limit = 16`
-(below), so a `keepia.conf` with weaker global values does not change
+(below), so a `nuntius.conf` with weaker global values does not change
 them.
-`TestDovecotConfiguration` checks this against a weaker `keepia.conf`.
-Filter-scoped settings and extra passdbs in `keepia.conf` are kept out by
+`TestDovecotConfiguration` checks this against a weaker `nuntius.conf`.
+Filter-scoped settings and extra passdbs in `nuntius.conf` are kept out by
 pklnx/nuntius#2's typed writer, not by this include order.
 
 The protocol name is the caller's claim: any process that can open the
@@ -220,7 +220,7 @@ distributed wrong-password flood fills the queue and makes other users'
 logins temporary while it lasts; bans come with 0.3.0.
 
 Dovecot runs the Lua passdb in auth workers (`passdb_use_worker` defaults
-to yes), one keepia-edge request at a time each, and password
+to yes), one nuntius-edge request at a time each, and password
 verifications and LMTP lookups share them in one queue. Their
 `process_limit` is therefore 16: above the edge's admission of 10 (2
 workers + 8 queued), so a flood reaches the edge, which refuses the
@@ -253,7 +253,7 @@ with today's Argon2id parameters, 1,024 revocations), real verifications
 through the auth socket, the crypto admission saturated (workers plus
 eight clients) for 60 logins, while maps, the LMTP lookup and health are
 queried back to back. Each variant runs in a fresh container with
-keepia-edge's budget: 384 MiB without swap, 2 CPUs, pids 128,
+nuntius-edge's budget: 384 MiB without swap, 2 CPUs, pids 128,
 `GOMAXPROCS=2`, read-only, uid 65532. A variant is workers, the memory
 strategy (`os`: `debug.FreeOSMemory` before and after each verification;
 `gc`: the garbage collector under `GOMEMLIMIT`) and `GOMEMLIMIT`.
@@ -358,7 +358,7 @@ foreign recipients get `554` (no relay), also with the null sender.
 
 ## Compose service
 
-`keepia-edge` (profile `edge`) runs the Keepia image as `edge
+`nuntius-edge` (profile `edge`) runs the Keepia image as `edge
 --edge-gate-ip <edge-gate>` with uid 65532 and the supplementary groups
 2525 and 2526, a read-only root, `network_mode: none` (no interface but
 loopback; the health endpoint is loopback only), no capability,
@@ -370,10 +370,10 @@ pids 128, `GOMAXPROCS=2` and `GOMEMLIMIT=256MiB`.
 
 | Volume | Mounted by | Mode |
 |---|---|---|
-| `edge-replica` | `keepia-edge` at `/var/lib/keepia-edge` | read-only (the agent's read-write mount comes with pklnx/nuntius#2) |
-| `edge-auth-http` | `keepia-edge` at `/run/keepia-edge-auth`; `edge-dovecot` there too | edge read-write; Dovecot read-only, reached by its auth workers (group 2526) |
-| `edge-socketmaps` | `keepia-edge` at `/run/keepia-edge-maps`; `edge-postfix` there too | edge read-write; Postfix read-only (its `postfix` user has group 2525 in the image) |
-| `edge-status` | `keepia-edge` at `/run/keepia-edge-status` | edge read-write (the agent's read-only mount comes with pklnx/nuntius#2) |
+| `edge-replica` | `nuntius-edge` at `/var/lib/nuntius-edge` | read-only (the agent's read-write mount comes with pklnx/nuntius#2) |
+| `edge-auth-http` | `nuntius-edge` at `/run/nuntius-edge-auth`; `edge-dovecot` there too | edge read-write; Dovecot read-only, reached by its auth workers (group 2526) |
+| `edge-socketmaps` | `nuntius-edge` at `/run/nuntius-edge-maps`; `edge-postfix` there too | edge read-write; Postfix read-only (its `postfix` user has group 2525 in the image) |
+| `edge-status` | `nuntius-edge` at `/run/nuntius-edge-status` | edge read-write (the agent's read-only mount comes with pklnx/nuntius#2) |
 
 The image creates the four mount points with the owners and modes of
 "Startup and private paths" (replica and status 65532 0700, auth
@@ -398,27 +398,27 @@ drop a group for them or chroot them).
 **Runtime** (`docker-compose.yml`, `edge-dovecot`): `user: "0:0"`,
 `cap_drop: ALL`, `cap_add` exactly CHOWN, KILL, SETGID, SETUID and
 SYS_CHROOT (CapEff `0x400e1`), `no-new-privileges`, `read_only: true`, no
-Compose group, the command `/usr/local/bin/keepia-dovecot-start edge` after
-tini, the listen address in `KEEPIA_DOVECOT_LISTEN` (`listen =
-$ENV:KEEPIA_DOVECOT_LISTEN` with `import_environment`, so a reload keeps
+Compose group, the command `/usr/local/bin/nuntius-dovecot-start edge` after
+tini, the listen address in `NUNTIUS_DOVECOT_LISTEN` (`listen =
+$ENV:NUNTIUS_DOVECOT_LISTEN` with `import_environment`, so a reload keeps
 it), tmpfs `/run/dovecot` (0:0 0755, `nosuid,nodev,noexec`, 32 MiB, about
 2.2 MB per configuration generation) and `/tmp` (8 MiB), `edge-vmail` and
 `edge-auth-http` read-only, and the two `configs:` (`dovecot.conf`,
-`keepia.lua`) only. The health probe drops to nobody (`setpriv
+`nuntius.lua`) only. The health probe drops to nobody (`setpriv
 --reuid=65534`) before it connects. Binding 24 and 143 needs no
 `NET_BIND_SERVICE`: Docker sets `net.ipv4.ip_unprivileged_port_start=0` in
 the container (measured 0); another runtime would need it.
 
 | Process | uid:gid [groups] | Capabilities |
 |---|---|---|
-| tini, `dovecot` (master), `config` | 0:0 [0]; `config` [0 1000] (`extra_groups = vmail`, it reads the agent's `keepia.conf`) | CHOWN KILL SETGID SETUID SYS_CHROOT |
+| tini, `dovecot` (master), `config` | 0:0 [0]; `config` [0 1000] (`extra_groups = vmail`, it reads the agent's `nuntius.conf`) | CHOWN KILL SETGID SETUID SYS_CHROOT |
 | `doveadm-server` (only while a doveadm request runs) | 0:0 [0] | the same |
 | `auth-worker` | 1000:1000 [1000 2526] | none |
 | `auth`, `anvil`, `log`, `stats`, `dns-client`, `lmtp` (proxy only) | 1000:1000 [1000] | none |
 | `imap-login`, `pop3-login` | 2527:2527 [2527] (`dovenull`), chrooted to `/run/dovecot/login` | none |
 
-The image adds the groups `keepia-edge-auth` (2526) and
-`keepia-dovecot-api` (2528, the agent's doveadm socket of pklnx/nuntius#44)
+The image adds the groups `nuntius-edge-auth` (2526) and
+`nuntius-dovecot-api` (2528, the agent's doveadm socket of pklnx/nuntius#44)
 and the user `dovenull` (2527, no home, no shell), and strips every setuid
 and setgid bit (`check-install` and `image-test.sh` refuse one).
 
@@ -453,8 +453,8 @@ session list (`who`) with forged `CONNECT` lines, and anvil kills the
 named pid on a kick without checking it. As vmail that reaches only uid
 1000 processes, never the master.
 
-**Start check** (`images/dovecot/keepia-dovecot-start`). Before `exec
-dovecot -F` it refuses, with one line `keepia-dovecot-start: <check>:
+**Start check** (`images/dovecot/nuntius-dovecot-start`). Before `exec
+dovecot -F` it refuses, with one line `nuntius-dovecot-start: <check>:
 <observed>` and exit 1, and never repairs: uid and gid other than 0 or any
 supplementary group but 0 (`identity`); capabilities other than the five
 in the effective, permitted and bounding sets, or any inheritable or
@@ -462,7 +462,7 @@ ambient one (`capabilities`); `NoNewPrivs` 0; a writable root,
 `/run/dovecot` and `/tmp` that are not `nosuid,nodev,noexec` tmpfs or
 `/run/dovecot` not 0:0 0755, or any mount outside an allowlist (`mounts`:
 the template's mounts read-only, pklnx/nuntius#44's doveadm socket directory
-`/run/keepia/dovecot-api` only as 0:2528 0750 and `nosuid,nodev,noexec`
+`/run/nuntius/dovecot-api` only as 0:2528 0750 and `nosuid,nodev,noexec`
 (a tmpfs volume), Docker's own `/etc/hosts`, `/etc/hostname` and
 `/etc/resolv.conf` read-only, the tests' probes `/probe` and
 `/edge-probe` as read-only regular files, Docker's kernel file systems
@@ -471,7 +471,7 @@ read-only (cgroup v2, or v1's read-only tmpfs with its controller mounts;
 `/dev/console` with `tty: true`), and a tmpfs there only as Docker's own
 `/dev` and `/dev/shm` or as its masks (a bind of `/dev/null`, or an empty
 read-only directory mask); any other mount is refused, read-only or not,
-so a bind over the start check or a volume at `/var/lib/keepia` is too;
+so a bind over the start check or a volume at `/var/lib/nuntius` is too;
 no mount may be a socket, because `connect()` works on a read-only mount,
 and no device node but Docker's masks and `/dev/console`; Docker's
 read-only `/proc/sys` and `/proc/sysrq-trigger` and its masks of `kcore`,
@@ -484,9 +484,9 @@ where KILL would reach other processes (`pid-namespace`);
 `edge-vmail` not 1000:1000 without group or
 other write, or not empty for vmail (`vmail`); the auth directory not
 65532:2526 0750 (`auth-socket`); with the agent directory
-`/var/lib/keepia/edge-dovecot` present for the config identity (groups 0
-and vmail; the root shell cannot see into `/var/lib/keepia`; a presence
-check that fails refuses), a directory it cannot search, a `keepia.conf`
+`/var/lib/nuntius/edge-dovecot` present for the config identity (groups 0
+and vmail; the root shell cannot see into `/var/lib/nuntius`; a presence
+check that fails refuses), a directory it cannot search, a `nuntius.conf`
 with any line but comments and the closed edge template's global keys
 (next paragraph; the refusal names the line number only), or one that
 `doveconf -x` cannot read with the files it references (the line carries
@@ -504,13 +504,13 @@ Host requirement: rootful Docker. Rootless Docker and userns-remap are
 not supported; their `/dev` nodes and masks are binds from the host's
 devtmpfs, which the start check refuses.
 
-**`keepia.conf` is as privileged as `dovecot.conf`.** At start the master
+**`nuntius.conf` is as privileged as `dovecot.conf`.** At start the master
 parses the configuration as root with groups [0] and cannot search the
-agent directory, so its `!include_try keepia.conf` finds nothing; but on a
+agent directory, so its `!include_try nuntius.conf` finds nothing; but on a
 reload it takes its settings from the `config` process (groups 0 and
-vmail), which reads `keepia.conf` (Dovecot 2.4.5 `src/master/main.c`,
+vmail), which reads `nuntius.conf` (Dovecot 2.4.5 `src/master/main.c`,
 `reload_config`; measured: `service imap-login { extra_groups =
-keepia-edge-auth }` there gave the login processes group 2526 after
+nuntius-edge-auth }` there gave the login processes group 2526 after
 `doveadm reload`, and a new root service's socket appeared). pklnx/nuntius#44's
 closed edge template (`internal/dovecotset`: the `ssl_client_*` files,
 `doveadm_api_key`, `login_greeting`, global keys only) is therefore a
@@ -525,7 +525,7 @@ naming only the line number, but it checks keys, not values.
 after a reload.
 
 **Upgrade.** Image and template must match. A new template with an old
-image exits 127 (no `keepia-dovecot-start`) and fails closed; an old
+image exits 127 (no `nuntius-dovecot-start`) and fails closed; an old
 template with a new image runs the old rootless mode, with the exposure
 above. `edge-vmail` from 0.1.0 or later (1000:1000, 0700 or 0750) needs no
 step.
@@ -567,9 +567,9 @@ processes' authentication requests); a defect in one of them gives uid
 `CONNECT` with the master's pid gets `kill(<pid>) failed: Operation not
 permitted` and changes nothing, one with anvil's pid restarts anvil.
 
-Edge Dovecot and Postfix depend on `keepia-edge` with `service_started`
+Edge Dovecot and Postfix depend on `nuntius-edge` with `service_started`
 and never wait for its health. Until the agent of pklnx/nuntius#2 writes
-the identity and replica, `keepia-edge` waits (status `waiting`), every
+the identity and replica, `nuntius-edge` waits (status `waiting`), every
 lookup is temporary and its healthcheck fails, so `docker compose up
 --wait` with the edge profile fails. `scripts/edge-bootstrap-test.sh`
 is the tests' stand-in for the agent: it writes a synthetic signed
@@ -587,7 +587,7 @@ of waiting). It is never part of the release bundle; CI's bundle test
   1, LMTP RCPT through edge Dovecot gets `451 4.3.0` and IMAP LOGIN
   `NO [UNAVAILABLE]`.
 - **Test 22** after it: the mount matrix of all four volumes over every
-  container of the template, and that `keepia-edge` mounts nothing else;
+  container of the template, and that `nuntius-edge` mounts nothing else;
   its runtime (user, groups, network, read-only, capabilities,
   `no-new-privileges`, memory, CPUs, weight, pids, `GOMAXPROCS`,
   `GOMEMLIMIT`); `edge-dovecot` without a Compose group and with
@@ -596,16 +596,16 @@ of waiting). It is never part of the release bundle; CI's bundle test
   worker reaches the auth socket, no login identity gets a userdb answer or
   reads the agent's files, and no process started while a replay holds its
   connections to every socket stays root); a wrong
-  password through edge Dovecot refused by `keepia-edge` and a valid one
+  password through edge Dovecot refused by `nuntius-edge` and a valid one
   verified there (the proxy then fails without pklnx/nuntius#2's store-client
   TLS material: `NO [SERVERBUG] Account is temporarily unavailable.`, as on main before pklnx/nuntius#49); `postmap` as Postfix's user; the
   probe (`tools/edge-probe -mode boundary`, bind-mounted read-only into
   the three edge containers by a test-only Compose file) inside
-  `keepia-edge`, `edge-dovecot` and `edge-postfix` as root, as `postfix`
+  `nuntius-edge`, `edge-dovecot` and `edge-postfix` as root, as `postfix`
   and as nobody, with each container's own credentials: which sockets
   connect and which are refused (`ENOENT` or `EACCES`), their owners and
   modes, the consumers' read-only mounts, the replica directory read-only
-  in `keepia-edge` with no interface but `lo`, edge Dovecot's process table
+  in `nuntius-edge` with no interface but `lo`, edge Dovecot's process table
   ("Privileges"); after `doveadm reload` edge Dovecot logs no error and
   listens as in test 8; a stale replica turns the healthcheck red and a
   fresh one green; no restart or OOM kill.
@@ -614,7 +614,7 @@ of waiting). It is never part of the release bundle; CI's bundle test
 
 `scripts/edge-workload-test.sh` runs `TestEdgeWorkload`: the real service
 with the largest replica (as in "Throughput tuning", Argon2id at today's
-parameters) in a fresh container with `keepia-edge`'s Compose budget
+parameters) in a fresh container with `nuntius-edge`'s Compose budget
 (384 MiB without swap, 2 CPUs at weight 256, pids 128, `GOMAXPROCS=2`,
 read-only, uid 65532, no network), with everything at once: a
 distributed login flood of 16 clients (Dovecot's auth worker limit; half
@@ -660,13 +660,13 @@ replica kept per reload, as a counter-proof: 25.4 and 67.1 MiB). The
 margin to the 345.6 MiB gate is 15–37 MiB locally, with a review run at
 330.9 MiB; GitHub's runners peaked at 302–303 MiB); the
 fallback would cost about a fifth of the logins. With a competitor at
-four times its weight on both CPUs, `keepia-edge` gets about a fifth of
+four times its weight on both CPUs, `nuntius-edge` gets about a fifth of
 them: logins slow to under 2 per second, but every bound and every
 lookup within 1 s holds. Most of the flood's answers are immediate
 `tempfail`s (`queue_full`), as designed.
 
 `TestDovecotWorkload` (in `scripts/edge-test.sh`) runs the pair: the real
-`keepia-edge` (384 MiB without swap, 2 CPUs, pids 128) with a replica of
+`nuntius-edge` (384 MiB without swap, 2 CPUs, pids 128) with a replica of
 production-cost Argon2id hashes (`edge-probe -mode init-local
 -argon2id`; the writer hashes each distinct password once and returns
 each 64 MiB array before the next, peak 68–70 MiB in its 128 MiB
@@ -716,7 +716,7 @@ instead of loosening the bound:
   5.0–5.2 s, about 17 aborted logins each). The effect is temporary
   failures only: the aborted logins and lookups are retried, never
   refused or bounced. In production a reload under load (the agent of
-  pklnx/nuntius#2 reloads edge Dovecot whenever it applies `keepia.conf`,
+  pklnx/nuntius#2 reloads edge Dovecot whenever it applies `nuntius.conf`,
   and operators reload too) therefore aborts the requests queued in that
   window. The mitigation belongs to the reload path of pklnx/nuntius#2 and
   pklnx/nuntius#40 (one lookup right after each start or reload, before
@@ -728,7 +728,7 @@ Native arm64, 10 consecutive passing runs: 13.6–17.2 logins/s at the edge
 (refusals are slowed by Dovecot's 2 s failure delay, so about five in six
 answered logins are `ok`), RCPT median 12–16 ms and maximum 104–236 ms
 over 1,192–1,518 sessions, edge Dovecot peak 123–152 MiB of 256 (48–59 %)
-and 88–95 pids of 128 (at most 74 %), `keepia-edge` peak 277–290 MiB of
+and 88–95 pids of 128 (at most 74 %), `nuntius-edge` peak 277–290 MiB of
 384 (72–76 %). The 40 IMAP connections answered `NO [UNAVAILABLE]`
 (verified, proxy unavailable) and stayed open. The memory and pids
 figures are a lower bound for production: the connections are plaintext
@@ -796,7 +796,7 @@ Focused checks (in the Linux test container; CI runs everything):
 
 ```sh
 go test -race -shuffle=on -count=1 ./internal/edge ./internal/edgereplica
-go test -race -count=1 -run '^TestEdgeCommand' ./cmd/keepia-mail
+go test -race -count=1 -run '^TestEdgeCommand' ./cmd/nuntius
 ```
 
 They cover configuration refusal, socket modes and groups, stale-socket
@@ -810,7 +810,7 @@ disconnect), concurrent logins of one user, the counters and the close
 order. Tests wait for signals or a fake clock, never for time.
 
 `scripts/edge-postfix-test.sh` runs real Postfix against the real service
-(`keepia-mail edge` built from the checkout, inside the verified Keepia
+(`nuntius edge` built from the checkout, inside the verified Keepia
 image) with synthetic signed replicas, `network=none` containers and no
 `DATA`. It checks `postmap` for all four maps and unauthenticated `RCPT`
 and relay replies through: no identity or replica (every map `TEMP`,
@@ -822,14 +822,14 @@ stopped and restarted service. CI runs it natively on amd64 and arm64 in
 the `compose` job with the verified Keepia, Postfix and Dovecot images:
 
 ```sh
-KEEPIA_EDGE_TEST_IMAGE=sha256:<verified keepia image ID> \
-KEEPIA_POSTFIX_TEST_IMAGE=sha256:<verified postfix image ID> \
-KEEPIA_DOVECOT_TEST_IMAGE=sha256:<verified mail-dovecot image ID> \
+NUNTIUS_EDGE_TEST_IMAGE=sha256:<verified nuntius image ID> \
+NUNTIUS_POSTFIX_TEST_IMAGE=sha256:<verified postfix image ID> \
+NUNTIUS_DOVECOT_TEST_IMAGE=sha256:<verified mail-dovecot image ID> \
   sh scripts/edge-postfix-test.sh
 ```
 
 With `mail-dovecot` (the verified image Compose runs) as Postfix's SASL server
-over the service's auth socket and the shipped `keepia.lua`, it also checks
+over the service's auth socket and the shipped `nuntius.lua`, it also checks
 on a submission-style port: SMTP SASL (`235`; `535 5.7.8` for alias,
 alias-domain, catch-all-only, disabled, inactive-domain, SMTP-off, unknown
 and wrong-password logins; without the service, its replica or past the
@@ -857,20 +857,20 @@ split of "Privileges" under the production runtime against the real
 service and a TLS store Dovecot, with the process table, the login chroot,
 every identity replayed, kick before and after a reload, the forged
 `CONNECT` checks and a clean stop). The production-configuration tests
-start `keepia-dovecot-start edge` with the Compose runtime; the adapter
+start `nuntius-dovecot-start edge` with the Compose runtime; the adapter
 and soak tests keep a rootless fixture configuration.
-With `KEEPIA_EDGE_SOAK=<rounds>`
+With `NUNTIUS_EDGE_SOAK=<rounds>`
 (default 5, `0` skips it) it also runs `TestDovecotSoak`: per round and
 protocol one valid login and five refusals in a row, each operation from its own
 `rip` (otherwise Dovecot's auth penalty hides the timing), where any
-temporary failure instead of a refusal fails. `KEEPIA_EDGE_SOAK_ARM`
-selects step 0's factor arms, `KEEPIA_EDGE_SOAK_OUT` keeps the per-operation
+temporary failure instead of a refusal fails. `NUNTIUS_EDGE_SOAK_ARM`
+selects step 0's factor arms, `NUNTIUS_EDGE_SOAK_OUT` keeps the per-operation
 log:
 
 ```sh
-KEEPIA_EDGE_TEST_IMAGE=sha256:<verified keepia image ID> \
-KEEPIA_DOVECOT_TEST_IMAGE=sha256:<verified mail-dovecot image ID> sh scripts/edge-test.sh
-KEEPIA_EDGE_TEST_IMAGE=sha256:<verified keepia image ID> bash scripts/edge-throughput-test.sh
+NUNTIUS_EDGE_TEST_IMAGE=sha256:<verified nuntius image ID> \
+NUNTIUS_DOVECOT_TEST_IMAGE=sha256:<verified mail-dovecot image ID> sh scripts/edge-test.sh
+NUNTIUS_EDGE_TEST_IMAGE=sha256:<verified nuntius image ID> bash scripts/edge-throughput-test.sh
 ```
 
 `scripts/edge-throughput-test.sh` runs `TestEdgeThroughput` and
@@ -880,5 +880,5 @@ all four scripts natively on amd64 and arm64 in the `compose` job, and
 22, "Compose service").
 
 ```sh
-KEEPIA_EDGE_TEST_IMAGE=sha256:<verified keepia image ID> bash scripts/edge-workload-test.sh
+NUNTIUS_EDGE_TEST_IMAGE=sha256:<verified nuntius image ID> bash scripts/edge-workload-test.sh
 ```

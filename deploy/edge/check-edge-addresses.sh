@@ -29,7 +29,7 @@ set -eu
 
 bad=0
 refuse() {
-	echo "keepia: $*" >&2
+	echo "nuntius: $*" >&2
 	bad=1
 }
 
@@ -171,10 +171,10 @@ case $rc in
 esac
 
 if [ "$bad" != 0 ]; then
-	echo "keepia: refusing to start the edge role; fix EDGE_IPV4/EDGE_IPV6 in .env" >&2
+	echo "nuntius: refusing to start the edge role; fix EDGE_IPV4/EDGE_IPV6 in .env" >&2
 	exit 1
 fi
-echo "keepia: edge addresses $v4 and $v6"
+echo "nuntius: edge addresses $v4 and $v6"
 if [ "$#" -gt 0 ]; then
 	exec "$@"
 fi

@@ -50,7 +50,7 @@ func TestInvalidMaterialKeepsTheOld(t *testing.T) {
 		return b
 	}
 	expiredLeaf := craft(t, h.f.service, &x509.Certificate{
-		Subject: pkix.Name{CommonName: "keepia:gate:store:1"}, NotBefore: now.Add(-48 * time.Hour), NotAfter: now.Add(-time.Second),
+		Subject: pkix.Name{CommonName: "nuntius:gate:store:1"}, NotBefore: now.Add(-48 * time.Hour), NotAfter: now.Add(-time.Second),
 		KeyUsage: x509.KeyUsageDigitalSignature, BasicConstraintsValid: true,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, DNSNames: []string{h.f.gateName},
 	})

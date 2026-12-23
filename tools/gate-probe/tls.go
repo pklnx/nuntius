@@ -30,7 +30,7 @@ const (
 
 func tlsConfig(s settings, identity string, target tlsTarget) (*tls.Config, error) {
 	roots := x509.NewCertPool()
-	name := "s1.store.keepia.internal"
+	name := "s1.store.nuntius.internal"
 	if target != storeTLS {
 		b, e := gatebundle.Read(s.control)
 		if e != nil {

@@ -84,7 +84,7 @@ func openResourcePeer(tb testing.TB, addr net.Addr, leaf []byte, slow bool) *res
 }
 func (p *resourcePeer) get(tb testing.TB, path string, want int, drain bool) *http.Response {
 	tb.Helper()
-	_, err := fmt.Fprintf(p.conn, "GET %s HTTP/1.1\r\nHost: control.keepia.internal\r\nKeepia-Agent-Release: dev\r\nKeepia-Agent-Schema: 1\r\n\r\n", path)
+	_, err := fmt.Fprintf(p.conn, "GET %s HTTP/1.1\r\nHost: control.nuntius.internal\r\nNuntius-Agent-Release: dev\r\nNuntius-Agent-Schema: 1\r\n\r\n", path)
 	must(tb, err)
 	r, err := http.ReadResponse(p.reader, nil)
 	must(tb, err)
@@ -133,7 +133,7 @@ func benchmarkControlOverlap(b *testing.B, tlsOverlap bool) {
 			if b.N != 1 {
 				b.Fatal("bounded fixture requires -benchtime=1x")
 			}
-			native := os.Getenv("KEEPIA_AGENT_API_RESOURCE_NATIVE") == "1"
+			native := os.Getenv("NUNTIUS_AGENT_API_RESOURCE_NATIVE") == "1"
 			if os.Getenv("CI") != "" && !native {
 				b.Fatal("CI requires the native control-budget cgroup")
 			}
@@ -187,7 +187,7 @@ func benchmarkControlOverlap(b *testing.B, tlsOverlap bool) {
 
 			var tlsBundle, cli string
 			if tlsOverlap {
-				cli = os.Getenv("KEEPIA_TLS_RESOURCE_CLI")
+				cli = os.Getenv("NUNTIUS_TLS_RESOURCE_CLI")
 				if cli == "" {
 					b.Fatal("actual CLI binary required for public TLS resource acceptance")
 				}
@@ -507,7 +507,7 @@ func resourceTLSCLI(ctx context.Context, binary, dbURL string, cfg secrets.Confi
 	q.Set("application_name", "api-resource-cli-"+args[0])
 	u.RawQuery = q.Encode()
 	cmd := exec.CommandContext(ctx, binary, args...)
-	cmd.Env = append(os.Environ(), "KEEPIA_DATABASE_URL="+u.String(), "KEEPIA_KEK_FILE="+cfg.KEKFile)
+	cmd.Env = append(os.Environ(), "NUNTIUS_DATABASE_URL="+u.String(), "NUNTIUS_KEK_FILE="+cfg.KEKFile)
 	cmd.Stdin = bytes.NewReader(input)
 	var output resourceSink
 	cmd.Stdout = &output

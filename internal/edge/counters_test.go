@@ -14,7 +14,7 @@ import (
 
 // One keep-alive lookup that the service answers without a replica (tempfail,
 // HTTP 200, connection kept open).
-const keepAliveLookup = "POST /v1/lookup HTTP/1.1\r\nHost: keepia-edge.invalid\r\nContent-Type: application/json\r\nContent-Length: 57\r\n\r\n" +
+const keepAliveLookup = "POST /v1/lookup HTTP/1.1\r\nHost: nuntius-edge.invalid\r\nContent-Type: application/json\r\nContent-Length: 57\r\n\r\n" +
 	`{"version":1,"user":"one@example.test","protocol":"lmtp"}`
 
 func closeOrderServer(t *testing.T, idle time.Duration) (*service, *testwait.Signal, string) {

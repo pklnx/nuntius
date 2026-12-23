@@ -536,7 +536,7 @@ func TestRunWaitingWithoutDatabaseAndConfiguration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("KEEPIA_DATABASE_URL", "not-a-database")
+	t.Setenv("NUNTIUS_DATABASE_URL", "not-a-database")
 	ctx, cancel := context.WithCancel(t.Context())
 	ready := make(chan net.Addr, 1)
 	done := make(chan error, 1)

@@ -18,7 +18,7 @@ comparison, after the product's unchanged ValidateStored bounds.
 
 The full upstream BSD-3-Clause copyright/notice is in LICENSE and both this
 file and LICENSE are copied into the distributed Keepia image at
-`/usr/share/licenses/keepia-mail/go-crypt/`.
+`/usr/share/licenses/nuntius/go-crypt/`.
 
 For a future dependency update, compare these original paths and tables at
 the new revision. Retain or remove the local repair only after reviewing

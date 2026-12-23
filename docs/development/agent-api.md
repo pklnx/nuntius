@@ -5,7 +5,7 @@ part 2 of the approved #98 plan (comment 6932447448).
 It does not install an agent, activate a store or transfer credentials for rehashing.
 Full native resource and boundary acceptance remains required.
 
-`serve` reads `KEEPIA_CONTROL_PRIVATE_IPS` and `KEEPIA_CONTROL_GATE_IPS` as
+`serve` reads `NUNTIUS_CONTROL_PRIVATE_IPS` and `NUNTIUS_CONTROL_GATE_IPS` as
 canonical comma-separated private IP literals, with at most one address per
 family. Both are required when either is configured. The Compose template uses
 Keepia's existing fixed `.1.10`/`:1::10` addresses and the control gate's
@@ -33,7 +33,7 @@ writing to a slow reader.
 
 ## Closed wire schemas
 
-Agent requests require `Keepia-Agent-Release` and `Keepia-Agent-Schema` headers.
+Agent requests require `Nuntius-Agent-Release` and `Nuntius-Agent-Schema` headers.
 Schema is exactly `1`. The compiled compatibility table recognizes the fixed
 `dev` fixture identity and the first supported `0.2.0` identity, each with its
 own v1 fixture. Version 0.1 had no agent API, so no fictional previous decoder is

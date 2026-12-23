@@ -200,7 +200,7 @@ func (p *Publisher) Publish(ctx context.Context, now time.Time) (bool, error) {
 		if _, err = t.Tx.Exec(ctx, `UPDATE server_desired_config SET edge_identity_published=true WHERE edge_gate_ipv4 IS NOT NULL AND NOT edge_identity_published`); err != nil {
 			return err
 		}
-		if _, err = t.Tx.Exec(ctx, `NOTIFY keepia_desired_state`); err != nil {
+		if _, err = t.Tx.Exec(ctx, `NOTIFY nuntius_desired_state`); err != nil {
 			return err
 		}
 		changed = true

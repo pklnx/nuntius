@@ -23,7 +23,7 @@ var (
 
 // sealer seals and opens control secrets under one KEK (CD2): AES-256-GCM
 // with a random 96-bit nonce per value, under a key derived from the KEK
-// with HKDF-SHA256 and the label keepia-mail/v1/secrets.
+// with HKDF-SHA256 and the label nuntius/v1/secrets.
 type sealer struct {
 	id   KEKID
 	aead cipher.AEAD
@@ -45,14 +45,14 @@ func newSealer(k *KEK) (*sealer, error) {
 	return &sealer{id: k.id, aead: aead}, nil
 }
 
-// aad binds a sealed value to its row: keepia-mail/v1/secret ‖ 0x00 ‖ name
+// aad binds a sealed value to its row: nuntius/v1/secret ‖ 0x00 ‖ name
 // ‖ 0x00 ‖ version (8 bytes, big-endian) ‖ kek_id ‖ SHA-256(public part,
 // or empty). The name never holds 0x00 (the table's CHECK), and every
 // other field has a fixed length, so the encoding is unambiguous.
 func aad(name string, version int, kekID KEKID, public []byte) []byte {
 	pub := sha256.Sum256(public)
 	b := make([]byte, 0, 64+len(name))
-	b = append(b, "keepia-mail/v1/secret"...)
+	b = append(b, "nuntius/v1/secret"...)
 	b = append(b, 0)
 	b = append(b, name...)
 	b = append(b, 0)

@@ -49,8 +49,8 @@ round give:
 ## Running it
 
 ```sh
-KEEPIA_DOVECOT_TEST_IMAGE=<verified mail-dovecot image ID> \
-KEEPIA_GATE_TEST_IMAGE=<verified Keepia image ID> \
+NUNTIUS_DOVECOT_TEST_IMAGE=<verified mail-dovecot image ID> \
+NUNTIUS_GATE_TEST_IMAGE=<verified Keepia image ID> \
   bash scripts/dovecot-reload-test.sh
 ```
 
@@ -58,7 +58,7 @@ CI runs it natively in both compose jobs (`compose`, `compose (arm64)`) with
 the images built, loaded and verified earlier in the job
 (`check-image-pins -verify-built`). The script needs Docker with cgroup v2,
 Go and `jq`. Every container, network and volume it creates carries a random
-`keepia-reload-<hex>` prefix and is removed at its end, on success and on
+`nuntius-reload-<hex>` prefix and is removed at its end, on success and on
 failure; on failure it first prints the last Dovecot log lines.
 `RELOAD_PHASES` (default: all, in order
 `kill seed workload m1 marker m2cpu m2 m2proofs m3 m4 n5`) runs a subset
@@ -70,7 +70,7 @@ Output lines: `PASS`/`FAIL` per named check, `RESULT` for figures and
 ## Topology and fixture
 
 Probe → edge Dovecot (proxy, imaps/pop3s and LMTP) → real edge gate (egress)
-→ real store gate (mTLS, `keepia-mail gate`) → store Dovecot. Sessions beyond
+→ real store gate (mTLS, `nuntius gate`) → store Dovecot. Sessions beyond
 the store's capacity go to an unmeasured sink Dovecot behind a second real
 store gate. `tools/dovecot-reload-probe` is one static binary in four roles:
 the driver (IMAP, POP3 and LMTP clients, greetings, the doveadm HTTP API), one
@@ -87,7 +87,7 @@ v2 read-only), the synthetic PKI writer and the gate positive control.
 | tmpfs | `/run/dovecot` (`base_dir`) 32 MiB (measured at 16), `/tmp` 16 MiB | same |
 | `shutdown_clients` | `no` (`yes` only in the counter-proof) | same |
 | Services | imap-login and pop3-login high-performance (`restart_request_count = unlimited`), `client_limit = 64`, process_limit 12 / 4, `process_min_avail = 2`; lmtp `client_limit = 1`, process_limit 10; auth-worker 16 (measured at 8); doveadm process_limit 2, client_limit 1 | `imap` and `pop3` one process per session |
-| Start | `keepia-dovecot-start`: a fresh 128-bit `KEEPIA_START` per start, imported with `import_environment` | same |
+| Start | `nuntius-dovecot-start`: a fresh 128-bit `NUNTIUS_START` per start, imported with `import_environment` | same |
 
 The edge limits are the maintainer's decision of 2026-12-06 on #2 (they
 supersede 256 MiB and pids 160 of Q2); the store keeps its limits, with the
@@ -97,9 +97,9 @@ limits, where marked. Since pklnx/nuntius#49 the production edge
 (`deploy/edge/dovecot/dovecot.conf`, read-only root with tmpfs, root master)
 uses these login values; no new figures were measured.
 
-Material is agent-shaped: `keepia.conf` (written last, atomically) points to a
+Material is agent-shaped: `nuntius.conf` (written last, atomically) points to a
 material set directory and carries the API key and `login_greeting = Keepia
-ready <T> %{env:KEEPIA_START}`; `users` and `master` are passwd-files. Edge
+ready <T> %{env:NUNTIUS_START}`; `users` and `master` are passwd-files. Edge
 passwords are SHA512-CRYPT with 50,000 rounds so that a login burst queues work
 for the auth-workers.
 
@@ -498,7 +498,7 @@ above is authoritative.
 - Per-start token: after a reload a new connection shows the new T and the
   same S; after a restart S changes. `doveconf import_environment` still has
   the defaults (`CORE_ERROR`, `CORE_OUTOFMEM`, `MALLOC_MMAP_THRESHOLD_`,
-  `PATH`, `TZ`) besides `KEEPIA_START`.
+  `PATH`, `TZ`) besides `NUNTIUS_START`.
 - Classification by (S, pid, user, IP) matched the generation every session
   was opened in: edge 15–19 of 15–19 over three generations, store all, and
   6 of 6 (all generation 0) after a restart.
@@ -514,7 +514,7 @@ above is authoritative.
 
 With 10 transactions held (lmtp `process_limit` 10, `client_limit` 1) an
 extra TCP connection is accepted but gets no greeting within 5 s. After one
-held transaction completes, the waiting client gets the `220 … Keepia ready`
+held transaction completes, the waiting client gets the `220 … Nuntius ready`
 greeting 0.015–0.018 s later. A client such as Postfix therefore sees a
 connected socket that stays silent until a slot frees, not a refusal.
 

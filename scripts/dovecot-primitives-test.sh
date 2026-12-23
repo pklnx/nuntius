@@ -2,31 +2,31 @@
 # Dovecot apply primitives against the real mail-dovecot image
 # (pklnx/nuntius#39, part 3 of #2; plan of #2, revision 2, part 3). The probe
 # (tools/dovecot-primitives-probe, the agent's internal/dovecotset and
-# internal/dovecotapi) writes material sets and keepia.conf into the agent's
+# internal/dovecotapi) writes material sets and nuntius.conf into the agent's
 # volumes as uid 65532 with group 1000, and talks to the doveadm HTTP API on
 # the agent-only Unix socket of an edge and a store Dovecot:
 #
-#   - doveconf -n with the agent's keepia.conf adds no filter or other block
+#   - doveconf -n with the agent's nuntius.conf adds no filter or other block
 #     (the store's one crypt_global_private_key block aside), keeps the
 #     passdb and userdb list, and adds only the closed key set;
 #   - allowlist refusals, a wrong and a missing key (401 at once, also more
 #     often than doveadm's process_limit), then the right key still answers;
 #   - who and proxyKick parse on live sessions, the kick ends only the kicked
 #     user's sessions; the store refuses proxyKick;
-#   - the marker T of a new keepia.conf appears after a reload with the same
+#   - the marker T of a new nuntius.conf appears after a reload with the same
 #     per-start token S; after a container restart S changes.
 #
-#   KEEPIA_DOVECOT_TEST_IMAGE  verified mail-dovecot image ID
-#   KEEPIA_GATE_TEST_IMAGE     verified Keepia image ID (the probe runs in it
+#   NUNTIUS_DOVECOT_TEST_IMAGE  verified mail-dovecot image ID
+#   NUNTIUS_GATE_TEST_IMAGE     verified Keepia image ID (the probe runs in it
 #                              as a static binary)
 #
 # Every container, network and volume is created by this run and removed at
 # its end.
 set -euo pipefail
-: "${KEEPIA_DOVECOT_TEST_IMAGE:?set the verified mail-dovecot image ID}"
-: "${KEEPIA_GATE_TEST_IMAGE:?set the verified Keepia image ID}"
+: "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified mail-dovecot image ID}"
+: "${NUNTIUS_GATE_TEST_IMAGE:?set the verified Keepia image ID}"
 cd "$(dirname "$0")/.."
-for id in "$KEEPIA_DOVECOT_TEST_IMAGE" "$KEEPIA_GATE_TEST_IMAGE"; do
+for id in "$NUNTIUS_DOVECOT_TEST_IMAGE" "$NUNTIUS_GATE_TEST_IMAGE"; do
 	id_hex=${id#sha256:}
 	case "$id ${#id_hex}" in
 	sha256:*' 64') ;;
@@ -36,10 +36,10 @@ for id in "$KEEPIA_DOVECOT_TEST_IMAGE" "$KEEPIA_GATE_TEST_IMAGE"; do
 	*[!0-9a-f]*) echo "expected a verified image ID (sha256:<64 hex>), got $id" >&2; exit 1 ;;
 	esac
 done
-dimg=$KEEPIA_DOVECOT_TEST_IMAGE
-gimg=$KEEPIA_GATE_TEST_IMAGE
+dimg=$NUNTIUS_DOVECOT_TEST_IMAGE
+gimg=$NUNTIUS_GATE_TEST_IMAGE
 fixture=scripts/testdata/dovecot-primitives
-p="keepia-prim-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+p="nuntius-prim-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 failures=0
 containers=()
 volumes=()
@@ -113,20 +113,20 @@ probe() {
 	shift
 	docker run --rm --pull never --network "$p-net" --user 65532:65532 --group-add 1000 --cap-drop ALL \
 		--security-opt no-new-privileges:true --read-only -v "$p-bin:/probe:ro" \
-		-v "$p-$role-dovecot:/var/lib/keepia/$role-dovecot" -v "$p-$role-api:/run/keepia/dovecot-api:ro" \
-		--entrypoint /probe/dovecot-primitives-probe "$gimg" -role "$role" -dir "/var/lib/keepia/$role-dovecot" "$@"
+		-v "$p-$role-dovecot:/var/lib/nuntius/$role-dovecot" -v "$p-$role-api:/run/nuntius/dovecot-api:ro" \
+		--entrypoint /probe/dovecot-primitives-probe "$gimg" -role "$role" -dir "/var/lib/nuntius/$role-dovecot" "$@"
 }
 
 # dovecot_create <role> <ip>: uid 1000, no capabilities, read-only root,
-# started through the fixture's keepia-dovecot-start (per-start token).
+# started through the fixture's nuntius-dovecot-start (per-start token).
 dovecot_create() {
 	local mail=()
 	[ "$1" != store ] || mail=(--tmpfs /srv/vmail:uid=1000,gid=1000,mode=0750,size=16m)
 	docker create --name "$p-$1" --pull never --network "$p-net" --ip "$2" --user 1000:1000 \
 		--cap-drop ALL --security-opt no-new-privileges:true --read-only --memory 256m --pids-limit 128 \
 		--tmpfs /run/dovecot:uid=1000,gid=1000,mode=0700,size=32m --tmpfs /tmp:uid=1000,gid=1000,mode=0700,size=16m \
-		${mail[@]+"${mail[@]}"} -v "$p-$1-static:/etc/dovecot:ro" -v "$p-$1-dovecot:/var/lib/keepia/$1-dovecot:ro" \
-		-v "$p-$1-api:/run/keepia/dovecot-api" "$dimg" sh /etc/dovecot/keepia-dovecot-start >/dev/null
+		${mail[@]+"${mail[@]}"} -v "$p-$1-static:/etc/dovecot:ro" -v "$p-$1-dovecot:/var/lib/nuntius/$1-dovecot:ro" \
+		-v "$p-$1-api:/run/nuntius/dovecot-api" "$dimg" sh /etc/dovecot/nuntius-dovecot-start >/dev/null
 	containers+=("$p-$1")
 }
 
@@ -137,13 +137,13 @@ top() { grep -E '^[a-z_]+( |$)' "$1" | sed -E 's/ = .*//; s/ \{$/ {/' | sort; }
 block() { sed -n "/^$2 {\$/,/^}\$/p" "$1" | sed -E '1d;$d; s/^ +//; s/ = .*//' | sort | tr '\n' ' '; }
 
 # effective <role> <T> <doveconf -n file>: the closed keys have the values
-# keepia.conf gives them in the effective configuration (doveconf -h). keepia.conf
+# nuntius.conf gives them in the effective configuration (doveconf -h). nuntius.conf
 # is included first, so a later setting of the same name would override it
 # and fail here. doveconf -h would print the API key, so only its presence is
 # read, from doveconf -n, which prints it as hidden.
 effective() {
-	local dir=/var/lib/keepia/$1-dovecot/sets/1 got want i
-	local keys=(login_greeting) values=("Keepia ready $2 %{env:KEEPIA_START}")
+	local dir=/var/lib/nuntius/$1-dovecot/sets/1 got want i
+	local keys=(login_greeting) values=("Nuntius ready $2 %{env:NUNTIUS_START}")
 	if [ "$1" = edge ]; then
 		keys+=(ssl_client_cert_file ssl_client_key_file ssl_client_ca_file)
 		values+=("$dir/client.pem" "$dir/client.pem" "$dir/trust.pem")
@@ -181,9 +181,9 @@ doveconf_check() {
 	added=$(comm -13 <(top "$tmp/base") <(top "$tmp/with") | tr '\n' ' ')
 	want=$(printf '%s\n' "$@" | sort | tr '\n' ' ')
 	if [ "$added" != "$want" ]; then
-		fail "doveconf $role: keepia.conf adds [$added], want [$want]"
+		fail "doveconf $role: nuntius.conf adds [$added], want [$want]"
 	elif [ -n "$(comm -23 <(top "$tmp/base") <(top "$tmp/with"))" ]; then
-		fail "doveconf $role: keepia.conf removed top-level entries"
+		fail "doveconf $role: nuntius.conf removed top-level entries"
 	elif ! diff <(grep -E '^(passdb|userdb) ' "$tmp/base") <(grep -E '^(passdb|userdb) ' "$tmp/with") >/dev/null; then
 		fail "doveconf $role: passdb or userdb list changed"
 	elif [ "$role" = edge ] && [ "$(block "$tmp/with" ssl_client)" != "ca_file cert_file key_file " ]; then
@@ -195,7 +195,7 @@ doveconf_check() {
 	elif grep -q 'doveadm_api_key = [0-9a-f]' "$tmp/with"; then
 		fail "doveconf $role: the API key is printed"
 	else
-		pass "doveconf $role: keepia.conf adds only [$added] with its values in effect, passdb/userdb list unchanged"
+		pass "doveconf $role: nuntius.conf adds only [$added] with its values in effect, passdb/userdb list unchanged"
 	fi
 	unlink "$tmp/with"
 	unlink "$tmp/base"
@@ -228,7 +228,7 @@ for r in edge store; do
 	sed -e "s/@STORE@/$store_ip/g" "$fixture/$r.conf" | put "$p-$r-static" dovecot.conf 0:0 0444
 	# The same configuration without the agent's include, for doveconf_check.
 	sed -e "s/@STORE@/$store_ip/g" -e '/^!include_try /d' "$fixture/$r.conf" | put "$p-$r-static" base.conf 0:0 0444
-	put "$p-$r-static" keepia-dovecot-start 0:0 0555 <scripts/testdata/dovecot-reload/keepia-dovecot-start
+	put "$p-$r-static" nuntius-dovecot-start 0:0 0555 <scripts/testdata/dovecot-reload/nuntius-dovecot-start
 done
 
 # Set 1 and the pointer, written before Dovecot starts (start gate, design 12).

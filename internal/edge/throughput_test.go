@@ -39,28 +39,28 @@ const throughputPassword = "native-edge-fixture-password"
 // admission saturated (workers + the queue of 8 clients) while maps, the
 // LMTP lookup and health are queried. Opt-in, run by
 // scripts/edge-throughput-test.sh inside the 384 MiB / 2 CPU / pids 128
-// budget of keepia-edge, once per variant:
+// budget of nuntius-edge, once per variant:
 //
-//	KEEPIA_EDGE_THROUGHPUT  logins to measure
-//	KEEPIA_EDGE_WORKERS     1 or 2 crypto workers
-//	KEEPIA_EDGE_FREE        os (debug.FreeOSMemory around each verification) or gc (GOMEMLIMIT only)
+//	NUNTIUS_EDGE_THROUGHPUT  logins to measure
+//	NUNTIUS_EDGE_WORKERS     1 or 2 crypto workers
+//	NUNTIUS_EDGE_FREE        os (debug.FreeOSMemory around each verification) or gc (GOMEMLIMIT only)
 //
 // It fails on any refused or temporary login, a queue_full, a map, LMTP or
 // health answer slower than 1 s, and, under an enforced memory limit, a
 // peak above 90 % of it or an OOM event.
 func TestEdgeThroughput(t *testing.T) {
-	logins, err := strconv.Atoi(os.Getenv("KEEPIA_EDGE_THROUGHPUT"))
+	logins, err := strconv.Atoi(os.Getenv("NUNTIUS_EDGE_THROUGHPUT"))
 	if err != nil {
 		t.Skip("opt-in: scripts/edge-throughput-test.sh")
 	}
-	workers, err := strconv.Atoi(os.Getenv("KEEPIA_EDGE_WORKERS"))
+	workers, err := strconv.Atoi(os.Getenv("NUNTIUS_EDGE_WORKERS"))
 	if err != nil || workers < 1 || workers > 2 || logins < 1 {
-		t.Fatal("KEEPIA_EDGE_WORKERS must be 1 or 2, KEEPIA_EDGE_THROUGHPUT positive")
+		t.Fatal("NUNTIUS_EDGE_WORKERS must be 1 or 2, NUNTIUS_EDGE_THROUGHPUT positive")
 	}
-	strategy := os.Getenv("KEEPIA_EDGE_FREE")
+	strategy := os.Getenv("NUNTIUS_EDGE_FREE")
 	free := map[string]func(){"os": debug.FreeOSMemory, "gc": func() {}}[strategy]
 	if free == nil {
-		t.Fatal("KEEPIA_EDGE_FREE must be os or gc")
+		t.Fatal("NUNTIUS_EDGE_FREE must be os or gc")
 	}
 	limit := readMemoryMax(t)
 	oomBefore := readMemoryEvents(t)

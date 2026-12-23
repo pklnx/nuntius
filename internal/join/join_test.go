@@ -2,10 +2,13 @@ package join_test
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,8 +37,8 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx := context.Background()
-	url := storetest.NewUnmigrated(t)
-	st, err := store.Open(ctx, url)
+	dbURL := storetest.NewUnmigrated(t)
+	st, err := store.Open(ctx, dbURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +46,7 @@ func newEnv(t *testing.T) *env {
 	if _, err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	obs, err := pgx.Connect(ctx, url)
+	obs, err := pgx.Connect(ctx, dbURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +115,7 @@ func TestTokenFormat(t *testing.T) {
 	body := s[len(join.TokenPrefix):]
 	for name, bad := range map[string]string{
 		"no prefix":      body,
-		"version 2":      "keepia-join-v2." + body,
+		"version 2":      "nuntius-join-v2." + body,
 		"short":          s[:len(s)-1],
 		"long":           s + "A",
 		"bad base64":     s[:len(s)-1] + "*",
@@ -185,7 +188,7 @@ func TestRedeem(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := e.scalar(t, "SELECT id FROM servers WHERE name = 's1'")
-	if len(cert.URIs) != 1 || cert.URIs[0].String() != "keepia:agent:"+strconv.FormatInt(id, 10) || !key.PublicKey.Equal(cert.PublicKey) {
+	if len(cert.URIs) != 1 || cert.URIs[0].String() != "nuntius:agent:"+strconv.FormatInt(id, 10) || !key.PublicKey.Equal(cert.PublicKey) {
 		t.Errorf("agent certificate URI %v", cert.URIs)
 	}
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: pool(e.keys.Anchor(pki.AnchorAgent).Cert), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, CurrentTime: now}); err != nil {
@@ -392,6 +395,8 @@ type fakeConn struct {
 	peer      []*x509.Certificate
 	lists     []byte
 	tokenSeen bool
+	// agentCert, if set, replaces the response's agent certificate.
+	agentCert []byte
 }
 
 func (c *fakeConn) PeerCertificates() []*x509.Certificate { return c.peer }
@@ -404,7 +409,11 @@ func (c *fakeConn) Redeem(ctx context.Context, token string, csr []byte) (*join.
 	if err != nil {
 		return nil, err
 	}
-	return join.Redeem(ctx, c.e.st, c.e.keys, t, csr, now)
+	resp, err := join.Redeem(ctx, c.e.st, c.e.keys, t, csr, now)
+	if err == nil && c.agentCert != nil {
+		resp.AgentCert = c.agentCert
+	}
+	return resp, err
 }
 
 // listsBody is the lists response: every stored list as PEM, with other
@@ -495,6 +504,46 @@ func TestJoinAgentSide(t *testing.T) {
 	}
 	if n := e.scalar(t, "SELECT count(*) FROM servers WHERE name = 's2' AND joined_at IS NULL"); n != 1 {
 		t.Error("s2 joined through a refused listener")
+	}
+}
+
+// The agent refuses a response whose certificate has a foreign URI scheme,
+// although everything else in it is right: the agent anchor signed it for
+// the agent's key, and purpose and id are an agent certificate's.
+func TestJoinForeignScheme(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	leaf, _, err := pki.IssueControlGate(ctx, e.st, e.keys, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, key := pkitest.CSR(t)
+	agent := e.keys.Anchor(pki.AnchorAgent)
+	for i, c := range []struct {
+		scheme string
+		ok     bool
+	}{{"nuntius", true}, {"example", false}} {
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(int64(i) + 1), Subject: pkix.Name{CommonName: c.scheme + ":agent:1"},
+			NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
+			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+			BasicConstraintsValid: true, URIs: []*url.URL{{Scheme: c.scheme, Opaque: "agent:1"}},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, agent.Cert, &key.PublicKey, agent.Signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn := &fakeConn{e: e, peer: []*x509.Certificate{leaf, e.service()}, lists: listsBody(t, e), agentCert: der}
+		j, err := join.Join(ctx, conn, e.add(t, "scheme"+strconv.Itoa(i), "store"), csr, &key.PublicKey, now)
+		if !conn.tokenSeen {
+			t.Errorf("%s: the join stopped before the response: %v", c.scheme, err)
+		}
+		if c.ok && err != nil {
+			t.Errorf("%s: %v, want the certificate accepted", c.scheme, err)
+		}
+		if !c.ok && (j != nil || err == nil || !strings.Contains(err.Error(), "is not an agent certificate")) {
+			t.Errorf("%s: %v, want the certificate refused", c.scheme, err)
+		}
 	}
 }
 

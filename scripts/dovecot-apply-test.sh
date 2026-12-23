@@ -9,11 +9,11 @@
 # Topology: agent → edge Dovecot → real edge gate → mesh → real store gate
 # (TLS, the agent-written client.pem and trust.pem) → store Dovecot. Edge
 # Dovecot runs on the template's runtime (#70): the real
-# keepia-dovecot-start as the container's command, root master with the
+# nuntius-dovecot-start as the container's command, root master with the
 # five capabilities, dovenull logins, read-only root, the tmpfs mounts, its
 # user, limits and mounts taken from `docker compose config`.
 #
-#   N9/N1  main's flat files migrate; the first set and keepia.conf are
+#   N9/N1  main's flat files migrate; the first set and nuntius.conf are
 #          written before Dovecot starts, then observed without a reload;
 #   N2     a session proxied through both gates over TLS; a renewed leaf
 #          reloads normally and the session survives; once the store gate
@@ -25,9 +25,9 @@
 #          user is stored encrypted and reads back as plaintext;
 #   N4     an old-generation edge session defers a normal reload with the
 #          pointer unchanged; after it ends, the set reloads;
-#   N5     a set Dovecot cannot load: the previous marker stays, keepia.conf
+#   N5     a set Dovecot cannot load: the previous marker stays, nuntius.conf
 #          is restored byte for byte without a reload, apply_failed;
-#   N7     keepia.conf lost while the agent runs keeps the key; lost while it
+#   N7     nuntius.conf lost while the agent runs keeps the key; lost while it
 #          is down: a new key, 401, loud; a Dovecot restart loads it;
 #   N11    anvil killed (SIGKILL of the pid processStatus lists) between two
 #          agent runs: the journaled baseline defers normal reloads, loudly.
@@ -39,17 +39,17 @@
 # carries the store's apply contract (docs/development/agent.md, "Native
 # Dovecot apply fixture").
 #
-#   KEEPIA_DOVECOT_TEST_IMAGE  verified mail-dovecot image ID
-#   KEEPIA_GATE_TEST_IMAGE     verified Keepia image ID (the test binary
+#   NUNTIUS_DOVECOT_TEST_IMAGE  verified mail-dovecot image ID
+#   NUNTIUS_GATE_TEST_IMAGE     verified Keepia image ID (the test binary
 #                              runs in it, static)
 #
 # Every container, network and volume is created by this run and removed at
 # its end.
 set -euo pipefail
-: "${KEEPIA_DOVECOT_TEST_IMAGE:?set the verified mail-dovecot image ID}"
-: "${KEEPIA_GATE_TEST_IMAGE:?set the verified Keepia image ID}"
+: "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified mail-dovecot image ID}"
+: "${NUNTIUS_GATE_TEST_IMAGE:?set the verified Keepia image ID}"
 cd "$(dirname "$0")/.."
-for id in "$KEEPIA_DOVECOT_TEST_IMAGE" "$KEEPIA_GATE_TEST_IMAGE"; do
+for id in "$NUNTIUS_DOVECOT_TEST_IMAGE" "$NUNTIUS_GATE_TEST_IMAGE"; do
 	id_hex=${id#sha256:}
 	case "$id ${#id_hex}" in
 	sha256:*' 64') ;;
@@ -59,10 +59,10 @@ for id in "$KEEPIA_DOVECOT_TEST_IMAGE" "$KEEPIA_GATE_TEST_IMAGE"; do
 	*[!0-9a-f]*) echo "expected a verified image ID (sha256:<64 hex>), got $id" >&2; exit 1 ;;
 	esac
 done
-dimg=$KEEPIA_DOVECOT_TEST_IMAGE
-gimg=$KEEPIA_GATE_TEST_IMAGE
+dimg=$NUNTIUS_DOVECOT_TEST_IMAGE
+gimg=$NUNTIUS_GATE_TEST_IMAGE
 fixture=scripts/testdata/dovecot-apply
-p="${KEEPIA_TEST_PREFIX:-keepia-apply}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+p="${NUNTIUS_TEST_PREFIX:-nuntius-apply}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 failures=0
 containers=()
 volumes=()
@@ -147,14 +147,14 @@ agent() {
 	docker create --name "$p-agent" --pull never --network "$p-edge" --ip "$agent_edge" --user 65532:65532 \
 		--group-add 1000 --group-add 2528 --cap-drop ALL \
 		--security-opt no-new-privileges:true --read-only --tmpfs /tmp:rw,size=16m -v "$p-bin:/probe:ro" \
-		-v "$p-state:/state" -v "$p-edge-dovecot:/var/lib/keepia/edge-dovecot" \
-		-v "$p-store-dovecot:/var/lib/keepia/store-dovecot" \
-		-v "$p-edge-api:/run/keepia/edge-dovecot-api:ro" -v "$p-store-api:/run/keepia/store-dovecot-api:ro" \
+		-v "$p-state:/state" -v "$p-edge-dovecot:/var/lib/nuntius/edge-dovecot" \
+		-v "$p-store-dovecot:/var/lib/nuntius/store-dovecot" \
+		-v "$p-edge-api:/run/nuntius/edge-dovecot-api:ro" -v "$p-store-api:/run/nuntius/store-dovecot-api:ro" \
 		-v "$p-edge-gate-pki:/gate/edge" -v "$p-store-gate-pki:/gate/store" \
 		-v "$p-edge-gate-status:/status/edge:ro" -v "$p-store-gate-status:/status/store:ro" \
-		-e KEEPIA_DOVECOT_APPLY_PHASE="$1" -e KEEPIA_APPLY_STATE=/state -e KEEPIA_EDGE_IMAP="$edge_ip" \
-		-e KEEPIA_STORE_IMAP="$store_ip" -e KEEPIA_APPLY_PASSWORD="$password" -e KEEPIA_APPLY_MASTER="$master" \
-		-e KEEPIA_EDGE_GATE="$edge_gate" -e KEEPIA_MESH="$mesh_subnet" -e KEEPIA_STORE_GATE_MESH="$store_gate_mesh" \
+		-e NUNTIUS_DOVECOT_APPLY_PHASE="$1" -e NUNTIUS_APPLY_STATE=/state -e NUNTIUS_EDGE_IMAP="$edge_ip" \
+		-e NUNTIUS_STORE_IMAP="$store_ip" -e NUNTIUS_APPLY_PASSWORD="$password" -e NUNTIUS_APPLY_MASTER="$master" \
+		-e NUNTIUS_EDGE_GATE="$edge_gate" -e NUNTIUS_MESH="$mesh_subnet" -e NUNTIUS_STORE_GATE_MESH="$store_gate_mesh" \
 		--entrypoint /probe/agent.test "$gimg" -test.run '^TestDovecotApplyNative$' -test.v -test.count=1 >/dev/null
 	docker network connect --ip "$agent_store" "$p-store" "$p-agent"
 	docker start -a "$p-agent"
@@ -173,15 +173,15 @@ phase() {
 
 # store_create: the store fixture (main has no store apply contract): uid
 # 1000, no capabilities, read-only root, started through the reload
-# fixture's keepia-dovecot-start (per-start token); the agent volume
+# fixture's nuntius-dovecot-start (per-start token); the agent volume
 # read-only.
 store_create() {
 	docker create --name "$p-store" --pull never --network "$p-store" --ip "$store_ip" --user 1000:1000 \
 		--cap-drop ALL --security-opt no-new-privileges:true --read-only --memory 256m --pids-limit 128 \
 		--tmpfs /run/dovecot:uid=1000,gid=1000,mode=0700,size=32m --tmpfs /tmp:uid=1000,gid=1000,mode=0700,size=16m \
 		--tmpfs /srv/vmail:uid=1000,gid=1000,mode=0750,size=16m -v "$p-store-static:/etc/dovecot:ro" \
-		-v "$p-store-dovecot:/var/lib/keepia/store-dovecot:ro" \
-		-v "$p-store-api:/run/keepia/dovecot-api" "$dimg" sh /etc/dovecot/keepia-dovecot-start >/dev/null
+		-v "$p-store-dovecot:/var/lib/nuntius/store-dovecot:ro" \
+		-v "$p-store-api:/run/nuntius/dovecot-api" "$dimg" sh /etc/dovecot/nuntius-dovecot-start >/dev/null
 	containers+=("$p-store")
 }
 
@@ -193,10 +193,10 @@ edge_keys='["build","cap_add","cap_drop","command","configs","depends_on","dns",
 
 # edge_create: edge Dovecot on the template's runtime. Deltas (listed in
 # docs/development/agent.md): the fixture dovecot.conf (edge.delta) and no
-# keepia.lua (fallback passdb); pklnx/nuntius#44's agent volume read-only and
+# nuntius.lua (fallback passdb); pklnx/nuntius#44's agent volume read-only and
 # doveadm socket directory (a tmpfs volume 0:2528 0750, nosuid, nodev,
-# noexec); KEEPIA_START from the container's environment, one token per
-# container (pklnx/nuntius#44 moves it into keepia-dovecot-start).
+# noexec); NUNTIUS_START from the container's environment, one token per
+# container (pklnx/nuntius#44 moves it into nuntius-dovecot-start).
 edge_create() {
 	local args=() x
 	args+=(--user "$(jq -r .user <<<"$edge_svc")")
@@ -209,10 +209,10 @@ edge_create() {
 	local cmd=()
 	while IFS= read -r x; do cmd+=("$x"); done < <(jq -r '.command[]' <<<"$edge_svc")
 	docker create --name "$p-edge" --pull never --network "$p-edge" --ip "$edge_ip" "${args[@]}" \
-		-e KEEPIA_DOVECOT_LISTEN="$edge_ip" -e KEEPIA_START="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" \
+		-e NUNTIUS_DOVECOT_LISTEN="$edge_ip" -e NUNTIUS_START="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" \
 		--mount "type=volume,src=$p-edge-conf,dst=/etc/dovecot/dovecot.conf,volume-subpath=dovecot.conf,readonly" \
-		-v "$p-edge-vmail:/srv/vmail:ro" -v "$p-edge-auth:/run/keepia-edge-auth:ro" \
-		-v "$p-edge-dovecot:/var/lib/keepia/edge-dovecot:ro" -v "$p-edge-api:/run/keepia/dovecot-api" \
+		-v "$p-edge-vmail:/srv/vmail:ro" -v "$p-edge-auth:/run/nuntius-edge-auth:ro" \
+		-v "$p-edge-dovecot:/var/lib/nuntius/edge-dovecot:ro" -v "$p-edge-api:/run/nuntius/dovecot-api" \
 		"$dimg" "${cmd[@]}" >/dev/null
 	containers+=("$p-edge")
 }
@@ -220,12 +220,12 @@ edge_create() {
 # gate <name> <role> <network> <private ip> <mesh ip> [target]: the
 # release's gate with production limits.
 gate() {
-	local args=(gate --role "$2" --private "$4" --dir /var/lib/keepia/gate --control "$control_mesh" --mesh-net "$mesh_subnet" --max-conns 64)
+	local args=(gate --role "$2" --private "$4" --dir /var/lib/nuntius/gate --control "$control_mesh" --mesh-net "$mesh_subnet" --max-conns 64)
 	[ "$2" != store ] || args+=(--mesh "$5" --target "$6")
 	docker create --name "$p-$1" --pull never --network "$p-$3" --ip "$4" --user 65532:65532 --cap-drop ALL \
 		--security-opt no-new-privileges:true --read-only --memory 32m --memory-swap 32m --pids-limit 64 \
-		-e GOMEMLIMIT=24MiB -e GOMAXPROCS=2 -v "$p-$1-pki:/var/lib/keepia/gate:ro" \
-		-v "$p-$1-status:/var/lib/keepia/gate-status" "$gimg" "${args[@]}" >/dev/null
+		-e GOMEMLIMIT=24MiB -e GOMAXPROCS=2 -v "$p-$1-pki:/var/lib/nuntius/gate:ro" \
+		-v "$p-$1-status:/var/lib/nuntius/gate-status" "$gimg" "${args[@]}" >/dev/null
 	containers+=("$p-$1")
 	docker network connect --ip "$5" "$p-mesh" "$p-$1"
 	docker start "$p-$1" >/dev/null
@@ -243,9 +243,9 @@ check_deltas() {
 	# Edge runtime: the template's service has exactly the keys edge_create
 	# mirrors or leaves out, and exactly the mounts it mirrors.
 	if [ "$(jq -c 'keys' <<<"$edge_svc")" != "$edge_keys" ] ||
-		[ "$(jq -c '[.volumes[] | [.target, .read_only, .type]]' <<<"$edge_svc")" != '[["/srv/vmail",true,"volume"],["/run/keepia-edge-auth",true,"volume"]]' ] ||
-		[ "$(jq -c '[.configs[].target]' <<<"$edge_svc")" != '["/etc/dovecot/dovecot.conf","/etc/dovecot/keepia.lua"]' ] ||
-		[ "$(jq -c '.environment | keys' <<<"$edge_svc")" != '["KEEPIA_DOVECOT_LISTEN"]' ] ||
+		[ "$(jq -c '[.volumes[] | [.target, .read_only, .type]]' <<<"$edge_svc")" != '[["/srv/vmail",true,"volume"],["/run/nuntius-edge-auth",true,"volume"]]' ] ||
+		[ "$(jq -c '[.configs[].target]' <<<"$edge_svc")" != '["/etc/dovecot/dovecot.conf","/etc/dovecot/nuntius.lua"]' ] ||
+		[ "$(jq -c '.environment | keys' <<<"$edge_svc")" != '["NUNTIUS_DOVECOT_LISTEN"]' ] ||
 		[ "$(jq -c '.entrypoint' <<<"$edge_svc")" != null ]; then
 		fail "deltas: the template's edge-dovecot service changed; mirror it in edge_create or list it"
 		jq -c 'del(.healthcheck, .build)' <<<"$edge_svc"
@@ -253,15 +253,15 @@ check_deltas() {
 	# Store: the store's apply contract (main has no store contract).
 	local first
 	first=$(grep -E '^[!a-z]' "$fixture/store.conf" | grep -v '^dovecot_' | head -n1)
-	[ "$first" = "!include_try /var/lib/keepia/store-dovecot/keepia.conf" ] ||
-		fail "deltas: fixture store does not include keepia.conf first"
+	[ "$first" = "!include_try /var/lib/nuntius/store-dovecot/nuntius.conf" ] ||
+		fail "deltas: fixture store does not include nuntius.conf first"
 	grep -Fxq 'shutdown_clients = no' "$fixture/store.conf" || fail "deltas: fixture store without shutdown_clients = no"
-	grep -Fxq '  KEEPIA_START = %{env:KEEPIA_START}' "$fixture/store.conf" || fail "deltas: fixture store without KEEPIA_START"
+	grep -Fxq '  NUNTIUS_START = %{env:NUNTIUS_START}' "$fixture/store.conf" || fail "deltas: fixture store without NUNTIUS_START"
 	grep -Fxq 'doveadm_allowed_commands = reload' "$fixture/store.conf" || fail "deltas: the store allowlist is not reload"
 	# The store's users passdb is required: with the master passdb alone,
 	# logins hang waiting for the authentication process.
-	if ! sed -n '/^passdb users {$/,/^}$/p' "$fixture/store.conf" | grep -Fxq '  passwd_file_path = /var/lib/keepia/store-dovecot/users' ||
-		! sed -n '/^userdb users {$/,/^}$/p' "$fixture/store.conf" | grep -Fxq '  passwd_file_path = /var/lib/keepia/store-dovecot/users' ||
+	if ! sed -n '/^passdb users {$/,/^}$/p' "$fixture/store.conf" | grep -Fxq '  passwd_file_path = /var/lib/nuntius/store-dovecot/users' ||
+		! sed -n '/^userdb users {$/,/^}$/p' "$fixture/store.conf" | grep -Fxq '  passwd_file_path = /var/lib/nuntius/store-dovecot/users' ||
 		! sed -n '/^passdb master {$/,/^}$/p' "$fixture/store.conf" | grep -Fxq '  master = yes' ||
 		! sed -n '/^mail_plugins {$/,/^}$/p' "$fixture/store.conf" | grep -Fxq '  mail_crypt = yes'; then
 		fail "deltas: the store fixture lacks the users passdb/userdb, the master passdb or mail_crypt"
@@ -273,8 +273,8 @@ echo '---- setup'
 docker image inspect "$dimg" "$gimg" --format '{{.Architecture}} {{.Id}}'
 edge_svc=$(docker compose -p "$p" --profile '*' config --format json | jq -c '.services["edge-dovecot"]')
 check_deltas
-if [ -n "${KEEPIA_APPLY_TEST_BINARY:-}" ]; then
-	cp "$KEEPIA_APPLY_TEST_BINARY" "$tmp/agent.test"
+if [ -n "${NUNTIUS_APPLY_TEST_BINARY:-}" ]; then
+	cp "$NUNTIUS_APPLY_TEST_BINARY" "$tmp/agent.test"
 else
 	CGO_ENABLED=0 GOOS=linux go test -c -trimpath -o "$tmp/agent.test" ./internal/agent
 fi
@@ -287,7 +287,7 @@ new_network store
 store_ip=$prefix.10 store_gate=$prefix.20 agent_store=$prefix.30
 for v in bin state edge-conf edge-vmail edge-auth store-static edge-dovecot store-dovecot store-api; do new_volume "$v"; done
 # pklnx/nuntius#44's doveadm socket directory: a tmpfs volume, nosuid, nodev,
-# noexec, 0:2528 0750 (keepia-dovecot-start checks it).
+# noexec, 0:2528 0750 (nuntius-dovecot-start checks it).
 docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
 	--opt o=nosuid,nodev,noexec,size=1m,uid=0,gid=2528,mode=0750 "$p-edge-api" >/dev/null
 volumes+=("$p-edge-api")
@@ -296,8 +296,8 @@ containers+=("$p-init" "$p-agent")
 for g in edge-gate store-gate; do
 	new_volume "$g-pki"
 	new_volume "$g-status"
-	docker create --name "$p-init" --pull never --network none -v "$p-$g-pki:/var/lib/keepia/gate" \
-		-v "$p-$g-status:/var/lib/keepia/gate-status" "$gimg" >/dev/null
+	docker create --name "$p-init" --pull never --network none -v "$p-$g-pki:/var/lib/nuntius/gate" \
+		-v "$p-$g-status:/var/lib/nuntius/gate-status" "$gimg" >/dev/null
 	docker rm "$p-init" >/dev/null
 done
 own bin 0:0 0755
@@ -321,7 +321,7 @@ master=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 sed -e "s/@PASSWORD@/$password/" -e "s/@MASTER@/$master/" -e "s/@EDGE_GATE@/$edge_gate/" "$fixture/edge.conf" |
 	put "$p-edge-conf" dovecot.conf 0:0 0444
 put "$p-store-static" dovecot.conf 0:0 0444 <"$fixture/store.conf"
-put "$p-store-static" keepia-dovecot-start 0:0 0555 <scripts/testdata/dovecot-reload/keepia-dovecot-start
+put "$p-store-static" nuntius-dovecot-start 0:0 0555 <scripts/testdata/dovecot-reload/nuntius-dovecot-start
 
 echo '---- gates'
 gate store-gate store store "$store_gate" "$store_gate_mesh" "$store_ip"
@@ -329,7 +329,7 @@ gate edge-gate edge edge "$edge_gate" "$edge_gate_mesh"
 phase gates "the store gate serves bundle 1, the edge gate the route to it"
 
 echo '---- N9, N1: migration and first apply'
-phase migrate-write "flat files migrate; set 1 and keepia.conf before Dovecot starts"
+phase migrate-write "flat files migrate; set 1 and nuntius.conf before Dovecot starts"
 store_create
 edge_create
 docker start "$p-store" "$p-edge" >/dev/null
@@ -355,11 +355,11 @@ echo '---- N4: deferral'
 phase deferral "an old-generation session defers the reload, the pointer unchanged; then it applies"
 
 echo '---- N5: refused configuration'
-phase refused "the previous marker stays, keepia.conf restored byte for byte, no second reload"
+phase refused "the previous marker stays, nuntius.conf restored byte for byte, no second reload"
 
 echo '---- N7: API key'
-phase key-running "keepia.conf lost while the agent runs: the same key"
-phase key-down "keepia.conf lost while the agent is down: a new key, 401, unhealthy"
+phase key-running "nuntius.conf lost while the agent runs: the same key"
+phase key-down "nuntius.conf lost while the agent is down: a new key, 401, unhealthy"
 docker restart "$p-store" >/dev/null
 phase key-after-restart "the Dovecot restart loads the new key: observed"
 

@@ -19,8 +19,8 @@ import (
 const maxLine = 64 << 10
 
 // greetingRE reads the marker T and the per-start token S from a greeting
-// (design 1 of the plan: "Keepia ready <T> <S>").
-var greetingRE = regexp.MustCompile(`Keepia ready ([0-9a-f]{32}) ([0-9a-f]{32})`)
+// (design 1 of the plan: "Nuntius ready <T> <S>").
+var greetingRE = regexp.MustCompile(`Nuntius ready ([0-9a-f]{32}) ([0-9a-f]{32})`)
 
 // waitingGreeting is Dovecot's greeting while its auth process is not yet
 // answering; it counts as "not yet" (plan, design 1).

@@ -214,13 +214,13 @@ func TestApplyDeferredRollsPointerBack(t *testing.T) {
 }
 
 // Counter-proof row: previous_* taken from the pointer instead of the last
-// observed configuration fails this test: with keepia.conf lost while the
+// observed configuration fails this test: with nuntius.conf lost while the
 // agent runs, a refused reload must still roll back to P.
 func TestApplyPreviousIsLastObserved(t *testing.T) {
 	f := newApplyFixture(t, StoreDovecot)
 	f.first(storeSet(t), dovecotset.Trust{})
 	p, before := f.rec(), f.pointer()
-	must(t, os.Remove(filepath.Join(f.cfg.Volumes[f.v], "keepia.conf")))
+	must(t, os.Remove(filepath.Join(f.cfg.Volumes[f.v], "nuntius.conf")))
 	f.dc.refuse = true
 	f.g++
 	must(t, f.run(storeSet(t), dovecotset.Trust{}))
@@ -237,7 +237,7 @@ func TestApplyAPIKeyImmutable(t *testing.T) {
 	f.first(storeSet(t), dovecotset.Trust{})
 	key := f.dc.key
 	// Lost while the agent runs: the key in memory is reused.
-	must(t, os.Remove(filepath.Join(f.cfg.Volumes[f.v], "keepia.conf")))
+	must(t, os.Remove(filepath.Join(f.cfg.Volumes[f.v], "nuntius.conf")))
 	f.g++
 	m := storeSet(t)
 	must(t, f.run(m, dovecotset.Trust{}))
@@ -254,7 +254,7 @@ func TestApplyAPIKeyImmutable(t *testing.T) {
 	}
 	// Lost while the agent is down: a new key, 401, loud; a Dovecot restart
 	// loads the pointer.
-	must(t, os.Remove(filepath.Join(f.cfg.Volumes[f.v], "keepia.conf")))
+	must(t, os.Remove(filepath.Join(f.cfg.Volumes[f.v], "nuntius.conf")))
 	f.reopen()
 	f.g++
 	f.now = f.now.Add(2 * reloadSpacing)
@@ -280,7 +280,7 @@ func TestApplyAPIKeyImmutable(t *testing.T) {
 	r := f.rec()
 	raw, err := dovecotset.Pointer{Role: dovecotset.Store, Set: r.Set, APIKey: other, Marker: r.Marker}.Render()
 	must(t, err)
-	path := filepath.Join(f.cfg.Volumes[f.v], "keepia.conf")
+	path := filepath.Join(f.cfg.Volumes[f.v], "nuntius.conf")
 	must(t, os.Chmod(path, 0o640))
 	must(t, os.WriteFile(path, raw, 0o440))
 	must(t, os.Chmod(path, 0o440))
@@ -934,7 +934,7 @@ func TestApplyNoGreetingNoDecision(t *testing.T) {
 // Counter-proof row: no pin for a first apply fails this test.
 func TestApplyFirstNotLoadedPinned(t *testing.T) {
 	f := newApplyFixture(t, StoreDovecot)
-	// Dovecot runs without keepia.conf (no Keepia greeting) and refuses
+	// Dovecot runs without nuntius.conf (no Nuntius greeting) and refuses
 	// the first set: the first set was not loaded.
 	f.dc.Start()
 	f.dc.refuse = true
@@ -967,7 +967,7 @@ func TestApplyFirstNotLoadedPinned(t *testing.T) {
 func TestApplyNewGAfterUnloadedFirst(t *testing.T) {
 	refusedFirst := func(t *testing.T) *applyFixture {
 		f := newApplyFixture(t, StoreDovecot)
-		f.dc.Start() // no keepia.conf: no Keepia greeting
+		f.dc.Start() // no nuntius.conf: no Nuntius greeting
 		f.dc.refuse = true
 		must(t, f.run(storeSet(t), dovecotset.Trust{}))
 		if f.status().Code != DovecotApplyFailed || f.rec().Set != 1 {

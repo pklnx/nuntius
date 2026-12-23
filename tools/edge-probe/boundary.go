@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// edgeSocket is one of keepia-edge's private sockets with the owner, group
+// edgeSocket is one of nuntius-edge's private sockets with the owner, group
 // and modes the service binds it with (edge-service.md, "Startup and private
 // paths") and the template's mount points.
 type edgeSocket struct {
@@ -22,9 +22,9 @@ type edgeSocket struct {
 }
 
 var edgeSockets = []edgeSocket{
-	{"auth", "/run/keepia-edge-auth/auth.sock", 2526, 0o750, 0o660},
-	{"maps", "/run/keepia-edge-maps/maps.sock", 2525, 0o750, 0o660},
-	{"status", "/run/keepia-edge-status/status.sock", 65532, 0o700, 0o600},
+	{"auth", "/run/nuntius-edge-auth/auth.sock", 2526, 0o750, 0o660},
+	{"maps", "/run/nuntius-edge-maps/maps.sock", 2525, 0o750, 0o660},
+	{"status", "/run/nuntius-edge-status/status.sock", 65532, 0o700, 0o600},
 }
 
 // boundaryReach is which sockets each service of the template reaches with
@@ -33,7 +33,7 @@ var edgeSockets = []edgeSocket{
 // group 2526 nor DAC_OVERRIDE: only the auth workers reach the auth socket
 // (pklnx/nuntius#49; -mode identities replays them).
 var boundaryReach = map[string][]string{
-	"keepia-edge":  {"auth", "maps", "status"},
+	"nuntius-edge": {"auth", "maps", "status"},
 	"edge-dovecot": {},
 	"edge-postfix": {"maps"},
 	"other":        {},
@@ -41,11 +41,11 @@ var boundaryReach = map[string][]string{
 
 // boundary runs inside a real container of the Compose template (mounted by
 // scripts/compose-edge-test.sh) with that container's uid, groups,
-// capabilities and mounts. It connects to each of keepia-edge's sockets: the
+// capabilities and mounts. It connects to each of nuntius-edge's sockets: the
 // intended ones must accept and have exactly their owner, group and modes;
 // every other must be refused with ENOENT (not mounted) or EACCES (no
 // permission). A consumer's socket directory must be read-only. In
-// keepia-edge the replica directory is read-only and there is no network
+// nuntius-edge the replica directory is read-only and there is no network
 // interface but loopback; in edge Dovecot only the auth workers have the
 // auth group 2526 (processTable).
 func boundary(s settings) error {
@@ -78,7 +78,7 @@ func boundary(s settings) error {
 		if err = owned(filepath.Dir(sock.path), sock.gid, sock.dirMode, false); err != nil {
 			return err
 		}
-		if s.service != "keepia-edge" {
+		if s.service != "nuntius-edge" {
 			if err = readOnly(filepath.Dir(sock.path)); err != nil {
 				return err
 			}
@@ -86,8 +86,8 @@ func boundary(s settings) error {
 		report = append(report, sock.name+"=connected")
 	}
 	switch s.service {
-	case "keepia-edge":
-		if err := keepiaEdgeBoundary(); err != nil {
+	case "nuntius-edge":
+		if err := nuntiusEdgeBoundary(); err != nil {
 			return err
 		}
 		report = append(report, "replica=read-only", "interfaces=lo")
@@ -148,15 +148,15 @@ func readOnly(dir string) error {
 	return nil
 }
 
-// keepiaEdgeBoundary: the replica directory is a read-only mount with the
+// nuntiusEdgeBoundary: the replica directory is a read-only mount with the
 // identity and replica (owner-only), and the container has no network
 // interface but loopback (network_mode: none).
-func keepiaEdgeBoundary() error {
-	if err := readOnly("/var/lib/keepia-edge"); err != nil {
+func nuntiusEdgeBoundary() error {
+	if err := readOnly("/var/lib/nuntius-edge"); err != nil {
 		return err
 	}
 	for _, name := range []string{"identity.json", "replica.json"} {
-		info, err := os.Lstat(filepath.Join("/var/lib/keepia-edge", name))
+		info, err := os.Lstat(filepath.Join("/var/lib/nuntius-edge", name))
 		if err != nil {
 			return err
 		}
@@ -170,7 +170,7 @@ func keepiaEdgeBoundary() error {
 	}
 	for _, i := range interfaces {
 		if i.Name != "lo" {
-			return fmt.Errorf("keepia-edge has the network interface %s", i.Name)
+			return fmt.Errorf("nuntius-edge has the network interface %s", i.Name)
 		}
 	}
 	return nil

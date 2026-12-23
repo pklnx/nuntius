@@ -45,7 +45,7 @@ const (
 var (
 	// ErrUnavailable is a failed dial, deadline or connection.
 	ErrUnavailable = errors.New("doveadm API unavailable")
-	// ErrUnauthorized is an HTTP 401: the key in keepia.conf is not loaded.
+	// ErrUnauthorized is an HTTP 401: the key in nuntius.conf is not loaded.
 	ErrUnauthorized = errors.New("doveadm API refused the key")
 	// ErrProtocol is any answer other than exactly one matching response.
 	ErrProtocol = errors.New("doveadm API answer refused")
@@ -82,7 +82,7 @@ const (
 )
 
 // New returns a client for the socket at an absolute, clean path. key is the
-// doveadm_api_key read back from keepia.conf.
+// doveadm_api_key read back from nuntius.conf.
 func New(socket, key string, r Role) (*Client, error) {
 	rows := map[Role]int{Edge: EdgeWhoRows, Store: StoreWhoRow}[r]
 	if rows == 0 || !filepath.IsAbs(socket) || filepath.Clean(socket) != socket || len(socket) > 107 || !validKey(key) {

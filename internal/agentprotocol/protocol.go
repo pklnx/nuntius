@@ -21,8 +21,8 @@ const (
 	MaxSmallResponse          = 256 << 10
 	MaxRoleResponse           = 8 << 20
 	MaxCounter         uint64 = 9999999999999999999
-	ReleaseHeader             = "Keepia-Agent-Release"
-	SchemaHeader              = "Keepia-Agent-Schema"
+	ReleaseHeader             = "Nuntius-Agent-Release"
+	SchemaHeader              = "Nuntius-Agent-Schema"
 	DevelopmentRelease        = "dev"
 	FirstRelease              = "0.2.0"
 )

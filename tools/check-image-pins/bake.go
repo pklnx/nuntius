@@ -46,12 +46,12 @@ var bakeTargetName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 // Any other variable gets defaultSentinel; if the definition then does
 // not resolve, the check fails closed.
 var variableSentinels = map[string]string{
-	"VERSION":  "0.0.0-keepia-sentinel",
-	"REGISTRY": "registry.invalid/keepia-sentinel",
+	"VERSION":  "0.0.0-nuntius-sentinel",
+	"REGISTRY": "registry.invalid/nuntius-sentinel",
 	"PLATFORM": "linux/s390x",
 }
 
-const defaultSentinel = "keepia-sentinel"
+const defaultSentinel = "nuntius-sentinel"
 
 // passEnv are the variables a cleaned bake environment keeps: what the
 // docker CLI needs to find its plugin and its daemon. None of them is

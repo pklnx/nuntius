@@ -60,16 +60,16 @@ func TestDovecotCIInventory(t *testing.T) {
 		}
 		for _, script := range []string{"scripts/edge-password-test.sh", "scripts/edge-postfix-test.sh", "scripts/edge-test.sh", "scripts/dovecot-reload-test.sh", "scripts/dovecot-primitives-test.sh", "scripts/dovecot-apply-test.sh"} {
 			if strings.Contains(step.Run, script) {
-				if step.Env["KEEPIA_DOVECOT_TEST_IMAGE"] != verified {
+				if step.Env["NUNTIUS_DOVECOT_TEST_IMAGE"] != verified {
 					t.Errorf("%s runs without the verified mail-dovecot ID", script)
 				}
 				users[script] = i
 			}
 		}
 		// Every step that hands Compose the verified own images (it has
-		// KEEPIA_SOGO_IMAGE) hands it mail-dovecot's too.
-		if _, ok := step.Env["KEEPIA_SOGO_IMAGE"]; ok && step.Env["KEEPIA_DOVECOT_IMAGE"] != verified {
-			t.Errorf("compose step %d starts Compose without KEEPIA_DOVECOT_IMAGE = %s", i, verified)
+		// NUNTIUS_SOGO_IMAGE) hands it mail-dovecot's too.
+		if _, ok := step.Env["NUNTIUS_SOGO_IMAGE"]; ok && step.Env["NUNTIUS_DOVECOT_IMAGE"] != verified {
+			t.Errorf("compose step %d starts Compose without NUNTIUS_DOVECOT_IMAGE = %s", i, verified)
 		}
 	}
 	if load < 0 || verify <= load || bundle <= verify || len(users) != 6 {

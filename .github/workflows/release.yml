@@ -316,7 +316,7 @@ jobs:
         if: matrix.image != 'keepia'
         env:
           VERIFIED_IMAGE: ${{ steps.verify2.outputs.image }}
-        run: docker run --rm --entrypoint cat "$VERIFIED_IMAGE" /usr/share/keepia/packages.txt >"$RUNNER_TEMP/tested/packages.txt"
+        run: docker run --rm --entrypoint cat "$VERIFIED_IMAGE" /usr/share/nuntius/packages.txt >"$RUNNER_TEMP/tested/packages.txt"
       # syft v1.57.1 through the Go module proxy, checked against its
       # go.sum (6843420864, Q1), on the saved and checked tar.
       - name: SBOM
@@ -729,7 +729,7 @@ jobs:
         run: |
           set -euo pipefail
           zero=sha256:0000000000000000000000000000000000000000000000000000000000000000
-          bundle="keepia-mail-$VERSION.tar.gz"
+          bundle="nuntius-$VERSION.tar.gz"
           cp "$RUNNER_TEMP/bundle/$bundle" dist/
           cd dist
           want=$(
@@ -748,8 +748,8 @@ jobs:
             ls -A
             exit 1
           fi
-          tar -xzOf "$bundle" keepia-mail/docker-compose.yml >"$RUNNER_TEMP/bundle-compose.yml"
-          tar -xzOf "$bundle" keepia-mail/images.txt >"$RUNNER_TEMP/bundle-images.txt"
+          tar -xzOf "$bundle" nuntius/docker-compose.yml >"$RUNNER_TEMP/bundle-compose.yml"
+          tar -xzOf "$bundle" nuntius/images.txt >"$RUNNER_TEMP/bundle-images.txt"
           if [ "$DRY_RUN" = false ] && grep -qF "$zero" notes.md "$RUNNER_TEMP/bundle-compose.yml" "$RUNNER_TEMP/bundle-images.txt"; then
             echo "::error::a real release must not pin the placeholder digest $zero"
             exit 1

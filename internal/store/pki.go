@@ -13,9 +13,9 @@ import (
 )
 
 // CRLChannel is the PostgreSQL notification channel of a committed list
-// reissue (#96, CD34): every Reissue sends NOTIFY keepia_crl in its own
+// reissue (#96, CD34): every Reissue sends NOTIFY nuntius_crl in its own
 // transaction, so a listener hears of it only after the commit.
-const CRLChannel = "keepia_crl"
+const CRLChannel = "nuntius_crl"
 
 // PKITx is one READ COMMITTED transaction of #96 part 2 (internal/pki and
 // internal/join), with the store's lock timeout (30 s by default). Every
@@ -246,7 +246,7 @@ func (t *PKITx) UpsertCRL(ctx context.Context, c CRLRow) error {
 	})
 }
 
-// NotifyCRL sends NOTIFY keepia_crl, delivered when the transaction
+// NotifyCRL sends NOTIFY nuntius_crl, delivered when the transaction
 // commits.
 func (t *PKITx) NotifyCRL(ctx context.Context) error { return t.q.NotifyCRL(ctx) }
 

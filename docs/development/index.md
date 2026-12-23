@@ -13,7 +13,7 @@ The [stock Dovecot reload measurement](dovecot-reload.md) records how a
 `doveadm reload` behaves within the container limits (#37).
 
 This page grows with the code. It describes the setup, the tests, the
-database migrations, the `km` wrapper and the checks that run on every pull
+database migrations, the `./nuntius` wrapper and the checks that run on every pull
 request.
 
 ## Setup
@@ -24,24 +24,24 @@ request.
   database tests. For example:
 
   ```sh
-  docker run -d --rm --name keepia-test-pg -p 127.0.0.1:5432:5432 \
-    -e POSTGRES_USER=keepia -e POSTGRES_PASSWORD=keepia -e POSTGRES_DB=keepia \
+  docker run -d --rm --name nuntius-test-pg -p 127.0.0.1:5432:5432 \
+    -e POSTGRES_USER=nuntius -e POSTGRES_PASSWORD=nuntius -e POSTGRES_DB=nuntius \
     mirror.gcr.io/library/postgres:18
   ```
 
 ```sh
-make build   # bin/keepia-mail
+make build   # bin/nuntius
 ```
 
-`keepia-mail` reads its configuration from the environment:
+`nuntius` reads its configuration from the environment:
 
 | Variable | Default | Used by |
 |---|---|---|
-| `KEEPIA_DATABASE_URL` | none (required) | `serve`, `migrate`, the [operator CLI](#operator-cli); holds the password and is never logged. URL form only: it must start with exactly `postgres://` or `postgresql://`, without spaces around it (the keyword/value form `host=… password=…` is rejected). Percent-encode `@`, `/`, `?` and `#` in the user or password and `@` in a query value (`%40`, `%2F`, `%3F`, `%23`); a URL that breaks these rules is rejected without showing any part of it |
-| `KEEPIA_LISTEN` | `127.0.0.1:8080` | `serve` and `healthcheck`; flag `--listen` |
-| `KEEPIA_LOG_LEVEL` | `info` | `serve` (`debug`, `info`, `warn`, `error`) |
-| `KEEPIA_KEK_FILE` | `/var/lib/keepia/kek/kek` | `serve`, `server`, `secrets`: the key-encryption key ([Control secrets](#control-secrets)); its `kek.new` lives next to it |
-| `KEEPIA_CONTROL_GATE_DIR` | `/var/lib/keepia/control-gate` | `serve`: the control gate's material ([The control gate's bundle](#the-control-gates-bundle)) |
+| `NUNTIUS_DATABASE_URL` | none (required) | `serve`, `migrate`, the [operator CLI](#operator-cli); holds the password and is never logged. URL form only: it must start with exactly `postgres://` or `postgresql://`, without spaces around it (the keyword/value form `host=… password=…` is rejected). Percent-encode `@`, `/`, `?` and `#` in the user or password and `@` in a query value (`%40`, `%2F`, `%3F`, `%23`); a URL that breaks these rules is rejected without showing any part of it |
+| `NUNTIUS_LISTEN` | `127.0.0.1:8080` | `serve` and `healthcheck`; flag `--listen` |
+| `NUNTIUS_LOG_LEVEL` | `info` | `serve` (`debug`, `info`, `warn`, `error`) |
+| `NUNTIUS_KEK_FILE` | `/var/lib/nuntius/kek/kek` | `serve`, `server`, `secrets`: the key-encryption key ([Control secrets](#control-secrets)); its `kek.new` lives next to it |
+| `NUNTIUS_CONTROL_GATE_DIR` | `/var/lib/nuntius/control-gate` | `serve`: the control gate's material ([The control gate's bundle](#the-control-gates-bundle)) |
 
 Commands: `serve` (migrate, create or load the [control
 secrets](#control-secrets), write the [control gate's
@@ -66,8 +66,8 @@ make sqlc-check # fail if internal/store/db differs from what sqlc generates
 ```
 
 `make test` uses `TEST_DATABASE_URL` (default
-`postgres://keepia:keepia@localhost:5432/keepia?sslmode=disable`). Every
-database test creates a database of its own, `keepia_test_<hex>`, and drops
+`postgres://nuntius:nuntius@localhost:5432/nuntius?sslmode=disable`). Every
+database test creates a database of its own, `nuntius_test_<hex>`, and drops
 it when it ends (`internal/store/storetest`). Without `TEST_DATABASE_URL`
 the database tests skip, except in CI (`CI` set): there they fail, so CI
 never passes with them skipped. Test rules: `.claude/rules/go-tests.md`.
@@ -78,7 +78,7 @@ CI runs the jobs `test` (against a `postgres:18` service), `lint` and
 The shared edge replica, lookup and password-verifier contracts, including the
 focused native benchmarks and pinned-Dovecot interoperability harness, are in
 [Edge contracts](edge-contracts.md). They select no production rehash
-write-back protocol. The local edge service, `keepia-mail edge`, with its
+write-back protocol. The local edge service, `nuntius edge`, with its
 Dovecot authentication over the Lua passdb, socketmaps, status socket, the
 real-Dovecot and real-Postfix tests and the login throughput measurement,
 is in [Edge service](edge-service.md).
@@ -117,17 +117,17 @@ tokens (#96 part 2), with foreign keys to `servers`.
 - The Compose `postgres` service runs with `log_error_verbosity=terse`, so
   its log has no DETAIL, which for a refused `mailboxes` row would quote the
   password hash. For an investigation an operator can temporarily run
-  `ALTER DATABASE keepia SET log_error_verbosity = 'default'`, which overrides
+  `ALTER DATABASE nuntius SET log_error_verbosity = 'default'`, which overrides
   the flag for new connections, and must reset it afterwards
-  (`ALTER DATABASE keepia RESET log_error_verbosity`): while it is set, the
-  log may contain row contents, password hashes included. `keepia-mail`
+  (`ALTER DATABASE nuntius RESET log_error_verbosity`): while it is set, the
+  log may contain row contents, password hashes included. `nuntius`
   refuses a `default_query_exec_mode` other than `cache_statement` in the
   database URL, so values reach PostgreSQL as bound parameters, never as
   statement text that it would log.
 
-- `keepia-mail migrate` applies the pending migrations; `keepia-mail migrate
+- `nuntius migrate` applies the pending migrations; `nuntius migrate
   status` lists them.
-- `keepia-mail serve` applies them first and opens its listener only
+- `nuntius serve` applies them first and opens its listener only
   afterwards, so a healthy `/healthz` also means the schema is current.
 - Two instances starting at once apply each version once: goose takes the
   PostgreSQL advisory lock `4097083626` (goose's default lock id). It polls
@@ -148,9 +148,9 @@ activating ACME, agent delivery or public mail listeners.
 every later one, after the migrations and before it listens (#96 part 1;
 `internal/secrets`, `internal/pki`):
 
-- **The key-encryption key (KEK)** is the file `KEEPIA_KEK_FILE`
-  (`/var/lib/keepia/kek/kek`) on the named volume `keepia-kek`, which only
-  `keepia` mounts. The file is one line, `keepia-kek-v1 <base64url of 32
+- **The key-encryption key (KEK)** is the file `NUNTIUS_KEK_FILE`
+  (`/var/lib/nuntius/kek/kek`) on the named volume `nuntius-kek`, which only
+  `nuntius` mounts. The file is one line, `nuntius-kek-v1 <base64url of 32
   random bytes>`, mode 0400, owner 65532, in a 0700 directory that the
   image ships with that owner and mode (Docker copies them into a new,
   empty volume). It is never in the database or in `.env`. `serve` opens
@@ -168,11 +168,11 @@ every later one, after the migrations and before it listens (#96 part 1;
   paired with another certificate does not open. The database holds only
   ciphertext: a dump without the KEK reveals no secret.
 - **Losing the KEK loses all mail** (the mail_crypt key is sealed under it)
-  and every certificate, and it is not in a database dump. Run `./km
+  and every certificate, and it is not in a database dump. Run `./nuntius
   secrets export` ([below](#export-restore-and-status)) and keep the export
   and its passphrase apart from the server. At the first start `serve`
   logs, at WARN, `control secrets created: the key-encryption key is
-  /var/lib/keepia/kek/kek on the volume keepia-kek. … Run ./km secrets
+  /var/lib/nuntius/kek/kek on the volume nuntius-kek. … Run ./nuntius secrets
   export now and keep the export and its passphrase apart from this
   server.`; while the secrets have never been exported, every later start
   logs the same text as `control secrets never exported: …`, and every
@@ -188,19 +188,19 @@ every later one, after the migrations and before it listens (#96 part 1;
 **Locked.** `serve` never generates over existing secrets. When the files
 and the database do not fit together, it logs one ERROR `control secrets
 locked: …`, keeps running and answers `/healthz` with 503 `secrets
-unavailable` (so `keepia` shows unhealthy, but `docker compose exec` still
-works, and so does `./km secrets restore`). Fix the cause, then start it
-again (`docker compose restart keepia`). There is no shell in the image: to
-look at or change the volume, stop `keepia` and use a one-shot container of
+unavailable` (so `nuntius` shows unhealthy, but `docker compose exec` still
+works, and so does `./nuntius secrets restore`). Fix the cause, then start it
+again (`docker compose restart nuntius`). There is no shell in the image: to
+look at or change the volume, stop `nuntius` and use a one-shot container of
 the pinned `postgres` image of `docker-compose.yml`, which is present
-wherever `keepia` runs, with the volume mounted and no network:
+wherever `nuntius` runs, with the volume mounted and no network:
 
 ```sh
-docker compose stop keepia
+docker compose stop nuntius
 PG_IMAGE=$(docker compose config --images postgres)
 docker run --rm --pull never --network none --user 65532:65532 \
-  -v keepia-mail_keepia-kek:/kek --entrypoint ls "$PG_IMAGE" -la /kek
-docker compose up -d --no-build --pull never keepia
+  -v nuntius_nuntius-kek:/kek --entrypoint ls "$PG_IMAGE" -la /kek
+docker compose up -d --no-build --pull never nuntius
 ```
 
 Each locked state, its message and its recovery (C14; "one-shot" is the
@@ -208,15 +208,15 @@ container above, with the `--entrypoint` and arguments given):
 
 | State | Message starts with | Recovery |
 |---|---|---|
-| No `kek`, secrets in the database | `KEK missing` | With an export: `cat <passphrase-file> <export-file> \| ./km secrets restore`, then restart `keepia` ([below](#export-restore-and-status)). Otherwise restore `kek` from a backup of the volume `keepia-kek`, or restore the database that belongs to the lost KEK. |
+| No `kek`, secrets in the database | `KEK missing` | With an export: `cat <passphrase-file> <export-file> \| ./nuntius secrets restore`, then restart `nuntius` ([below](#export-restore-and-status)). Otherwise restore `kek` from a backup of the volume `nuntius-kek`, or restore the database that belongs to the lost KEK. |
 | No `kek`, a `kek.new` that is not the database's KEK (or does not load) | `stray kek.new` | It is kept. If it is not a KEK you need (a partial write), remove it: one-shot `--entrypoint rm … /kek/kek.new`. Then recover as for `KEK missing` (restore refuses while a `kek.new` is in the way). |
-| `kek` present, no secrets in the database | `KEK without secrets` | Restore the database that matches this KEK. For a fresh install, remove the volume `keepia-kek` with `keepia` stopped (`docker volume rm keepia-mail_keepia-kek`). |
+| `kek` present, no secrets in the database | `KEK without secrets` | Restore the database that matches this KEK. For a fresh install, remove the volume `nuntius-kek` with `nuntius` stopped (`docker volume rm nuntius_nuntius-kek`). |
 | `kek` of another deployment (ids differ) | `wrong KEK`, naming both ids | Restore the database that belongs to this `kek`, or remove the wrong `kek` (one-shot `--entrypoint rm … /kek/kek`, after you have a copy or know it is not needed) and recover as for `KEK missing`. |
 | `kek` matches, `kek.new` differs | `stray kek.new` | It is kept: remove it once you know it is not needed (one-shot `--entrypoint rm … /kek/kek.new`). |
 | `kek` refused for its owner or mode | `KEK file refused` | Repair it as root: one-shot with `--user 0 --entrypoint chown … 65532:65532 /kek/kek`, then `--user 0 --entrypoint chmod … 0400 /kek/kek`. |
 | `kek` refused for its form (a link, not one KEK line) | `KEK file refused` | Remove it (one-shot `--entrypoint rm … /kek/kek`) and recover as for `KEK missing`. |
 | A sealed row does not open, or a secret is missing | `sealed secret does not open` or `control secrets incomplete` | The database was changed or mixed with another one: restore it from a backup that matches the KEK. |
-| (commands only) `kek.new` matches the database, `kek` missing | `bootstrap in progress` | Start `keepia`: `serve` finishes the link at its start. |
+| (commands only) `kek.new` matches the database, `kek` missing | `bootstrap in progress` | Start `nuntius`: `serve` finishes the link at its start. |
 
 A `kek.new` is removed only when the keyring is empty and there is no
 `kek` (an interrupted first start, which then starts over), or when it is
@@ -231,8 +231,8 @@ progress`.
 under the bootstrap lock (shared; `restore` exclusive) and refuses in any
 locked state above.
 
-- **`./km secrets export < <passphrase-file> > <export-file>`** writes one
-  PEM block `KEEPIA MAIL SECRETS EXPORT` with the headers `Version: 1`,
+- **`./nuntius secrets export < <passphrase-file> > <export-file>`** writes one
+  PEM block `NUNTIUS SECRETS EXPORT` with the headers `Version: 1`,
   `KDF: argon2id`, `KDF-Params: m=65536,t=3,p=4`, `Salt` (16 random bytes,
   base64), `KEK-Id` and `Created`, in that order. The body is AES-256-GCM
   under Argon2id(passphrase, salt) with the header text as additional
@@ -244,39 +244,39 @@ locked state above.
   characters to 1024 bytes. It is never taken from an argument or the
   environment (which `ps` and `docker inspect` show), and stdin from a
   terminal or any other device is refused, because it would echo. Through
-  `km` stdin is a pipe or a file.
-- **`cat <passphrase-file> <export-file> | ./km secrets restore`** writes
+  `./nuntius` stdin is a pipe or a file.
+- **`cat <passphrase-file> <export-file> | ./nuntius secrets restore`** writes
   only the KEK file, and only when it is missing, no `kek.new` is in the
   way, and the database's keyring has the export's KEK id. It recomputes
   the KEK id from the exported KEK and opens the database's sealed secrets
   under it before it writes anything, so a forged header is refused. It
   writes through the bootstrap's own path (`kek.new` with `O_EXCL`, fsync,
   link, directory fsync), never replaces a KEK and never writes a database
-  row. Then restart `keepia`. A lost database as well (full restore) comes
+  row. Then restart `nuntius`. A lost database as well (full restore) comes
   with 0.6.0; the export already carries the sealed rows for it.
 - **Argon2id** (64 MiB) runs inside the hash lock (`store.WithHashLock`,
   class 950204), taken after the bootstrap lock, so at most one Argon2id
-  runs at a time across every `keepia-mail` process (#95 CD-C4). After 60 s
-  the command exits 1 with `another keepia-mail command is hashing a
+  runs at a time across every `nuntius` process (#95 CD-C4). After 60 s
+  the command exits 1 with `another nuntius command is hashing a
   password; try again`.
-- **`./km secrets status`** prints the KEK id, the deployment id, when the
+- **`./nuntius secrets status`** prints the KEK id, the deployment id, when the
   secrets were created, the last export (or `never`), each anchor's SPKI
   SHA-256 and expiry, the SHA-256 of the mail_crypt public key, and whether
   the store master credential is present. It prints no secret value.
 
 ### Servers and join tokens
 
-#96 part 2 (`internal/join`, `cmd/keepia-mail/server.go`):
+#96 part 2 (`internal/join`, `cmd/nuntius/server.go`):
 
-- **`./km server add <name> --roles <role,…> [--ttl <duration>]`** adds a
+- **`./nuntius server add <name> --roles <role,…> [--ttl <duration>]`** adds a
   server (a lowercase DNS label of 1–63 characters; roles `control`,
   `edge`, `store`, `filter`, `groupware`, at least one, each once) that has
   not joined, and prints its join token once on stdout. The token is
-  `keepia-join-v1.` and base64url (no padding) of a 16-byte id, a 32-byte
+  `nuntius-join-v1.` and base64url (no padding) of a 16-byte id, a 32-byte
   secret and the SHA-256 of the service anchor's SubjectPublicKeyInfo (the
   pin). Control stores only the id and the SHA-256 of the secret, and never
   logs the token. `--ttl` is 1 h by default, from 5 min to 24 h.
-- **`./km server token <name> [--ttl]`** prints a new token for a server
+- **`./nuntius server token <name> [--ttl]`** prints a new token for a server
   that has not joined and was not removed; its older unused tokens stop
   working.
 - **A redeem** (N4's join handler calls `join.Redeem`) locks the server row,
@@ -284,16 +284,16 @@ locked state above.
   deadlock), checks that the token is unused, valid and unexpired and the
   server neither removed nor joined, compares the secret in constant time,
   and only then marks the token used, issues the agent certificate (URI
-  `keepia:agent:<server-id>`) and sets `joined_at`. A wrong secret does not
+  `nuntius:agent:<server-id>`) and sets `joined_at`. A wrong secret does not
   consume the token. It returns the agent certificate, the service anchor
   and the service list.
 - **The agent's side** (`join.Join`, for N4's agent): it checks that the
   join listener's leaf chains to the pinned anchor with the name
-  `control.keepia.internal`, fetches the lists without sending anything,
+  `control.nuntius.internal`, fetches the lists without sending anything,
   accepts the service list only if the pinned anchor signed it
   (`join.VerifyFetchedLists`), checks the leaf against it, and only then
   sends the token and its CSR.
-- **`./km server remove <name>`** revokes every certificate of the server
+- **`./nuntius server remove <name>`** revokes every certificate of the server
   (`cessationOfOperation`), invalidates its tokens, sets `removed_at` and
   reissues all four lists, in one READ COMMITTED transaction that locks the
   server row first, then the CRL lock, then counts the mailboxes on the
@@ -301,7 +301,7 @@ locked state above.
   stores hold mailboxes (moves come in 1.1.0). A mailbox insert reads the
   server row `FOR SHARE` (T7), so it either commits first and is counted,
   or waits and is then refused. The row is kept, for the lists.
-- **`./km server list`** shows name, roles, joined, removed and the expiry
+- **`./nuntius server list`** shows name, roles, joined, removed and the expiry
   of the agent certificate, and no secret.
 
 ### Certificates and revocation lists
@@ -315,22 +315,22 @@ the control gate's name. The newest list of each anchor is in
 (N4), at once after a removal, and when the oldest is at least 23 h old
 (`serve` checks at its start and every hour). A reissue takes the CRL lock
 (class 9602) before it reads a number or the revoked set, signs number +
-1, stores it and sends `NOTIFY keepia_crl` in the same transaction, so no
+1, stores it and sends `NOTIFY nuntius_crl` in the same transaction, so no
 number has two contents and a listener hears only of committed lists.
 
 ### The control gate's bundle
 
 #96 part 2, CD34 and CD35 (`internal/gatebundle`, `internal/controlgate`).
 `serve` issues the control gate's server certificate itself (service
-anchor, serverAuth, the one DNS name `control.keepia.internal`, recorded
+anchor, serverAuth, the one DNS name `control.nuntius.internal`, recorded
 with purpose `control-gate` and no server) and writes it with its key, the
 agent and service anchors and their current lists into
-`KEEPIA_CONTROL_GATE_DIR`, the volume `control-gate-pki`. Only `keepia`
+`NUNTIUS_CONTROL_GATE_DIR`, the volume `control-gate-pki`. Only `nuntius`
 mounts it, read-write; the control gate (#97 part 2) mounts it read-only.
 
 - **Files:** `bundle.pem` (mode 0400) holds, as PEM, the leaf, the service
   anchor as presented, the leaf's key (PKCS#8), then each anchor's
-  certificate and its list with the header `Keepia-Anchor`. `generation`
+  certificate and its list with the header `Nuntius-Anchor`. `generation`
   (mode 0444) holds a decimal number. Both are owned by 65532 in a 0700
   directory.
 - **The writer** is one goroutine of `serve`. Before changing published
@@ -349,7 +349,7 @@ mounts it, read-write; the control gate (#97 part 2) mounts it read-only.
 - **When it writes:** at every start before `serve` listens (the first
   start included, so before any server joins), at every hourly tick, after
   every (re)connect of its own LISTEN connection, and at every `NOTIFY
-  keepia_crl` (also from a `server remove` in a CLI process). It rewrites
+  nuntius_crl` (also from a `server remove` in a CLI process). It rewrites
   when the bundle is missing or invalid, when its leaf is due for renewal
   (10 days after NotBefore: a new key and leaf), or when its anchors or
   lists differ from the stored ones. It also completes interrupted
@@ -372,7 +372,7 @@ mounts it, read-write; the control gate (#97 part 2) mounts it read-only.
 
 ## Gates
 
-`keepia-mail gate` runs the role's compiled listener table. It takes
+`nuntius gate` runs the role's compiled listener table. It takes
 `--role control|store|edge`, `--private` (comma-separated fixed IP literals),
 `--dir` (absolute material directory), and optional `--max-conns`. Control
 and store also require `--mesh` and `--target`. Store and edge require
@@ -386,7 +386,7 @@ are control 128, store 192 and edge 512. Raising a cap requires remeasuring
 traffic and stalled-reader cgroup memory against the32 MiB limit; Go heap
 or RSS is insufficient because kernel socket and splice-pipe memory counts.
 
-`control-gate-pki` is writable only by keepia and read-only in control-gate.
+`control-gate-pki` is writable only by nuntius and read-only in control-gate.
 `store-gate-pki` and `edge-gate-pki` are read-only in their own gate; the
 agent provisions them in #98. The edge contains only `egress.json` and
 `generation`, never a private key. Store routes use four-port blocks: P
@@ -425,11 +425,11 @@ limits. A configuration check alone is not a mail-flow result.
 
 ## Operator CLI
 
-`keepia-mail` manages the data model (#95 part 2): customer groups,
+`nuntius` manages the data model (#95 part 2): customer groups,
 domains, alias domains, mailboxes, aliases and send-as grants, each with
 `add`, `list` and `set`. In the template they run through the
-[wrapper](#wrapper), for example `./km mailbox list`. They read
-`KEEPIA_DATABASE_URL` as `migrate` does. Every write is one transaction of
+[wrapper](#wrapper), for example `./nuntius mailbox list`. They read
+`NUNTIUS_DATABASE_URL` as `migrate` does. Every write is one transaction of
 the store API with an `audit_log` row (the 30-day purge runs with each
 write), and the hash never appears in an audit row, an output or an error.
 
@@ -480,10 +480,10 @@ write), and the hash never appears in an audit row, an output or an error.
     one trailing newline or CRLF: for pipes and files.
   - On a terminal, `mailbox add` without a password flag, and
     `--password-stdin`, prompt twice without echo on stderr instead; the
-    two entries must match. Through `./km` this needs km's stdin and stdout
-    at a terminal ([Wrapper](#wrapper)).
+    two entries must match. Through `./nuntius` this needs the wrapper's
+    stdin and stdout at a terminal ([Wrapper](#wrapper)).
   - A new password has 12 to 256 characters of valid UTF-8 without control
-    characters. keepia-mail stores it as Argon2id with 64 MiB, 3 passes
+    characters. nuntius stores it as Argon2id with 64 MiB, 3 passes
     and one lane, a 16-byte salt and a 32-byte tag, in Dovecot's form:
     `{ARGON2ID}$argon2id$v=19$m=65536,t=3,p=1$<salt>$<hash>`.
   - `--password-hash-stdin` imports a stored hash as given, after a check
@@ -493,18 +493,18 @@ write), and the hash never appears in an audit row, an output or an error.
     `{SSHA512}`. Anything else, `{PLAIN}` and `{MD5-CRYPT}` included, is
     refused. A hash from `doveadm pw -s ARGON2ID` with its default cost
     passes; `-r 3` asks libsodium for 256 MiB and is refused.
-  - One Argon2id runs at a time across every keepia-mail process on the
+  - One Argon2id runs at a time across every nuntius process on the
     database (the hash lock, `internal/store/locks.go`), and its memory is
     handed back to the system before the next one starts, so concurrent
-    commands queue instead of adding up in keepia's 256 MiB. A command that
-    waits more than 60 s exits 1: "another keepia-mail command is hashing
+    commands queue instead of adding up in nuntius's 256 MiB. A command that
+    waits more than 60 s exits 1: "another nuntius command is hashing
     a password; try again".
 - **Placement.** `mailbox add` puts the mailbox on an eligible store (state
   active, on a server that is not removed) with the lowest sum of
   placement weights, then the fewest mailboxes, then the lowest gate name
   in byte order. A mailbox weighs its quota; an unlimited one weighs a
   fixed 10 GiB (`store.UnlimitedPlacementWeight`, the migration's
-  `keepia_placement_weight`). Disabled mailboxes count. `--store` names an
+  `nuntius_placement_weight`). Disabled mailboxes count. `--store` names an
   eligible store instead. The choice runs under one advisory lock, so two
   concurrent adds never choose from the same sums. Before it hashes, the
   command checks that the domain exists and a store is eligible; a store
@@ -516,68 +516,74 @@ write), and the hash never appears in an audit row, an output or an error.
 
 ## Wrapper
 
-`km` runs `keepia-mail` commands through Docker Compose, for example
-`./km migrate`. The local flow is:
+`./nuntius` runs `nuntius` commands through Docker Compose, for example
+`./nuntius migrate`. The local flow is:
 
 ```sh
-make images      # build the images, the only local build path
-./km migrate     # then run keepia-mail commands
+make images         # build the images, the only local build path
+./nuntius migrate   # then run nuntius commands
 ```
 
-`km` never builds (#56), so a CI job can run it without a second, unchecked
-build path. The only images it pulls are upstream images pinned by digest,
+The wrapper is a tracked shell script. The binary `make build` writes is
+`bin/nuntius`; never build it into the repository's root, where it would
+replace the wrapper (a plain `go build ./cmd/nuntius` there refuses to
+overwrite the script).
+
+`./nuntius` never builds (#56), so a CI job can run it without a second,
+unchecked build path. The only images it pulls are upstream images pinned by digest,
 and it pulls them by that digest. In order:
 
 1. If no Docker daemon is reachable, it stops with docker's own error.
-2. It lists the images of the Compose services `postgres` and `keepia` and
+2. It lists the images of the Compose services `postgres` and `nuntius` and
    of every service they depend on (`docker compose config --images
-   postgres keepia`). It checks that each image is in the local Docker
+   postgres nuntius`). It checks that each image is in the local Docker
    store. Nothing has been started yet. For a missing image:
    - an upstream image pinned by digest (`…@sha256:…`) is pulled by that
      digest (`docker pull -q -- <image>`), which is content-addressed. If
-     the pull fails, km exits non-zero with docker's error and the image;
-   - for any other image, km exits non-zero and names the image and `make
-     images`.
+     the pull fails, the wrapper exits non-zero with docker's error and the
+     image;
+   - for any other image, the wrapper exits non-zero and names the image and
+     `make images`.
 3. It starts `postgres` (`docker compose up -d --wait --no-build --pull
-   never postgres`) and `keepia` (`docker compose up -d --no-build --pull
-   never keepia`). Every image, including those of all dependencies, is in
+   never postgres`) and `nuntius` (`docker compose up -d --no-build --pull
+   never nuntius`). Every image, including those of all dependencies, is in
    the local store by now, so neither call builds or pulls.
 4. It runs the command in the running container (`docker compose exec -T
-   keepia keepia-mail …`). Its exit status is the command's. Only when
-   km's own stdin **and** stdout are terminals does it leave out `-T`, so
-   that keepia-mail gets a terminal for its no-echo password prompt
+   nuntius nuntius …`). Its exit status is the command's. Only when
+   the wrapper's own stdin **and** stdout are terminals does it leave out
+   `-T`, so that nuntius gets a terminal for its no-echo password prompt
    ([Operator CLI](#operator-cli)). Piped or in CI it keeps `-T`: that
-   exec line is km's last line, unchanged, because
-   `scripts/km-failure-cause.sh` matches its trace. With stdin at a
-   terminal but stdout piped, km keeps `-T` and the host terminal echoes
-   what is typed: use `--password-stdin` there.
+   exec line is the wrapper's last line, unchanged, because
+   `scripts/nuntius-failure-cause.sh` matches its trace. With stdin at a
+   terminal but stdout piped, the wrapper keeps `-T` and the host terminal
+   echoes what is typed: use `--password-stdin` there.
 
 That is the contract the Compose template of #5 meets; the image's health
-probe is `keepia-mail healthcheck` (exit 0 when `/healthz` answers 200),
+probe is `nuntius healthcheck` (exit 0 when `/healthz` answers 200),
 because the image has no curl. The tests use a fake `docker`
-(`cmd/keepia-mail/km_test.go`).
+(`cmd/nuntius/wrapper_test.go`).
 
-- **Image names:** `keepia`'s `image:` in the Compose file must equal the
+- **Image names:** `nuntius`'s `image:` in the Compose file must equal the
   tag `make images` gives it, `$(REGISTRY)/mail:$(VERSION)`. `VERSION`
   defaults to `git describe --tags --always --dirty`, so the Compose file
   needs a variable for the tag, or `make images VERSION=…` must match the
   Compose file's default. A service with only `build:` resolves to
-  `<project>-keepia` and never matches: `km` then reports it missing.
-- **A crash-looping `keepia`:** `exec` needs a running container. If
-  `keepia` keeps restarting (for example, `serve` exits on a failed
-  migration), `km` fails, mostly with "Container … is restarting". When
-  its exec meets a run of `keepia` just as that run exits, the message
+  `<project>-nuntius` and never matches: `./nuntius` then reports it missing.
+- **A crash-looping `nuntius`:** `exec` needs a running container. If
+  `nuntius` keeps restarting (for example, `serve` exits on a failed
+  migration), `./nuntius` fails, mostly with "Container … is restarting". When
+  its exec meets a run of `nuntius` just as that run exits, the message
   comes from the runtime instead (for example "cannot exec in a stopped
   container", or exit 137 and none at all). Read `docker
-  compose logs keepia`, fix the cause, then start it again with `docker
-  compose up -d --no-build --pull never keepia`.
+  compose logs nuntius`, fix the cause, then start it again with `docker
+  compose up -d --no-build --pull never nuntius`.
 
 Architecture and resource budget: [architecture.md](architecture.md).
 
 ## Images
 
 Every own image carries the repository's `LICENSE` and `NOTICE` in
-`/usr/share/doc/keepia-mail/` (#16): root-owned, the directory `0755`, the
+`/usr/share/doc/nuntius/` (#16): root-owned, the directory `0755`, the
 files `0644`. Keepia's context is the repository root; the other five build
 from `images/`, which cannot reach it, so `images/common/LICENSE` and
 `NOTICE` are copies that `scripts/notice-copies-test.sh` keeps equal to the
@@ -591,15 +597,15 @@ release (#5):
 
 | Image | Dockerfile | Runs as | Health probe |
 |---|---|---|---|
-| `ghcr.io/keepia/mail` (Keepia) | [`Dockerfile`](../../Dockerfile) | 65532, no capabilities | `keepia-mail healthcheck` (`/healthz` 200) |
+| `ghcr.io/keepia/mail` (Keepia) | [`Dockerfile`](../../Dockerfile) | 65532, no capabilities | `nuntius healthcheck` (`/healthz` 200) |
 | `ghcr.io/keepia/mail-postfix` | [`images/postfix/Dockerfile`](../../images/postfix/Dockerfile) | root master with `CHOWN DAC_OVERRIDE FOWNER SETUID SETGID`, `chroot = n` everywhere | SMTP `220 ` greeting |
 | `ghcr.io/keepia/mail-unbound` | [`images/unbound/Dockerfile`](../../images/unbound/Dockerfile) | 10053, no capabilities | `unbound-control status` |
 | `ghcr.io/keepia/mail-olefy` | [`images/olefy/Dockerfile`](../../images/olefy/Dockerfile) | 10055, no capabilities | olefy's `PING` answered by `PONG` |
 | `ghcr.io/keepia/mail-sogo` | [`images/sogo/Dockerfile`](../../images/sogo/Dockerfile) | 10060, no capabilities | `GET /SOGo/` answered by an HTTP status line |
-| `ghcr.io/keepia/mail-dovecot` (edge and store Dovecot, `edge-addresses`; pklnx/nuntius#38) | [`images/dovecot/Dockerfile`](../../images/dovecot/Dockerfile) | 1000:1000, no setuid or setgid file; edge Dovecot runs `keepia-dovecot-start edge` as 0:0 with five capabilities (pklnx/nuntius#49) | IMAP `* OK ` and LMTP `220 ` greetings |
+| `ghcr.io/keepia/mail-dovecot` (edge and store Dovecot, `edge-addresses`; pklnx/nuntius#38) | [`images/dovecot/Dockerfile`](../../images/dovecot/Dockerfile) | 1000:1000, no setuid or setgid file; edge Dovecot runs `nuntius-dovecot-start edge` as 0:0 with five capabilities (pklnx/nuntius#49) | IMAP `* OK ` and LMTP `220 ` greetings |
 
 Each Debian-based image lists its installed packages in
-`/usr/share/keepia/packages.txt`; the Keepia image has none, because it is
+`/usr/share/nuntius/packages.txt`; the Keepia image has none, because it is
 distroless static and installs no Debian packages.
 
 olefy's source is one pinned commit of HeinleinSupport/olefy (the project
@@ -672,17 +678,17 @@ below.
 make images                       # every image into the local Docker store, tag $(VERSION)
 make image-test IMAGE=postfix     # smoke, health and reload tests of one built image
 make image-pins-test image-pins   # the pin check: tests, then the repository
-make image-scripts-test           # check-source, source-listing.sh, keepia-sogod, edge guard, km failure cause, LICENSE/NOTICE copies in images/common (no Docker, no network)
+make image-scripts-test           # check-source, source-listing.sh, nuntius-sogod, edge guard, wrapper failure cause, LICENSE/NOTICE copies in images/common (no Docker, no network)
 ```
 
 - **Pins.** Base images and the `# syntax=` frontend are pinned by tag and
   digest; downloads only by `ADD --checksum=sha256:`; Go modules by `go.sum`
   and `go mod verify`. Debian packages are not pinned (a superseded
   security version would leave the archive): each image records them in
-  `/usr/share/keepia/packages.txt`, which CI prints.
+  `/usr/share/nuntius/packages.txt`, which CI prints.
 - **Behind a TLS-inspecting proxy** (such as the agents' sandbox), set
-  `KEEPIA_BUILD_CA` to a CA bundle file: `make images
-  KEEPIA_BUILD_CA=/path/to/ca-bundle.crt`. The bundle reaches the build
+  `NUNTIUS_BUILD_CA` to a CA bundle file: `make images
+  NUNTIUS_BUILD_CA=/path/to/ca-bundle.crt`. The bundle reaches the build
   only as the BuildKit secret `ca`, never a layer; apt then fetches from the
   same Debian archive over https, and the build runs on the host network so
   `HTTPS_PROXY` (a predefined build argument, kept out of the image
@@ -691,14 +697,14 @@ make image-scripts-test           # check-source, source-listing.sh, keepia-sogo
   `-https-proxy`, and the tool adds the matching `--set` and `--allow`
   arguments itself.
 - **Reload watcher.** Postfix and Unbound start under `tini` with
-  [`images/common/keepia-reload-watch`](../../images/common/keepia-reload-watch):
-  when `/run/keepia/generation/` exists (the agent's read-only volume from
+  [`images/common/nuntius-watch-reload`](../../images/common/nuntius-watch-reload):
+  when `/run/nuntius/generation/` exists (the agent's read-only volume from
   0.2.0), it first watches the directory, reads `generation` and logs
   `watching … (generation at start: N|none)`, and only then starts the
   service. A `generation` file written there (write, then rename) runs the
   image's reload command (`postfix reload`, `unbound-control reload`); the
   first reload waits for the image's ready command
-  (`keepia-reload-ready`: the Postfix master handles SIGHUP;
+  (`nuntius-reload-ready`: the Postfix master handles SIGHUP;
   `unbound-control status`). The container exits when the service or the
   watcher stops, so a dead watcher cannot silently drop reloads
   (architecture section 5). Without the directory the service runs alone.
@@ -728,7 +734,7 @@ make image-scripts-test           # check-source, source-listing.sh, keepia-sogo
   success, a config broken from the start still reloaded, a stop during the
   set-up, no event pipe in the service, a watch that cannot be set up;
   killing `inotifywait` stops the container with status 1, also during a
-  pending retry); the licence files (#16: `/usr/share/doc/keepia-mail/` and
+  pending retry); the licence files (#16: `/usr/share/doc/nuntius/` and
   its parent root-owned `drwxr-xr-x`, `LICENSE` and `NOTICE` exactly
   `-rw-r--r--`, equal to the repository's, read by the image's own user
   where the image has a shell); and a clean `docker stop`. Every wait reads a Docker
@@ -754,24 +760,24 @@ Before the first start and after `docker compose down` its last line
 prints nothing on any Engine, which is no all-clear.
 
 ```sh
-cp .env.example .env              # then set KEEPIA_POSTGRES_PASSWORD and the edge addresses
-make images VERSION=dev           # the own images, tagged as .env's KEEPIA_VERSION
+cp .env.example .env              # then set NUNTIUS_POSTGRES_PASSWORD and the edge addresses
+make images VERSION=dev           # the own images, tagged as .env's NUNTIUS_VERSION
 docker compose up -d --wait --no-build --pull never
-./km migrate status
+./nuntius migrate status
 ```
 
-With the edge profile, `--wait` fails until `keepia-edge` has a replica:
+With the edge profile, `--wait` fails until `nuntius-edge` has a replica:
 its health is readiness (a loaded, fresh replica), and the agent that
 writes the replica comes with pklnx/nuntius#2. Until then start the edge
-role with `up -d` and expect `keepia-edge` unhealthy, every edge lookup
+role with `up -d` and expect `nuntius-edge` unhealthy, every edge lookup
 temporary (`451 4.3.0`, `NO [UNAVAILABLE]`). Tests provision a synthetic
 replica with `scripts/edge-bootstrap-test.sh`
 ([edge service](edge-service.md), "Compose service").
 
 | Role | Containers | Network (internal) |
 |---|---|---|
-| control | `keepia`, `postgres`, `valkey`, `control-unbound` | `control-private` |
-| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `keepia-edge` | `edge-private`; `edge-postfix` also on `edge-public`, the only network with a way out; `keepia-edge` on none (Unix sockets only) |
+| control | `nuntius`, `postgres`, `valkey`, `control-unbound` | `control-private` |
+| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge` | `edge-private`; `edge-postfix` also on `edge-public`, the only network with a way out; `nuntius-edge` on none (Unix sockets only) |
 | store | `store-dovecot` | `store-private` |
 | filter | `filter-rspamd`, `filter-clamd`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy |
 | groupware | `groupware-sogo`, `groupware-memcached` | `groupware-private` |
@@ -791,7 +797,7 @@ replica with `scripts/edge-bootstrap-test.sh`
   in the container listens and no data is handled (measured: 8 of 6468
   probes accepted, no `220` banner). After a refusal, fix `.env`, then
   run `docker compose rm -f edge-postfix` and `up` again. The check is in
-  Compose and not in `km`, because `km` never starts the edge role.
+  Compose and not in `./nuntius`, because `./nuntius` never starts the edge role.
 - **The host cannot reach the internal networks:** their bridges use the
   gateway mode `isolated` and have no host address, so host processes
   cannot reach memcached, olefy, clamd or rspamd (no authentication), and
@@ -819,22 +825,22 @@ replica with `scripts/edge-bootstrap-test.sh`
 - **Static configuration** lives in [`deploy/`](../../deploy)
   (`deploy/<role>/<service>/`); the agent replaces it in 0.2.0.
 - **Volumes** are named; every image `VOLUME` is covered, so Compose
-  creates no anonymous volume. The eleven are `keepia-kek` (the
-  key-encryption key, mounted only into `keepia`; see [Control
+  creates no anonymous volume. The eleven are `nuntius-kek` (the
+  key-encryption key, mounted only into `nuntius`; see [Control
   secrets](#control-secrets)), `control-gate-pki` (the control gate's
-  material, written by `keepia`; see [The control gate's
+  material, written by `nuntius`; see [The control gate's
   bundle](#the-control-gates-bundle)), `postgres-data`,
   `valkey-data`, `postfix-spool`, `edge-vmail` (stays empty),
   `store-mail`, `store-index`, `store-users`, `rspamd-data` and
   `sogo-spool`. Mail is in `store-mail` at exactly `/srv/vmail`, the
   indexes in `store-index`.
-- **Logs** go to journald (`KEEPIA_LOG_DRIVER`, `local` on a host without
+- **Logs** go to journald (`NUNTIUS_LOG_DRIVER`, `local` on a host without
   it); the host keeps them 30 days.
-- **Own image names:** `${KEEPIA_<NAME>_IMAGE:-${KEEPIA_REGISTRY}/mail-<name>:${KEEPIA_VERSION}}`
-  (`KEEPIA_IMAGE` for Keepia). The registry name is the tag `make images`
+- **Own image names:** `${NUNTIUS_<NAME>_IMAGE:-${NUNTIUS_REGISTRY}/mail-<name>:${NUNTIUS_VERSION}}`
+  (`NUNTIUS_IMAGE` for Keepia). The registry name is the tag `make images`
   gives; the variable in front replaces it with an image ID, which the
   `compose` job uses. An own image is never pinned by digest here, or
-  `km` would pull it. Each also names its `build:` definition (the same as
+  `./nuntius` would pull it. Each also names its `build:` definition (the same as
   `docker-bake.hcl`'s), but the template is only used with `--no-build`.
 - **No IPv6 on the host** (such as the agents' sandbox): the networks and
   `edge-postfix`'s `main.cf` need IPv6. A local run there needs an
@@ -843,7 +849,7 @@ replica with `scripts/edge-bootstrap-test.sh`
 
 [`scripts/compose-test.sh`](../../scripts/compose-test.sh) starts the
 template (`up -d`, then test 12 and the test-only provisioning of
-`keepia-edge`, then `up -d --wait --no-build --pull never`) and checks it. First, a
+`nuntius-edge`, then `up -d --wait --no-build --pull never`) and checks it. First, a
 start with `EDGE_IPV4=0.0.0.0` and then `EDGE_IPV6=::` must fail in
 `edge-addresses` without `edge-postfix` ever running, and a `docker
 start` of the `edge-postfix` that the refusal left behind must exit 1 on
@@ -865,8 +871,8 @@ it) and run with no active profile, lists exactly the internal subnets
 edge address check after `tini --` (test 10); a message over LMTP into
 the named volume `store-mail`, an empty `edge-vmail` and no anonymous
 volume (test 11); the edge's `451 4.3.0` and `NO [UNAVAILABLE]` (test
-12, before `keepia-edge` is provisioned); the edge SNAT and DNAT rules
-(test 13); and `keepia-edge`'s boundary: who mounts its four volumes and
+12, before `nuntius-edge` is provisioned); the edge SNAT and DNAT rules
+(test 13); and `nuntius-edge`'s boundary: who mounts its four volumes and
 how, its runtime, and its sockets as seen from inside each edge container
 (test 22, [edge service](edge-service.md), "Compose service"). At its end it stops the
 running `edge-postfix`, which must exit 0 and not be OOM-killed (test
@@ -912,35 +918,35 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   (`scripts/ci-pull-images.sh`), downloads the six artifacts for its native architecture and
   `docker load`s them: no second build. For each image, `-verify-built`
   with that build's `metadata.json` checks the loaded image and puts out
-  its ID; the later steps give Compose these IDs (`KEEPIA_IMAGE`,
-  `KEEPIA_POSTFIX_IMAGE`, `KEEPIA_UNBOUND_IMAGE`, `KEEPIA_OLEFY_IMAGE`,
-  `KEEPIA_SOGO_IMAGE`, `KEEPIA_DOVECOT_IMAGE`), so nothing after the
+  its ID; the later steps give Compose these IDs (`NUNTIUS_IMAGE`,
+  `NUNTIUS_POSTFIX_IMAGE`, `NUNTIUS_UNBOUND_IMAGE`, `NUNTIUS_OLEFY_IMAGE`,
+  `NUNTIUS_SOGO_IMAGE`, `NUNTIUS_DOVECOT_IMAGE`), so nothing after the
   verification goes by tag. The Dovecot tests take the verified
-  `mail-dovecot` ID too (`KEEPIA_DOVECOT_TEST_IMAGE`): the password
+  `mail-dovecot` ID too (`NUNTIUS_DOVECOT_TEST_IMAGE`): the password
   interoperability (`scripts/edge-password-test.sh`), the Postfix SASL
   checks, the edge Dovecot matrix, workload and soak, the reload
   measurement (`scripts/dovecot-reload-test.sh`) and the agent's Dovecot
   apply primitives (`scripts/dovecot-primitives-test.sh`: sets and
-  `keepia.conf` through `doveconf -n`, the doveadm HTTP API on its Unix
+  `nuntius.conf` through `doveconf -n`, the doveadm HTTP API on its Unix
   socket, marker and per-start token across reload and restart) and the
   agent's Dovecot apply (`scripts/dovecot-apply-test.sh`, pklnx/nuntius#40:
   migration, first apply, data-only G, mail_crypt, deferral, refused set,
   API key, anvil restart; [agent](agent.md#native-dovecot-apply-fixture)). Then
-  `scripts/compose-test.sh` (tests 6 and 8–14), `./km migrate` and `./km
-  migrate status` (test 7: version 1 applied), `scripts/km-cli-test.sh`
-  (test 7b: the [operator CLI](#operator-cli) through `./km`, with a store
-  added by psql, Dovecot verifying keepia-mail's Argon2id hash and
-  keepia-mail importing Dovecot's, exit 64 for `mailbox set --store`, two
-  password adds at once, and keepia not OOM-killed with its cgroup's
-  `memory.peak` under 192 MiB), `./km` with a wrong database
-  password (it must fail at its exec, and `scripts/km-failure-cause.sh`
-  names why: the exec found the recreated keepia restarting, met a run of
+  `scripts/compose-test.sh` (tests 6 and 8–14), `./nuntius migrate` and `./nuntius
+  migrate status` (test 7: version 1 applied), `scripts/nuntius-cli-test.sh`
+  (test 7b: the [operator CLI](#operator-cli) through `./nuntius`, with a store
+  added by psql, Dovecot verifying nuntius's Argon2id hash and
+  nuntius importing Dovecot's, exit 64 for `mailbox set --store`, two
+  password adds at once, and nuntius not OOM-killed with its cgroup's
+  `memory.peak` under 192 MiB), `./nuntius` with a wrong database
+  password (it must fail at its exec, and `scripts/nuntius-failure-cause.sh`
+  names why: the exec found the recreated nuntius restarting, met a run of
   it as that run exited, or migrate's own login failed with SQLSTATE
-  28P01; a failure before the exec, a crash of keepia-mail (exit 2, a
-  Go panic or fatal error) or any other keepia-mail error fails the step.
+  28P01; a failure before the exec, a crash of nuntius (exit 2, a
+  Go panic or fatal error) or any other nuntius error fails the step.
   Any other failure at the exec counts as the restart loop, so an
   intermittent Docker or Compose exec failure would pass too; a
-  systematic one fails the `./km migrate` step before. That keepia is
+  systematic one fails the `./nuntius migrate` step before. That nuntius is
   still running or restarting, has restarted, and its log has SQLSTATE
   28P01), and `docker
   compose down --volumes`. The step
@@ -950,9 +956,9 @@ The `lint` job also runs `scripts/check-go-toolchain-test.sh`; the
 Dockerfile runs `scripts/check-go-toolchain.sh`, so the golang tag cannot
 drift from `go.mod`'s `toolchain`. It then runs `make image-scripts-test`,
 the tests of `images/common/check-source`, `scripts/source-listing.sh`,
-`images/sogo/keepia-sogod`, the edge address guard,
+`images/sogo/nuntius-sogod`, the edge address guard,
 `scripts/notice-copies-test.sh` (the `images/common` copies of `LICENSE` and
-`NOTICE`) and `scripts/km-failure-cause.sh` (test 7's counter-case), without Docker or
+`NOTICE`) and `scripts/nuntius-failure-cause.sh` (test 7's counter-case), without Docker or
 network.
 
 `scripts/ci-docker-mirror.sh` and `scripts/check-go-toolchain.sh` (with its
@@ -980,8 +986,8 @@ no network, no daemon): `scripts/version-policy.sh LAST INPUT < prs.tsv`
 (the 0.x rules over `next-version.sh`: a virtual last version `0.0.0` for
 the first release, and `breaking` raises the minor version before 1.0),
 `scripts/release-bundle.sh VERSION OUTDIR DIGESTS [SOURCES_MD]` (the bundle
-`keepia-mail-VERSION.tar.gz`: Compose with every own image as
-`${KEEPIA_<NAME>_IMAGE:-ghcr.io/keepia/mail-<name>:VERSION@sha256:…}` and no
+`nuntius-VERSION.tar.gz`: Compose with every own image as
+`${NUNTIUS_<NAME>_IMAGE:-ghcr.io/keepia/mail-<name>:VERSION@sha256:…}` and no
 `build:`) and `scripts/release-notes.sh VERSION LAST DIGESTS LICENCES`.
 `tools/release-sources` (test 21 in `go test`)
 writes each row's SBOM and source list and the release's `sources.json`
@@ -990,8 +996,8 @@ images in its own project (test 15b).
 
 **R1, no network in RUN.** Every row also checks its Dockerfile: every
 RUN of an image Dockerfile carries `--network=none`, except two forms.
-One is the `keepia-apt-install` form:
-`RUN --mount=type=bind,source=common/keepia-apt-install,target=/tmp/keepia-apt-install [--mount=type=secret,id=ca,…] sh /tmp/keepia-apt-install <package>...`.
+One is the `nuntius-apt-install` form:
+`RUN --mount=type=bind,source=common/nuntius-apt-install,target=/tmp/nuntius-apt-install [--mount=type=secret,id=ca,…] sh /tmp/nuntius-apt-install <package>...`.
 The other is the root Dockerfile's single `go mod download` RUN in its Go
 build stage, whose modules `go.sum` pins and `go mod verify` checks; the
 `go build` after it has `--network=none` as well (#66). That RUN's text is
@@ -1006,7 +1012,7 @@ an absolute path; then the first rule that holds covers it:
 
 1. a Debian package of the SBOM owns it: syft's `ownership-by-file-overlap`
    relationship from that deb, and every location in the deb's file list
-   (by path, not content: nothing but `keepia-apt-install` writes under
+   (by path, not content: nothing but `nuntius-apt-install` writes under
    `/usr/lib/python3`);
 2. it is a pinned wheel: name (PEP 503) and version of a PyPI-wheel `ADD`,
    installed from that file (`direct_url.json` is a `file:///` URL with
@@ -1052,11 +1058,11 @@ lives, also under a skipped path.
    reported, because BuildKit expands variables in `ADD` sources;
 4. a Compose file: a service without `build:` has `image:
    name:tag@sha256:<64 hex>`; a service with `build:` names its image
-   exactly `${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail[-<name>]`, with an
-   optional tag that is literal or `${KEEPIA_VERSION:-<tag>}` (the whole
-   name is matched, so `${KEEPIA_REGISTRY:-docker.io/…}` or
-   `${KEEPIA_REGISTRYX:-…}` fails, #61), or as
-   `${KEEPIA_<NAME>_IMAGE:-<that name>}` (a variable that replaces the
+   exactly `${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail[-<name>]`, with an
+   optional tag that is literal or `${NUNTIUS_VERSION:-<tag>}` (the whole
+   name is matched, so `${NUNTIUS_REGISTRY:-docker.io/…}` or
+   `${NUNTIUS_REGISTRYX:-…}` fails, #61), or as
+   `${NUNTIUS_<NAME>_IMAGE:-<that name>}` (a variable that replaces the
    whole name, in CI with the verified image ID), and builds from a
    relative local context.
    `build` may use only `context`, `dockerfile`, `args`, `target` and
@@ -1068,8 +1074,8 @@ lives, also under a skipped path.
    it would honour the key, and `always` would pull an own image by tag
    over the verified one. Dovecot runs only from the source-built
    `mail-dovecot` (pklnx/nuntius#38): `edge-addresses`, `edge-dovecot` and
-   `store-dovecot` must name `${KEEPIA_REGISTRY:-ghcr.io/keepia}/mail-dovecot`
-   (or `${KEEPIA_DOVECOT_IMAGE:-<that name>}`), and any other image that
+   `store-dovecot` must name `${NUNTIUS_REGISTRY:-ghcr.io/keepia}/mail-dovecot`
+   (or `${NUNTIUS_DOVECOT_IMAGE:-<that name>}`), and any other image that
    names Dovecot, such as the vendor `dovecot/dovecot` pinned by digest,
    is reported;
 5. the bake definition **exactly as each build resolves it**, never its HCL

@@ -15,15 +15,15 @@ RUN --network=none groupadd --system --gid 10053 unbound \
  && useradd --system --uid 10053 --gid unbound \
       --home-dir /var/lib/unbound --no-create-home --shell /usr/sbin/nologin unbound
 
-RUN --mount=type=bind,source=common/keepia-apt-install,target=/tmp/keepia-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
-    sh /tmp/keepia-apt-install unbound dns-root-data tini inotify-tools
+RUN --mount=type=bind,source=common/nuntius-apt-install,target=/tmp/nuntius-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
+    sh /tmp/nuntius-apt-install unbound dns-root-data tini inotify-tools
 
 # Keepia's own licence and the notices of what it contains (#16). The build
 # context is images/, so images/common/ holds the copies of the repository's
 # LICENSE and NOTICE (scripts/notice-copies-test.sh keeps them equal).
-COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/keepia-mail/
+COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/nuntius/
 COPY --chmod=0644 unbound/unbound.conf /etc/unbound/unbound.conf
-COPY --chmod=0755 common/keepia-reload-watch /usr/local/bin/keepia-reload-watch
+COPY --chmod=0755 common/nuntius-watch-reload /usr/local/bin/nuntius-watch-reload
 
 # The directory of the control socket belongs to the service user.
 RUN --network=none install -d -o unbound -g unbound -m 0750 /run/unbound \
@@ -32,11 +32,11 @@ RUN --network=none install -d -o unbound -g unbound -m 0750 /run/unbound \
 # The reload watcher (C15): a new generation file runs
 # `unbound-control reload`, the first time only once the control socket
 # answers (#45).
-ENV KEEPIA_RELOAD_COMMAND="unbound-control reload"
-ENV KEEPIA_READY_COMMAND="unbound-control status"
+ENV NUNTIUS_RELOAD_COMMAND="unbound-control reload"
+ENV NUNTIUS_READY_COMMAND="unbound-control status"
 USER 10053:10053
 EXPOSE 53/udp 53/tcp
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/keepia-reload-watch"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/nuntius-watch-reload"]
 CMD ["unbound", "-d", "-p", "-c", "/etc/unbound/unbound.conf"]
 # A protocol reply over the control socket: `unbound-control status`
 # times out when Unbound is stopped (#5 plan, M15).

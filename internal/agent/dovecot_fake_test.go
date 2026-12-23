@@ -28,7 +28,7 @@ import (
 )
 
 // fakeDovecot models what the apply relies on (pklnx/nuntius#40, measured in
-// the plan): a reload rereads keepia.conf through the config process (a set
+// the plan): a reload rereads nuntius.conf through the config process (a set
 // it cannot read refuses the whole configuration; the marker, S and pids
 // stay), a new generation gets new login pids, old sessions keep their pids,
 // processStatus lists only the current generation, anvil keeps its pid
@@ -46,7 +46,7 @@ type fakeDovecot struct {
 	nextPID  int
 	sessions []dovecotapi.Session
 	// refuse makes the next reloads fail to load; heldConf keeps the
-	// keepia.conf bytes of a reload held for later delivery.
+	// nuntius.conf bytes of a reload held for later delivery.
 	refuse   bool
 	hold     bool
 	heldConf [][]byte
@@ -69,7 +69,7 @@ func randomHex16() string {
 
 func (f *fakeDovecot) pid() int { f.nextPID++; return f.nextPID }
 
-// loadConf applies one keepia.conf rendering if every file it names is there.
+// loadConf applies one nuntius.conf rendering if every file it names is there.
 func (f *fakeDovecot) loadConf(raw []byte) bool {
 	p, err := dovecotset.ParsePointer(f.role, raw)
 	if err != nil {
@@ -90,14 +90,14 @@ func (f *fakeDovecot) loadConf(raw []byte) bool {
 }
 
 func (f *fakeDovecot) readConf() []byte {
-	raw, _ := os.ReadFile(filepath.Join(f.dir, "keepia.conf"))
+	raw, _ := os.ReadFile(filepath.Join(f.dir, "nuntius.conf"))
 	return raw
 }
 
 func (f *fakeDovecot) newGeneration() { f.login = []int{f.pid(), f.pid()} }
 
 // Start is a container start: a new S, no session, a new anvil, the pointer
-// on disk loaded (or no marker without keepia.conf).
+// on disk loaded (or no marker without nuntius.conf).
 func (f *fakeDovecot) Start() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -406,7 +406,7 @@ func (f *applyFixture) rec() DovecotProgress { return f.a.journal.State().Doveco
 func (f *applyFixture) status() DovecotStatus { return f.a.DovecotStatus(f.v) }
 
 func (f *applyFixture) pointer() []byte {
-	raw, _ := os.ReadFile(filepath.Join(f.cfg.Volumes[f.v], "keepia.conf"))
+	raw, _ := os.ReadFile(filepath.Join(f.cfg.Volumes[f.v], "nuntius.conf"))
 	return raw
 }
 

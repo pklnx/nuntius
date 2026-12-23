@@ -127,7 +127,7 @@ func TestComposePullPolicy51(t *testing.T) {
 	want := []string{
 		"service postgres: pull_policy (always) is not allowed",
 		"service memcached: pull_policy (never) is not allowed",
-		"service keepia: pull_policy (build) is not allowed",
+		"service nuntius: pull_policy (build) is not allowed",
 	}
 	if len(f) != len(want) {
 		t.Fatalf("findings %v, want %d", f, len(want))

@@ -14,7 +14,7 @@ import (
 func TestOversizedBodyRefusedBeforeHTTP(t *testing.T) {
 	f := newFixture(t)
 	c := f.dial(t, false, nil)
-	_, err := fmt.Fprint(c.c, "POST /join/v1/redeem HTTP/1.1\r\nHost: control.keepia.internal\r\nContent-Type: application/json\r\nContent-Length: 16385\r\n\r\n")
+	_, err := fmt.Fprint(c.c, "POST /join/v1/redeem HTTP/1.1\r\nHost: control.nuntius.internal\r\nContent-Type: application/json\r\nContent-Length: 16385\r\n\r\n")
 	must(t, err)
 	var b [1]byte
 	n, err := c.c.Read(b[:])
@@ -27,7 +27,7 @@ func TestOversizedBodyRefusedBeforeHTTP(t *testing.T) {
 func TestStalledBodyReadDeadline(t *testing.T) {
 	f := newFixture(t)
 	c := f.dial(t, false, nil)
-	_, err := fmt.Fprint(c.c, "POST /join/v1/redeem HTTP/1.1\r\nHost: control.keepia.internal\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
+	_, err := fmt.Fprint(c.c, "POST /join/v1/redeem HTTP/1.1\r\nHost: control.nuntius.internal\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
 	must(t, err)
 	must(t, c.c.SetDeadline(time.Now().Add(min(10*time.Second, testwait.Limit(t)))))
 	r, err := http.ReadResponse(c.r, nil)

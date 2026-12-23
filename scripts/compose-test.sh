@@ -2,7 +2,7 @@
 # Tests the Compose template "all roles on one server" (docker-compose.yml;
 # #5 plan, tests 6 and 8-13; #61, test 14; #66, the checks marked so
 # below). The CI compose job runs it after loading the verified images;
-# ./km migrate (test 7) runs in the job's next steps.
+# ./nuntius migrate (test 7) runs in the job's next steps.
 #
 # It starts every service with `docker compose up -d --wait --no-build
 # --pull never` (nothing is built or pulled: the images must already be in
@@ -22,7 +22,7 @@
 #  6  containers and health: the project's containers are exactly the 18
 #     expected services, one each, plus the one-shot guard edge-addresses,
 #     which exited 0; every one of the 18 has a healthcheck and is
-#     healthy (keepia-edge after the test-only provisioning, test 12).
+#     healthy (nuntius-edge after the test-only provisioning, test 12).
 #     olefy also scans with its read-only root (its /tmp is a tmpfs;
 #     without it every scan fails while the probe stays green).
 #  8  listeners (R-BIND-PRIVATE): every listening TCP socket and unconnected
@@ -38,7 +38,7 @@
 #     mode isolated; the host has no address in their subnets and cannot
 #     reach rspamd, clamd, olefy or memcached, which a container on the
 #     same network can (#61); every container is on exactly its networks,
-#     with exactly its fixed addresses (keepia-edge: network_mode none,
+#     with exactly its fixed addresses (nuntius-edge: network_mode none,
 #     no address); only edge-postfix publishes, port 25 on EDGE_IPV4 and
 #     EDGE_IPV6. The line in architecture section 7
 #     that lists the internal subnets, read from the document (one fixed
@@ -60,37 +60,37 @@
 #     store-dovecot land as a file in the named volume store-mail;
 #     edge-vmail stays empty; no container has an anonymous volume.
 # 12  edge tempfail (scripts/compose-edge-test.sh, before the template is
-#     waited for): keepia-edge waits without a replica, LMTP RCPT to
+#     waited for): nuntius-edge waits without a replica, LMTP RCPT to
 #     edge-dovecot gets 451 4.3.0 and IMAP LOGIN gets NO [UNAVAILABLE];
-#     then the test-only provisioning makes keepia-edge ready.
+#     then the test-only provisioning makes nuntius-edge ready.
 # 13  edge NAT: SNAT of edge-public to EDGE_IPV4 (and EDGE_IPV6) and a DNAT
 #     of port 25 to edge-postfix, in iptables or nftables.
-# 15  the key-encryption key (#96, CD1): the volume keepia-kek is mounted
-#     only into keepia, read-write at /var/lib/keepia/kek; serve created
+# 15  the key-encryption key (#96, CD1): the volume nuntius-kek is mounted
+#     only into nuntius, read-write at /var/lib/nuntius/kek; serve created
 #     the KEK there, mode 0400 and uid 65532 in a 0700 directory (read by
-#     the helper image as uid 65532, the volume read-only); keepia logged
-#     the first-start warning once; after `docker compose restart keepia`
+#     the helper image as uid 65532, the volume read-only); nuntius logged
+#     the first-start warning once; after `docker compose restart nuntius`
 #     it is healthy again, with no second "created" line.
 # 16  the PostgreSQL log (#95): a mailboxes row refused by a CHECK is logged
 #     without its DETAIL ("Failing row contains", which would quote the
 #     password hash): postgres runs with log_error_verbosity=terse. The
 #     hash, sent as a bound parameter, is nowhere in the log.
 # 17  the control gate's material (#96, CD34): the volume control-gate-pki
-#     is mounted only into keepia, read-write at
-#     /var/lib/keepia/control-gate; serve wrote bundle.pem (0400) and
+#     is mounted only into nuntius, read-write at
+#     /var/lib/nuntius/control-gate; serve wrote bundle.pem (0400) and
 #     generation (0444), uid 65532, in a 0700 directory, and logged its
 #     first bundle (generation 1).
 # 18–21 the gates (scripts/compose-gate-test.sh).
-# 22  keepia-edge's boundary (scripts/compose-edge-test.sh).
+# 22  nuntius-edge's boundary (scripts/compose-edge-test.sh).
 #
 # Every test runs, also after a failure, and names what failed; the exit
 # status is 1 if any failed. Every wait is `--wait` or bounded by a timeout.
 #
 # Environment: the Compose variables (.env, or the job's env), with
 # COMPOSE_PROFILES naming all five roles. In GitHub Actions the own images
-# must be given as verified image IDs (KEEPIA_IMAGE, KEEPIA_POSTFIX_IMAGE,
-# KEEPIA_UNBOUND_IMAGE, KEEPIA_OLEFY_IMAGE, KEEPIA_SOGO_IMAGE,
-# KEEPIA_DOVECOT_IMAGE), and the
+# must be given as verified image IDs (NUNTIUS_IMAGE, NUNTIUS_POSTFIX_IMAGE,
+# NUNTIUS_UNBOUND_IMAGE, NUNTIUS_OLEFY_IMAGE, NUNTIUS_SOGO_IMAGE,
+# NUNTIUS_DOVECOT_IMAGE), and the
 # script puts EDGE_IPV4 and EDGE_IPV6 on the runner's loopback.
 #
 # Usage: scripts/compose-test.sh   (needs root or sudo to read the NAT
@@ -116,8 +116,8 @@ die() {
 
 # The planned services: the 18 containers of the five roles, including three 0.2.0 gates.
 expected_services=(
-	keepia control-gate postgres valkey control-unbound
-	keepia-edge edge-postfix edge-dovecot edge-unbound edge-gate
+	nuntius control-gate postgres valkey control-unbound
+	nuntius-edge edge-postfix edge-dovecot edge-unbound edge-gate
 	store-dovecot store-gate
 	filter-rspamd filter-clamd filter-olefy filter-unbound
 	groupware-sogo groupware-memcached
@@ -131,14 +131,14 @@ declare -A want_caps=(
 
 # The networks each container joins (#5 plan, "Networks"; test 9).
 declare -A want_networks=(
-	[keepia]="control-private"
+	[nuntius]="control-private"
 	[control-gate]="control-private mesh"
 	[edge-gate]="edge-private mesh"
 	[store-gate]="mesh store-private"
 	[postgres]="control-private"
 	[valkey]="control-private"
 	[control-unbound]="control-private"
-	[keepia-edge]="none"
+	[nuntius-edge]="none"
 	[edge-postfix]="edge-private edge-public"
 	[edge-dovecot]="edge-private"
 	[edge-unbound]="edge-private"
@@ -158,11 +158,11 @@ declare -A want_networks=(
 # filter-olefy), a UDP socket on a TCP port (memcached without -U 0), or
 # an Unbound that lost TCP 53 fails.
 declare -A want_listen=(
-	[keepia-edge]=""
+	[nuntius-edge]=""
 	[edge-gate]="tcp:edge-private:7400 tcp:edge-private/6:7400 tcp:edge-private:7401 tcp:edge-private/6:7401 tcp:edge-private:20000 tcp:edge-private/6:20000 tcp:edge-private:20001 tcp:edge-private/6:20001 tcp:edge-private:20002 tcp:edge-private/6:20002 tcp:edge-private:20004 tcp:edge-private/6:20004"
 	[store-gate]="tcp:mesh:7143 tcp:mesh/6:7143 tcp:mesh:7110 tcp:mesh/6:7110 tcp:mesh:7024 tcp:mesh/6:7024 tcp:store-private:7400 tcp:store-private/6:7400 tcp:store-private:7401 tcp:store-private/6:7401"
 	[control-gate]="tcp:control-private:7400 tcp:control-private/6:7400 tcp:control-private:7401 tcp:control-private/6:7401 tcp:mesh:7400 tcp:mesh/6:7400 tcp:mesh:7401 tcp:mesh/6:7401"
-	[keepia]="tcp:control-private:8080 tcp:control-private:8081 tcp:control-private/6:8081 tcp:control-private:8082 tcp:control-private/6:8082"
+	[nuntius]="tcp:control-private:8080 tcp:control-private:8081 tcp:control-private/6:8081 tcp:control-private:8082 tcp:control-private/6:8082"
 	[postgres]="tcp:control-private:5432"
 	[valkey]="tcp:control-private:6379"
 	[control-unbound]="tcp:control-private:53 udp:control-private:53"
@@ -185,7 +185,7 @@ image_id='^sha256:[0-9a-f]{64}$'
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
 	# The own images are the verified IDs of the loaded tars, never a tag
 	# (.claude/rules/docker.md): an empty variable would fall back to it.
-	for v in KEEPIA_IMAGE KEEPIA_POSTFIX_IMAGE KEEPIA_UNBOUND_IMAGE KEEPIA_OLEFY_IMAGE KEEPIA_SOGO_IMAGE KEEPIA_DOVECOT_IMAGE; do
+	for v in NUNTIUS_IMAGE NUNTIUS_POSTFIX_IMAGE NUNTIUS_UNBOUND_IMAGE NUNTIUS_OLEFY_IMAGE NUNTIUS_SOGO_IMAGE NUNTIUS_DOVECOT_IMAGE; do
 		[[ ${!v:-} =~ $image_id ]] || die "$v is '${!v:-}', want a verified image ID"
 	done
 	# The edge addresses on the runner's loopback, so port 25 can be
@@ -238,9 +238,9 @@ tcp_open() {
 # address must fail in the guard, and edge-postfix must never run; a
 # direct start of that edge-postfix must fail in its own check. Then the
 # partial start is removed.
-# keepia-edge's test-only probe mount and provisioning (test 12, test 22).
+# nuntius-edge's test-only probe mount and provisioning (test 12, test 22).
 . scripts/compose-edge-test.sh
-edge_prepare || die "keepia-edge test preparation failed"
+edge_prepare || die "nuntius-edge test preparation failed"
 
 echo "---- test 14: wildcard edge addresses are refused"
 for wildcard in EDGE_IPV4=0.0.0.0 EDGE_IPV6=::; do
@@ -254,7 +254,7 @@ for wildcard in EDGE_IPV4=0.0.0.0 EDGE_IPV6=::; do
 	guard=$(docker compose logs --no-log-prefix edge-addresses 2>&1 || true)
 	if [ "$state" = running ] || [[ $started != 0001-* ]]; then
 		fail "test 14: $wildcard: edge-postfix was started ($state, at $started)"
-	elif [ "$rc" != 0 ] && [[ $guard == *"keepia: $var='${wildcard#*=}'"* ]]; then
+	elif [ "$rc" != 0 ] && [[ $guard == *"nuntius: $var='${wildcard#*=}'"* ]]; then
 		pass "test 14: $wildcard refused, edge-postfix never ran ($state): $(grep -m1 "$var" <<<"$guard")"
 	else
 		fail "test 14: $wildcard: up exited $rc, edge-postfix is $state, guard: $(tr '\n' ' ' <<<"$guard" | cut -c1-300); up: $(tr '\n' ' ' <<<"$out" | tail -c 300)"
@@ -270,7 +270,7 @@ for wildcard in EDGE_IPV4=0.0.0.0 EDGE_IPV6=::; do
 		code=$(timeout 60 docker events --since "$since" --filter "container=$c" --filter event=die \
 			--format '{{index .Actor.Attributes "exitCode"}}' | head -n 1) || true
 		logs=$(docker logs "$c" 2>&1 || true)
-		if [ "$code" = 1 ] && [[ $logs == *"keepia: $var='${wildcard#*=}'"* ]] && [[ $logs != *"starting the Postfix"* ]]; then
+		if [ "$code" = 1 ] && [[ $logs == *"nuntius: $var='${wildcard#*=}'"* ]] && [[ $logs != *"starting the Postfix"* ]]; then
 			pass "test 14: $wildcard: a docker start of that edge-postfix exits 1 on its own check, before Postfix: $(grep -m1 "$var" <<<"$logs")"
 		else
 			fail "test 14: $wildcard: a docker start of that edge-postfix gave exit '${code:-none within 60 s}', log: $(tr '\n' ' ' <<<"$logs" | tail -c 300)"
@@ -322,7 +322,7 @@ imap_login() {
 
 # ---- start -------------------------------------------------------------
 
-# keepia-edge waits for the agent's replica (pklnx/nuntius#2) and is unhealthy
+# nuntius-edge waits for the agent's replica (pklnx/nuntius#2) and is unhealthy
 # until then: start without waiting, run test 12, provision it (test-only),
 # then wait for every service.
 echo "---- start: project $project"
@@ -736,8 +736,8 @@ edge_dovecot_audit() {
 	local c=$1 ok=0 got procs bad
 	got=$(docker inspect "$c" | jq -c '.[0] | {ro: .HostConfig.ReadonlyRootfs, entry: .Config.Entrypoint, cmd: .Config.Cmd,
 		health: (.Config.Healthcheck.Test // [] | .[0:3])}')
-	if [ "$got" != '{"ro":true,"entry":["/usr/bin/tini","--"],"cmd":["/usr/local/bin/keepia-dovecot-start","edge"],"health":["CMD","/usr/bin/setpriv","--reuid=65534"]}' ]; then
-		fail "test 10: edge-dovecot runtime $got, want a read-only root, tini, keepia-dovecot-start edge and the probe as nobody"
+	if [ "$got" != '{"ro":true,"entry":["/usr/bin/tini","--"],"cmd":["/usr/local/bin/nuntius-dovecot-start","edge"],"health":["CMD","/usr/bin/setpriv","--reuid=65534"]}' ]; then
+		fail "test 10: edge-dovecot runtime $got, want a read-only root, tini, nuntius-dovecot-start edge and the probe as nobody"
 		ok=1
 	fi
 	# docker top reads the host's ps: uid, gid, supplementary groups, comm.
@@ -756,7 +756,7 @@ edge_dovecot_audit() {
 		fail "test 10: edge-dovecot process audit: $bad (processes: $(tr '\n' ';' <<<"$procs"))"
 		ok=1
 	fi
-	[ "$ok" = 0 ] && pass "test 10: edge-dovecot: read-only, tini and keepia-dovecot-start edge, probe as nobody; root only tini, dovecot, config; anvil 1000; logins 2527 without 2526; 2526 only on the auth worker"
+	[ "$ok" = 0 ] && pass "test 10: edge-dovecot: read-only, tini and nuntius-dovecot-start edge, probe as nobody; root only tini, dovecot, config; anvil 1000; logins 2527 without 2526; 2526 only on the auth worker"
 	return "$ok"
 }
 
@@ -807,7 +807,7 @@ for s in "${expected_services[@]}"; do
 	root=$(awk '$1 == 0 { print $2 }' <<<"$procs" | sort -u | xargs)
 	if [ "$s" = edge-postfix ]; then
 		# shellcheck disable=SC2086 # one name per word
-		extra=$(printf '%s\n' $root | grep -vxE 'tini|keepia-reload-w|postfix-script|master|keepia-health' | xargs || true)
+		extra=$(printf '%s\n' $root | grep -vxE 'tini|nuntius-watch-r|postfix-script|master|nuntius-health' | xargs || true)
 		[[ " $root " == *" master "* ]] || {
 			fail "test 10: edge-postfix runs no master as root (root: [$root])"
 			ok=false
@@ -856,7 +856,7 @@ if [ -n "$c" ]; then
 	got=$(docker inspect "$c" | jq -c '.[0].Config | {Entrypoint, Cmd}')
 	img=$(docker image inspect "$(docker inspect -f '{{.Image}}' "$c")" | jq -c '.[0].Config | {Entrypoint, Cmd}')
 	want=$(jq -c 'if .Entrypoint[0:2] == ["/usr/bin/tini", "--"]
-		then .Entrypoint |= (.[0:2] + ["sh", "/etc/keepia/check-edge-addresses.sh"] + .[2:])
+		then .Entrypoint |= (.[0:2] + ["sh", "/etc/nuntius/check-edge-addresses.sh"] + .[2:])
 		else .Entrypoint = "the image entrypoint \(.Entrypoint) does not start with tini --" end' <<<"$img")
 	if [ "$got" = "$want" ]; then
 		pass "test 10: edge-postfix runs its image's entrypoint and command with the edge address check after tini: $got"
@@ -889,7 +889,7 @@ helper --network none --user 0 --entrypoint sh -v "${project}_store-users:/u" "$
 	fail "test 11: could not write the user line into store-users"
 lmtp=$(client store-private smtp_talk "$store_addr" 24 "LHLO probe.example.org" \
 	"MAIL FROM:<sender@example.org>" "RCPT TO:<probe@example.org>" "DATA" \
-	$'Subject: keepia compose test 11\r\n\r\ntest 11\r\n.' "QUIT") || true
+	$'Subject: nuntius compose test 11\r\n\r\ntest 11\r\n.' "QUIT") || true
 if [[ $lmtp == *"250 2.0.0 <probe@example.org>"*"Saved"* ]]; then
 	pass "test 11: LMTP to store-dovecot: $(grep -m1 'Saved' <<<"$lmtp")"
 else
@@ -967,11 +967,11 @@ done
 
 # ---- test 15: the key-encryption key -----------------------------------------
 
-# The KEK volume (#96, CD1): only keepia mounts it; serve created the KEK
+# The KEK volume (#96, CD1): only nuntius mounts it; serve created the KEK
 # at its first start, mode 0400 and uid 65532 in a 0700 directory, and
 # logged the warning; a restart loads it without a second "created" line.
 echo "---- test 15: the key-encryption key"
-kek_volume="${project}_keepia-kek"
+kek_volume="${project}_nuntius-kek"
 mounted_by=()
 for s in "${expected_services[@]}" "${oneshot_services[@]}"; do
 	c=$(container "$s")
@@ -980,17 +980,17 @@ for s in "${expected_services[@]}" "${oneshot_services[@]}"; do
 		mounted_by+=("$s")
 	fi
 done
-if [ "${mounted_by[*]}" = keepia ]; then
-	pass "test 15: $kek_volume is mounted only into keepia"
+if [ "${mounted_by[*]}" = nuntius ]; then
+	pass "test 15: $kek_volume is mounted only into nuntius"
 else
-	fail "test 15: $kek_volume is mounted into [${mounted_by[*]}], want [keepia]"
+	fail "test 15: $kek_volume is mounted into [${mounted_by[*]}], want [nuntius]"
 fi
-c=$(container keepia)
+c=$(container nuntius)
 dest=$(docker inspect "$c" | jq -r --arg v "$kek_volume" '.[0].Mounts[] | select(.Name == $v) | "\(.Destination) rw=\(.RW)"')
-if [ "$dest" = "/var/lib/keepia/kek rw=true" ]; then
-	pass "test 15: keepia mounts it at $dest"
+if [ "$dest" = "/var/lib/nuntius/kek rw=true" ]; then
+	pass "test 15: nuntius mounts it at $dest"
 else
-	fail "test 15: keepia mounts $kek_volume as '$dest', want '/var/lib/keepia/kek rw=true'"
+	fail "test 15: nuntius mounts $kek_volume as '$dest', want '/var/lib/nuntius/kek rw=true'"
 fi
 # Read with the helper image (pinned, already in the store) as uid 65532,
 # the volume read-only and no network.
@@ -1004,22 +1004,22 @@ else
 fi
 created=$(docker logs "$c" 2>&1 | grep -c 'control secrets created' || true)
 warning=$(docker logs "$c" 2>&1 | grep -m1 'control secrets created' || true)
-if [ "$created" = 1 ] && [[ $warning == *level=WARN*"/var/lib/keepia/kek/kek on the volume keepia-kek"* ]]; then
-	pass "test 15: keepia logged the warning once: ${warning:0:160}"
+if [ "$created" = 1 ] && [[ $warning == *level=WARN*"/var/lib/nuntius/kek/kek on the volume nuntius-kek"* ]]; then
+	pass "test 15: nuntius logged the warning once: ${warning:0:160}"
 else
-	fail "test 15: keepia logged 'control secrets created' $created times, want once at WARN naming the volume: ${warning:0:300}"
+	fail "test 15: nuntius logged 'control secrets created' $created times, want once at WARN naming the volume: ${warning:0:300}"
 fi
 reminders=$(docker logs "$c" 2>&1 | grep -c 'control secrets never exported' || true)
-if ! out=$(timeout 120 docker compose restart --timeout 30 keepia 2>&1); then
-	fail "test 15: docker compose restart keepia failed: $(tr '\n' ' ' <<<"$out" | tail -c 300)"
-elif ! out=$(timeout 180 docker compose up -d --wait --no-build --pull never keepia 2>&1); then
-	fail "test 15: keepia is not healthy after the restart: $(tr '\n' ' ' <<<"$out" | tail -c 300)"
+if ! out=$(timeout 120 docker compose restart --timeout 30 nuntius 2>&1); then
+	fail "test 15: docker compose restart nuntius failed: $(tr '\n' ' ' <<<"$out" | tail -c 300)"
+elif ! out=$(timeout 180 docker compose up -d --wait --no-build --pull never nuntius 2>&1); then
+	fail "test 15: nuntius is not healthy after the restart: $(tr '\n' ' ' <<<"$out" | tail -c 300)"
 else
 	created=$(docker logs "$c" 2>&1 | grep -c 'control secrets created' || true)
 	reminder=$(docker logs "$c" 2>&1 | grep -c 'control secrets never exported' || true)
 	health=$(docker inspect -f '{{.State.Health.Status}}' "$c")
 	if [ "$created" = 1 ] && [ "$reminder" = $((reminders + 1)) ] && [ "$health" = healthy ]; then
-		pass "test 15: after a restart keepia is $health, with no second 'created' line and one more 'never exported' reminder"
+		pass "test 15: after a restart nuntius is $health, with no second 'created' line and one more 'never exported' reminder"
 	else
 		fail "test 15: after a restart: health $health, 'created' $created times (want 1), 'never exported' $reminder times (want $((reminders + 1)))"
 	fi
@@ -1044,10 +1044,10 @@ probe_sql="BEGIN;
 INSERT INTO customer_groups (name) VALUES ('compose-probe');
 INSERT INTO domains (group_id, name) SELECT id, 'compose-probe.example' FROM customer_groups WHERE name = 'compose-probe';
 INSERT INTO servers (name, roles) VALUES ('compose-probe', '{store}');
-INSERT INTO stores (server_id, gate_name, gate_ipv4, egress_port, state) SELECT id, 'compose-probe.store.keepia.internal', '192.0.2.99', 65000, 'active' FROM servers WHERE name = 'compose-probe';
-INSERT INTO mailboxes (domain_id, local_part, password_hash, quota_bytes, store_id) SELECT d.id, 'probe', \$1, -1, s.id FROM domains d, stores s WHERE d.name = 'compose-probe.example' AND s.gate_name = 'compose-probe.store.keepia.internal' \\bind '$probe_hash' \\g
+INSERT INTO stores (server_id, gate_name, gate_ipv4, egress_port, state) SELECT id, 'compose-probe.store.nuntius.internal', '192.0.2.99', 65000, 'active' FROM servers WHERE name = 'compose-probe';
+INSERT INTO mailboxes (domain_id, local_part, password_hash, quota_bytes, store_id) SELECT d.id, 'probe', \$1, -1, s.id FROM domains d, stores s WHERE d.name = 'compose-probe.example' AND s.gate_name = 'compose-probe.store.nuntius.internal' \\bind '$probe_hash' \\g
 ROLLBACK;"
-out=$(timeout 60 docker compose exec -T postgres psql -X -q -U keepia -d keepia <<<"$probe_sql" 2>&1 || true)
+out=$(timeout 60 docker compose exec -T postgres psql -X -q -U nuntius -d nuntius <<<"$probe_sql" 2>&1 || true)
 logs=$(timeout 60 docker compose logs --no-color postgres 2>&1 || true)
 if [[ $out != *mailboxes_quota_bytes_range* ]]; then
 	fail "test 16: the probe was not refused by mailboxes_quota_bytes_range: $(head -n1 <<<"$out" | cut -c1-200)"
@@ -1063,7 +1063,7 @@ fi
 
 # ---- test 17: the control gate's material ----------------------------------
 
-# The volume control-gate-pki (#96, CD34): only keepia mounts it, read-write
+# The volume control-gate-pki (#96, CD34): only nuntius mounts it, read-write
 # (#97 part 2 adds control-gate's read-only mount and extends this test);
 # serve wrote bundle.pem (0400) and generation (0444), both uid 65532, in
 # a 0700 directory, before it listened.
@@ -1077,17 +1077,17 @@ for s in "${expected_services[@]}" "${oneshot_services[@]}"; do
 		mounted_by+=("$s")
 	fi
 done
-if [ "${mounted_by[*]}" = "keepia control-gate" ]; then
-	pass "test 17: $gate_volume is mounted only into keepia and control-gate"
+if [ "${mounted_by[*]}" = "nuntius control-gate" ]; then
+	pass "test 17: $gate_volume is mounted only into nuntius and control-gate"
 else
-	fail "test 17: $gate_volume is mounted into [${mounted_by[*]}], want [keepia control-gate]"
+	fail "test 17: $gate_volume is mounted into [${mounted_by[*]}], want [nuntius control-gate]"
 fi
-c=$(container keepia)
+c=$(container nuntius)
 dest=$(docker inspect "$c" | jq -r --arg v "$gate_volume" '.[0].Mounts[] | select(.Name == $v) | "\(.Destination) rw=\(.RW)"')
-if [ "$dest" = "/var/lib/keepia/control-gate rw=true" ]; then
-	pass "test 17: keepia mounts it at $dest"
+if [ "$dest" = "/var/lib/nuntius/control-gate rw=true" ]; then
+	pass "test 17: nuntius mounts it at $dest"
 else
-	fail "test 17: keepia mounts $gate_volume as '$dest', want '/var/lib/keepia/control-gate rw=true'"
+	fail "test 17: nuntius mounts $gate_volume as '$dest', want '/var/lib/nuntius/control-gate rw=true'"
 fi
 modes=$(helper --network none --user 65532:65532 --entrypoint stat -v "$gate_volume:/g:ro" "$helper_image" \
 	-c '%n %F %a %u' /g /g/bundle.pem /g/generation 2>&1 || true)
@@ -1099,37 +1099,37 @@ else
 fi
 written=$(docker logs "$c" 2>&1 | grep -m1 'control gate bundle written' || true)
 if [[ $written == *"generation=1 "* ]]; then
-	pass "test 17: keepia wrote the bundle at its first start: ${written:0:160}"
+	pass "test 17: nuntius wrote the bundle at its first start: ${written:0:160}"
 else
-	fail "test 17: keepia's log has no first bundle (generation 1): ${written:0:300}"
+	fail "test 17: nuntius's log has no first bundle (generation 1): ${written:0:300}"
 fi
 
 edge_checks
 
 gate_checks
 
-AGENT_API_IMAGE=$(jq -r '.services.keepia.image' <<<"$config") \
+AGENT_API_IMAGE=$(jq -r '.services.nuntius.image' <<<"$config") \
 AGENT_API_PROJECT="$project" \
 bash scripts/agent-api-boundary-test.sh || fail 'agent API native boundary acceptance'
 
-AGENT_API_IMAGE=$(jq -r '.services.keepia.image' <<<"$config") \
+AGENT_API_IMAGE=$(jq -r '.services.nuntius.image' <<<"$config") \
 AGENT_API_NETWORK="${project}_control-private" AGENT_API_PROJECT="$project" \
-CONTROL_GOMEMLIMIT=$(jq -er '.services.keepia.environment.GOMEMLIMIT' <<<"$config") \
-TEST_DATABASE_URL=$(jq -r '.services.keepia.environment.KEEPIA_DATABASE_URL' <<<"$config") \
+CONTROL_GOMEMLIMIT=$(jq -er '.services.nuntius.environment.GOMEMLIMIT' <<<"$config") \
+TEST_DATABASE_URL=$(jq -r '.services.nuntius.environment.NUNTIUS_DATABASE_URL' <<<"$config") \
 bash scripts/agent-api-resource-test.sh || fail 'agent API native resource acceptance'
 
-AGENT_IMAGE=$(jq -r '.services.keepia.image' <<<"$config") \
+AGENT_IMAGE=$(jq -r '.services.nuntius.image' <<<"$config") \
 AGENT_PROJECT="$project" \
-CONTROL_GOMEMLIMIT=$(jq -er '.services.keepia.environment.GOMEMLIMIT' <<<"$config") \
-TEST_DATABASE_URL=$(jq -r '.services.keepia.environment.KEEPIA_DATABASE_URL' <<<"$config") \
+CONTROL_GOMEMLIMIT=$(jq -er '.services.nuntius.environment.GOMEMLIMIT' <<<"$config") \
+TEST_DATABASE_URL=$(jq -r '.services.nuntius.environment.NUNTIUS_DATABASE_URL' <<<"$config") \
 bash scripts/agent-resource-test.sh || fail 'actual agent native resource acceptance'
 
 # Measure the maximum publication in a fresh control-budget cgroup per case.
 # The fixture mounts no production key/material volume and creates its own DBs.
-PUBLICATION_IMAGE=$(jq -r '.services.keepia.image' <<<"$config") \
+PUBLICATION_IMAGE=$(jq -r '.services.nuntius.image' <<<"$config") \
 PUBLICATION_NETWORK="${project}_control-private" PUBLICATION_PROJECT="$project" \
-CONTROL_GOMEMLIMIT=$(jq -er '.services.keepia.environment.GOMEMLIMIT' <<<"$config") \
-TEST_DATABASE_URL=$(jq -r '.services.keepia.environment.KEEPIA_DATABASE_URL' <<<"$config") \
+CONTROL_GOMEMLIMIT=$(jq -er '.services.nuntius.environment.GOMEMLIMIT' <<<"$config") \
+TEST_DATABASE_URL=$(jq -r '.services.nuntius.environment.NUNTIUS_DATABASE_URL' <<<"$config") \
 bash scripts/publication-resource-test.sh || fail 'maximum publication resource acceptance'
 
 # ---- resources ----------------------------------------------------------------
@@ -1161,7 +1161,7 @@ fi
 # ---- test 14b: a stop of edge-postfix -----------------------------------------
 
 # Last, because it stops a service (test 7, which the CI job runs next,
-# needs only postgres and keepia). A stop must end edge-postfix with status
+# needs only postgres and nuntius). A stop must end edge-postfix with status
 # 0, not by the kill after the timeout: its entrypoint puts the edge
 # address check between tini and Postfix's launcher, and the check must
 # exec the launcher, or the stop signal ends the check's sh instead (#66).

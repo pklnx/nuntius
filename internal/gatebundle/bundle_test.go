@@ -119,7 +119,7 @@ func TestReadLeavesTimeAndNameToTheHolder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a bundle with expired lists: %v", err)
 	}
-	if got.Leaf().DNSNames[0] != "s1.store.keepia.internal" {
+	if got.Leaf().DNSNames[0] != "s1.store.nuntius.internal" {
 		t.Errorf("leaf %v", got.Leaf().DNSNames)
 	}
 	if _, err := pki.VerifyCRL(got.Lists[pki.AnchorService], got.Anchors[pki.AnchorService], nil, testNow); !errors.Is(err, pki.ErrCRLExpired) {

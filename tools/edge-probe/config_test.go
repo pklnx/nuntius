@@ -9,9 +9,9 @@ import (
 )
 
 // doveconf runs mail-dovecot's doveconf on the production
-// dovecot.conf and keepia.lua, with keepia.conf (the agent-written include)
+// dovecot.conf and nuntius.lua, with nuntius.conf (the agent-written include)
 // when it is not empty.
-func doveconf(t *testing.T, keepiaConf string, args ...string) string {
+func doveconf(t *testing.T, nuntiusConf string, args ...string) string {
 	t.Helper()
 	image := dovecotImage(t)
 	etc, agent := t.TempDir(), t.TempDir()
@@ -20,7 +20,7 @@ func doveconf(t *testing.T, keepiaConf string, args ...string) string {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"dovecot.conf", "keepia.lua"} {
+	for _, name := range []string{"dovecot.conf", "nuntius.lua"} {
 		raw, err := os.ReadFile(filepath.Join("../../deploy/edge/dovecot", name))
 		if err != nil {
 			t.Fatal(err)
@@ -29,14 +29,14 @@ func doveconf(t *testing.T, keepiaConf string, args ...string) string {
 			t.Fatal(err)
 		}
 	}
-	if keepiaConf != "" {
-		if err := os.WriteFile(filepath.Join(agent, "keepia.conf"), []byte(keepiaConf), 0o640); err != nil {
+	if nuntiusConf != "" {
+		if err := os.WriteFile(filepath.Join(agent, "nuntius.conf"), []byte(nuntiusConf), 0o640); err != nil {
 			t.Fatal(err)
 		}
 	}
 	run := []string{"run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777",
-		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "128m", "--pids-limit", "32", "--user", "1000:1000", "--group-add", strconv.Itoa(os.Getgid()), "-e", "KEEPIA_DOVECOT_LISTEN=127.0.0.1",
-		"-v", etc + ":/etc/dovecot:ro", "-v", agent + ":/var/lib/keepia/edge-dovecot:ro", "--entrypoint", "doveconf", image}
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "128m", "--pids-limit", "32", "--user", "1000:1000", "--group-add", strconv.Itoa(os.Getgid()), "-e", "NUNTIUS_DOVECOT_LISTEN=127.0.0.1",
+		"-v", etc + ":/etc/dovecot:ro", "-v", agent + ":/var/lib/nuntius/edge-dovecot:ro", "--entrypoint", "doveconf", image}
 	out, code := docker(t, append(run, args...)...)
 	if code != 0 {
 		t.Fatalf("doveconf %v: exit %d: %s", args, code, out)
@@ -46,12 +46,12 @@ func doveconf(t *testing.T, keepiaConf string, args ...string) string {
 
 // TestDovecotConfiguration checks the production dovecot.conf with the
 // mail-dovecot: the Lua passdb is the only passdb, the tempfail stub is
-// gone, and the hardening after the include holds against a keepia.conf
+// gone, and the hardening after the include holds against a nuntius.conf
 // with weaker global values (plan test 4, global scope only; pklnx/nuntius#2's
-// typed writer restricts keepia.conf to its named keys).
+// typed writer restricts nuntius.conf to its named keys).
 func TestDovecotConfiguration(t *testing.T) {
 	base := doveconf(t, "", "-n")
-	if !strings.Contains(base, "lua_file = /etc/dovecot/keepia.lua") || strings.Contains(base, "keepia-tempfail.lua") || strings.Count(base, "passdb ") != 1 {
+	if !strings.Contains(base, "lua_file = /etc/dovecot/nuntius.lua") || strings.Contains(base, "nuntius-tempfail.lua") || strings.Count(base, "passdb ") != 1 {
 		t.Fatalf("production passdb contract: %s", base)
 	}
 	keys := []string{"auth_cache_size", "ssl_client_require_valid_cert", "auth_mechanisms", "auth_failure_delay", "service/auth-worker/process_limit"}
@@ -62,7 +62,7 @@ func TestDovecotConfiguration(t *testing.T) {
 	weaker := "ssl_client_require_valid_cert = no\nauth_cache_size = 10M\nauth_mechanisms = plain login cram-md5\nauth_failure_delay = 0\nservice auth-worker {\n  process_limit = 64\n}\n"
 	got := strings.Fields(doveconf(t, weaker, append([]string{"-h"}, keys...)...))
 	if strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Fatalf("a weaker keepia.conf changed the hardening: %q, want %q", got, want)
+		t.Fatalf("a weaker nuntius.conf changed the hardening: %q, want %q", got, want)
 	}
 	// Everything but the header comments (hostname) must be identical.
 	settings := func(out string) string {
@@ -75,6 +75,6 @@ func TestDovecotConfiguration(t *testing.T) {
 		return strings.Join(keep, "\n")
 	}
 	if weakened := doveconf(t, weaker, "-n"); settings(weakened) != settings(base) {
-		t.Fatalf("a weaker keepia.conf changed doveconf -n:\n%s\nwant:\n%s", weakened, base)
+		t.Fatalf("a weaker nuntius.conf changed doveconf -n:\n%s\nwant:\n%s", weakened, base)
 	}
 }

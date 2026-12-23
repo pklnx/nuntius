@@ -321,7 +321,7 @@ func TestDesiredWorkerReconnectAndDurableCatchup(t *testing.T) {
 		t.Helper()
 		storetest.WaitFor(t, obs, nil, what, query, args...)
 	}
-	listenerQuery := `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND query='LISTEN keepia_desired_state' AND state='idle' AND pid<>$1)`
+	listenerQuery := `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND query='LISTEN nuntius_desired_state' AND state='idle' AND pid<>$1)`
 	wait("initial listener", listenerQuery, 0)
 	tick := func() {
 		t.Helper()
@@ -334,7 +334,7 @@ func TestDesiredWorkerReconnectAndDurableCatchup(t *testing.T) {
 	tick()
 	wait("startup publication", `SELECT generation=1 AND data_revision=published_revision FROM desired_state_head WHERE id`)
 	var pid int
-	if err := obs.QueryRow(ctx, `SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND query='LISTEN keepia_desired_state' AND state='idle'`).Scan(&pid); err != nil {
+	if err := obs.QueryRow(ctx, `SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND query='LISTEN nuntius_desired_state' AND state='idle'`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
 	var killed bool

@@ -19,7 +19,7 @@ No port is published. Each Dovecot container replaces the image's `dovecot.conf`
 
 | File | Content |
 |---|---|
-| [compose.yml](compose.yml) | Project `keepia-proto3` (network, named volumes, `mem_limit` 128 MiB, healthchecks). |
+| [compose.yml](compose.yml) | Project `nuntius-proto3` (network, named volumes, `mem_limit` 128 MiB, healthchecks). |
 | [edge/dovecot.conf](edge/dovecot.conf) | The edge. |
 | [edge/routing/routing.passwd](edge/routing/routing.passwd) | Routing lookup: extra fields after the **seventh** colon. |
 | [store/common.conf](store/common.conf), [store-a/dovecot.conf](store-a/dovecot.conf), [store-b/dovecot.conf](store-b/dovecot.conf) | The stores. |
@@ -43,7 +43,7 @@ No port is published. Each Dovecot container replaces the image's `dovecot.conf`
 ./run.sh --keep     # leave the project running afterwards
 ```
 
-`run.sh` builds the Postfix image itself, outside Compose, with `docker build -q -t keepia-proto3-postfix ./postfix`. Compose then uses that image. The reason: Compose v5 always builds through bake, and bake asks for an explicit `--allow=fs.read=…` grant before it passes a secret file to the build.
+`run.sh` builds the Postfix image itself, outside Compose, with `docker build -q -t nuntius-proto3-postfix ./postfix`. Compose then uses that image. The reason: Compose v5 always builds through bake, and bake asks for an explicit `--allow=fs.read=…` grant before it passes a secret file to the build.
 
 Behind a TLS-inspecting proxy, set `PROTO3_CA_BUNDLE` to a CA bundle file. In the sandbox that is:
 
@@ -55,15 +55,15 @@ PROTO3_CA_BUNDLE=/root/.ccr/ca-bundle.crt ./run.sh
 
 ```sh
 docker build -q --network host --build-arg HTTPS_PROXY \
-  --secret id=ca,src="$PROTO3_CA_BUNDLE" -t keepia-proto3-postfix ./postfix
+  --secret id=ca,src="$PROTO3_CA_BUNDLE" -t nuntius-proto3-postfix ./postfix
 ```
 
 - The bundle reaches the build only as a BuildKit secret (mode 0444, because apt fetches as `_apt`), so it is never part of the image.
 - `HTTPS_PROXY` is a predefined build argument, which Docker documents as left out of the image history (not checked here).
 
 **Cleanup.** On exit, also after a FAIL, `run.sh` runs these steps:
-1. `docker compose -p keepia-proto3 down -v --rmi local`;
-2. `docker image rm keepia-proto3-postfix`, because an image built outside Compose is not removed by `--rmi local`;
+1. `docker compose -p nuntius-proto3 down -v --rmi local`;
+2. `docker image rm nuntius-proto3-postfix`, because an image built outside Compose is not removed by `--rmi local`;
 3. removes its `.run/` files and directories by literal path.
 
 The base images (`dovecot/dovecot:2.4.5`, `debian:trixie-slim`) and BuildKit's layer cache stay.
@@ -72,7 +72,7 @@ The base images (`dovecot/dovecot:2.4.5`, `debian:trixie-slim`) and BuildKit's l
 
 ## Checks
 
-`E` is `docker compose -p keepia-proto3 exec -T postfix`. Each check prints the commands, their output and PASS/FAIL; the full transcript is on the PR. All results below were **measured** on 2.4.5 with this configuration.
+`E` is `docker compose -p nuntius-proto3 exec -T postfix`. Each check prints the commands, their output and PASS/FAIL; the full transcript is on the PR. All results below were **measured** on 2.4.5 with this configuration.
 
 | Check | Result | Counter-proof |
 |---|---|---|

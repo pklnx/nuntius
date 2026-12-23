@@ -34,14 +34,14 @@ Needs Docker with the two images above already pulled, Python 3 and about 25 MB 
 prototypes/mail-crypt/run.sh
 ```
 
-- Every container runs with `--rm --network none`, a literal `keepia-proto4-*` name, bind mounts for `/etc/dovecot`, `/data` and `/mail_crypt`, and a tmpfs on the image's other VOLUME path (`/srv/mail` in 2.3, `/srv/vmail` in 2.4), so no Docker volume is created. `run.sh` checks the mounts of every Dovecot container.
+- Every container runs with `--rm --network none`, a literal `nuntius-proto4-*` name, bind mounts for `/etc/dovecot`, `/data` and `/mail_crypt`, and a tmpfs on the image's other VOLUME path (`/srv/mail` in 2.3, `/srv/vmail` in 2.4), so no Docker volume is created. `run.sh` checks the mounts of every Dovecot container.
 - Keys are generated per run into `work/mail_crypt/` and `work/mail_crypt-other/` with mailcow's commands. `work/` and `*.pem` are git-ignored; nothing in `work/` is ever committed.
 - `run.sh` refuses to start when `work/` exists and never deletes anything. The transcript is `work/transcript.txt`; the hash files, listings and IMAP transcripts are in `work/out/` and `work/imap/`.
 
 Cleanup after a run or an aborted run (replace the path with the literal absolute path of your checkout):
 
 ```sh
-docker rm -f -v keepia-proto4-d23 keepia-proto4-d24 keepia-proto4-conf keepia-proto4-keys
+docker rm -f -v nuntius-proto4-d23 nuntius-proto4-d24 nuntius-proto4-conf nuntius-proto4-keys
 rm -rf /absolute/path/to/checkout/prototypes/mail-crypt/work
 ```
 
@@ -59,7 +59,7 @@ rm -rf /absolute/path/to/checkout/prototypes/mail-crypt/work
 | CP1 | 2.4 without `mail_compress`, one `UID FETCH` per session, no index. | every compressed message differs (raw gz/zstd/lz4 bytes or a short literal); p01/p02 same |
 | CP2 | 2.4 with the other key pair. | every encrypted message fails with `Decryption error: no private key available`; p01 same |
 | CP3 | 2.4 with `mailbox_list_visible_escape_char = "\\"`. | lists `back\5cslash` instead of `back\slash`, so the folder-name check detects it |
-| 9 | Hygiene. | no `keepia-proto4` container, no new anonymous volume, no `.pem` in git |
+| 9 | Hygiene. | no `nuntius-proto4` container, no new anonymous volume, no `.pem` in git |
 
 Every phase greps the master log and the doveadm/imap stderr for `Error:`, `Panic:`, `Fatal:` and `corrupt` and expects none. CP1 and CP2 log errors by design: there the check expects the error instead (CP1 `Error: `, CP2 `no private key available`) and still fails on `Panic:`/`Fatal:`.
 
