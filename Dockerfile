@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-# Keepia: ghcr.io/pklnx/nuntius, one Go image with modes (architecture
+# Nuntius: ghcr.io/pklnx/nuntius, one Go image with modes (architecture
 # section 1): control's `serve`, `./nuntius`, the gates, the agent and the edge
 # service (`edge`, nuntius-edge).
 
@@ -42,7 +42,7 @@ FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c86
 COPY --from=build /out/nuntius /usr/local/bin/nuntius
 # Preserve the copied SHA-crypt core's complete BSD notice in distributed images.
 COPY internal/password/internal/LICENSE internal/password/internal/README.md /usr/share/licenses/nuntius/go-crypt/
-# Keepia's own licence and the notices of what it contains (#16): world-readable
+# Nuntius's own licence and the notices of what it contains (#16): world-readable
 # and root-owned, like every file COPY adds without --chown.
 COPY --chmod=u=rwX,go=rX LICENSE NOTICE /usr/share/doc/nuntius/
 # The key-encryption key's directory (#96, CD1) and the control gate's

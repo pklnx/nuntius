@@ -32,7 +32,7 @@ import (
 const TypeLeafDER = 0xE0
 
 // MaxHeader is the most bytes a header may have, the 16 fixed bytes
-// included. A P-256 leaf of Keepia's profile is well under 1 KiB.
+// included. A P-256 leaf of Nuntius's profile is well under 1 KiB.
 const MaxHeader = 4096
 
 // signature is the 12-byte magic every version 2 header starts with.

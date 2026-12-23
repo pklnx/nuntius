@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the release bundle of Keepia Mail (#27 plan section 4):
+# Builds the release bundle of Nuntius (#27 plan section 4):
 # nuntius/ in OUTDIR/nuntius-VERSION.tar.gz (owner 0/0), plus
 # OUTDIR/SHA256SUMS. The bundle holds:
 #   - docker-compose.yml with every own image pinned by digest:
@@ -110,7 +110,7 @@ for n in $names; do
 	sed_args="$sed_args -e s|\${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/$n:\${NUNTIUS_VERSION:-dev}}|ghcr.io/pklnx/$n:$version@$d}|"
 done
 {
-	echo "# Keepia Mail $version: https://github.com/pklnx/nuntius/releases/tag/v$version"
+	echo "# Nuntius $version: https://github.com/pklnx/nuntius/releases/tag/v$version"
 	echo "#"
 	awk '
 		/^# Copy \.env\.example to \.env and fill it in first\. The own images$/ {
@@ -197,7 +197,7 @@ fi
 
 {
 	cat << EOF
-Keepia Mail $version
+Nuntius $version
 
 Images:  ghcr.io/pklnx/nuntius, nuntius-postfix, nuntius-unbound, nuntius-olefy,
          nuntius-sogo and nuntius-dovecot, $version (linux/amd64, linux/arm64),
@@ -234,8 +234,8 @@ EOF
 Before 1.0, \`latest\` follows every 0.x release and can include breaking
 changes: pin X.Y.Z or a digest.
 
-$version is not a working mail server: the 0.x releases build Keepia
-Mail step by step, and their notes say what works.
+$version is not a working mail server: the 0.x releases build Nuntius
+step by step, and their notes say what works.
 EOF
 	fi
 } > "$dir/README.txt"

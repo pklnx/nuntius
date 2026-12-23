@@ -1,7 +1,7 @@
-# Migration from mailcow to Keepia Mail
+# Migration from mailcow to Nuntius
 
 This runbook moves the reference installation from mailcow-dockerized to
-Keepia Mail. It is a skeleton: it holds the outline and the facts known
+Nuntius. It is a skeleton: it holds the outline and the facts known
 today, and each milestone fills its sections. It is complete and tested for
 1.0.0. The migration issue is pklnx/nuntius#10. It continues
 keepia/mail-legacy#13 in the earlier private repository, which holds the
@@ -69,9 +69,9 @@ maintainer fills the placeholders in a local copy that is never committed.
 | `<mail-host>` | public host name of the mail service |
 | `<mailcow-dir>` | the mailcow-dockerized checkout |
 | `<export-dir>` | the export bundle (part 2) |
-| `<nuntius-dir>` | the Keepia Compose project |
+| `<nuntius-dir>` | the Nuntius Compose project |
 | `<old-ipv4>`, `<old-ipv6>` | mailcow's public addresses |
-| `<edge-ipv4>`, `<edge-ipv6>` | the Keepia edge's public addresses (`EDGE_IPV4`, `EDGE_IPV6`) |
+| `<edge-ipv4>`, `<edge-ipv6>` | the Nuntius edge's public addresses (`EDGE_IPV4`, `EDGE_IPV6`) |
 | `<selector>` | a DKIM selector |
 | `<window-start>`, `<window-end>` | the downtime window; the end of the way-back window (MQ1) |
 | `<denylist-file>` | the maintainer's local list of real values, outside the repository |
@@ -161,7 +161,7 @@ data, keys.
 
 - Mail, its index and the home data (`dovecot-attributes`) move together
   (F7, F8).
-- The global mail_crypt key pair is carried over; Keepia reads the old mail
+- The global mail_crypt key pair is carried over; Nuntius reads the old mail
   with it (F1, F2).
 - Integrity is checked by comparing IMAP `BODY[]` sha256 with the source,
   not by "Dovecot read it without errors" (F6).
@@ -171,7 +171,7 @@ data, keys.
 **Status:** Facts only. Filled by 0.2.0 and part 3.
 
 Facts: F10, F11. Mapping rows: domains and quotas, alias domains, mailboxes,
-aliases, send-as. Attributes Keepia does not support are reported by the dry
+aliases, send-as. Attributes Nuntius does not support are reported by the dry
 run, not dropped silently.
 
 ### 2.3 Hashes and app passwords
@@ -240,7 +240,7 @@ Facts: F18.
 **Status:** Facts only. Filled by 0.5.0 and part 4.
 
 Facts: F19. Contacts, calendars and settings move with `sogo-tool backup` on
-mailcow's SOGo and `sogo-tool restore` on Keepia's (predicted; 0.5.0
+mailcow's SOGo and `sogo-tool restore` on Nuntius's (predicted; 0.5.0
 measures it).
 
 ## 5. Operation and switch-over
@@ -253,7 +253,7 @@ subsection.
 **Status:** Outline. Filled by part 3; part 5 runs it on the
 fixture.
 
-- A dry run, then a full import into a throwaway Keepia.
+- A dry run, then a full import into a throwaway Nuntius.
 - A rehearsal export runs on the live mailcow and is marked as such in the
   bundle.
 
@@ -273,7 +273,7 @@ Between `<window-start>` and the switch:
    import.
 6. Verification (section 5.4).
 7. DNS change (section 5.3).
-8. Keepia accepts mail.
+8. Nuntius accepts mail.
 
 ### 5.3 DNS
 
@@ -314,7 +314,7 @@ works on the bundle. The way-back window ends at `<window-end>`.
 
 - Raise `dovecot_storage_version` (F3). After that, the way back is closed.
 - Take mailcow down.
-- Delete the bundle and every key copy outside Keepia.
+- Delete the bundle and every key copy outside Nuntius.
 
 ## 6. Not migrated
 
@@ -372,19 +372,19 @@ are in `data/web/inc/`.
 | F5 | After that, 2.3 lists such a folder but cannot `SELECT` it (`NO Mailbox doesn't exist`). Renaming the directory back restores access, and 2.3 reads everything 2.4 left ([`rollback-rename.sh`](../../prototypes/mail-crypt/rollback-rename.sh)). A folder created in 2.4 as `Projekte/~alt` is stored as `.Projekte.~alt`, the same form 2.3 cannot open. | measured, the mail_crypt prototype's F3 (phases E1 and E2); plan review on the migration issue (comment 6812936556) |
 | F6 | Corruption of encrypted and lz4-compressed mail is not reliably detected on read: a flipped bit can come back silently. Integrity is checked by comparing IMAP `BODY[]` sha256 with the source. | measured, comment 6808912017 on the migration issue; the architecture plan §8 |
 | F7 | Without indexes, 2.4 rebuilds UIDs, UIDVALIDITY, flags, keywords, METADATA and GUIDs. But HIGHESTMODSEQ restarts low (9 became 2 in the probe), and a QRESYNC client with a cached state then gets no VANISHED for an expunge, so it keeps showing deleted mail and stale flags. Indexes therefore move with the mail, both ways (MQ1). 2.4.5 uses 2.3's indexes, and 2.3 reads with 2.4-written ones. | measured, the mail_crypt prototype's F2, phases B and E; plan review on the migration issue (comment 6812936556; 2.4 index); for a 2.3 index, predicted (part 3) |
-| F8 | mailcow's layout: `mail_home = /var/vmail/%d/%n` (`dovecot.conf:22`); the home holds `dovecot-attributes` (METADATA) and, with the default prefix, the Maildir. The mail path comes from the userdb query: `<prefix><domain>/<local>/<MAILDIR_SUB>`, index `/var/vmail_index/<user>`, uid and gid 5000; defaults `/var/vmail/` and `Maildir`, and an empty `MAILDIR_SUB` is handled separately. Volumes: `vmail-vol-1`, `vmail-index-vol-1`, and the keys in `crypt-vol-1` (`ecprivkey.pem`, `ecpubkey.pem`; P-256, PKCS#8, no password). Keepia: user `vmail` with uid 1000, mail at `/srv/vmail`, index on the `store-index` volume. | upstream, `docker-entrypoint.sh:131,180-183`, `generate_config.sh:422`, `init_db.inc.php:348`, `docker-compose.yml:277-279`, `Dockerfile:48,54`; the image pipeline plan |
-| F9 | The format of a message depends on its age: plain before 2017-04, then encrypted only, with gz from 2018-06, with zstd from 2023-05 to 2023-10, with lz4 otherwise. Reading compressed mail stays enabled in Keepia. | upstream, the mail_crypt prototype's plan; the architecture plan §8 |
+| F8 | mailcow's layout: `mail_home = /var/vmail/%d/%n` (`dovecot.conf:22`); the home holds `dovecot-attributes` (METADATA) and, with the default prefix, the Maildir. The mail path comes from the userdb query: `<prefix><domain>/<local>/<MAILDIR_SUB>`, index `/var/vmail_index/<user>`, uid and gid 5000; defaults `/var/vmail/` and `Maildir`, and an empty `MAILDIR_SUB` is handled separately. Volumes: `vmail-vol-1`, `vmail-index-vol-1`, and the keys in `crypt-vol-1` (`ecprivkey.pem`, `ecpubkey.pem`; P-256, PKCS#8, no password). Nuntius: user `vmail` with uid 1000, mail at `/srv/vmail`, index on the `store-index` volume. | upstream, `docker-entrypoint.sh:131,180-183`, `generate_config.sh:422`, `init_db.inc.php:348`, `docker-compose.yml:277-279`, `Dockerfile:48,54`; the image pipeline plan |
+| F9 | The format of a message depends on its age: plain before 2017-04, then encrypted only, with gz from 2018-06, with zstd from 2023-05 to 2023-10, with lz4 otherwise. Reading compressed mail stays enabled in Nuntius. | upstream, the mail_crypt prototype's plan; the architecture plan §8 |
 | F10 | `domain` has `quota`, `maxquota` and `defquota` in MiB. `alias_domain`. `mailbox` has `quota` in bytes; `active` 1, 0, or 2 (login disabled, mail still accepted); `authsource` `mailcow`, `keycloak`, `generic-oidc` or `ldap`; `attributes` with the `*_access` flags. `alias.goto` may be `null@localhost` (discard), `spam@localhost` or `ham@localhost` (Bayes training); `alias` also has `internal` and `sender_allowed`. `sender_acl` has `external`. | upstream, `init_db.inc.php:230-239,341-356,680-700,719-730,865`; `docker-entrypoint.sh:131`; `functions.mailbox.inc.php:551-557,954`; `data/web/lang/lang.en-gb.json:54` |
 | F11 | Out of scope but present in the schema: mailbox groups (lines 392-624), imapsync (1091-1279), `tfa` (1320), `pushover` (1533), `oauth_*` (1565-1619), `spamalias` (884), `domain_wide_footer` (256), `quarantine` (312). | upstream, `init_db.inc.php` |
 | F12 | Password hashes are stored with a `{SCHEME}` prefix; the default scheme is `BLF-CRYPT`. `hash_password` writes `SSHA`, `SSHA256`, `SSHA512` or `BLF-CRYPT` and accepts many pre-hashed schemes; `verify_hash` accepts them too. mailcow's `MD5` is a salted crypt hash. | upstream, `generate_config.sh:180`, `functions.inc.php:130-155,866-959` |
 | F13 | `app_passwd` has one hash, `active`, and a flag per protocol (`imap`, `smtp`, `dav`, `eas`, `pop3`, `sieve`). | upstream, `init_db.inc.php:776-812` |
-| F13a | A Keepia app password has exactly one protocol. | the architecture plan §10 |
-| F14 | Sieve: the active script is `/var/vmail/sieve/<user>.sieve`, outside the home. ManageSieve keeps scripts in the home's default storage, with that path as the active link (predicted; part 4 checks it on the fixture). `sieve_filters` holds pre- and postfilters. The extensions include `+notify +imapflags +vacation-seconds +editheader`. SOGo writes filters and vacation through ManageSieve. Keepia has prefilters only. | upstream, `dovecot.conf:198,218,228-231`, `init_db.inc.php:746-775`, `data/conf/sogo/sogo.conf:80`; the architecture plan §10 |
+| F13a | A Nuntius app password has exactly one protocol. | the architecture plan §10 |
+| F14 | Sieve: the active script is `/var/vmail/sieve/<user>.sieve`, outside the home. ManageSieve keeps scripts in the home's default storage, with that path as the active link (predicted; part 4 checks it on the fixture). `sieve_filters` holds pre- and postfilters. The extensions include `+notify +imapflags +vacation-seconds +editheader`. SOGo writes filters and vacation through ManageSieve. Nuntius has prefilters only. | upstream, `dovecot.conf:198,218,228-231`, `init_db.inc.php:746-775`, `data/conf/sogo/sogo.conf:80`; the architecture plan §10 |
 | F15 | DKIM keys are in Redis: `DKIM_PRIV_KEYS` (field `<selector>.<domain>`), `DKIM_SELECTORS`, `DKIM_PUB_KEYS`. The same key and selector need no DNS change. | upstream, `data/conf/rspamd/local.d/dkim_signing.conf:26-30`, `functions.dkim.inc.php:59-60,74` |
-| F16 | Bayes data is in Redis, `new_schema`, `expire = 7776000`. mailcow pins rspamd 4.2.3 and Keepia 4.3.0; 4.3.0 keeps the statistics format (`new_schema`, Redis storage). | upstream, `data/conf/rspamd/local.d/statistic.conf:4,8,11`, `docker-compose.yml:90`; the image pipeline plan |
+| F16 | Bayes data is in Redis, `new_schema`, `expire = 7776000`. mailcow pins rspamd 4.2.3 and Nuntius 4.3.0; 4.3.0 keeps the statistics format (`new_schema`, Redis storage). | upstream, `data/conf/rspamd/local.d/statistic.conf:4,8,11`, `docker-compose.yml:90`; the image pipeline plan |
 | F17 | `mta_sts` holds the published MTA-STS policy. `tls_policy_override` is queried before the `postfix-tlspol` socketmap (outbound MTA-STS). | upstream, `init_db.inc.php:292-311,813-829`, `data/conf/postfix/main.cf:153` |
 | F18 | `bcc_maps` has `local_dest`, `bcc_dest`, `type` and `active`. | upstream, `init_db.inc.php:1280-1300` |
-| F19 | SOGo 5.12.13 keeps its data in MariaDB (`sogo_*` tables, `sogo_user_profile`), with a nightly `sogo-tool backup` of all users. Keepia's SOGo uses its own Postgres database. | upstream, `init_db.inc.php:1353-1532,1552-1564`, `docker-compose.yml:210,243,252-253`; the architecture plan §6 |
+| F19 | SOGo 5.12.13 keeps its data in MariaDB (`sogo_*` tables, `sogo_user_profile`), with a nightly `sogo-tool backup` of all users. Nuntius's SOGo uses its own Postgres database. | upstream, `init_db.inc.php:1353-1532,1552-1564`, `docker-compose.yml:210,243,252-253`; the architecture plan §6 |
 
 ### 7.2 Mapping
 
@@ -393,7 +393,7 @@ are in `data/web/inc/`.
 The first three columns are the mapping; the last names the part of the migration issue that
 implements the row and fills in its details.
 
-| Scope item | mailcow source | Keepia target | Part |
+| Scope item | mailcow source | Nuntius target | Part |
 |---|---|---|---|
 | Maildirs | `<prefix><domain>/<local>/<MAILDIR_SUB>` in `vmail-vol-1` | `store-mail` of the mailbox's store, uid 1000 | 3 |
 | Indexes | `vmail-index-vol-1/<user>` | `store-index` (F7) | 3 |

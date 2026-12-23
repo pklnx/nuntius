@@ -178,7 +178,7 @@ func (w *refWalk) inRoot(p string) bool {
 // targets returns what a path stands for: a regular file, or a
 // directory's action.yml/action.yaml.
 func targets(p string) ([]string, bool) {
-	st, err := os.Stat(p) //nolint:gosec // p is under the root (inRoot)
+	st, err := statExact(p) //nolint:gosec // p is under the root (inRoot)
 	switch {
 	case err != nil:
 		return nil, false
@@ -187,7 +187,7 @@ func targets(p string) ([]string, bool) {
 	case st.IsDir():
 		var out []string
 		for _, n := range []string{"action.yml", "action.yaml"} {
-			if st, err := os.Stat(filepath.Join(p, n)); err == nil && st.Mode().IsRegular() { //nolint:gosec // under the root
+			if st, err := statExact(filepath.Join(p, n)); err == nil && st.Mode().IsRegular() { //nolint:gosec // under the root
 				out = append(out, filepath.Join(p, n))
 			}
 		}
@@ -229,7 +229,7 @@ func (w *refWalk) dir(word string, dirs []string, file string) (string, bool) {
 		return "", false
 	}
 	for _, c := range cands {
-		if st, err := os.Stat(c); err == nil && st.IsDir() && (c == w.root || w.inRoot(c)) { //nolint:gosec // under the root
+		if st, err := statExact(c); err == nil && st.IsDir() && (c == w.root || w.inRoot(c)) { //nolint:gosec // under the root
 			return c, true
 		}
 	}
@@ -1021,7 +1021,7 @@ func (w *refWalk) makeCall(args []string, dirs []string, file string, depth int)
 	if mf != "" {
 		cands, _ := w.candidates(mf, makeDirs, file)
 		for _, c := range cands {
-			if st, err := os.Stat(c); err == nil && st.Mode().IsRegular() && w.inRoot(c) { //nolint:gosec // under the root
+			if st, err := statExact(c); err == nil && st.Mode().IsRegular() && w.inRoot(c) { //nolint:gosec // under the root
 				mfPath = c
 				break
 			}
@@ -1030,7 +1030,7 @@ func (w *refWalk) makeCall(args []string, dirs []string, file string, depth int)
 	find:
 		for _, d := range makeDirs {
 			for _, n := range []string{"GNUmakefile", "makefile", "Makefile"} {
-				if st, err := os.Stat(filepath.Join(d, n)); err == nil && st.Mode().IsRegular() { //nolint:gosec // under the root
+				if st, err := statExact(filepath.Join(d, n)); err == nil && st.Mode().IsRegular() { //nolint:gosec // under the root
 					mfPath = filepath.Join(d, n)
 					break find
 				}
@@ -1078,7 +1078,7 @@ func (w *refWalk) makeCall(args []string, dirs []string, file string, depth int)
 		recipe = append(recipe, makeRecipe(rules, g, seen, &missing)...)
 	}
 	for _, p := range missing {
-		if st, err := os.Stat(filepath.Join(makeDir, filepath.FromSlash(p))); err != nil || !st.Mode().IsRegular() { //nolint:gosec // a prerequisite name, read only for Stat
+		if st, err := statExact(filepath.Join(makeDir, filepath.FromSlash(p))); err != nil || !st.Mode().IsRegular() { //nolint:gosec // a prerequisite name, read only for Stat
 			w.problem("it runs make, and the prerequisite %s has neither a rule in %s nor a file the check can read", p, rel)
 		}
 	}
@@ -1149,7 +1149,7 @@ func (w *refWalk) readMake(p, makeDir string, files *[]string, depth int) string
 		}
 		for _, f := range strings.Fields(m[2]) {
 			inc := filepath.Join(makeDir, filepath.FromSlash(f))
-			st, err := os.Stat(inc) //nolint:gosec // checked below to be under the root
+			st, err := statExact(inc) //nolint:gosec // checked below to be under the root
 			switch {
 			case !literalInclude(f) || !w.inRoot(inc):
 				w.problem("it runs make, but %s includes %s, which the check cannot resolve", mustRel(w.root, p), f)

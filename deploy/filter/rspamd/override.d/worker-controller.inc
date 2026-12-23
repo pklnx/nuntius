@@ -1,4 +1,4 @@
-# Keepia Mail, filter role (#5 plan, "Compose template"): the controller
+# Nuntius, filter role (#5 plan, "Compose template"): the controller
 # listens on loopback only. The image's rspamd.conf binds every worker on
 # RSPAMD_LOCAL_ADDR, which the Compose file sets to the container's private
 # address for the normal and proxy workers; override.d wins over that

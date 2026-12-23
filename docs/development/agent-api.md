@@ -8,7 +8,7 @@ Full native resource and boundary acceptance remains required.
 `serve` reads `NUNTIUS_CONTROL_PRIVATE_IPS` and `NUNTIUS_CONTROL_GATE_IPS` as
 canonical comma-separated private IP literals, with at most one address per
 family. Both are required when either is configured. The Compose template uses
-Keepia's existing fixed `.1.10`/`:1::10` addresses and the control gate's
+Nuntius's existing fixed `.1.10`/`:1::10` addresses and the control gate's
 `.1.20`/`:1::20` addresses. There is no wildcard, subnet, DNS or forwarded-header
 trust. With neither variable set, standalone health/CLI use retains only its
 health listener. No additional port is published to the host.

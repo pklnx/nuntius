@@ -1,4 +1,4 @@
-# Build context of the root Dockerfile (Keepia): only what the Go build
+# Build context of the root Dockerfile (Nuntius): only what the Go build
 # reads, so a change elsewhere does not invalidate the layer cache and no
 # local file (.env, bin/) reaches the build.
 *

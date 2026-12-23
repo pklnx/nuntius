@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	// EnvControlPrivateIPs lists Keepia's fixed control-private bind addresses.
+	// EnvControlPrivateIPs lists Nuntius's fixed control-private bind addresses.
 	EnvControlPrivateIPs = "NUNTIUS_CONTROL_PRIVATE_IPS"
 	// EnvControlGateIPs lists only the control gate's exact private peer addresses.
 	EnvControlGateIPs = "NUNTIUS_CONTROL_GATE_IPS"

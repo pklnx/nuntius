@@ -1,4 +1,4 @@
-// Command nuntius is Keepia Mail's service and command-line tool.
+// Command nuntius is Nuntius's service and command-line tool.
 package main
 
 import (
@@ -58,7 +58,7 @@ type options struct {
 func newRootCmd(o options) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "nuntius",
-		Short:         "Keepia Mail: service and command-line tool",
+		Short:         "Nuntius: service and command-line tool",
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,

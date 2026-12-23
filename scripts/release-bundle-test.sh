@@ -36,7 +36,7 @@ digests=$tmp/digests.txt
 for n in $names; do
 	echo "$n $(digest "$n")"
 done > "$digests"
-echo "# Sources of Keepia Mail 99.0.0" > "$tmp/SOURCES.md"
+echo "# Sources of Nuntius 99.0.0" > "$tmp/SOURCES.md"
 
 # compose_config DIR ARGS...: docker compose config of an extracted bundle,
 # every profile on, no daemon needed.
@@ -136,7 +136,7 @@ if (cd "$out" && sha256sum -c SHA256SUMS > /dev/null); then pass; else fail "SHA
 for f in .env.example docker-compose.yml; do
 	if grep -q 'NUNTIUS_REGISTRY\|NUNTIUS_VERSION' "$b/$f"; then fail "$f" "names NUNTIUS_REGISTRY or NUNTIUS_VERSION"; else pass; fi
 done
-grep -q '^# Keepia Mail 99.0.0: https://github.com/pklnx/nuntius/releases/tag/v99.0.0$' "$b/docker-compose.yml" && pass || fail "header" "no version line"
+grep -q '^# Nuntius 99.0.0: https://github.com/pklnx/nuntius/releases/tag/v99.0.0$' "$b/docker-compose.yml" && pass || fail "header" "no version line"
 grep -q 'nothing here builds or pulls them' "$b/docker-compose.yml" && fail "header" "still says nothing pulls" || pass
 grep -q 'Docker Engine 28 or later' "$b/README.txt" && pass || fail "README" "no Docker Engine 28"
 grep -q 'not a working mail server' "$b/README.txt" && fail "README" "99.0.0 is not 0.x" || pass

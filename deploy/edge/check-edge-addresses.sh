@@ -1,4 +1,4 @@
-# Keepia Mail: refuses edge addresses that would publish port 25 on every
+# Nuntius: refuses edge addresses that would publish port 25 on every
 # interface (#61). It runs in two places:
 # - as the one-shot Compose service edge-addresses, which edge-postfix
 #   depends on (service_completed_successfully): on `up`, a wildcard in

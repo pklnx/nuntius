@@ -40,7 +40,7 @@ func reachable(ctx context.Context, r endpoint) bool {
 	}
 	_ = c.SetDeadline(time.Now().Add(time.Second))
 	// A real DNS reply, not UDP's connectionless Dial success.
-	query := []byte{0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 6, 'h', 'e', 'a', 'l', 't', 'h', 6, 'k', 'e', 'e', 'p', 'i', 'a', 7, 'i', 'n', 'v', 'a', 'l', 'i', 'd', 0, 0, 1, 0, 1}
+	query := []byte{0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 6, 'h', 'e', 'a', 'l', 't', 'h', 7, 'n', 'u', 'n', 't', 'i', 'u', 's', 7, 'i', 'n', 'v', 'a', 'l', 'i', 'd', 0, 0, 1, 0, 1}
 	if _, e = c.Write(query); e != nil {
 		return false
 	}

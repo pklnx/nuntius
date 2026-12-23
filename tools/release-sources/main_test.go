@@ -229,7 +229,7 @@ func TestRowRefused(t *testing.T) {
 		{"a RUN with network and no mount", func(in *rowInput) {
 			in.dockerfile = append(in.dockerfile, []byte("RUN apt-get update\n")...)
 		}, "a RUN without --network=none must be exactly"},
-		{"no packages.txt for a Debian image", func(in *rowInput) { in.hasPackages, in.packages = false, nil }, "only the Keepia image (distroless) has none"},
+		{"no packages.txt for a Debian image", func(in *rowInput) { in.hasPackages, in.packages = false, nil }, "only the Nuntius image (distroless) has none"},
 		{"another platform", func(in *rowInput) { in.platform = "linux/s390x" }, "is not linux/amd64 or linux/arm64"},
 	}
 	for _, c := range cases {
@@ -276,7 +276,7 @@ func TestNuntiusRow(t *testing.T) {
 		}
 	}
 	if mods != 2 || tool != 1 {
-		t.Errorf("%d modules (the main module is Keepia's own component) and %d toolchains: %+v", mods, tool, src.Components)
+		t.Errorf("%d modules (the main module is Nuntius's own component) and %d toolchains: %+v", mods, tool, src.Components)
 	}
 	in.syft = syftJSON(t, cfgA, base[1:], "stdlib@go1.27.4")
 	if _, _, f := buildRow(in); !strings.Contains(strings.Join(f, "\n"), "lacks the distroless base package base-files") || !strings.Contains(strings.Join(f, "\n"), "lacks its component go-module:*") {

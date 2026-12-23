@@ -1,4 +1,4 @@
-// Package config reads Keepia Mail's configuration from the environment.
+// Package config reads Nuntius's configuration from the environment.
 // Each command loads it and checks only what it needs, so a command that
 // needs no database also runs without a database URL.
 package config
@@ -43,7 +43,7 @@ const (
 	DefaultControlGateDir = "/var/lib/nuntius/control-gate"
 )
 
-// Config is Keepia Mail's configuration.
+// Config is Nuntius's configuration.
 type Config struct {
 	ControlPrivateIPs   string
 	ControlGateIPs      string

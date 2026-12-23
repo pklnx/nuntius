@@ -11,7 +11,7 @@
 # and the short soak (NUNTIUS_EDGE_SOAK rounds, default 5; 0 skips it).
 # Both images are used by their verified IDs; nothing is pulled.
 set -eu
-: "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Keepia image ID}"
+: "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Nuntius image ID}"
 : "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified nuntius-dovecot image ID}"
 NUNTIUS_EDGE_SOAK=${NUNTIUS_EDGE_SOAK:-5}
 cd "$(dirname "$0")/.."

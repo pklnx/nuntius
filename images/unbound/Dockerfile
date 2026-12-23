@@ -18,7 +18,7 @@ RUN --network=none groupadd --system --gid 10053 unbound \
 RUN --mount=type=bind,source=common/nuntius-apt-install,target=/tmp/nuntius-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
     sh /tmp/nuntius-apt-install unbound dns-root-data tini inotify-tools
 
-# Keepia's own licence and the notices of what it contains (#16). The build
+# Nuntius's own licence and the notices of what it contains (#16). The build
 # context is images/, so images/common/ holds the copies of the repository's
 # LICENSE and NOTICE (scripts/notice-copies-test.sh keeps them equal).
 COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/nuntius/

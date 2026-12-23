@@ -10,7 +10,7 @@ import (
 	"github.com/pklnx/nuntius/internal/store/db"
 )
 
-// PostgreSQL advisory locks of Keepia Mail, in the two-int4 form
+// PostgreSQL advisory locks of Nuntius, in the two-int4 form
 // pg_advisory_lock(class, key) and its variants. That key space does not
 // overlap goose's single-bigint migration lock (MigrationLockID): a lock
 // taken with two int4 keys is a different lock tag from one taken with a

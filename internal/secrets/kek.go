@@ -1,4 +1,4 @@
-// Package secrets holds Keepia Mail's control secrets (#96 part 1): the
+// Package secrets holds Nuntius's control secrets (#96 part 1): the
 // key-encryption key (KEK) in a file, the secrets sealed under it in
 // PostgreSQL, and the bootstrap that creates them at the first start of
 // serve and loads them at every later one.

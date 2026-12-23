@@ -3,7 +3,7 @@
 # throughput"): internal/edge's TestEdgeThroughput, compiled from this
 # checkout, in a fresh container per variant with nuntius-edge's budget
 # (384 MiB without swap, 2 CPUs, pids 128, GOMAXPROCS=2), run in the
-# verified Keepia image (an ID; nothing is pulled or built into an image).
+# verified Nuntius image (an ID; nothing is pulled or built into an image).
 #
 # A variant is workers:free:GOMEMLIMIT-MiB. The production setting
 # (admission.go: cryptoWorkers, the free function and memoryLimit, which
@@ -12,7 +12,7 @@
 # variant above 90 % of the memory limit fails by design). Prints one
 # edge_throughput line per variant.
 set -euo pipefail
-: "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Keepia image ID}"
+: "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Nuntius image ID}"
 [[ $NUNTIUS_EDGE_TEST_IMAGE =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'verified image ID required' >&2; exit 1; }
 production=2:gc:256
 variants=${NUNTIUS_EDGE_TUNING_VARIANTS:-"1:os:256 1:gc:256 2:os:256 2:gc:256 2:gc:320"}

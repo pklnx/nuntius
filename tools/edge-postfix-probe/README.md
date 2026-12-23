@@ -15,7 +15,7 @@ NUNTIUS_DOVECOT_TEST_IMAGE=sha256:<verified nuntius-dovecot image ID> \
 
 The caller verifies all three image IDs first (`tools/check-image-pins
 -verify-built`). The test uses them only with `--pull never`. Without the
-variables the ordinary Go suite skips it. The Keepia image is only the
+variables the ordinary Go suite skips it. The Nuntius image is only the
 runtime root: the test mounts statically built `nuntius`, this probe and
 `tools/edge-probe`, so the service under test is always the current source.
 
