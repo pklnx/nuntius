@@ -95,21 +95,24 @@ against the edges.
   is rejected, and changed passwords and disabled mailboxes do not arrive.
 - If only the gate's `--mesh-net` does not contain it, the gate refuses the new
   route file, for every store. While it runs, it keeps its old routes. After a
-  restart it has none, and that edge reaches **no store**.
+  restart it has none, and that edge reaches **no store**. The agent waits for the
+  gate (`agent not ready`), so this edge takes no other updates either: no new
+  mailboxes, changed passwords or disabled mailboxes.
 
 Correct the address, or the edge's `--mesh-net`, to end this. The gate and the
 agent read `--mesh-net` only at start.
 
 **Correct a wrong address** with the same command. This also works for an active
-store with mailboxes. For an active store, give every address it has, also those
-that do not change:
+store with mailboxes. Always give every address the store has, also those that do
+not change:
 
 ```sh
 nuntius server configure mail-one --store-gate-ipv4 172.29.8.31 --store-gate-ipv6 fd00:8::30
 ```
 
-- A call that leaves out an address the store has is refused, and the message names
-  that address. To remove one, say so with `--remove-store-gate-ipv4` or
+- For an active store, a call that leaves out an address it has is refused, and the
+  message names that address. A store that is not active yet loses the address
+  without a message. To remove one, say so with `--remove-store-gate-ipv4` or
   `--remove-store-gate-ipv6`, and give the other one. The last address cannot be
   removed.
 - If a store has both, the edges use only the IPv4 address.
@@ -129,8 +132,13 @@ step 2 until the edges have applied step 3; mail waits on the edges.
 
 1. Make sure that the new address is inside `--mesh-net` of every edge (agent and
    gate) and of the store's gate, and inside `NUNTIUS_MESH_PREFIXES` on control. All
-   of them are read only at start, so restart what you change. The store's gate
-   does not start if its `--mesh` address is outside its `--mesh-net`.
+   of them are read only at start, so restart what you change. **Add** a new
+   network and keep the old one, until every edge has applied step 3 and no other
+   store has an address in it. On control, stores of removed servers count too
+   (pklnx/nuntius#94). Without the old network, an edge gate has no routes after its
+   restart, and control cannot publish while a store still has an address there
+   (`publication_invalid`). The store's gate does not start if its `--mesh` address
+   is outside its `--mesh-net`.
 2. Give the store's server the new address and start its gate again with the new
    `--mesh`. Its log must show `listening` with the new address for `imap`, `pop3`
    and `lmtp`. Until step 3 the edges still have the old address, so you can go back.
