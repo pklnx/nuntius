@@ -236,7 +236,8 @@ func TestConfigureActiveStoreKeepsOrRemovesAddresses(t *testing.T) {
 }
 
 // A store that is not there yet, and a joining store, never lose the last
-// address either. A joining store has no route, so a call for it may still
+// address either. If a joining store still has an address that the call does
+// not mention, the refusal names it instead of calling it the last one. A joining store has no route, so a call for it may still
 // leave out an address.
 func TestConfigureRemovalOnOtherStores(t *testing.T) {
 	d := newTestDB(t)
@@ -244,21 +245,24 @@ func TestConfigureRemovalOnOtherStores(t *testing.T) {
 	mesh := store.DesiredConfig{Mesh: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24"), netip.MustParsePrefix("fd00:20::/64")}}
 	_, err := d.st.CreateServer(ctx, "store-one", []string{"store"})
 	must(t, err)
-	remove := mesh
-	remove.RemoveStoreIPv4 = true
-	refuse := func(what string) {
+	const last = "the store of store-one needs at least one gate address, the last one cannot be removed: refused"
+	refuse := func(what string, remove4, remove6 bool, want string) {
 		t.Helper()
+		remove := mesh
+		remove.RemoveStoreIPv4, remove.RemoveStoreIPv6 = remove4, remove6
 		before := desiredWriterSnapshot(t, d)
-		if err := d.st.ConfigureServer(ctx, "store-one", remove); !errors.Is(err, store.ErrRefused) || !strings.Contains(err.Error(), "the last one cannot be removed") {
-			t.Fatalf("%s: %v", what, err)
+		if err := d.st.ConfigureServer(ctx, "store-one", remove); !errors.Is(err, store.ErrRefused) || err.Error() != want {
+			t.Fatalf("%s: %v, want %q", what, err, want)
 		}
 		if desiredWriterSnapshot(t, d) != before {
 			t.Fatalf("%s: refused call changed durable state", what)
 		}
 	}
-	refuse("no store yet")
+	refuse("no store yet", true, false, last)
 	must(t, d.st.ConfigureServer(ctx, "store-one", withStore(mesh, "10.20.0.2", "fd00:20::2")))
-	refuse("joining store")
+	refuse("joining store, only IPv6 removed", false, true, "this call gives no gate address for the store of store-one: repeat the IPv4 address 10.20.0.2 that stays with --store-gate-ipv4: refused")
+	refuse("joining store, only IPv4 removed", true, false, "this call gives no gate address for the store of store-one: repeat the IPv6 address fd00:20::2 that stays with --store-gate-ipv6: refused")
+	refuse("joining store, both removed", true, true, last)
 	must(t, d.st.ConfigureServer(ctx, "store-one", withStore(mesh, "", "fd00:20::3")))
 	if got := storeAddresses(t, d, activeGate); got != [2]string{"", "fd00:20::3"} {
 		t.Fatalf("joining store: %v", got)

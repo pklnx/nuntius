@@ -94,9 +94,11 @@ against the edges.
   takes no updates **for any store**: new mailboxes are unknown there and their mail
   is rejected, and changed passwords and disabled mailboxes do not arrive.
 - If only the gate's `--mesh-net` does not contain it, the gate refuses the new
-  route file and keeps its old routes, for every store.
+  route file, for every store. While it runs, it keeps its old routes. After a
+  restart it has none, and that edge reaches **no store**.
 
-Correct the address, or the edge's `--mesh-net`, to end this.
+Correct the address, or the edge's `--mesh-net`, to end this. The gate and the
+agent read `--mesh-net` only at start.
 
 **Correct a wrong address** with the same command. This also works for an active
 store with mailboxes. For an active store, give every address it has, also those
@@ -118,6 +120,21 @@ nuntius server configure mail-one --store-gate-ipv4 172.29.8.31 --store-gate-ipv
   waits on the edges for up to 7 days, then it bounces. The same command corrects
   it. Mail and logins do not go to another store at that address, because the edge
   checks the name in the gate's certificate.
+
+**Move a store to a new address** (a new mesh address for its server, not a typo).
+The store's own gate must listen on the new address. It binds the addresses in its
+`--mesh` flag: at most one IPv4 and one IPv6 address, so it cannot listen on the old
+and the new address of one family at the same time. The store is unreachable from
+step 2 until the edges have applied step 3; mail waits on the edges.
+
+1. Make sure that the new address is inside `--mesh-net` of every edge (agent and
+   gate) and of the store's gate, and inside `NUNTIUS_MESH_PREFIXES` on control. All
+   of them are read only at start, so restart what you change. The store's gate
+   does not start if its `--mesh` address is outside its `--mesh-net`.
+2. Give the store's server the new address and start its gate again with the new
+   `--mesh`. Its log must show `listening` with the new address for `imap`, `pop3`
+   and `lmtp`. Until step 3 the edges still have the old address, so you can go back.
+3. Run `server configure` with the new address.
 
 **Swap the addresses of two stores** in three calls, because an address can belong
 to only one store: move the first store to a free third address, then the second

@@ -106,12 +106,19 @@ func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfi
 			if len(rows) > 1 {
 				return a, ErrRefused
 			}
-			if len(rows) == 1 && rows[0].State == StoreActive {
-				if err := checkNoAddressLeftOut(name, rows[0], c); err != nil {
-					return a, err
+			noAddress := !c.StoreIPv4.IsValid() && !c.StoreIPv6.IsValid()
+			if len(rows) == 1 {
+				family, option, addr := leftOutAddress(rows[0], c)
+				if addr != nil && rows[0].State == StoreActive {
+					return a, fmt.Errorf("the active store of %s has the %s gate address %s, which this call leaves out: repeat it with --store-gate-%s, or remove it with --remove-store-gate-%s: %w",
+						name, family, addr, option, option, ErrRefused)
+				}
+				if addr != nil && noAddress {
+					return a, fmt.Errorf("this call gives no gate address for the store of %s: repeat the %s address %s that stays with --store-gate-%s: %w",
+						name, family, addr, option, ErrRefused)
 				}
 			}
-			if !c.StoreIPv4.IsValid() && !c.StoreIPv6.IsValid() {
+			if noAddress {
 				return a, fmt.Errorf("the store of %s needs at least one gate address, the last one cannot be removed: %w", name, ErrRefused)
 			}
 			gateName := name + ".store.nuntius.internal"
@@ -164,23 +171,16 @@ func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfi
 	})
 }
 
-// checkNoAddressLeftOut refuses a change of the active store r of the server
-// name that neither gives nor removes an address the store has now.
-func checkNoAddressLeftOut(name string, r db.Store, c DesiredConfig) error {
-	for _, f := range []struct {
-		family, option string
-		old            *netip.Addr
-		given, removed bool
-	}{
-		{"IPv4", "ipv4", r.GateIpv4, c.StoreIPv4.IsValid(), c.RemoveStoreIPv4},
-		{"IPv6", "ipv6", r.GateIpv6, c.StoreIPv6.IsValid(), c.RemoveStoreIPv6},
-	} {
-		if f.old != nil && !f.given && !f.removed {
-			return fmt.Errorf("the active store of %s has the %s gate address %s, which this call leaves out: repeat it with --store-gate-%s, or remove it with --remove-store-gate-%s: %w",
-				name, f.family, f.old, f.option, f.option, ErrRefused)
-		}
+// leftOutAddress is the first address of the store r that c neither gives nor
+// removes, with its family and the suffix of its options; "" and nil for none.
+func leftOutAddress(r db.Store, c DesiredConfig) (family, option string, addr *netip.Addr) {
+	if r.GateIpv4 != nil && !c.StoreIPv4.IsValid() && !c.RemoveStoreIPv4 {
+		return "IPv4", "ipv4", r.GateIpv4
 	}
-	return nil
+	if r.GateIpv6 != nil && !c.StoreIPv6.IsValid() && !c.RemoveStoreIPv6 {
+		return "IPv6", "ipv6", r.GateIpv6
+	}
+	return "", "", nil
 }
 
 func addrEqual(a *netip.Addr, b netip.Addr) bool {
