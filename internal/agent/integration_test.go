@@ -47,17 +47,7 @@ func configFixture(t testing.TB, roles []string) Config {
 	for _, v := range c.requiredVolumes() {
 		p := ownDir(t)
 		if v == EdgeDovecot || v == StoreDovecot {
-			if os.Geteuid() != 0 {
-				groups, e := os.Getgroups()
-				must(t, e)
-				found := os.Getegid() == 1000
-				for _, g := range groups {
-					found = found || g == 1000
-				}
-				if !found {
-					t.Skip("Dovecot writer requires approved supplemental group1000")
-				}
-			}
+			needDovecotGroup(t)
 			must(t, os.Chown(p, -1, 1000))
 			must(t, os.Chmod(p, 0750))
 		}

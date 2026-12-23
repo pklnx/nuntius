@@ -83,7 +83,17 @@ jobs:
       - run: go vet ./...
       # Random test order (-shuffle=on): a failure prints its seed as
       # -test.shuffle N; rerun it with go test -shuffle=N.
-      - run: go test -race -shuffle=on -count=1 ./...
+      # internal/agent writes Dovecot volumes of group 1000. The runner's user
+      # is not in it, so setpriv adds it and restores user and group. The
+      # runner's sudo (sudo-rs) drops the environment and ignores -E: name
+      # every variable the tests need. CI=true makes a test fail, not skip,
+      # when the database or the group is missing.
+      - run: >-
+          sudo setpriv --reuid "$(id -u)" --regid "$(id -g)"
+          --groups "$(id -G | tr ' ' ','),1000"
+          env "PATH=$PATH" "HOME=$HOME" CI=true "GOTOOLCHAIN=$GOTOOLCHAIN"
+          "TEST_DATABASE_URL=$TEST_DATABASE_URL"
+          go test -race -shuffle=on -count=1 ./...
         env:
           TEST_DATABASE_URL: postgres://nuntius:nuntius@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/nuntius?sslmode=disable
 

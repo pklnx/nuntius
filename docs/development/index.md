@@ -70,7 +70,10 @@ make sqlc-check # fail if internal/store/db differs from what sqlc generates
 database test creates a database of its own, `nuntius_test_<hex>`, and drops
 it when it ends (`internal/store/storetest`). Without `TEST_DATABASE_URL`
 the database tests skip, except in CI (`CI` set): there they fail, so CI
-never passes with them skipped. Test rules: `.claude/rules/go-tests.md`.
+never passes with them skipped. The tests of `internal/agent` that write a
+Dovecot volume need group 1000 and follow the same rule: without it they
+skip, in CI they fail. The CI job `test` adds the group with `setpriv`; in a
+container use `--group-add 1000`. Test rules: `.claude/rules/go-tests.md`.
 
 CI runs the jobs `test` (against a `postgres:18` service), `lint` and
 `vulncheck` on every pull request and every push to `main`.
