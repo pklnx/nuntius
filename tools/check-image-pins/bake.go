@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -30,13 +31,13 @@ import (
 //     value-conditional expressions (see the threat model in
 //     .claude/rules/docker.md); the two modes above are authoritative.
 
-// defaultBakeFiles is buildx's default file list, in the order it reads
-// them (measured with buildx v0.38.1: compose.override.* and other *.hcl
-// are not read).
-var defaultBakeFiles = []string{
-	"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml",
-	"docker-bake.json", "docker-bake.hcl", "docker-bake.override.json", "docker-bake.override.hcl",
-}
+// composeFiles and bakeFiles are buildx's default file list, in the order
+// it reads them: first the Compose files, then the bake files (measured
+// with buildx v0.38.1: compose.override.* and other *.hcl are not read).
+var (
+	composeFiles = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}
+	bakeFiles    = []string{"docker-bake.json", "docker-bake.hcl", "docker-bake.override.json", "docker-bake.override.hcl"}
+)
 
 // bakeTargetName is a name the check passes to bake: no flag, no path.
 var bakeTargetName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
@@ -76,6 +77,9 @@ type bakeTarget struct {
 	Output           []map[string]string `json:"output"`
 	Attest           []map[string]string `json:"attest"`
 	keys             []string
+	// all is everything bake printed for the target, decoded: what
+	// composeDiff compares, so a key this struct does not name counts too.
+	all map[string]any
 }
 
 // targetKeys are the resolved keys rule 5 accepts in every mode (the ones
@@ -197,7 +201,7 @@ func (b bake) print(sets, names []string) (map[string]bakeTarget, error) {
 		return nil, fmt.Errorf("bake --print output does not parse: %w", err)
 	}
 	var raw struct {
-		Target map[string]map[string]json.RawMessage `json:"target"`
+		Target map[string]map[string]any `json:"target"`
 	}
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return nil, fmt.Errorf("bake --print output does not parse: %w", err)
@@ -207,6 +211,7 @@ func (b bake) print(sets, names []string) (map[string]bakeTarget, error) {
 			t.keys = append(t.keys, k)
 		}
 		sort.Strings(t.keys)
+		t.all = raw.Target[n]
 		printed.Target[n] = t
 	}
 	return printed.Target, nil
@@ -228,8 +233,13 @@ func plainNames(names []string) ([]string, []string) {
 
 // rootBakeFiles lists buildx's default files present at root, in order.
 func rootBakeFiles(root string) []string {
+	return append(presentFiles(root, composeFiles), presentFiles(root, bakeFiles)...)
+}
+
+// presentFiles lists the names that are regular files at root, in order.
+func presentFiles(root string, names []string) []string {
 	var files []string
-	for _, name := range defaultBakeFiles {
+	for _, name := range names {
 		if st, err := os.Stat(filepath.Join(root, name)); err == nil && st.Mode().IsRegular() { //nolint:gosec // a fixed default file name under root
 			files = append(files, name)
 		}
@@ -272,6 +282,18 @@ func checkRepoBake(root string, files []string) ([]string, []string) {
 	f, dockerfiles := CheckBakeTargets(root, targets, targetPolicy{})
 	findings = append(findings, f...)
 
+	// Only the targets the bake files define: a service of its own name
+	// in a Compose file is no release target and merges into none.
+	var defined []string
+	if alone, ok := withoutCompose(b); ok {
+		listed, err := alone.list("targets")
+		if err != nil {
+			return append(findings, "cannot resolve the bake files without the Compose files: "+err.Error()), dockerfiles
+		}
+		defined, _ = plainNames(listed)
+		findings = append(findings, composeDiff(b, nil, defined, only(targets, defined))...)
+	}
+
 	// Every variable at a sentinel: a checked field that moves would move
 	// with the build's environment too. One value per variable: a
 	// condition on another specific value is not seen here (best effort);
@@ -291,7 +313,8 @@ func checkRepoBake(root string, files []string) ([]string, []string) {
 		}
 		sentinels[v] = s
 	}
-	moved, err := bake{dir: root, files: files, env: cleanEnv(sentinels)}.print(nil, names)
+	atSentinels := bake{dir: root, files: files, env: cleanEnv(sentinels)}
+	moved, err := atSentinels.print(nil, names)
 	if err != nil {
 		return append(findings, fmt.Sprintf("the bake definition does not resolve with its variables (%s) at sentinel values, so the check cannot show that no variable steers context, contexts, dockerfile or BUILDKIT_SYNTAX: %v",
 			strings.Join(vars, ", "), err)), dockerfiles
@@ -302,6 +325,9 @@ func checkRepoBake(root string, files []string) ([]string, []string) {
 		base[f] = true
 	}
 	movedFindings, _ := CheckBakeTargets(root, moved, targetPolicy{})
+	if len(defined) > 0 {
+		movedFindings = append(movedFindings, composeDiff(atSentinels, nil, defined, only(moved, defined))...)
+	}
 	for _, f := range movedFindings {
 		if !base[f] {
 			findings = append(findings, "with the bake variables at sentinel values: "+f)
@@ -313,6 +339,98 @@ func checkRepoBake(root string, files []string) ([]string, []string) {
 		}
 	}
 	return findings, dockerfiles
+}
+
+// withoutCompose is b with only the root's bake files, and whether the
+// comparison applies: without a Compose file or without a bake file
+// nothing can merge.
+func withoutCompose(b bake) (bake, bool) {
+	files := presentFiles(b.dir, bakeFiles)
+	if len(files) == 0 || len(presentFiles(b.dir, composeFiles)) == 0 {
+		return b, false
+	}
+	b.files = files
+	return b, true
+}
+
+// only returns the named targets.
+func only(targets map[string]bakeTarget, names []string) map[string]bakeTarget {
+	m := map[string]bakeTarget{}
+	for _, n := range names {
+		if t, ok := targets[n]; ok {
+			m[n] = t
+		}
+	}
+	return m
+}
+
+// composeDiff reports every target a Compose file changes. bake reads the
+// root's Compose and bake files together and merges a service with the
+// target of the same name, such as nuntius, so an args, target or labels
+// line of the service would enter the released image (pklnx/nuntius#84).
+// It resolves names again as b does (same --set lines and environment),
+// but from the bake files alone, and compares all that bake prints with
+// resolved, b's own result.
+func composeDiff(b bake, sets, names []string, resolved map[string]bakeTarget) []string {
+	alone, ok := withoutCompose(b)
+	if !ok || len(names) == 0 {
+		return nil
+	}
+	want, err := alone.print(sets, names)
+	if err != nil {
+		return []string{fmt.Sprintf("cannot resolve %s without the Compose files (a target must be defined in the bake files, not only by a Compose service): %v", strings.Join(names, ", "), err)}
+	}
+	all := map[string]bakeTarget{}
+	for n, t := range want {
+		all[n] = t
+	}
+	for n, t := range resolved {
+		all[n] = t
+	}
+	var findings []string
+	for _, n := range sortedTargetNames(all) {
+		w, inWant := want[n]
+		g, inGot := resolved[n]
+		if !inWant || !inGot {
+			findings = append(findings, fmt.Sprintf("target %q is built only with or only without the Compose files; they must not change what the bake files build", n))
+			continue
+		}
+		if d := diffKeys(w.all, g.all); len(d) > 0 {
+			findings = append(findings, fmt.Sprintf("target %q: a Compose file changes %s; bake merges a service into the target of the same name, so set it in the bake file", n, strings.Join(d, ", ")))
+		}
+	}
+	return findings
+}
+
+// diffKeys lists the keys whose values differ, sorted. Below args and
+// labels it names the entry. It names no values.
+func diffKeys(a, b map[string]any) []string {
+	union := map[string]bool{}
+	for k := range a {
+		union[k] = true
+	}
+	for k := range b {
+		union[k] = true
+	}
+	var d []string
+	for k := range union {
+		va, inA := a[k]
+		vb, inB := b[k]
+		if inA == inB && reflect.DeepEqual(va, vb) {
+			continue
+		}
+		ma, _ := va.(map[string]any)
+		mb, _ := vb.(map[string]any)
+		if sub := diffKeys(ma, mb); (k == "args" || k == "labels") && len(sub) > 0 {
+			for _, s := range sub {
+				d = append(d, k+"."+s)
+			}
+			continue
+		}
+		d = append(d, k)
+	}
+	sort.Strings(d)
+	return d
 }
 
 // diffChecked lists the rule-5 fields that differ between two resolutions
@@ -377,10 +495,12 @@ func checkBuildBake(root string, targets, sets []string) ([]string, []string) {
 	if release != nil && len(names) != 1 {
 		findings = append(findings, "a release build builds exactly one target")
 	}
-	resolved, err := bake{dir: root}.print(sets, names)
+	b := bake{dir: root}
+	resolved, err := b.print(sets, names)
 	if err != nil {
 		return append(findings, "cannot resolve the build's bake definition: "+err.Error()), nil
 	}
+	findings = append(findings, composeDiff(b, sets, names, resolved)...)
 	var dockerfiles []string
 	for _, n := range sortedTargetNames(resolved) {
 		scope := ""
