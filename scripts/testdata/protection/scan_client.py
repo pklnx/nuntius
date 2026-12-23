@@ -25,7 +25,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("ping", "clean", "updated", "empty", "oversize"))
     mode = parser.parse_args().mode
-    bodies = {"clean": b"Bounded innocent fixture", "updated": b"Keepia synthetic update marker",
+    bodies = {"clean": b"Bounded innocent fixture", "updated": b"Nuntius synthetic update marker",
               "empty": b"", "oversize": b"X" * 65537}
     result = clamd("PING") if mode == "ping" else clamd("INSTREAM", bodies[mode])
     print(json.dumps({"mode": mode, "response": result}))

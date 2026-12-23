@@ -185,7 +185,7 @@ gates. The ten-second transaction deadline and memory limits remain unchanged.
 
 The native Compose harness now runs the same one/64-edge benchmark in separate
 control-budget containers through `scripts/publication-resource-test.sh`, using
-the verified Keepia image, its existing private database network and disposable
+the verified Nuntius image, its existing private database network and disposable
 databases. Each fixture has 256 MiB, two CPUs,128 PIDs, a read-only root and no
 key/material mounts. It reports publication CPU, process RSS and actual cgroup
 peak, refuses OOM events and requires every edge projection to complete. These

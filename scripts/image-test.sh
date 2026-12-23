@@ -6,7 +6,7 @@
 # - smoke: the image's own check command, and its package list
 #   (/usr/share/nuntius/packages.txt) printed;
 # - user and capabilities as the plan sets them (Compose sets the same in
-#   part 3): Keepia as 65532, Unbound as 10053, olefy as 10055, SOGo as
+#   part 3): Nuntius as 65532, Unbound as 10053, olefy as 10055, SOGo as
 #   10060, all with no capabilities; Postfix's root master with exactly
 #   CHOWN, DAC_OVERRIDE, FOWNER, SETUID and SETGID; no-new-privileges
 #   everywhere;
@@ -15,7 +15,7 @@
 #   GET /SOGo/, logging that nobody can log in;
 # - healthcheck: green, then red with every process of the container
 #   stopped (SIGSTOP from the host); for Postfix also red with Debian's
-#   chroot = y, where `postfix status` still says running; for Keepia the
+#   chroot = y, where `postfix status` still says running; for Nuntius the
 #   probe is red with nothing listening (green needs Postgres: part 3);
 # - reload watcher (Postfix, Unbound; #45 names the cases T1 to T12):
 #   - with the real service: a generation written before the start is the
@@ -684,13 +684,13 @@ print_packages() {
 
 # check_notices: the repository's LICENSE and NOTICE are in the image under
 # /usr/share/doc/nuntius/ (#16). Read with docker create and cp, so it
-# works in the shell-free distroless Keepia image too. Checked:
+# works in the shell-free distroless Nuntius image too. Checked:
 # - /usr/share/doc and /usr/share/doc/nuntius are directories drwxr-xr-x
 #   owned by 0/0 (a COPY --chmod=0644 would make the directory it creates 0644,
 #   and the image's own user could not read the files);
 # - each file is regular, exactly -rw-r--r-- (no setuid, no write for others),
 #   owned by 0/0, non-empty and equal to the repository's original;
-# - where the image has a shell (every image but Keepia), `cat` of each file
+# - where the image has a shell (every image but Nuntius), `cat` of each file
 #   as the image's own user succeeds and prints the same bytes.
 check_notices() {
 	local f d out mode owner user

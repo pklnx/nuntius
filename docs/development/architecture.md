@@ -1,6 +1,6 @@
 # Architecture
 
-Keepia Mail runs on one server first and spreads over several servers later,
+Nuntius runs on one server first and spreads over several servers later,
 with the same images and the same Compose file. This document is the single
 source of the architecture: roles, placement and routing, lookups,
 authentication, the agent, internal transport, shared state, Docker, the
@@ -67,7 +67,7 @@ decisions.
 | Passwords | New passwords use Argon2id, m=64 MiB, t=3. Verification accepts bcrypt, SHA-crypt and SSHA, with a rehash on login. App passwords come in 0.4.0. | §4, §9 |
 | Minimum server | 12 GiB RAM, 2 vCPU | §9 |
 | mail_crypt key | One global pair, as before. `secrets export` and a first-start warning. | §5, §8 |
-| Alias targets | Keepia addresses only. External forwarding needs SRS (0.3.0). | §10 |
+| Alias targets | Nuntius addresses only. External forwarding needs SRS (0.3.0). | §10 |
 | Disabled mailbox or domain | `550 5.1.1` at RCPT, the same as unknown (6875672751) | §2, §3, §10, §13 |
 | Edge Dovecot without a CRL check of store-gate certificates | Accepted, with two conditions (6875671914) | §4 |
 
@@ -761,7 +761,7 @@ sees a password hash.
 - **SOGo's user source** is a Postgres view with names and addresses only,
   with `canAuthenticate = NO` and no password column (that SOGo resolves a
   trusted-proxy user from such a source is **predicted**, 0.5.0). SOGo's
-  password change is turned off; passwords change only through Keepia.
+  password change is turned off; passwords change only through Nuntius.
 - **Bans by the real client IP:** the front sees HTTP clients' addresses; for
   IMAP and SMTP the `rip` comes from the edge's Dovecot and Postfix
   (R-AUTH-SOCKET). SOGo's address never counts as a failing client, because
@@ -1705,7 +1705,7 @@ control 896 MiB, edge 896 MiB, store 512 MiB, filter 3840 MiB, groupware
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204
   MB, Dovecot 182 MB, olefy 170 MB, Postfix 125 MB, Valkey 116 MB,
-  Unbound 109 MB, memcached 85 MB and Keepia 14 MB: about 2.1 GB in
+  Unbound 109 MB, memcached 85 MB and Nuntius 14 MB: about 2.1 GB in
   total. Docker's containerd image store keeps the compressed layers as
   well and needed about 3.1 GB for the same images in a local run. Plus
   5 GiB free for ClamAV (upstream) and the mail.
@@ -1761,7 +1761,7 @@ mailbox of an inactive domain (R-DISABLED-AS-UNKNOWN).
 | `alias_domains` | Alias domain → target domain (same group, enforced by trigger), active (inactive: every address of it is answered as unknown, R-DISABLED-AS-UNKNOWN). |
 | `mailboxes` | Mailbox: `domain_id`, local part, password hash, quota (0 = unlimited; weighs 10 GiB in placement, section 2), allowed protocols (IMAP, POP3, SMTP, ManageSieve, DAV), `webmail_access` (groupware webmail flag, section 4a), **`store_id` NOT NULL**, state (`active`, `disabled` (R-DISABLED-AS-UNKNOWN), `deleting` with `delete_after`). |
 | `app_passwords` | App password: mailbox, hash, exactly one protocol, name, last use. |
-| `aliases` | Alias or catch-all (`@domain`): domain, targets (Keepia mailboxes only, #93 and #95 CD8; external targets need SRS, 0.3.0). |
+| `aliases` | Alias or catch-all (`@domain`): domain, targets (Nuntius mailboxes only, #93 and #95 CD8; external targets need SRS, 0.3.0). |
 | `send_as` | Address or domain a mailbox may send as; only within its group (trigger). |
 | `sieve_prefilters` | Per-mailbox Sieve script delivered to the store as a `sieve_before` script. |
 | `bcc_maps`, `transport_maps` | Journaling copies per sender and recipient (alias domains resolved), and the transport to the archive. |
@@ -1803,7 +1803,7 @@ out of scope for 1.0. Nothing in this design blocks them.
 |---|---|---|
 | Domains, alias domains, mailboxes with quota, aliases, catch-all, send-as rules | control (data), edge socketmap (Postfix), store userdb (quota) | 0.2.0 |
 | Per-protocol access (IMAP, POP3, SMTP submission, ManageSieve, DAV), app passwords limited to single protocols | edge `nuntius-edge`: Lua verify and SASL for IMAP, POP3, SMTP, ManageSieve; HTTPS front for DAV (section 4a) | 0.2.0 (IMAP, POP3, SMTP submission) / 0.4.0 (ManageSieve, app passwords) / 0.5.0 (DAV) |
-| Inbound SMTP, submission to Keepia mailboxes, IMAP and POP3 through the edge to the mailbox's store | edge (Postfix, Dovecot proxy, `nuntius-edge`), gates, store | 0.2.0 |
+| Inbound SMTP, submission to Nuntius mailboxes, IMAP and POP3 through the edge to the mailbox's store | edge (Postfix, Dovecot proxy, `nuntius-edge`), gates, store | 0.2.0 |
 | Automatic placement | control (section 2) | 0.2.0 |
 | Public certificates from Let's Encrypt (TLS-ALPN-01 on 443) | control (ACME client), edge (challenge, certificates) | 0.2.0 |
 | KEK export and restore, and the first-start warning | control (section 8) | 0.2.0 |

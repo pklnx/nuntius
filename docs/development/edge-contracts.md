@@ -298,7 +298,7 @@ password length 32 and SHA512 length 64. The narrow copied core retains its
 algorithm with the single subtraction repair; its source commit, helper/table
 origins, complete BSD notice and update obligation are recorded in
 [`internal/password/internal/README.md`](../../internal/password/internal/README.md).
-The final Keepia image includes that notice and provenance. Explicit checkers
+The final Nuntius image includes that notice and provenance. Explicit checkers
 still validate product bounds before calling the corrected core; neither the
 upstream defective checkers nor generic registry dispatch is a fallback.
 
@@ -306,7 +306,7 @@ The nuntius-dovecot image (Dovecot 2.4.5) uses libxcrypt 4.4.38's public SHA-cry
 frontend, which accepts at most **511 password bytes**. At 512 and 1024 bytes,
 `doveadm pw` emits `{SCHEME}*0` despite exit status zero and refuses known-valid
 SHA hashes. This is a measured limitation of that image/backend, **not a reduced
-Keepia input bound**. Its supported inputs, including digest boundaries, salt
+Nuntius input bound**. Its supported inputs, including digest boundaries, salt
 bounds and implicit/upper rounds, have actual image positive/wrong-password
 checks. Explicit cutoff assertions check both generation sentinels and refusal
 of independently valid hashes. The other five families retain their actual
@@ -353,7 +353,7 @@ accepted parameters/salt/digest lengths and input lengths 1/72/1024 bytes.
 Fixture generation is excluded. Native architecture, CPU model, Go version,
 GOMAXPROCS and shared-host limitations accompany published results. No
 approximate digest loops or emulated-arm64 timings satisfy this gate.
-The existing native amd64/arm64 Keepia build jobs run the focused benchmark.
+The existing native amd64/arm64 Nuntius build jobs run the focused benchmark.
 The image vectors run in a network-none fixture container; that is not
 full mail delivery, SASL, Lua, service-permission or production-flow proof.
 

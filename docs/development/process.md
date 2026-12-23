@@ -9,8 +9,9 @@ trade-offs and small product details inside an approved goal are the
 coordinator's ([`CLAUDE.md`](../../CLAUDE.md),
 "Coordinator autonomy"). Labels carry these decisions.
 
-A bare `#N` in a file written before the move refers to the earlier private
-repository; text written after the move cites `pklnx/nuntius#N`.
+A bare `#N` in a file written before the move of 2026-12-01 (from the earlier
+private repository to this one) refers to that private repository; text
+written after the move cites `pklnx/nuntius#N`.
 
 ## 1. Issue
 
@@ -371,7 +372,7 @@ the exact commit proposed for release.
    docker buildx imagetools create -t ghcr.io/pklnx/nuntius-<name>:latest ghcr.io/pklnx/nuntius-<name>:<previous X.Y.Z>
    ```
 
-   (`ghcr.io/pklnx/nuntius` for the Keepia image), then deletes the release,
+   (`ghcr.io/pklnx/nuntius` for the Nuntius image), then deletes the release,
    the tag and the package versions. At the first release there is no
    previous version: deleting the package versions removes `latest` too.
    The workflow has no backward path for `latest`.

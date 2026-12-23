@@ -1,4 +1,4 @@
-// Package gate is Keepia Mail's role gate (#97, architecture §5a): the
+// Package gate is Nuntius's role gate (#97, architecture §5a): the
 // only process that listens on the mesh. Per role it runs the listeners of
 // a table compiled into the binary (roles.go):
 //

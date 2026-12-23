@@ -1,7 +1,7 @@
 #!/bin/bash
 # Actual Compose listeners/gate, two families, only disposable synthetic servers.
 set -euo pipefail
-: "${AGENT_API_IMAGE:?verified Keepia image ID required}"
+: "${AGENT_API_IMAGE:?verified Nuntius image ID required}"
 : "${AGENT_API_PROJECT:?existing Compose project required}"
 
 api_tmp=$(mktemp -d)

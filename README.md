@@ -1,15 +1,15 @@
-# Keepia Mail
+# Nuntius
 
-Keepia Mail is a mail server for several servers working together. It builds
+Nuntius is a mail server for several servers working together. It builds
 on Postfix, Dovecot, rspamd, ClamAV, olefy, Unbound and SOGo, and runs as
 Docker Compose projects, one per server. Each server takes one or more roles:
-control, edge, store, filter and groupware. Keepia places mailboxes on mail
+control, edge, store, filter and groupware. Nuntius places mailboxes on mail
 stores and routes all traffic to them, so servers can be added without
 changing how mail reaches a mailbox.
 
 **Status: In development, not ready for production use.**
 
-Keepia Mail is developed with AI assistance; every change goes through
+Nuntius is developed with AI assistance; every change goes through
 independent reviews and automated checks.
 
 ## Development
@@ -21,7 +21,7 @@ run on every pull request are in
 
 ## Operations
 
-Moving the reference installation from mailcow to Keepia Mail:
+Moving the reference installation from mailcow to Nuntius:
 [docs/operations/mailcow-migration.md](docs/operations/mailcow-migration.md)
 (a skeleton that grows with the milestones).
 

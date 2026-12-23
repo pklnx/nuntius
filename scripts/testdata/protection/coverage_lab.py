@@ -11,7 +11,7 @@ def run(lab, selected=None):
     directory.mkdir(mode=0o755)
     directory.chmod(0o755)
     signature = directory / "fixture.ndb"
-    signature.write_text("Keepia.Fixture.Coverage:0:*:496e697469616c2073796e746865746963207369676e6174757265\n")
+    signature.write_text("Nuntius.Fixture.Coverage:0:*:496e697469616c2073796e746865746963207369676e6174757265\n")
     signature.chmod(0o644)
     anchor = lab.start("olefy", ["python3", "/fixture/coverage_server.py"], mounts=[(ROOT, "/fixture")])
     scanner = lab.start("clamav", ["clamd", "--config-file=/fixture/clamd.conf"], network=anchor,

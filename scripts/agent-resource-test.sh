@@ -2,7 +2,7 @@
 # Maximum publication, durable retry, due renewal and slow/cancelled pulls.
 # Separate containers/cgroups, private-only agent networks, verified image IDs.
 set -euo pipefail
-: "${AGENT_IMAGE:?verified Keepia image ID required}"
+: "${AGENT_IMAGE:?verified Nuntius image ID required}"
 : "${AGENT_PROJECT:?existing full Compose namespace required}"
 : "${TEST_DATABASE_URL:?synthetic database URL required}"
 : "${CONTROL_GOMEMLIMIT:?actual Compose control Go memory limit required}"

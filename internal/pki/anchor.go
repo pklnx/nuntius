@@ -1,4 +1,4 @@
-// Package pki is Keepia Mail's certificate library (#96, CD11–CD17): the
+// Package pki is Nuntius's certificate library (#96, CD11–CD17): the
 // four trust anchors, the leaf profiles, issuing a leaf for a public key,
 // the revocation lists, and the checks that listeners and callers run on a
 // peer's certificate. It holds no keys of its own: internal/secrets keeps

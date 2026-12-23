@@ -1,7 +1,7 @@
 # Edge password reference vectors
 
 `testdata/sha-crypt-reference.c` is a test-only generator. It is never linked into
-Keepia or copied into an image. Checked-in JSON makes ordinary tests independent
+Nuntius or copied into an image. Checked-in JSON makes ordinary tests independent
 of a C compiler, Docker, libcrypt or a network connection.
 
 The generator calls the separately implemented **installed libxcrypt C core**,
@@ -140,7 +140,7 @@ Passwords are `short` for every mailbox except `unicode@` (`päss🔐`) and
 
 `scripts/edge-test.sh` runs the `TestDovecot*` and `TestEdgeDovecot*` tests
 with the Dovecot image Compose pins (`docker-compose.yml`) and the verified
-Keepia image as runtime root for the `nuntius` binary built from the
+Nuntius image as runtime root for the `nuntius` binary built from the
 checkout. The tests of the production `dovecot.conf` start it as Compose
 does since pklnx/nuntius#49 (`runtime_test.go`: 0:0 with CHOWN KILL SETGID
 SETUID SYS_CHROOT, read-only with the two tmpfs, `edge-vmail` and the auth

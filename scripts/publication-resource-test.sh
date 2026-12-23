@@ -2,7 +2,7 @@
 # Native part-1 resource fixture. Called by full Compose after verified images
 # and its isolated control network exist. Every benchmark owns/drops its DB.
 set -euo pipefail
-: "${PUBLICATION_IMAGE:?verified Keepia image ID required}"
+: "${PUBLICATION_IMAGE:?verified Nuntius image ID required}"
 : "${PUBLICATION_NETWORK:?existing control-private network required}"
 : "${PUBLICATION_PROJECT:?fixture namespace required}"
 : "${TEST_DATABASE_URL:?synthetic test database URL required}"

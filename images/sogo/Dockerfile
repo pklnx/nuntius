@@ -34,7 +34,7 @@ RUN --network=none --mount=type=bind,source=common/check-source,target=/tmp/chec
 # builds against it, and both are installed into /out for the image.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
 # Debian's Build-Depends of sope 5.12.1 and sogo 5.12.1 in trixie (M9),
-# except: default-libmysqlclient-dev (Keepia's database is Postgres, so the
+# except: default-libmysqlclient-dev (Nuntius's database is Postgres, so the
 # MySQL adaptor is not built), libsbjson-dev and libsope-dev (built here
 # from the SOPE tag), debhelper (no Debian package is made).
 # python-is-python3: SOGo's gen-saml2-exceptions.py starts with
@@ -114,7 +114,7 @@ RUN --network=none --mount=type=bind,from=build,source=/out,target=/tmp/out \
  && if [ -n "$missing" ]; then echo "missing shared libraries:" >&2; echo "$missing" >&2; exit 1; fi \
  && echo "every ELF file of SOPE and SOGo finds its shared libraries"
 
-# Keepia's own licence and the notices of what it contains (#16). The build
+# Nuntius's own licence and the notices of what it contains (#16). The build
 # context is images/, so images/common/ holds the copies of the repository's
 # LICENSE and NOTICE (scripts/notice-copies-test.sh keeps them equal).
 COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/nuntius/

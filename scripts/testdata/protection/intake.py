@@ -36,7 +36,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
             else:
-                self.reply(200, b"Keepia.Fixture.Updated:0:*:4b65657069612073796e74686574696320757064617465206d61726b6572\n")
+                self.reply(200, b"Nuntius.Fixture.Updated:0:*:4e756e746975732073796e74686574696320757064617465206d61726b6572\n")
             return
         if self.path == "/release":
             release.set()

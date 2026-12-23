@@ -14,11 +14,11 @@
 #   bash <checkout>/scripts/edge-bootstrap-test.sh <compose project>
 #
 # Needs go (to build the probe from the checkout), docker and jq; the
-# Keepia image is the one the project's configuration names (a verified ID
+# Nuntius image is the one the project's configuration names (a verified ID
 # in CI); nothing is built into an image or pulled.
 set -euo pipefail
 
-# edge_bootstrap_prepare <checkout> <project>: the project's Keepia image and
+# edge_bootstrap_prepare <checkout> <project>: the project's Nuntius image and
 # nuntius-edge's --edge-gate-ip, and the probe built from the checkout.
 edge_bootstrap_prepare() {
 	local config

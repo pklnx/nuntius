@@ -1,4 +1,4 @@
-// Package server is Keepia Mail's HTTP server. For now it answers the
+// Package server is Nuntius's HTTP server. For now it answers the
 // health endpoint only.
 package server
 
@@ -24,7 +24,7 @@ const (
 	shutdownTimeout = 10 * time.Second
 )
 
-// Server serves Keepia Mail's HTTP endpoints.
+// Server serves Nuntius's HTTP endpoints.
 type Server struct {
 	db  Pinger
 	log *slog.Logger

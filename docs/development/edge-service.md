@@ -152,7 +152,7 @@ payload or exception text:
 
 The JSON code comes from the `nuntius-dovecot` image, loaded as text from
 fixed root-owned paths and never through `package.path`: rxi/json.lua
-behind Keepia's adapter (`images/dovecot/json-adapter.lua`,
+behind Nuntius's adapter (`images/dovecot/json-adapter.lua`,
 [Dovecot source](dovecot-source.md)), which encodes only the request
 schema above and decodes only ASCII JSON strings; `nuntius.lua` scans the
 objects itself.
@@ -358,7 +358,7 @@ foreign recipients get `554` (no relay), also with the null sender.
 
 ## Compose service
 
-`nuntius-edge` (profile `edge`) runs the Keepia image as `edge
+`nuntius-edge` (profile `edge`) runs the Nuntius image as `edge
 --edge-gate-ip <edge-gate>` with uid 65532 and the supplementary groups
 2525 and 2526, a read-only root, `network_mode: none` (no interface but
 loopback; the health endpoint is loopback only), no capability,
@@ -810,7 +810,7 @@ disconnect), concurrent logins of one user, the counters and the close
 order. Tests wait for signals or a fake clock, never for time.
 
 `scripts/edge-postfix-test.sh` runs real Postfix against the real service
-(`nuntius edge` built from the checkout, inside the verified Keepia
+(`nuntius edge` built from the checkout, inside the verified Nuntius
 image) with synthetic signed replicas, `network=none` containers and no
 `DATA`. It checks `postmap` for all four maps and unauthenticated `RCPT`
 and relay replies through: no identity or replica (every map `TEMP`,
@@ -819,7 +819,7 @@ recipient semantics above); an alias with an unroutable target (451 as a
 whole, a healthy recipient 250); a publication past its store deadline
 (every map `TEMP`, every recipient 451, status `expired`); renewal; and a
 stopped and restarted service. CI runs it natively on amd64 and arm64 in
-the `compose` job with the verified Keepia, Postfix and Dovecot images:
+the `compose` job with the verified Nuntius, Postfix and Dovecot images:
 
 ```sh
 NUNTIUS_EDGE_TEST_IMAGE=sha256:<verified nuntius image ID> \

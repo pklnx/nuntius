@@ -584,7 +584,7 @@ Architecture and resource budget: [architecture.md](architecture.md).
 
 Every own image carries the repository's `LICENSE` and `NOTICE` in
 `/usr/share/doc/nuntius/` (#16): root-owned, the directory `0755`, the
-files `0644`. Keepia's context is the repository root; the other five build
+files `0644`. Nuntius's context is the repository root; the other five build
 from `images/`, which cannot reach it, so `images/common/LICENSE` and
 `NOTICE` are copies that `scripts/notice-copies-test.sh` keeps equal to the
 originals. Write `COPY --chmod=u=rwX,go=rX` for them: `--chmod=0644` would
@@ -597,7 +597,7 @@ release (#5):
 
 | Image | Dockerfile | Runs as | Health probe |
 |---|---|---|---|
-| `ghcr.io/pklnx/nuntius` (Keepia) | [`Dockerfile`](../../Dockerfile) | 65532, no capabilities | `nuntius healthcheck` (`/healthz` 200) |
+| `ghcr.io/pklnx/nuntius` (Nuntius) | [`Dockerfile`](../../Dockerfile) | 65532, no capabilities | `nuntius healthcheck` (`/healthz` 200) |
 | `ghcr.io/pklnx/nuntius-postfix` | [`images/postfix/Dockerfile`](../../images/postfix/Dockerfile) | root master with `CHOWN DAC_OVERRIDE FOWNER SETUID SETGID`, `chroot = n` everywhere | SMTP `220 ` greeting |
 | `ghcr.io/pklnx/nuntius-unbound` | [`images/unbound/Dockerfile`](../../images/unbound/Dockerfile) | 10053, no capabilities | `unbound-control status` |
 | `ghcr.io/pklnx/nuntius-olefy` | [`images/olefy/Dockerfile`](../../images/olefy/Dockerfile) | 10055, no capabilities | olefy's `PING` answered by `PONG` |
@@ -605,7 +605,7 @@ release (#5):
 | `ghcr.io/pklnx/nuntius-dovecot` (edge and store Dovecot, `edge-addresses`; pklnx/nuntius#38) | [`images/dovecot/Dockerfile`](../../images/dovecot/Dockerfile) | 1000:1000, no setuid or setgid file; edge Dovecot runs `nuntius-dovecot-start edge` as 0:0 with five capabilities (pklnx/nuntius#49) | IMAP `* OK ` and LMTP `220 ` greetings |
 
 Each Debian-based image lists its installed packages in
-`/usr/share/nuntius/packages.txt`; the Keepia image has none, because it is
+`/usr/share/nuntius/packages.txt`; the Nuntius image has none, because it is
 distroless static and installs no Debian packages.
 
 olefy's source is one pinned commit of HeinleinSupport/olefy (the project
@@ -816,7 +816,7 @@ replica with `scripts/edge-bootstrap-test.sh`
   has its memory limit (architecture section 9), a process limit
   (`pids_limit`), a protocol healthcheck, and fixed addresses; it listens only on them or on loopback
   (R-BIND-PRIVATE). Programs that read their address from the
-  environment or the command line (Keepia, Postgres, Valkey, memcached,
+  environment or the command line (Nuntius, Postgres, Valkey, memcached,
   rspamd, olefy, SOGo, and edge Dovecot through `import_environment`) keep
   a read-only root file system. Postfix, store Dovecot, ClamAV and Unbound
   read it only from their configuration, so a `configs:` entry with the
@@ -837,7 +837,7 @@ replica with `scripts/edge-bootstrap-test.sh`
 - **Logs** go to journald (`NUNTIUS_LOG_DRIVER`, `local` on a host without
   it); the host keeps them 30 days.
 - **Own image names:** `${NUNTIUS_<NAME>_IMAGE:-${NUNTIUS_REGISTRY}/nuntius-<name>:${NUNTIUS_VERSION}}`
-  (`NUNTIUS_IMAGE` for Keepia). The registry name is the tag `make images`
+  (`NUNTIUS_IMAGE` for Nuntius). The registry name is the tag `make images`
   gives; the variable in front replaces it with an image ID, which the
   `compose` job uses. An own image is never pinned by digest here, or
   `./nuntius` would pull it. Each also names its `build:` definition (the same as
@@ -972,13 +972,13 @@ used by the `compose` job.
 unchanged since `6c11065`); change it there first. Its `last` reads
 `.github/previous-release` while the repository has no `vX.Y.Z` tag; `base`
 never does. The header's example (1.7.1) is pklnx/archivum's own value;
-Keepia Mail's `.github/previous-release` holds 0.1.0, the last release
+Nuntius's `.github/previous-release` holds 0.1.0, the last release
 before this repository started with a fresh history (process.md,
 "Releases"). pklnx/archivum's `next-version-test.sh` is not vendored: its
 last sections test pklnx/archivum's own release-bundle and release-notes
 scripts, so it cannot pass here. Instead `scripts/version-policy-test.sh`
 (test 14) covers the `next`, `last`, `base`, `pr` and `summary` behaviour
-Keepia relies on, `.github/previous-release` included, besides the 0.x
+Nuntius relies on, `.github/previous-release` included, besides the 0.x
 rules of `scripts/version-policy.sh`.
 
 **Release scripts** (#27; `make release-scripts-test` in the `lint` job,

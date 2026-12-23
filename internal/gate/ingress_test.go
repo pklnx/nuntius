@@ -25,7 +25,7 @@ func sendCert(c *tls.Config, cert *tls.Certificate) *tls.Config {
 	return c
 }
 
-// craftClient is a client certificate of Keepia's profile with the
+// craftClient is a client certificate of Nuntius's profile with the
 // fields a test changes.
 func craftClient(t testing.TB, a *pki.Anchor, uri string, notBefore, notAfter time.Time, eku []x509.ExtKeyUsage) issued {
 	t.Helper()
