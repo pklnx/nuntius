@@ -1,4 +1,4 @@
 # Labels applied automatically to pull requests by .github/workflows/labeler.yml.
 db-migration:
   - changed-files:
-      - any-glob-to-any-file: internal/store/migrations/**
+      - any-glob-to-any-file: [internal/store/migrations/**, .github/workflows/labeler.yml]
