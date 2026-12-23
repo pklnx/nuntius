@@ -381,11 +381,11 @@ generation.
 
 Today's order (pklnx/nuntius#40, 2026-12-23):
 
-| Step | Local arm64 (OrbStack) | CI amd64 and arm64 | Result |
-|---|---|---|---|
-| K = 1 (g0's generation old, g1 current) | 305.9 MB = 76.0 %, 59 pids, tmpfs 6.2 MiB | taken from the CI job `compose`, not entered yet | pass (local) |
-| Kick-then-reload (435 users of generation 0 in 9 `proxyKick` calls, reload at once, generation 0 drained 4 ms after the reload, all 435 logged in again) | 308.7 MB = 76.7 %, 72 pids, tmpfs 10.4 MiB; 12 pinned login processes | taken from the CI job `compose`, not entered yet | pass (local) |
-| Next M2 step without the kick (K = 2) | 402.6 MB = 99.99 %, 104 pids | taken from the CI job `compose`, not entered yet | fail (counter-proof) |
+| Step | CI amd64 (run 51351203674) | CI arm64 (run 51351203674) | Local arm64 (OrbStack) | Result |
+|---|---|---|---|---|
+| K = 1 (g0's generation old, g1 current) | 292.4 MB = 72.6 %, 59 pids, tmpfs 6.2 MiB; `kernel` 14.7 MB, `sock` 38.9 MB | 287.0 MB = 71.3 %, 57 pids, tmpfs 6.2 MiB; `kernel` 14.0 MB, `sock` 39.5 MB | 305.9 MB = 76.0 %, 59 pids, tmpfs 6.2 MiB | pass |
+| Kick-then-reload (435 users of generation 0 in 9 `proxyKick` calls, reload at once, generation 0 drained 3–9 ms after the reload, all 435 logged in again) | 296.3 MB = 73.6 %, 71 pids, tmpfs 10.4 MiB; 11 pinned login processes | 296.8 MB = 73.7 %, 72 pids, tmpfs 10.4 MiB; 12 pinned login processes | 308.7 MB = 76.7 %, 72 pids, tmpfs 10.4 MiB; 12 pinned login processes | pass |
+| Next M2 step without the kick (K = 2) | 402.5 MB = 99.95 %, 103 pids | 400.8 MB = 99.5 %, 105 pids | 402.6 MB = 99.99 %, 104 pids | fail (counter-proof) |
 
 The fixture's clients log in again after the reload. Real clients reconnect at
 once: in the native apply test (N10) 0 of 2 kicked clients landed in the new
@@ -633,7 +633,5 @@ auth-client burst without and with a warm-up, and auth-worker
 
 - amd64: the CI job `compose` runs the same script; its figures are added here
   from that run.
-- Kick-then-reload with the reload right after the kick on amd64, and on arm64
-  with kernel and socket memory charged: CI.
 - A freshly built image in CI: the local run used images built from this tree
   with `check-image-pins -bake-local`.
