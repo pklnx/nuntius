@@ -22,6 +22,12 @@ const AdvisoryWaitQuery = `SELECT EXISTS (SELECT 1 FROM pg_locks
 	WHERE locktype = 'advisory' AND classid::bigint = $1 AND objid::bigint = 0 AND objsubid = 2 AND NOT granted
 	AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`
 
+// AdvisoryWaitersQuery is true while at least $2 backends wait for the
+// advisory lock ($1, 0) in the two-int4 form (AdvisoryWaitQuery).
+const AdvisoryWaitersQuery = `SELECT count(*) >= $2 FROM pg_locks
+	WHERE locktype = 'advisory' AND classid::bigint = $1 AND objid::bigint = 0 AND objsubid = 2 AND NOT granted
+	AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
+
 // WaitFor returns once query, run on obs, is true: a state the database
 // shows (go-tests.md), such as LockWaitQuery. It fails the test at once if
 // done delivers first (the waiter got through without waiting), and after

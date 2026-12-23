@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pklnx/nuntius/internal/store"
 	"github.com/pklnx/nuntius/internal/testwait"
 )
 
@@ -168,6 +169,69 @@ func TestServerConfigureCommandRefusals(t *testing.T) {
 			t.Fatal("CLI usage refusal changed durable state")
 		}
 	}
+}
+
+// The operator corrects the address of an active store: a call that leaves out
+// an address names the option for each way on, and those options work.
+func TestServerConfigureActiveStore(t *testing.T) {
+	c := newCLIDB(t)
+	t.Setenv("NUNTIUS_MESH_PREFIXES", configureMesh)
+	t.Setenv("NUNTIUS_EDGE_PRIVATE_PREFIXES", configureEdge)
+	ctx, cancel := context.WithTimeout(t.Context(), testwait.Limit(t))
+	defer cancel()
+	if _, err := c.st.CreateServer(ctx, "mail", []string{"store"}); err != nil {
+		t.Fatal(err)
+	}
+	configure := func(args ...string) (int, string) {
+		t.Helper()
+		code, out, msg := configureCLI(t, c, append([]string{"server", "configure", "mail"}, args...)...)
+		if (code == exitOK) != (out == "configured mail\n") {
+			t.Fatalf("exit=%d out=%q", code, out)
+		}
+		return code, msg
+	}
+	want := func(v4, v6 string) {
+		t.Helper()
+		var got4, got6, state string
+		if err := c.conn.QueryRow(ctx, `SELECT coalesce(host(gate_ipv4),''),coalesce(host(gate_ipv6),''),state FROM stores`).Scan(&got4, &got6, &state); err != nil {
+			t.Fatal(err)
+		}
+		if got4 != v4 || got6 != v6 || state != "active" {
+			t.Fatalf("store is %q %q %s, want %q %q active", got4, got6, state, v4, v6)
+		}
+	}
+	refuse := func(exit int, part string, args ...string) {
+		t.Helper()
+		before := configureSnapshot(t, c)
+		if code, msg := configure(args...); code != exit || !strings.Contains(msg, part) {
+			t.Fatalf("%v: exit=%d error=%q, want %d with %q", args, code, msg, exit, part)
+		}
+		if configureSnapshot(t, c) != before {
+			t.Fatalf("%v: refused call changed durable state", args)
+		}
+	}
+	accept := func(args ...string) {
+		t.Helper()
+		if code, msg := configure(args...); code != exitOK {
+			t.Fatalf("%v: exit=%d error=%q", args, code, msg)
+		}
+	}
+	accept("--store-gate-ipv4", "10.20.0.2", "--store-gate-ipv6", "fd00:20::2")
+	if err := c.st.SetStoreState(ctx, "mail.store.nuntius.internal", store.StoreActive); err != nil {
+		t.Fatal(err)
+	}
+	refuse(exitFailed, "--remove-store-gate-ipv4", "--store-gate-ipv6", "fd00:20::3")
+	refuse(exitFailed, "--remove-store-gate-ipv6", "--store-gate-ipv4", "10.20.0.3")
+	refuse(exitUsage, "set and removed", "--store-gate-ipv4", "10.20.0.3", "--store-gate-ipv6", "fd00:20::2", "--remove-store-gate-ipv4")
+	refuse(exitUsage, "set and removed", "--store-gate-ipv4", "10.20.0.2", "--store-gate-ipv6", "fd00:20::3", "--remove-store-gate-ipv6")
+	refuse(exitFailed, "the last one cannot be removed", "--remove-store-gate-ipv4", "--remove-store-gate-ipv6")
+	want("10.20.0.2", "fd00:20::2")
+	accept("--store-gate-ipv4", "10.20.0.2", "--store-gate-ipv6", "fd00:20::3")
+	want("10.20.0.2", "fd00:20::3")
+	accept("--store-gate-ipv4", "10.20.0.2", "--remove-store-gate-ipv6")
+	want("10.20.0.2", "")
+	accept("--store-gate-ipv6", "fd00:20::4", "--remove-store-gate-ipv4")
+	want("", "fd00:20::4")
 }
 
 func TestConfigureAllocationPrefixes(t *testing.T) {

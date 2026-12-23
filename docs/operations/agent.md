@@ -74,6 +74,56 @@ After a long control outage, public-list recovery can restore strict agent TLS.
 It does not refresh an already-published consumer replica: the edge continues to
 enforce its original signed deadline independently of agent/control health.
 
+## Store addresses
+
+`server configure` on control sets the address at which every edge reaches a
+store's gate:
+
+```sh
+nuntius server configure mail-one --store-gate-ipv4 172.29.8.30
+```
+
+**Every edge must accept the address of every store.** The `--mesh-net` of each
+edge must contain it, both the agent's and the edge gate's. Check this before you
+set or change an address, and also before a store becomes active for the first
+time. Control checks an address only against its own `NUNTIUS_MESH_PREFIXES`, not
+against the edges.
+
+- If the agent's `--mesh-net` does not contain the address of an active store, the
+  agent refuses the whole publication (`agent publication refused`). That edge then
+  takes no updates **for any store**: new mailboxes are unknown there and their mail
+  is rejected, and changed passwords and disabled mailboxes do not arrive.
+- If only the gate's `--mesh-net` does not contain it, the gate refuses the new
+  route file and keeps its old routes, for every store.
+
+Correct the address, or the edge's `--mesh-net`, to end this.
+
+**Correct a wrong address** with the same command. This also works for an active
+store with mailboxes. For an active store, give every address it has, also those
+that do not change:
+
+```sh
+nuntius server configure mail-one --store-gate-ipv4 172.29.8.31 --store-gate-ipv6 fd00:8::30
+```
+
+- A call that leaves out an address the store has is refused, and the message names
+  that address. To remove one, say so with `--remove-store-gate-ipv4` or
+  `--remove-store-gate-ipv6`, and give the other one. The last address cannot be
+  removed.
+- If a store has both, the edges use only the IPv4 address.
+- The open connections of this store close once when an edge applies the change;
+  clients connect again. Postfix retries a delivery that was in progress. If the
+  connection broke just after the store saved a mail, that mail can arrive twice.
+- A wrong address cuts off the whole store. Its users cannot log in, and its mail
+  waits on the edges for up to 7 days, then it bounces. The same command corrects
+  it. Mail and logins do not go to another store at that address, because the edge
+  checks the name in the gate's certificate.
+
+**Swap the addresses of two stores** in three calls, because an address can belong
+to only one store: move the first store to a free third address, then the second
+store to the first one's old address, then the first store to the second one's old
+address. Both stores are unreachable for part of that time.
+
 ## Postfix volume messages
 
 The agent writes the Postfix volume on an edge and logs these on stderr with

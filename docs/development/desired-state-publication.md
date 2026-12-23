@@ -122,10 +122,31 @@ configuration, audit or revision change, including a combined store/edge update.
 
 A configured store is created in joining state and receives the lowest available
 four-port base in 20000..29996 before initial health. P, P+1 and P+2 route to
-7143, 7110 and 7024; P+3 is unused. Same-value retries preserve state. Active
-store routing and published edge identity changes are refused. The wider database
-format permits aligned bases through 65532; that does not widen publication's
-approved allocation range.
+7143, 7110 and 7024; P+3 is unused. Same-value retries preserve state. The wider
+database format permits aligned bases through 65532; that does not widen
+publication's approved allocation range.
+
+The command may correct the gate addresses of a store, also of an active one with
+mailboxes (pklnx/nuntius#43). Port, gate name and state stay; the command has no
+option for them. The new address must be free and inside the mesh allocation: an
+address of another store, also of one on a removed server, is `already exists`.
+
+- For an active store, a call that sets or removes a store address must cover every
+  address the store has now: give it again, or remove it with
+  `--remove-store-gate-ipv4` or `--remove-store-gate-ipv6`. A call that leaves one
+  out is refused, and the message names it. Otherwise a correction of the IPv6
+  address would silently drop a working IPv4 address. A call with only
+  `--edge-gate-ipv4` does not touch the store.
+- A joining store has no route yet, so for it an address that is left out is
+  removed, as before.
+- The last address cannot be removed. The same address cannot be set and removed in
+  one call.
+- When the address of an existing store changes, the audit row `server.configure`
+  has the store's `state` and the addresses `old_gate_ipv4`, `old_gate_ipv6`,
+  `gate_ipv4` and `gate_ipv6` (empty for none).
+
+Changes of a published edge identity are refused. If one call changes both a store
+address and a published edge address, nothing is written.
 
 An edge identity becomes immutable when a successful publication captures that
 edge's configured address. A durable per-edge marker is committed with the source,
@@ -217,7 +238,8 @@ joining configuration, SAN binding, other-generation DER substitution,
 unprepared CA changes, daily readiness/restart and stable source/hash behavior.
 Configuration regressions cover private/public/family/allocation boundaries,
 same-value retries, duplicate store addresses, role refusal, joining allocation
-and active-address immutability. Revision exhaustion tests cover ordinary writes,
+and address changes of active stores: the next publication's routes, addresses
+left out or removed, concurrent calls and a swap. Revision exhaustion tests cover ordinary writes,
 both PKI write APIs and bootstrap; logical-generation and each anchor's CRL exhaustion preserve
 the committed head, publication and all signed lists, including after restart.
 Schema acceptance now exercises every new table, constraint pairs and whole

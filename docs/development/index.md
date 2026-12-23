@@ -46,8 +46,8 @@ make build   # bin/nuntius
 Commands: `serve` (migrate, create or load the [control
 secrets](#control-secrets), write the [control gate's
 bundle](#the-control-gates-bundle), then answer `GET /healthz`),
-`migrate`, `migrate status`, [`server add`, `server token`, `server
-remove`, `server list`](#servers-and-join-tokens), [`secrets export`,
+`migrate`, `migrate status`, [`server add`, `server configure`, `server
+token`, `server remove`, `server list`](#servers-and-join-tokens), [`secrets export`,
 `secrets restore`, `secrets status`](#export-restore-and-status),
 `healthcheck`, `--version`, and the [operator CLI](#operator-cli)
 (`group`, `domain`, `alias-domain`, `mailbox`, `alias`, `send-as`).
@@ -296,6 +296,9 @@ locked state above.
   accepts the service list only if the pinned anchor signed it
   (`join.VerifyFetchedLists`), checks the leaf against it, and only then
   sends the token and its CSR.
+- **`./nuntius server configure <name>`** sets the server's gate addresses. It may
+  also correct the address of an active store
+  ([Operator configuration](desired-state-publication.md#operator-configuration)).
 - **`./nuntius server remove <name>`** revokes every certificate of the server
   (`cessationOfOperation`), invalidates its tokens, sets `removed_at` and
   reissues all four lists, in one READ COMMITTED transaction that locks the

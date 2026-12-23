@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 
@@ -16,6 +17,10 @@ import (
 type DesiredConfig struct {
 	StoreIPv4, StoreIPv6, EdgeIPv4 netip.Addr
 	Mesh, EdgePrivate              []netip.Prefix
+	// RemoveStoreIPv4 and RemoveStoreIPv6 take that address away from the
+	// store. A call that changes an active store must give or remove every
+	// address the store has.
+	RemoveStoreIPv4, RemoveStoreIPv6 bool
 }
 
 func inAllocation(a netip.Addr, family4 bool, ps []netip.Prefix) bool {
@@ -34,7 +39,12 @@ func inAllocation(a netip.Addr, family4 bool, ps []netip.Prefix) bool {
 }
 
 // ConfigureServer allocates a joining store's route before any health report.
-// Active routing and already published edge identity are immutable here.
+// It may also correct the gate addresses of an active store, with or without
+// mailboxes; the gate name, the port and the state stay. For an active store
+// it refuses a call that leaves out an address the store has, unless the call
+// removes that address explicitly: an address must never disappear by
+// accident. A store always keeps at least one address. An already published
+// edge identity is immutable here.
 func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfig) error {
 	if c.EdgeIPv4.IsValid() && !c.EdgeIPv4.IsPrivate() {
 		return ErrRefused
@@ -42,8 +52,12 @@ func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfi
 	if !inAllocation(c.StoreIPv4, true, c.Mesh) || !inAllocation(c.StoreIPv6, false, c.Mesh) || !inAllocation(c.EdgeIPv4, true, c.EdgePrivate) {
 		return ErrRefused
 	}
-	if !c.StoreIPv4.IsValid() && !c.StoreIPv6.IsValid() && !c.EdgeIPv4.IsValid() {
+	removes := c.RemoveStoreIPv4 || c.RemoveStoreIPv6
+	if !c.StoreIPv4.IsValid() && !c.StoreIPv6.IsValid() && !c.EdgeIPv4.IsValid() && !removes {
 		return ErrRefused
+	}
+	if c.RemoveStoreIPv4 && c.StoreIPv4.IsValid() || c.RemoveStoreIPv6 && c.StoreIPv6.IsValid() {
+		return fmt.Errorf("a store gate address cannot be set and removed in one call: %w", ErrRefused)
 	}
 	return s.write(ctx, "server.configure", func(ctx context.Context, q *db.Queries) (audit, error) {
 		a := audit{object: name}
@@ -57,7 +71,7 @@ func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfi
 		if sv.RemovedAt.Valid {
 			return a, ErrRefused
 		}
-		hasStore := c.StoreIPv4.IsValid() || c.StoreIPv6.IsValid()
+		hasStore := c.StoreIPv4.IsValid() || c.StoreIPv6.IsValid() || removes
 		if hasStore && !slices.Contains(sv.Roles, "store") || c.EdgeIPv4.IsValid() && !slices.Contains(sv.Roles, "edge") {
 			return a, ErrRefused
 		}
@@ -92,6 +106,14 @@ func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfi
 			if len(rows) > 1 {
 				return a, ErrRefused
 			}
+			if len(rows) == 1 && rows[0].State == StoreActive {
+				if err := checkNoAddressLeftOut(name, rows[0], c); err != nil {
+					return a, err
+				}
+			}
+			if !c.StoreIPv4.IsValid() && !c.StoreIPv6.IsValid() {
+				return a, fmt.Errorf("the store of %s needs at least one gate address, the last one cannot be removed: %w", name, ErrRefused)
+			}
 			gateName := name + ".store.nuntius.internal"
 			if len(rows) == 0 {
 				port, err := q.AllocateEgressPort(ctx)
@@ -114,9 +136,6 @@ func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfi
 				if addrEqual(r.GateIpv4, c.StoreIPv4) && addrEqual(r.GateIpv6, c.StoreIPv6) && r.EgressPort != nil {
 					return a, nilIfChanged(changed)
 				}
-				if r.State == StoreActive {
-					return a, ErrRefused
-				}
 				port := r.EgressPort
 				if port == nil {
 					v, e := q.AllocateEgressPort(ctx)
@@ -132,12 +151,38 @@ func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfi
 				if err != nil {
 					return a, err
 				}
+				old := mailStore(r.ID, name, r.GateName, r.GateIpv4, r.GateIpv6, r.EgressPort, r.State, r.CreatedAt)
+				a.details = map[string]any{
+					"state":         r.State,
+					"old_gate_ipv4": addrText(old.GateIPv4), "old_gate_ipv6": addrText(old.GateIPv6),
+					"gate_ipv4": addrText(c.StoreIPv4), "gate_ipv6": addrText(c.StoreIPv6),
+				}
 				changed = true
 			}
 		}
 		return a, nilIfChanged(changed)
 	})
 }
+
+// checkNoAddressLeftOut refuses a change of the active store r of the server
+// name that neither gives nor removes an address the store has now.
+func checkNoAddressLeftOut(name string, r db.Store, c DesiredConfig) error {
+	for _, f := range []struct {
+		family, option string
+		old            *netip.Addr
+		given, removed bool
+	}{
+		{"IPv4", "ipv4", r.GateIpv4, c.StoreIPv4.IsValid(), c.RemoveStoreIPv4},
+		{"IPv6", "ipv6", r.GateIpv6, c.StoreIPv6.IsValid(), c.RemoveStoreIPv6},
+	} {
+		if f.old != nil && !f.given && !f.removed {
+			return fmt.Errorf("the active store of %s has the %s gate address %s, which this call leaves out: repeat it with --store-gate-%s, or remove it with --remove-store-gate-%s: %w",
+				name, f.family, f.old, f.option, f.option, ErrRefused)
+		}
+	}
+	return nil
+}
+
 func addrEqual(a *netip.Addr, b netip.Addr) bool {
 	return a == nil && !b.IsValid() || a != nil && *a == b
 }
