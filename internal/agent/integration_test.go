@@ -581,9 +581,12 @@ func TestAgentChangedGenerationReportsImmediately(t *testing.T) {
 	}
 	var count int
 	var low, high int64
+	// The reports carry evidence since pklnx/nuntius#41: the agent's own role is
+	// healthy with a complete publication, edge and store are not_ready, because
+	// no Dovecot, Postfix or nuntius-edge runs here.
 	var truthful bool
 	must(t, f.st.PublicationTransaction(f.ctx, func(ctx context.Context, tx *store.PublicationTx) error {
-		return tx.Tx.QueryRow(ctx, `SELECT count(*),coalesce(min(generation),0),coalesce(max(generation),0),coalesce(bool_and(NOT healthy AND error_code='configuration_incomplete'),false) FROM agent_status WHERE role IN ('agent','edge','store')`).Scan(&count, &low, &high, &truthful)
+		return tx.Tx.QueryRow(ctx, `SELECT count(*),coalesce(min(generation),0),coalesce(max(generation),0),coalesce(bool_and(healthy=(role='agent') AND error_code=CASE WHEN role='agent' THEN '' ELSE 'not_ready' END),false) FROM agent_status WHERE role IN ('agent','edge','store')`).Scan(&count, &low, &high, &truthful)
 	}))
 	if count != 3 || low != generation || high != generation || !truthful {
 		t.Fatal("changed generation report was throttled or claimed health")

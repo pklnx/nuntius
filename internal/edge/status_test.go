@@ -65,7 +65,7 @@ func getStatus(t *testing.T, path, raw string) (int, Status, *http.Response) {
 	// A refusal's body is not read: after an oversize header the server
 	// closes with unread input, which resets the connection.
 	if r.StatusCode == 200 {
-		b, err := io.ReadAll(io.LimitReader(r.Body, maxStatusBytes+1))
+		b, err := io.ReadAll(io.LimitReader(r.Body, MaxStatusBytes+1))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +165,7 @@ func TestStatusRefusedCandidateKeepsGenerationAndDigest(t *testing.T) {
 			t.Fatalf("%s candidate applied", name)
 		}
 		code, st, _ := getStatus(t, path, statusGet)
-		if code != 200 || st.Ready || st.RefusalCode != refusalCandidateRefused || st.AppliedGeneration == nil || *st.AppliedGeneration != 2 || st.ReplicaSHA256 != applied || st.StoreDeadline != before.StoreDeadline {
+		if code != 200 || st.Ready || st.RefusalCode != RefusalCandidateRefused || st.AppliedGeneration == nil || *st.AppliedGeneration != 2 || st.ReplicaSHA256 != applied || st.StoreDeadline != before.StoreDeadline {
 			t.Fatalf("%s: %+v", name, st)
 		}
 		if got := f.s.mapReply([]byte("mailboxes one@example.test")); got != "OK 1" {
@@ -198,7 +198,7 @@ func TestStatusReplicaFileRefusal(t *testing.T) {
 	if err := f.l.Reload(dir); err == nil {
 		t.Fatal("writable replica loaded")
 	}
-	if st := f.s.status(); st.Ready || st.RefusalCode != refusalCandidateRefused || *st.AppliedGeneration != 1 {
+	if st := f.s.status(); st.Ready || st.RefusalCode != RefusalCandidateRefused || *st.AppliedGeneration != 1 {
 		t.Fatalf("unreadable file not refused: %+v", st)
 	}
 }
@@ -213,25 +213,25 @@ func TestStatusExpiredWaitingAndStopped(t *testing.T) {
 		t.Fatalf("ready before the deadline: %+v", st)
 	}
 	f.clock.set(deadline)
-	if st := f.s.status(); st.Ready || st.RefusalCode != refusalExpired || *st.AppliedGeneration != 1 {
+	if st := f.s.status(); st.Ready || st.RefusalCode != RefusalExpired || *st.AppliedGeneration != 1 {
 		t.Fatalf("at the deadline: %+v", st)
 	}
 	if f.l.Load([]byte("{}")) == nil {
 		t.Fatal("invalid candidate applied")
 	}
-	if st := f.s.status(); st.RefusalCode != refusalCandidateRefused {
+	if st := f.s.status(); st.RefusalCode != RefusalCandidateRefused {
 		t.Fatalf("refusal precedence: %+v", st)
 	}
 	f.s.stopped.Store(true)
-	if st := f.s.status(); st.Ready || st.RefusalCode != refusalStopped {
+	if st := f.s.status(); st.Ready || st.RefusalCode != RefusalStopped {
 		t.Fatalf("stopped: %+v", st)
 	}
 	fresh := newService(f.clock, f.id.EdgeGateIP)
-	if st := fresh.status(); st.Ready || st.RefusalCode != refusalWaiting || st.AppliedGeneration != nil {
+	if st := fresh.status(); st.Ready || st.RefusalCode != RefusalWaiting || st.AppliedGeneration != nil {
 		t.Fatalf("no identity: %+v", st)
 	}
 	fresh.identity.Store(int32(identityRefused))
-	if st := fresh.status(); st.RefusalCode != refusalIdentityRefused {
+	if st := fresh.status(); st.RefusalCode != RefusalIdentityRefused {
 		t.Fatalf("refused identity: %+v", st)
 	}
 }
@@ -264,11 +264,11 @@ func TestStatusRequestAdmission(t *testing.T) {
 func TestStatusResponseBound(t *testing.T) {
 	g := uint64(math.MaxUint64)
 	m := uint64(math.MaxUint64)
-	st := Status{Schema: 1, AppliedGeneration: &g, ReplicaSHA256: strings.Repeat("f", 64), RefusalCode: refusalCandidateRefused, StoreDeadline: "9999-12-31T23:59:59Z",
+	st := Status{Schema: 1, AppliedGeneration: &g, ReplicaSHA256: strings.Repeat("f", 64), RefusalCode: RefusalCandidateRefused, StoreDeadline: "9999-12-31T23:59:59Z",
 		Counters: Counters{AuthRequests: m, AuthOK: m, AuthFailed: m, AuthTempfail: m, ClosesClientFirst: m, ClosesServerIdle: m, QueueFull: m}}
 	b, err := json.Marshal(st)
-	if err != nil || maxStatusBytes != 4096 || len(b) > maxStatusBytes {
-		t.Fatalf("largest status %d bytes, bound %d", len(b), maxStatusBytes)
+	if err != nil || MaxStatusBytes != 4096 || len(b) > MaxStatusBytes {
+		t.Fatalf("largest status %d bytes, bound %d", len(b), MaxStatusBytes)
 	}
 }
 

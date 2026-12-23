@@ -81,6 +81,18 @@ type candidate struct {
 	edgeNeeds needInput
 	// postfixSet is the Postfix volume's file set, in list order.
 	postfixSet []postfixContent
+	// observed holds the gates observed in this pass.
+	observed map[Volume]bool
+}
+
+// bundleSHA256 is the manifest's digest of one role bundle.
+func (c *candidate) bundleSHA256(kind string) string {
+	for _, b := range c.manifest.Bundles {
+		if b.Kind == kind {
+			return b.SHA256
+		}
+	}
+	return ""
 }
 
 // buildEdgeSet renders the edge set once every role is validated (design 2):

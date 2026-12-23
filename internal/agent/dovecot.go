@@ -49,7 +49,7 @@ const (
 	markerBound   = 10 * time.Second
 )
 
-// Dovecot status codes for part 5's reports.
+// Dovecot status codes; the report uses them (report.go).
 const (
 	DovecotApplied      = "applied"
 	DovecotPending      = "pending"
@@ -63,7 +63,7 @@ const (
 )
 
 // DovecotStatus is the in-memory outcome of the last apply step of one volume
-// (part 5 reports it). Healthy is false for every persistent cause until the
+// (report.go uses it). Healthy is false for every persistent cause until the
 // cause clears.
 type DovecotStatus struct {
 	Code    string

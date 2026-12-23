@@ -13,20 +13,22 @@ import (
 
 // Status socket bounds (gate-style admission, edge-service.md "Status socket").
 const (
-	maxStatusBytes       = 4 << 10
 	maxStatusConnections = 4
 	maxStatusRequests    = 2
 	statusDeadline       = 2 * time.Second
 )
 
-// Refusal codes of status schema 1.
+// MaxStatusBytes bounds the status answer; the agent's reader uses it too.
+const MaxStatusBytes = 4 << 10
+
+// Refusal codes of status schema 1, and its number.
 const (
-	refusalWaiting           = "waiting"
-	refusalIdentityRefused   = "identity_refused"
-	refusalCandidateRefused  = "candidate_refused"
-	refusalExpired           = "expired"
-	refusalStopped           = "stopped"
-	statusSchema             = 1
+	RefusalWaiting           = "waiting"
+	RefusalIdentityRefused   = "identity_refused"
+	RefusalCandidateRefused  = "candidate_refused"
+	RefusalExpired           = "expired"
+	RefusalStopped           = "stopped"
+	StatusSchema             = 1
 	statusDeadlineTimeLayout = time.RFC3339
 )
 
@@ -60,15 +62,15 @@ type Counters struct {
 // latches the store deadline even if its timer has not run yet). Precedence:
 // stopped, identity_refused, candidate_refused, expired, waiting.
 func (s *service) status() Status {
-	st := Status{Schema: statusSchema, Counters: s.counters.snapshot()}
+	st := Status{Schema: StatusSchema, Counters: s.counters.snapshot()}
 	l := s.loader.Load()
 	switch {
 	case s.stopped.Load():
-		st.RefusalCode = refusalStopped
+		st.RefusalCode = RefusalStopped
 	case l == nil && identityState(s.identity.Load()) == identityRefused:
-		st.RefusalCode = refusalIdentityRefused
+		st.RefusalCode = RefusalIdentityRefused
 	case l == nil:
-		st.RefusalCode = refusalWaiting
+		st.RefusalCode = RefusalWaiting
 	}
 	if l == nil {
 		return st
@@ -85,13 +87,13 @@ func (s *service) status() Status {
 	}
 	switch {
 	case r.Refused:
-		st.RefusalCode = refusalCandidateRefused
+		st.RefusalCode = RefusalCandidateRefused
 	case !r.Loaded:
-		st.RefusalCode = refusalWaiting
+		st.RefusalCode = RefusalWaiting
 	case r.Expired:
-		st.RefusalCode = refusalExpired
+		st.RefusalCode = RefusalExpired
 	case !r.StoreReady:
-		st.RefusalCode = refusalWaiting
+		st.RefusalCode = RefusalWaiting
 	default:
 		st.Ready = true
 	}
@@ -117,7 +119,7 @@ func (s *service) statusHandler() http.Handler {
 			return
 		}
 		b, err := json.Marshal(s.status())
-		if err != nil || len(b) > maxStatusBytes {
+		if err != nil || len(b) > MaxStatusBytes {
 			http.Error(w, "status_refused", http.StatusServiceUnavailable)
 			return
 		}
