@@ -45,7 +45,7 @@ base_dir_size=32m
 # override it while developing.
 gate_mem=${RELOAD_GATE_MEM:-256m}
 gate_gomemlimit=${RELOAD_GATE_GOMEMLIMIT:-192MiB}
-p="nuntius-reload-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+p="${NUNTIUS_TEST_PREFIX:-nuntius-reload}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 failures=0
 containers=()
 volumes=()
@@ -894,13 +894,15 @@ m2_step() {
 }
 
 # M2: K = 1…5 old generations holding sessions over their login processes.
-# m2_kick_then_reload: the agent's rule (maintainer, #2, 2026-12-06). With
-# g0's generation old and g1's current, the next reload would pin a second
-# old generation; instead every session of the old generation is kicked
-# first (by generation, from the classification), the generation drains,
-# then the reload. The kicked clients log in again into the new generation.
+# m2_kick_then_reload: the agent's rule for a need reload (maintainer, #2,
+# 2026-12-06, and #40, Q2 (a)). With g0's generation old and g1's current, the
+# next reload would pin a second old generation; instead every session of the
+# old generation is kicked (by generation, from the classification) and the
+# reload follows at once. Then the old generation must drain; if it does not,
+# it is kicked once more, which is an error. The kicked clients log in again.
 # Criteria: K stays 1 (no process of the kicked generation left), the M2
-# gates hold, g1's sessions survive, every kicked client logs in again.
+# gates hold (memory peak ≤ 90 % of the limit), g1's sessions survive, every
+# kicked client logs in again.
 m2_kick_then_reload() {
 	local rc=0 kicked imap pop3 gens
 	sctl edge '{"cmd":"window"}' >/dev/null
@@ -918,14 +920,16 @@ m2_kick_then_reload() {
 		echo "kick-then-reload: kicked $(val "$kicked" .kicked), want every live g0 session ($live0)"
 		rc=1
 	fi
+	reload_to edge || { echo "kick-then-reload: edge marker"; rc=1; }
 	if r=$(sctl edge '{"cmd":"wait-gen-gone","gen":0,"timeout":120}'); then
-		result "M2 kick-then-reload: generation 0 drained after $(val "$r" .seconds)s"
+		result "M2 kick-then-reload: generation 0 drained $(val "$r" .seconds)s after the reload"
 	else
-		echo "kick-then-reload: generation 0 stays: $(head -c 1000 <<<"$r")"
+		echo "kick-then-reload: generation 0 stays after the reload; kicked once more: $(head -c 1000 <<<"$r")"
+		ctl '{"cmd":"kick-gen","gen":0}' >/dev/null || true
+		sctl edge '{"cmd":"wait-gen-gone","gen":0,"timeout":120}' >/dev/null || echo "kick-then-reload: generation 0 stays after the second kick"
 		rc=1
 	fi
 	ctl '{"cmd":"close","group":"g0"}' >/dev/null || true
-	reload_to edge || { echo "kick-then-reload: edge marker"; rc=1; }
 	reload_to store || { echo "kick-then-reload: store marker"; rc=1; }
 	imap=$(val "$kicked" -c '.imap // []')
 	pop3=$(val "$kicked" -c '.pop3 // []')
