@@ -20,9 +20,10 @@ round give:
   (#2, 2026-12-06): keep these limits with a budget of one old generation.
   Before a reload, if an older generation still holds sessions, the agent
   kicks that generation's sessions first, then reloads** (#39, #40). M2
-  requires K_old ≥ 1 and measures kick-then-reload: in CI on arm64 K = 1
-  peaks at 71.5 % of 384 MiB and kick-then-reload at 73.9 %, while the next
-  M2 step without the kick reaches 99.99 %. This replaces the plan's budget
+  requires K_old ≥ 1 and measures kick-then-reload: locally on arm64 K = 1
+  peaks at 76.0 % of 384 MiB and kick-then-reload in today's order (reload
+  right after the kick, #40) at 76.7 %, while the next M2 step without the
+  kick reaches 99.99 %. This replaces the plan's budget
   p ≤ K_old − 2 with K_old ≥ 3.
 - **M1: the failed logins after an edge reload are a Dovecot 2.4.5 auth
   limit.** The auth process opens up to 16 auth-worker connections even when
@@ -374,20 +375,35 @@ and after them); once old, every login process of the generation must hold
 a session and at least 10 must remain. Then the kick-then-reload step
 (kicked count equal to g0's live sessions, every g1 user still in `who`).
 Since pklnx/nuntius#40 (Q2 (a)) it reloads right after the kick and then
-checks that generation 0 drained; the figures below waited for the drain
-before the reload. Last comes
-the next M2 step without the kick as the counter-proof. Not measured
-at Q2's ceiling of 16 login processes per generation.
+checks that generation 0 drained. Last comes the next M2 step without the kick
+as the counter-proof. Not measured at Q2's ceiling of 16 login processes per
+generation.
 
-| Step | CI amd64 (run 47690339866) | CI arm64 (runs 47681505464, 47690339866) | Local arm64 (OrbStack) | Result |
+Today's order (pklnx/nuntius#40, 2026-12-23):
+
+| Step | Local arm64 (OrbStack) | CI amd64 and arm64 | Result |
+|---|---|---|---|
+| K = 1 (g0's generation old, g1 current) | 305.9 MB = 76.0 %, 59 pids, tmpfs 6.2 MiB | taken from the CI job `compose`, not entered yet | pass (local) |
+| Kick-then-reload (435 users of generation 0 in 9 `proxyKick` calls, reload at once, generation 0 drained 4 ms after the reload, all 435 logged in again) | 308.7 MB = 76.7 %, 72 pids, tmpfs 10.4 MiB; 12 pinned login processes | taken from the CI job `compose`, not entered yet | pass (local) |
+| Next M2 step without the kick (K = 2) | 402.6 MB = 99.99 %, 104 pids | taken from the CI job `compose`, not entered yet | fail (counter-proof) |
+
+The fixture's clients log in again after the reload. Real clients reconnect at
+once: in the native apply test (N10) both kicked clients were back before the
+reload and so in the replaced generation, not in the new one. They keep that
+generation alive, and the next need reload kicks them again.
+
+**Before pklnx/nuntius#40, superseded:** the step waited until generation 0 had
+drained and only then reloaded.
+
+| Step (old order) | CI amd64 (run 47690339866) | CI arm64 (runs 47681505464, 47690339866) | Local arm64 (OrbStack) | Result |
 |---|---|---|---|---|
 | K = 1 (g0's generation old, g1 current) | 291.5 MB = 72.4 %, 58 pids; `kernel` 14.5 MB, `sock` 39.5 MB | 288.1–288.7 MB = 71.5–71.7 %, 57–58 pids, tmpfs 6.2 MiB; `kernel` 14.0–14.2 MB, `sock` 38.8–40.5 MB | 320.7 MB = 79.7 %, 75 pids | pass |
 | Kick-then-reload (435 users of generation 0 in 9 `proxyKick` calls, generation 0 drained, reload, all 435 logged in again) | 301.8 MB = 75.0 %, 73 pids; g1's generation kept 13 pinned login processes | 296.3–297.6 MB = 73.6–73.9 %, 72 pids, tmpfs 10.4 MiB; 12 pinned login processes | 301.2 MB = 74.8 %, 72 pids | pass |
 | Next M2 step without the kick (K = 2) | 402.7 MB = 100 %, 105 pids, 3 OOM kills | 400.7–402.6 MB = 99.5–99.99 %, 104–105 pids | 402.6 MB = 99.99 %, 104 pids | fail (counter-proof) |
 
 OrbStack does not charge kernel and socket memory to the cgroup (`kernel`
-and `sock` read 0 locally), the runners' kernels do; the local column
-therefore omits them.
+and `sock` read 0 locally), the runners' kernels do; the local columns
+therefore omit them, and the limit has to be judged on the CI figures.
 
 **The fixture's gates (finding for #44).** In CI the edge gate, at the
 production-like 32 MiB with `GOMEMLIMIT 24MiB`, was gone after the K = 1
@@ -553,7 +569,7 @@ Each mutation made the named check fail; after the restore the check passed.
 | One session misattributed (edge and store) | M4 classification names the session | passes |
 | `proxyKick` with a probe that wrongly expects survival | kick check (3 sessions ended) | passes |
 | N1: same-size rewrite without raising the mtime | M3d: old password still used (`AUTHENTICATIONFAILED` for the new one) | used after raising the mtime by 1 s |
-| Next M2 step without kicking the older generation (third fix round) | M2 gates: edge peak 99.99 % of 384 MiB with two old generations (CI arm64 and local) | kick-then-reload: 73.9 % (CI arm64), 74.8 % (local), one old generation |
+| Next M2 step without kicking the older generation (third fix round) | M2 gates: edge peak 99.99 % of 384 MiB with two old generations (CI arm64 and local) | kick-then-reload: 76.7 % (local arm64, reload right after the kick), one old generation |
 
 The plan's wrong-key and missing-key refusals pass when the request keeps its
 connection; with `Connection: close` the check records the documented hang
@@ -613,6 +629,7 @@ auth-client burst without and with a warm-up, and auth-worker
 
 - amd64: the CI job `compose` runs the same script; its figures are added here
   from that run.
-- M2 and kick-then-reload at the new edge limits on amd64: CI.
+- Kick-then-reload with the reload right after the kick on amd64, and on arm64
+  with kernel and socket memory charged: CI.
 - A freshly built image in CI: the local run used images built from this tree
   with `check-image-pins -bake-local`.
