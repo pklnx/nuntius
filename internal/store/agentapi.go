@@ -14,6 +14,8 @@ import (
 // AgentTx permits bounded reads and observational status only. Its caller must
 // lock and authorize the current server using PKI before selecting/writing rows.
 // Unlike a source writer this takes no desired-state lock, audit or notification.
+// Setting a store active is a source write: ActivateStore in a transaction of
+// its own (PKIWriteChanged), never here.
 type AgentTx struct {
 	PKI *PKITx
 	tx  pgx.Tx
@@ -98,8 +100,14 @@ func (t *PKITx) CurrentCertificate(ctx context.Context, id int64, purpose string
 	return der, err
 }
 
-// PKIWriteChanged performs authenticated issuance with an idempotent no-change
-// result. A false changed result rolls back and produces neither audit nor G.
+// StoreJoining tells whether the server has a store that is still joining. It
+// takes no lock: it only decides whether an activation is worth an attempt.
+func (t *AgentTx) StoreJoining(ctx context.Context, serverID int64) (bool, error) {
+	return t.PKI.q.ServerStoreJoining(ctx, serverID)
+}
+
+// PKIWriteChanged performs an agent's authenticated source write (issuance,
+// store activation) with an idempotent no-change result. A false changed result rolls back and produces neither audit nor G.
 func (s *Store) PKIWriteChanged(ctx context.Context, action string, fn func(context.Context, *PKITx) (string, map[string]any, bool, error)) error {
 	return s.write(ctx, action, func(ctx context.Context, q *db.Queries) (audit, error) {
 		object, details, changed, err := fn(ctx, &PKITx{q: q})
