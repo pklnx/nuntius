@@ -90,8 +90,11 @@ waits.
 - WARN `the loaded set must be replaced; its next reload does not wait for old
   sessions` (with `need`): the certificate edge Dovecot has loaded is revoked
   or ends within 72 h, or a trust anchor changed. The agent kicks the sessions
-  of the older generation (INFO `kicked old sessions`) and reloads at once;
-  those clients reconnect. Nothing to do.
+  from before the last reload (INFO `kicked old sessions`) and reloads at
+  once; those clients reconnect. Sessions opened since the last reload stay
+  and go on using the replaced certificate. The store gate ends that: for a
+  revoked certificate once it has the new revocation list, otherwise when the
+  certificate expires. Nothing to do.
 - WARN `a kick failed` or `the kicks did not finish in time`: the reload goes
   on, and the agent checks for left-over sessions afterwards.
 - ERROR `sessions of an old generation are left after the reload`, `remnants
@@ -127,6 +130,12 @@ waits.
   Dovecot's anvil process has a new pid under the same Dovecot start, so it
   lost its session table and kicks would miss sessions. Normal reloads wait
   until edge Dovecot is restarted; a needed one is a forced close (above).
+  If this appears during a needed reload, the agent closes right away, also
+  when the new set was loaded already: the cause of the forced close then
+  ends in `(seen after the reload)`.
+- WARN `the session state is unknown; the next pass probes again` (with
+  `cause`): the check after a start of edge Dovecot got no usable answer. The
+  agent repeats it on every pass. If it persists, read edge Dovecot's log.
 - ERROR `who refused by the doveadm API …`, `process status refused …` or
   `reload refused by the doveadm API …`: the allowlist lacks a command the
   agent needs, or (`the key is not loaded`) Dovecot has not loaded the

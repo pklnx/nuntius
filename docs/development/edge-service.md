@@ -552,10 +552,11 @@ and kick type A is self-reported: a compromised login process can answer
 a kick as done without closing the session. A forged pid lets a kick
 signal any uid 1000 process, anvil itself included; the master restarts
 it, but a restarted anvil has an empty `who` and sessions open across it
-can no longer be kicked until they end. So a kick is best effort, and a
-revocation that must hold uses the forced close unconditionally: doveadm
-`stop`, which ends the container, and its restart policy starts it again
-(pklnx/nuntius#40). With `stop` in the edge allowlist, the API key and the
+can no longer be kicked until they end. So a kick is best effort. The forced
+close does not depend on login processes: doveadm `stop` ends the container,
+and its restart policy starts it again (pklnx/nuntius#40). Today only a need
+reload of edge Dovecot's own certificate set can use it; mailbox revocations
+that must hold are planned to use it unconditionally and do not yet. With `stop` in the edge allowlist, the API key and the
 doveadm socket's group together mean "restart edge Dovecot". The bounds: only
 the agent holds both; the store's allowlist has no `stop`; the agent closes
 at most once per 60 s, only for a need reload whose old generation it cannot

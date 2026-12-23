@@ -269,7 +269,9 @@ unhealthy and no decision.
 | set written, before `set_written` | the next number is above it; a new set |
 | `set_written` | pointer names the target: `pointer_written`; else write the pointer |
 | pointer renamed, before `pointer_written` | reads the pointer first: `pointer_written`, probe |
-| the kick of a need reload, before `reload_sent` | probe (table); the decision runs again and kicks what is old now |
+| the kick of a need reload, before `reload_sent` | probe (table); the decision runs again, compares anvil with the journaled baseline and kicks what is old now |
+| `reload_sent` of a need reload, before `observed` | the previous marker: the decision runs again; the target marker: the check after the reload runs again, anvil included |
+| `close_sent` of a close after the reload, before its pointer rename | the pointer still names the loaded marker: write the new one, then as below |
 | `close_sent`, before or after `stop`, or during the outage | the target marker: observed; no Dovecot: wait, never `stop`; another marker: `stop` again once `close_at` is 60 s old (at most one extra restart per crash) |
 | `pointer_written`, `reload_sent` | probe (table); a pointer at the previous set is the deferral rollback (`pointer_written`) or the refused rollback (`reload_sent`) |
 | rollback pointer written | the rollback record, failed set kept |
@@ -285,7 +287,8 @@ it with a WARN. An anvil pid other than the journaled baseline under the
 same S defers it with an ERROR until S changes ("anvil restarted"). Refusals
 of `who`, `processStatus` or `reload` by the allowlist and 401 are logged at
 ERROR once and make the role unhealthy; on the edge `who` and `processStatus`
-are probed at start and after every new S even with nothing pending. On both
+are probed at start and after every new S even with nothing pending, on every
+pass until both answer. On both
 roles a new S clears a persistent cause (the role is healthy again) until a
 probe or a reload sees it again; a cause recorded without a greeting (no S)
 clears on the next greeting. The
@@ -304,16 +307,34 @@ no need. Neither old sessions nor the 60 s spacing hold a need reload back:
    same users' sessions from other addresses survive. A name outside the
    address grammar never goes into a mask: its address is kicked alone. Above
    20 addresses the names go without addresses. The phase ends after 10 s.
-3. After the target marker under the same S, sessions of neither the replaced
+   A kick that fails without a refusal is a WARN; steps 3 and 4 follow.
+3. After the kicks `processStatus` gives `reload_pids` and anvil's pid. An
+   anvil other than the one of the decision had an empty table for the rest
+   of the kicks: forced close instead of the reload, and the same when the
+   answer is refused or unusable. An unreachable API sends neither: the
+   pointer stays and the next pass decides again.
+4. After the target marker under the same S, sessions of neither the replaced
    generation (`reload_pids`) nor the current one are kicked once more; what
-   is left after 10 s is an ERROR.
+   is left after 10 s is an ERROR. Every answer counts only with the baseline's
+   anvil. With another one the check ends in a forced close (Q3 (c)), although
+   the reload has run: `who` can no longer show whether an old generation is
+   left, and until a restart every normal reload would wait and every need
+   would be a forced close anyway. If `who` fails to the end, anvil's pid alone
+   decides; if that is unknown too, it is an ERROR and the reload stands, since
+   step 3 has confirmed the kicks and the next decision compares anvil again.
+   Within 60 s of the last close the record stays in `reload_sent` until the
+   close may be sent.
+
+A need reload ends the sessions of the generation before the loaded one. The
+sessions of the loaded generation keep the replaced leaf until they end or the
+store gate closes them (once it has the list, or at the leaf's expiry).
 
 | Cause | Normal reload | Need reload |
 |---|---|---|
 | old sessions, known | deferred | kick, reload |
 | `who` or `processStatus` too large or malformed, a row without an IP | deferred, WARN | forced close |
 | a name outside the grammar with an IP | deferred, WARN | that address is kicked alone |
-| anvil restarted under the same S | deferred, ERROR, unhealthy | forced close |
+| anvil restarted under the same S | deferred, ERROR, unhealthy | forced close, also when it restarts during the kicks or is seen after the reload |
 | `who` or `processStatus` refused | no reload, ERROR, unhealthy | forced close |
 | `proxyKick` refused | normal rule, ERROR, unhealthy | forced close, also without old sessions |
 | `reload` refused, 401 | no reload, ERROR, unhealthy | the same; no forced close (a 401 refuses `stop` too) |
@@ -325,18 +346,25 @@ journaled; (4) `stop`. A dropped connection, a timeout and an answer all count
 as sent. The target marker is the proof: no reload is sent in `close_sent`, so
 only a restart loads the new pointer. Then the record is observed and the anvil
 baseline and the persistent causes start again, even when S and the pids
-repeat. The outage (no greeting or no API within 10 s) only tells a stop
+repeat. A close after the reload cannot be proven by the marker that is loaded
+already: its `close_sent` names the same set with a new marker and the loaded
+one as the previous, and only then is the pointer renamed. The outage (no greeting or no API within 10 s) only tells a stop
 without effect (ERROR, sent again after 60 s) from a Dovecot that does not
 come back (ERROR after 60 s, "check the restart policy"; never a `stop` while
 it is unreachable). At most one forced close per 60 s, across agent restarts.
 A refused `stop` puts the pointer back byte for byte without a reload, observed
 at the previous set, unhealthy; the next try is under a new S or an hour later.
+After the reload that is the new set, so no need is left and nothing is tried
+again; the role stays unhealthy ("anvil restarted") until S changes.
 `stop` has no safe probe, so a missing allowlist entry shows only then.
 `proxyKick` is probed at start and after every new S with a user that cannot
 exist and 0.0.0.0/32.
 
-**Limit:** the anvil baseline is journaled by the first pass that sees a new
-S. An anvil restart between Dovecot's start and that pass is not noticed.
+**Limit:** the anvil baseline is journaled by the first pass that gets anvil's
+pid under a new S, also when `who` fails in it. An anvil restart between
+Dovecot's start and that pass is not noticed. A normal reload does not compare
+anvil again between its decision and the reload: a restart there hides only
+sessions of the generation that may stay, and the next decision sees it.
 
 **Flags:** `--edge-dovecot-api` and `--store-dovecot-api` (default
 `/run/nuntius/<volume>-api/doveadm.sock`), `--edge-dovecot-imap` and
@@ -371,7 +399,8 @@ session passes with the renewed one (N2), deferral by an old-generation
 session (N4), a refused set (N5), a reload that arrives after its rollback
 (N5b), an anvil restart between the pointer write and the reload and a refused
 set after it (N5c), the API key (N7), a need reload (N10), an anvil restart
-between two agent runs (N11) and the forced close (N12), also with an
+between two agent runs (N11) and the forced close (N12), also when anvil
+restarts right after the kicks or right before the reload is sent, and with an
 allowlist without `stop`. N3 writes `users` and `master` as the agent's
 writer does, not through `publishStoreData`, and does not change the master
 password (TestUsersUnchangedNotWritten and TestUsersMtimeRaise cover the

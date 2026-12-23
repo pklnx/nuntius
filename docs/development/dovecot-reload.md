@@ -388,9 +388,13 @@ Today's order (pklnx/nuntius#40, 2026-12-23):
 | Next M2 step without the kick (K = 2) | 402.6 MB = 99.99 %, 104 pids | taken from the CI job `compose`, not entered yet | fail (counter-proof) |
 
 The fixture's clients log in again after the reload. Real clients reconnect at
-once: in the native apply test (N10) both kicked clients were back before the
-reload and so in the replaced generation, not in the new one. They keep that
-generation alive, and the next need reload kicks them again.
+once: in the native apply test (N10) 0 of 2 kicked clients landed in the new
+generation, in two independent runs. Both were back before the reload and so
+in the replaced generation, whose leaf is the one being replaced. The plan had
+expected most of them in the new one. The cost: these users are kicked once
+more at the next need reload, and until they leave, normal reloads wait. The
+generation budget holds, because the replaced generation is the one that may
+stay.
 
 **Before pklnx/nuntius#40, superseded:** the step waited until generation 0 had
 drained and only then reloaded.

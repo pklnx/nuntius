@@ -630,10 +630,12 @@ These risks are accepted by the maintainer: M1 (comment
   a compromised login process can drop a session from `who`
   (`DISCONNECT`) or answer a kick as done without closing it. A forged
   pid there lets a kick signal any uid 1000 process, anvil itself
-  included, which empties `who`. So a kick is best effort: a revocation
-  that must hold uses the forced close unconditionally (doveadm `stop`:
-  the container ends and its restart policy starts it again; section 5,
-  "Dovecot reload and apply"). Lateral paths stay from the login chroot to vmail
+  included, which empties `who`. So a kick is best effort. The forced
+  close (doveadm `stop`: the container ends and its restart policy starts
+  it again; section 5, "Dovecot reload and apply") does not depend on
+  login processes. Today only a need reload of edge Dovecot's own
+  certificate set can use it; mailbox revocations that must hold are
+  planned to use it unconditionally and do not yet. Lateral paths stay from the login chroot to vmail
   processes: `login/stats-writer` (stats), `login/dns-client`
   (dns-client) and `login/login` (the auth process, which takes the
   login processes' authentication requests); a defect in one of them
@@ -929,10 +931,11 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   connection to anvil (`anvil-connect-limit`, kick type A; not the
   per-pid admin sockets), which needs the high-performance login mode
   (`client_limit > 1`, `mail_max_userip_connections > 0`); after a kick
-  the agent checks for an anvil restart (N18) before it relies on it, and
-  a revocation that must hold (a disabled mailbox, a changed password)
-  uses the forced close (doveadm `stop`) unconditionally: login processes
-  report kicks themselves (N18). On
+  the agent checks for an anvil restart (N18) before it relies on it.
+  Login processes report kicks themselves (N18), so a mailbox revocation
+  that must hold (a disabled mailbox, a changed password) is planned to
+  use the forced close (doveadm `stop`) unconditionally; it does not yet.
+  On
   the edge `nuntius.conf` is as privileged as `dovecot.conf`: from the
   first reload on the master takes its settings from the `config`
   process, which reads it (measured: a `service imap-login` block there
@@ -995,8 +998,14 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
   never loaded, so it cannot trigger the key promotion early. A probe that
   login processes do not serve is a handoff to #44. No greeting
   means no decision (`pending`): S, the anvil baseline and the persistent
-  causes need it. A greeting without the Nuntius marker (no set of ours
-  loaded) has no S; the decision then skips the anvil guard.
+  causes need it. A greeting without the Nuntius marker has no S. While no
+  anvil baseline is journaled, no set of ours was loaded, and the decision
+  goes on without the anvil guard; once there is one, such a greeting means
+  no decision (`pending`, unhealthy). So a compromised login process that
+  greets without the marker, or not at all, holds a need reload back for as
+  long as it does so. One that shows the old marker after a forced close
+  hides the proof, and the agent sends `stop` again every 60 s. The remedy
+  for both is the probe of #44.
 - **Normal reloads** (a new set without a need) wait for a known edge
   state: `who`, then `processStatus` (`imap-login`, `pop3-login`, `anvil`);
   a session whose login pid is not a current login pid belongs to an old
@@ -1012,10 +1021,17 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
 - **Need reloads** wait neither for old sessions nor for the 60 s spacing.
   The agent classifies the sessions as above, kicks the old generation's
   (user, IP) pairs right before the reload, and afterwards kicks once more
-  what belongs to neither the replaced nor the new generation.
+  what belongs to neither the replaced nor the new generation. An empty
+  `who` counts only while anvil is the one of the baseline, so the agent
+  compares anvil's pid again after the kicks and after the reload.
+  A need reload ends the sessions of the generation before the loaded one.
+  Those of the loaded generation go on using the replaced leaf until they
+  end or the store gate closes them: when it has the list that revokes the
+  leaf, or at the leaf's expiry.
 - **Forced close** (maintainer, Q3 (c)): when a need reload cannot identify
-  or kick the old generation (state unknown, anvil restarted, `who`,
-  `processStatus` or `proxyKick` refused), the agent writes the pointer,
+  or kick the old generation (state unknown, anvil restarted before,
+  during or after the kicks, `who`, `processStatus` or `proxyKick`
+  refused), the agent writes the pointer,
   journals `close_sent` and calls doveadm `stop`. The root master ends, the
   container with it, and Docker's restart policy (`unless-stopped`; `stop`
   exits 0, so `on-failure` would not do) starts it with the new set. Every
@@ -1028,7 +1044,8 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
   has no `stop`; the agent closes at most once per 60 s and only for a need
   reload whose old generation it cannot identify or kick; it logs every close
   at ERROR. A compromised login process that forges `who` rows or kills anvil
-  can turn a pending need reload into one such restart, but cannot block it.
+  can turn a pending need reload into one such restart, but cannot block it
+  that way. Through the greeting it can do more ("The greeting path" above).
 - **`stop` refused:** the pointer goes back byte for byte, nothing reloads,
   the role is unhealthy, and the agent tries again under a new S or hourly.
   Until the allowlist is fixed, a revoked or expiring leaf stays loaded.
