@@ -228,13 +228,20 @@ func timeText(t *time.Time) string {
 
 func newServerConfigureCmd(o options) *cobra.Command {
 	var v4, v6, edge string
-	cmd := &cobra.Command{Use: "configure <name>", Short: "Configure operator-owned gate addresses and allocate a joining store route", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	var remove4, remove6 bool
+	cmd := &cobra.Command{Use: "configure <name>", Short: "Set a server's gate addresses: allocate a store's route or correct its address", Long: "Sets the gate addresses of the server <name>. The first call for a store server also allocates its route.\n" +
+		"A later call may correct the address of a store, also of an active one with mailboxes. For an active store\n" +
+		"every address it has must be given again or be removed with --remove-store-gate-ipv4 or\n" +
+		"--remove-store-gate-ipv6; the last address cannot be removed. A published edge address cannot change.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		if v4 != "" && remove4 || v6 != "" && remove6 {
+			return usagef("a store gate address cannot be set and removed in one call")
+		}
 		e, err := openCLI(cmd.Context(), o)
 		if err != nil {
 			return err
 		}
 		defer e.st.Close()
-		c := store.DesiredConfig{}
+		c := store.DesiredConfig{RemoveStoreIPv4: remove4, RemoveStoreIPv6: remove6}
 		for _, p := range []struct {
 			raw string
 			dst *netip.Addr
@@ -261,6 +268,8 @@ func newServerConfigureCmd(o options) *cobra.Command {
 	}}
 	cmd.Flags().StringVar(&v4, "store-gate-ipv4", "", "store gate IPv4 in configured mesh")
 	cmd.Flags().StringVar(&v6, "store-gate-ipv6", "", "store gate IPv6 in configured mesh")
+	cmd.Flags().BoolVar(&remove4, "remove-store-gate-ipv4", false, "remove the store's gate IPv4 (the last address cannot be removed)")
+	cmd.Flags().BoolVar(&remove6, "remove-store-gate-ipv6", false, "remove the store's gate IPv6 (the last address cannot be removed)")
 	cmd.Flags().StringVar(&edge, "edge-gate-ipv4", "", "edge gate IPv4 in configured edge-private allocation")
 	return cmd
 }
