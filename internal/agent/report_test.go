@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/pklnx/nuntius/internal/agentprotocol"
 	"github.com/pklnx/nuntius/internal/edge"
 	"github.com/pklnx/nuntius/internal/store"
@@ -584,11 +586,15 @@ func TestChangedStoreFilesUnhealthy(t *testing.T) {
 	}
 }
 
-// replaceFile puts another file in the place of name, as a restore does.
+// replaceFile puts another file in the place of name, as a restore does, with
+// the old file's group: a Dovecot volume's is only an extra group of the test.
 func replaceFile(t *testing.T, dir, name, content string, mode os.FileMode) {
 	t.Helper()
+	var old unix.Stat_t
+	must(t, unix.Lstat(filepath.Join(dir, name), &old))
 	tmp := filepath.Join(filepath.Dir(dir), "replacement")
 	must(t, os.WriteFile(tmp, []byte(content), 0o600))
+	must(t, os.Chown(tmp, -1, int(old.Gid)))
 	must(t, os.Chmod(tmp, mode))
 	must(t, os.Rename(tmp, filepath.Join(dir, name)))
 }
