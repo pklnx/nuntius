@@ -68,6 +68,11 @@ func (n *native) needPhase(phase string) {
 		if err != nil || g.Marker != p.Marker || g.Start != p.Start || !bytes.Equal(n.pointer(EdgeDovecot), before) || n.a.DovecotStatus(EdgeDovecot).Code != DovecotApplyFailed {
 			t.Fatalf("after the late reload: greeting %+v (%v), status %+v", g, err, n.a.DovecotStatus(EdgeDovecot))
 		}
+		// The refused set stays until the next set write: its reload could
+		// still have arrived before the rollback (late acceptance).
+		if _, err := os.Stat(filepath.Join(n.dir(EdgeDovecot), "sets", strconv.FormatUint(r.FailedSet, 10))); err != nil {
+			t.Fatalf("the refused set is gone: %v", err)
+		}
 	case "anvil-before-reload": // N5c
 		n.untilNoOld()
 		before, p := n.pointer(EdgeDovecot), n.rec(EdgeDovecot)
@@ -340,8 +345,12 @@ func (n *native) classify() sessionState {
 	n.t.Helper()
 	api, err := n.a.dovecotAPI(EdgeDovecot, n.pointerKey(EdgeDovecot))
 	must(n.t, err)
-	st, err := (&apply{a: n.a, v: EdgeDovecot, api: api}).classifySessions(context.Background())
-	must(n.t, err)
+	var st sessionState
+	// Right after a reload Dovecot may reset a connection to its API.
+	n.until("the session state", func() bool {
+		st, err = (&apply{a: n.a, v: EdgeDovecot, api: api}).classifySessions(context.Background())
+		return err == nil
+	})
 	return st
 }
 

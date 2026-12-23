@@ -114,6 +114,8 @@ cleanup() {
 	for c in "${containers[@]}"; do bounded 30 docker rm -f -v "$c" >/dev/null 2>&1; done
 	# serve ends by itself once its container is gone.
 	[ -z "$server" ] || wait "$server" 2>/dev/null
+	# A hold that serve was still in may have created the holder again.
+	bounded 30 docker rm -f -v "$p-holder" >/dev/null 2>&1
 	for c in "${volumes[@]}"; do bounded 30 docker volume rm "$c" >/dev/null 2>&1 || rc=1; done
 	for c in "${networks[@]}"; do bounded 30 docker network rm "$c" >/dev/null 2>&1 || rc=1; done
 	[ ! -f "$tmp/agent.test" ] || unlink "$tmp/agent.test"

@@ -282,7 +282,9 @@ func newNative(t *testing.T) *native {
 		must(t, err)
 		n.ips[v] = ip
 	}
-	n.restart()
+	if os.Getenv("NUNTIUS_DOVECOT_APPLY_PHASE") != "hold" {
+		n.restart() // the holder runs beside an agent, which holds the journal
+	}
 	return n
 }
 
