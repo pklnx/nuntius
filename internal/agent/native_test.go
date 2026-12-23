@@ -426,9 +426,14 @@ func BenchmarkAgentNativeRevocation(b *testing.B) {
 	}
 	mode := os.Getenv("AGENT_NATIVE_REVOCATION")
 	fmt.Printf("agent native kicks: mode=%s entries=%d bytes=%d newest=%d groups=%v journal_bytes=%d\n", mode, len(set), len(file), newest, groups, len(raw))
-	want := map[string]int{"strip": 20000, "bound": 20000, "check": maxKicks}[mode]
-	if len(set) != want || newest != 20000 {
-		b.Fatalf("%d entries, %d of the newest G; want %d and 20000", len(set), newest, want)
+	// The last G adds 10,000 users the full waiting group does not have, so
+	// that group becomes "every user" at its oldest and newest G.
+	wantSet, wantNewest := 20000, 20000
+	if mode == "check" {
+		wantSet, wantNewest = 2*maxKickUsers+2, 0
+	}
+	if len(set) != wantSet || newest != wantNewest {
+		b.Fatalf("%d entries, %d of the newest G; want %d and %d", len(set), newest, wantSet, wantNewest)
 	}
 	switch mode {
 	case "strip":

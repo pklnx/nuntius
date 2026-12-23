@@ -789,7 +789,8 @@ and every second mailbox is replaced by one with a new address. The third proces
 (`upgrade`) starts with a journal without a revocation record, so it compares a
 maximum baseline with a maximum candidate, and is cancelled like the second one.
 The fourth (`restored`) starts with a kick set at its bound,80,000 entries and
-1,920,017 bytes, and must merge20,000 more. Between the processes
+1,920,017 bytes, and must merge20,000 more; half of them are new names, so the
+waiting group becomes "every user". Between the processes
 `BenchmarkAgentNativeRevocation` checks the set the last one left and prepares the
 journal, with no agent running and outside the measured cgroups.
 The refusal phase proves RO write refusal/retry: the edge gate's material is read-only, so its first write fails after the store gate, the store's data and the store Dovecot step; the edge gate, the replica and the edge Dovecot step are withheld and G stays pending. The next phase retries the reserved edge gate on its now writable, still pristine volume; injected fsync-error semantics
