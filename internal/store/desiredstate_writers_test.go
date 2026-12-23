@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -142,6 +143,7 @@ func desiredWriterCounts(t *testing.T, d *testDB) [2]int64 {
 
 func TestDesiredWriterCategoryAtomicity(t *testing.T) {
 	addr := func(local string) store.Address { return store.Address{LocalPart: local, Domain: "example.org"} }
+	configured := store.DesiredConfig{StoreIPv4: netip.MustParseAddr("10.20.0.2"), Mesh: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")}}
 	cases := []struct {
 		name string
 		run  func(context.Context, *testDB, fixture) error
@@ -210,6 +212,9 @@ func TestDesiredWriterCategoryAtomicity(t *testing.T) {
 		{"store-routing", func(ctx context.Context, d *testDB, f fixture) error {
 			return d.st.SetStoreRouting(ctx, f.joiningGate, store.GateRouting{EgressPort: 20000})
 		}},
+		{"active-store-address", func(ctx context.Context, d *testDB, _ fixture) error {
+			return d.st.ConfigureServer(ctx, "srv4", store.DesiredConfig{StoreIPv4: netip.MustParseAddr("10.20.0.3"), Mesh: configured.Mesh})
+		}},
 		{"pki-audited", func(ctx context.Context, d *testDB, f fixture) error {
 			return d.st.PKIWrite(ctx, "fixture.join", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, error) {
 				return "srv2", nil, tx.SetServerJoined(ctx, f.srv2, time.Now())
@@ -220,6 +225,10 @@ func TestDesiredWriterCategoryAtomicity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newTestDB(t)
 			f := seed(t, d)
+			if tc.name == "active-store-address" {
+				must(t, d.st.ConfigureServer(context.Background(), "srv4", configured))
+				must(t, d.st.SetStoreState(context.Background(), "srv4.store.nuntius.internal", store.StoreActive))
+			}
 			before, counts := desiredWriterSnapshot(t, d), desiredWriterCounts(t, d)
 			notifications := connect(t, d.url)
 			exec(t, notifications, "LISTEN nuntius_desired_state; LISTEN desired_writer_barrier")
@@ -341,13 +350,20 @@ func TestDesiredUnauditedWriterRollbackAndExclusions(t *testing.T) {
 }
 
 func TestDesiredWritersLockBeforeBusinessRowsAndCRL(t *testing.T) {
-	for _, kind := range []string{"ordinary", "pki-audited", "pki-transaction", "bootstrap"} {
+	for _, kind := range []string{"ordinary", "active-store-address", "pki-audited", "pki-transaction", "bootstrap"} {
 		t.Run(kind, func(t *testing.T) {
 			d := newTestDB(t)
 			ctx, cancel := context.WithTimeout(context.Background(), testwait.Limit(t))
 			defer cancel()
 			_, err := d.st.CreateServer(ctx, "edge-one", []string{"edge"})
 			must(t, err)
+			configured := store.DesiredConfig{StoreIPv4: netip.MustParseAddr("10.20.0.2"), Mesh: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")}}
+			if kind == "active-store-address" {
+				_, err := d.st.CreateServer(ctx, "store-one", []string{"store"})
+				must(t, err)
+				must(t, d.st.ConfigureServer(ctx, "store-one", configured))
+				must(t, d.st.SetStoreState(ctx, activeGate, store.StoreActive))
+			}
 			ss, err := d.st.LockSecrets(ctx, true, shortTimeout)
 			must(t, err)
 			defer ss.Close(context.Background())
@@ -358,6 +374,9 @@ func TestDesiredWritersLockBeforeBusinessRowsAndCRL(t *testing.T) {
 				switch kind {
 				case "ordinary":
 					done <- d.st.SetServerRoles(ctx, "edge-one", []string{"edge", "store"})
+				case "active-store-address":
+					configured.StoreIPv4 = netip.MustParseAddr("10.20.0.3")
+					done <- d.st.ConfigureServer(ctx, "store-one", configured)
 				case "pki-audited":
 					done <- d.st.PKIWrite(ctx, "fixture.join", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, error) {
 						sv, err := tx.LockServer(ctx, "edge-one", true)
