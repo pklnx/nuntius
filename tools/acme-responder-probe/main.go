@@ -135,12 +135,8 @@ func check(dir string, addresses []string) error {
 	name, acme := c.Certificates[0].Name, publictls.ACMEProtocol
 	for _, a := range addresses {
 		for _, v := range c.Certificates {
-			state, _, err := dial(a, v.Name, acme)
-			if err != nil {
+			if _, err := dialVerified(a, v, acme); err != nil {
 				return fmt.Errorf("%s: %s: %w", a, v.Name, err)
-			}
-			if state.NegotiatedProtocol != acme || len(state.PeerCertificates) != 1 || acmefixture.Certificate(v.Name, state.PeerCertificates[0].Raw) != v {
-				return fmt.Errorf("%s: %s: not the challenge's certificate over %s", a, v.Name, acme)
 			}
 		}
 		refused := []struct {
@@ -154,7 +150,7 @@ func check(dir string, addresses []string) error {
 			{"no name", "192.0.2.1", []string{acme}},
 		}
 		for _, r := range refused {
-			if _, cert, err := dial(a, r.name, r.protocols...); err == nil || cert {
+			if cert, err := dialVerified(a, publictls.ChallengeCertificate{Name: r.name}, r.protocols...); err == nil || cert {
 				return fmt.Errorf("%s: %s was answered", a, r.what)
 			}
 		}
@@ -163,15 +159,23 @@ func check(dir string, addresses []string) error {
 	return nil
 }
 
-func dial(address, name string, protocols ...string) (state tls.ConnectionState, cert bool, err error) {
+// dialVerified completes a handshake only if the server shows exactly the
+// certificate want. System roots cannot check it: it is self-signed and has a
+// critical extension that Go does not know. cert says whether any was shown.
+func dialVerified(address string, want publictls.ChallengeCertificate, protocols ...string) (cert bool, err error) {
 	c, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", address, &tls.Config{
-		ServerName: name, NextProtos: protocols, MinVersion: tls.VersionTLS12,
-		InsecureSkipVerify: true, //nolint:gosec // self-signed by design; the caller compares it with the challenge
-		VerifyConnection:   func(tls.ConnectionState) error { cert = true; return nil },
+		ServerName: want.Name, NextProtos: protocols, MinVersion: tls.VersionTLS12,
+		InsecureSkipVerify: true, //nolint:gosec // VerifyConnection compares the certificate itself
+		VerifyConnection: func(s tls.ConnectionState) error {
+			cert = true
+			if s.NegotiatedProtocol != publictls.ACMEProtocol || len(s.PeerCertificates) != 1 || acmefixture.Certificate(want.Name, s.PeerCertificates[0].Raw) != want {
+				return errors.New("not the challenge's certificate over " + publictls.ACMEProtocol)
+			}
+			return nil
+		},
 	})
 	if err != nil {
-		return state, cert, err
+		return cert, err
 	}
-	defer func() { _ = c.Close() }()
-	return c.ConnectionState(), cert, nil
+	return cert, c.Close()
 }

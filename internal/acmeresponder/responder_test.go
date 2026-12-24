@@ -558,3 +558,29 @@ func TestAddresses(t *testing.T) {
 		}
 	}
 }
+
+// A challenge that replaces an open one is answered at once, and the old one
+// no longer.
+func TestReplacedChallenge(t *testing.T) {
+	h := start(t)
+	expires := h.clock().Add(50 * time.Minute)
+	b, _ := h.challenge(1, expires, "imap.example.org", mail)
+	h.write(b)
+	h.want(true, "")
+	b, id := h.challenge(2, expires, mail)
+	h.write(b)
+	if s := h.want(true, ""); s.ChallengeID != id {
+		t.Fatalf("status names %s, want %s", s.ChallengeID, id)
+	}
+	c, _, err := publictls.DecodeChallenge(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, _, err := h.dial(mail, publictls.ACMEProtocol)
+	if err != nil || acmefixture.Certificate(mail, state.PeerCertificates[0].Raw) != c.Certificates[0] {
+		t.Fatalf("the new challenge is not answered: %v", err)
+	}
+	if _, cert, err := h.dial("imap.example.org", publictls.ACMEProtocol); err == nil || cert {
+		t.Fatal("the replaced challenge is still answered")
+	}
+}
