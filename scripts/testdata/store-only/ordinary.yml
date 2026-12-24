@@ -15,7 +15,7 @@ networks:
   ordinary:
     ipam:
       config:
-        - subnet: ${NUNTIUS_SUBNET4:?}.9.0/24
+        - subnet: ${NUNTIUS_SUBNET4:?}.99.0/24
 
 configs:
   store-dovecot-listen:

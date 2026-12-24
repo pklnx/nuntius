@@ -176,7 +176,8 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
 	# The edge addresses on the runner's loopback, so port 25 can be
 	# published to them and the NAT rules name them (test 13).
 	for a in "${EDGE_IPV4:?}/32" "${EDGE_IPV6:?}/128"; do
-		if ! ip -o addr show dev lo | grep -qF " ${a%/*}/"; then
+		got=$(ip -o addr show dev lo) # not into grep -q, which may end before ip
+		if ! grep -qF " ${a%/*}/" <<<"$got"; then
 			$sudo ip addr add "$a" dev lo
 		fi
 	done

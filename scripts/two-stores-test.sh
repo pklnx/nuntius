@@ -76,7 +76,8 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
 	sudo=
 	[ "$(id -u)" = 0 ] || sudo=sudo
 	for a in "${EDGE_IPV4:?}/32" "${EDGE_IPV6:?}/128"; do
-		ip -o addr show dev lo | grep -qF " ${a%/*}/" || $sudo ip addr add "$a" dev lo
+		got=$(ip -o addr show dev lo) # not into grep -q, which may end before ip
+		grep -qF " ${a%/*}/" <<<"$got" || $sudo ip addr add "$a" dev lo
 	done
 fi
 trap cleanup EXIT
@@ -139,14 +140,15 @@ lmtp() {
 		printf "%s\r\n" "Message-ID: <$mail@probe.example.test>" "Subject: subject_$mail" "" "text_$mail is the text." . >&3
 		for m in "${taken[@]}"; do reply; echo "DATA $m $r"; done' "${@:2}"
 }
-# deliver <mail> <mailbox>: through edge Dovecot, once. Only a mail that was not
-# taken for a temporary reason is sent again.
+# deliver <mail> <mailbox>: through edge Dovecot. Tried again only while the
+# mailbox itself is not taken (no answer yet, or a temporary refusal): after that
+# the mail may be stored, whatever comes back.
 deliver() {
 	local got end=$((SECONDS + 120))
 	while :; do
 		got=$(lmtp "${COMPOSE_PROJECT_NAME}_edge-private" "$edge" "$1" "$2")
 		! grep -q "^DATA $2 250 2\.0\.0 .*Saved" <<<"$got" || return 0
-		if grep -Eq '^DATA |^RCPT [^ ]+ 5' <<<"$got" || [ "$SECONDS" -ge "$end" ]; then
+		if grep -Eq '^RCPT [^ ]+ [25]' <<<"$got" || [ "$SECONDS" -ge "$end" ]; then
 			fail "mail $1 for $2: $got"
 			return 1
 		fi
@@ -398,13 +400,10 @@ measure
 ordinary=${COMPOSE_PROJECT_NAME}-store-two_ordinary
 host=$(docker inspect "$(store2 ps -q store-dovecot)" | jq -r --arg n "$ordinary" '.[0].NetworkSettings.Networks[$n].IPAddress')
 want=$(for l in ${want_listen[store-dovecot]}; do echo "network=$ordinary listener=tcp/$host:${l##*:} owner=unplanned reachable=true want=false"; done | sort)
-if got=$(matrix_from "$ordinary"); then
-	fail "the listener test does not see a store Dovecot on an ordinary network"
-elif [ "$(sort <<<"$got")" = "$want" ]; then
-	pass "the listener test finds it: ${got//$'\n'/, }"
-else
-	fail "the listener test finds [$got], want [$want]"
-fi
+# The probe waits only a second for a listener that must not answer, so one lost
+# packet hides it. Asked again until it is found: that cannot make it appear.
+finds_it() { got=$(matrix_from "$ordinary" | sort) || true; [ "$got" = "$want" ]; }
+until_ok 60 "the listener test finds it: ${want//$'\n'/, }" finds_it || fail "the listener test finds [$got], want [$want]"
 store2 up -d --no-deps --wait --wait-timeout 120 --no-build --pull never store-dovecot || die "store Dovecot does not come back"
 
 echo "---- 29: restarts"
