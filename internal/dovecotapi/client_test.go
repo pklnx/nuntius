@@ -408,29 +408,24 @@ func TestKeyNeverPrinted(t *testing.T) {
 
 func TestParseGreeting(t *testing.T) {
 	const tt, ss = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
-	good := map[string]string{
-		"capability": "* OK [CAPABILITY IMAP4rev1 LOGIN-REFERRALS ID ENABLE IDLE SASL-IR LITERAL+ AUTH=PLAIN] Nuntius ready " + tt + " " + ss + "\r\n",
-		"plain":      "* OK Nuntius ready " + tt + " " + ss + "\r\n",
-	}
-	for name, line := range good {
-		g, err := parseGreeting([]byte(line))
-		if err != nil || g != (Greeting{Marker: tt, Start: ss}) {
-			t.Fatalf("%s: %+v %v", name, g, err)
-		}
-	}
-	if _, err := parseGreeting([]byte("* OK Waiting for authentication process to respond..\r\n")); !errors.Is(err, ErrNotYet) {
-		t.Fatalf("waiting greeting: %v", err)
+	g, err := parseGreeting([]byte("220 mail.example.test Nuntius ready " + tt + " " + ss + "\r\n"))
+	if err != nil || g != (Greeting{Marker: tt, Start: ss}) {
+		t.Fatalf("%+v %v", g, err)
 	}
 	for name, line := range map[string]string{
-		"dovecot-default": "* OK [CAPABILITY IMAP4rev1] Dovecot ready.\r\n",
-		"no-start":        "* OK Nuntius ready " + tt + "\r\n",
-		"literal-env":     "* OK Nuntius ready " + tt + " %{env:NUNTIUS_START}\r\n",
-		"upper":           "* OK Nuntius ready " + strings.ToUpper(tt) + " " + ss + "\r\n",
-		"extra":           "* OK Nuntius ready " + tt + " " + ss + " x\r\n",
-		"bye":             "* BYE Nuntius ready " + tt + " " + ss + "\r\n",
-		"no-crlf":         "* OK Nuntius ready " + tt + " " + ss + "\n",
-		"open-code":       "* OK [CAPABILITY IMAP4rev1 Nuntius ready " + tt + " " + ss + "\r\n",
-		"other-code":      "* OK [ALERT] Nuntius ready " + tt + " " + ss + "\r\n",
+		"dovecot-default": "220 mail.example.test Dovecot ready.\r\n",
+		"imap":            "* OK Nuntius ready " + tt + " " + ss + "\r\n",
+		"imap-capability": "* OK [CAPABILITY IMAP4rev1] Nuntius ready " + tt + " " + ss + "\r\n",
+		"no-host":         "220 Nuntius ready " + tt + " " + ss + "\r\n",
+		"empty-host":      "220  Nuntius ready " + tt + " " + ss + "\r\n",
+		"no-start":        "220 h Nuntius ready " + tt + "\r\n",
+		"empty-start":     "220 h Nuntius ready " + tt + " \r\n",
+		"literal-env":     "220 h Nuntius ready " + tt + " %{env:NUNTIUS_START}\r\n",
+		"upper":           "220 h Nuntius ready " + strings.ToUpper(tt) + " " + ss + "\r\n",
+		"extra":           "220 h Nuntius ready " + tt + " " + ss + " x\r\n",
+		"multiline":       "220-h Nuntius ready " + tt + " " + ss + "\r\n",
+		"refused":         "421 h Nuntius ready " + tt + " " + ss + "\r\n",
+		"no-crlf":         "220 h Nuntius ready " + tt + " " + ss + "\n",
 	} {
 		if _, err := parseGreeting([]byte(line)); !errors.Is(err, ErrProtocol) {
 			t.Fatalf("%s accepted: %v", name, err)
@@ -444,21 +439,22 @@ func TestProbeGreetingBounded(t *testing.T) {
 		send string
 		want error
 	}{
-		"ready":    {"* OK Nuntius ready " + tt + " " + ss + "\r\n", nil},
-		"waiting":  {"* OK Waiting for authentication process to respond..\r\n", ErrNotYet},
-		"overlong": {"* OK " + strings.Repeat("x", 2*maxGreeting) + "\r\n", ErrUnavailable},
+		"ready":    {"220 h Nuntius ready " + tt + " " + ss + "\r\n", nil},
+		"imap":     {"* OK Nuntius ready " + tt + " " + ss + "\r\n", ErrProtocol},
+		"unmarked": {"220 h Dovecot ready.\r\n", ErrProtocol},
+		"overlong": {"220 " + strings.Repeat("x", 2*maxGreeting) + "\r\n", ErrUnavailable},
 		"silent":   {"", ErrUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server, peer := net.Pipe()
 			defer peer.Close()
-			logout := make(chan string, 1)
+			quit := make(chan string, 1)
 			go func() {
 				if tc.send != "" {
 					_, _ = peer.Write([]byte(tc.send))
 					b := make([]byte, 64)
 					n, _ := peer.Read(b)
-					logout <- string(b[:n])
+					quit <- string(b[:n])
 				}
 			}()
 			ctx, cancel := context.WithTimeout(context.Background(), testwait.Limit(t))
@@ -473,7 +469,7 @@ func TestProbeGreetingBounded(t *testing.T) {
 				t.Fatalf("got %+v %v", g, err)
 			}
 			if tc.want == nil {
-				if g.Marker != tt || g.Start != ss || <-logout != "k LOGOUT\r\n" {
+				if g.Marker != tt || g.Start != ss || <-quit != "QUIT\r\n" {
 					t.Fatalf("greeting %+v", g)
 				}
 			}

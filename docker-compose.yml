@@ -426,9 +426,11 @@ services:
       # read-only.
       - edge-vmail:/srv/vmail:ro
       # nuntius-edge's auth socket (65532:2526 0660 in a 0750 parent).
-      # pklnx/nuntius#44's agent volume edge-dovecot-tls at
-      # /var/lib/nuntius/edge-dovecot must be read-only too.
+      # The agent's volume at /var/lib/nuntius/edge-dovecot comes with the
+      # agent service (pklnx/nuntius#44) and must be read-only too.
       - edge-auth-http:/run/nuntius-edge-auth:ro
+      # Dovecot creates the agent's doveadm socket here.
+      - edge-dovecot-api:/run/nuntius/dovecot-api
     depends_on:
       nuntius-edge:
         condition: service_started
@@ -488,6 +490,9 @@ services:
       context: images
       dockerfile: dovecot/Dockerfile
     user: "1000:1000"
+    # Makes the per-start token S and starts Dovecot; the command must stay
+    # (pklnx/nuntius#44).
+    command: ["/usr/local/bin/nuntius-dovecot-start", "store"]
     mem_limit: 512m
     pids_limit: 256
     configs:
@@ -500,7 +505,11 @@ services:
       # volume and never in an anonymous one (architecture section 8).
       - store-mail:/srv/vmail
       - store-index:/var/lib/dovecot
-      - store-users:/etc/dovecot/users:ro
+      # The agent's: nuntius.conf, the mail_crypt keys, users and master.
+      # Empty without an agent: every delivery is deferred (451).
+      - store-dovecot:/var/lib/nuntius/store-dovecot:ro
+      # Dovecot creates the agent's doveadm socket here.
+      - store-dovecot-api:/run/nuntius/dovecot-api
     healthcheck:
       <<: *health
       test:
@@ -864,9 +873,22 @@ volumes:
   valkey-data:
   postfix-spool:
   edge-vmail:
+  # The doveadm sockets, one volume per Dovecot, for that Dovecot and the
+  # agent only (pklnx/nuntius#44). In memory, so no socket outlives its use on
+  # the disk; the size bounds it. nuntius-dovecot-start checks the edge's.
+  edge-dovecot-api:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: nosuid,nodev,noexec,size=1m,uid=0,gid=2528,mode=0750
+  store-dovecot-api:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: nosuid,nodev,noexec,size=1m,uid=1000,gid=1000,mode=0750
   store-mail:
   store-index:
-  store-users:
+  store-dovecot:
   rspamd-data:
   sogo-spool:
 

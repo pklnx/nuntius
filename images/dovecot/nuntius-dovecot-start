@@ -1,13 +1,23 @@
 #!/bin/sh
 # shellcheck disable=SC2086 # /proc fields are split on purpose; no globbing (set -f)
-# nuntius-dovecot-start edge: the edge Dovecot's start check (pklnx/nuntius#49,
-# design 4; edge-service.md, "Privileges"). It refuses a runtime that is not
-# the template's and never repairs one: one line
-# "nuntius-dovecot-start: <check>: <observed>" on stderr, exit 1. Then it runs
-# the root master in the foreground. Process state comes from /proc/self by
-# shell redirection; any helper that fails is a refusal.
+# nuntius-dovecot-start edge|store: starts the Dovecot of a role in the
+# foreground. For both roles it makes the per-start token S first
+# (NUNTIUS_START, pklnx/nuntius#44; agent.md, "Dovecot apply"): the greeting
+# shows it, and the agent takes a new S as the proof that Dovecot started
+# again and every session from before is gone. So S is new on every start of
+# the container, a Docker restart included, and never taken from the
+# environment.
 #
-# The runtime it requires (docker-compose.yml, edge-dovecot): uid and gid 0
+# edge: the edge Dovecot's start check (pklnx/nuntius#49, design 4;
+# edge-service.md, "Privileges"). It refuses a runtime that is not the
+# template's and never repairs one: one line
+# "nuntius-dovecot-start: <check>: <observed>" on stderr, exit 1. Then it runs
+# the root master. Process state comes from /proc/self by shell redirection;
+# any helper that fails is a refusal.
+#
+# store: rootless, so it only checks uid 1000 and the listen address.
+#
+# The runtime the edge requires (docker-compose.yml, edge-dovecot): uid and gid 0
 # with no supplementary group; exactly CHOWN KILL SETGID SETUID SYS_CHROOT
 # (effective, permitted and bounding), nothing inheritable or ambient,
 # no-new-privileges; a read-only root file system; /run/dovecot (0:0 0755)
@@ -26,7 +36,33 @@ refuse() {
 	exit 1
 }
 
-[ "$#" = 1 ] && [ "$1" = edge ] || refuse role "want exactly the argument edge"
+role=${1:-}
+[ "$#" = 1 ] && { [ "$role" = edge ] || [ "$role" = store ]; } || refuse role "want exactly the argument edge or store"
+
+# S: 16 random bytes in hex, before anything parses the configuration.
+unset NUNTIUS_START
+NUNTIUS_START=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
+case $NUNTIUS_START in *[!0-9a-f]*) refuse start-token "not 32 hex digits" ;; esac
+[ "${#NUNTIUS_START}" = 32 ] || refuse start-token "${#NUNTIUS_START} hex digits, want 32"
+export NUNTIUS_START
+
+# check_listen <name> <address>: one IPv4 literal, never the wildcard.
+check_listen() {
+	case $2 in
+	*[!0-9.]* | '' | .* | *. | *..*) refuse listen "$1 [$2], want one IPv4 address" ;;
+	esac
+	name=$1 listen=$2 old_ifs=$IFS
+	IFS=.
+	set -- $listen
+	IFS=$old_ifs
+	[ "$#" = 4 ] || refuse listen "$name [$listen], want one IPv4 address"
+	for o in "$@"; do
+		case $o in 0 | [1-9] | [1-9][0-9] | 1[0-9][0-9] | 2[0-4][0-9] | 25[0-5]) ;;
+		*) refuse listen "$name [$listen], want one IPv4 address" ;;
+		esac
+	done
+	[ "$listen" != 0.0.0.0 ] || refuse listen "$name [$listen], want the container's own address"
+}
 
 caps=00000000000400e1 # CHOWN KILL SETGID SETUID SYS_CHROOT
 
@@ -47,6 +83,14 @@ while IFS= read -r line; do
 	esac
 done </proc/self/status || refuse identity "/proc/self/status unreadable"
 set -- $uid
+if [ "$role" = store ]; then
+	[ "$*" = '1000 1000 1000 1000' ] || refuse identity "uid $*, want 1000"
+	# As Dovecot will read it: Compose writes it into nuntius-listen.conf.
+	listen=$(doveconf -c /etc/dovecot/dovecot.conf -h listen 2>&1) ||
+		refuse listen "doveconf: $(printf '%s\n' "$listen" | head -n 1 | cut -b 1-200)"
+	check_listen listen "$listen"
+	exec /usr/sbin/dovecot -F -c /etc/dovecot/dovecot.conf
+fi
 [ "$*" = '0 0 0 0' ] || refuse identity "uid $*, want 0"
 set -- $gid
 [ "$*" = '0 0 0 0' ] || refuse identity "gid $*, want 0"
@@ -272,21 +316,7 @@ EOF_CONF
 fi
 
 # 7: the listen address (docker-compose.yml: one IPv4 literal).
-listen=${NUNTIUS_DOVECOT_LISTEN:-}
-case $listen in
-*[!0-9.]* | '' | .* | *. | *..*) refuse listen "NUNTIUS_DOVECOT_LISTEN [$listen], want one IPv4 address" ;;
-esac
-old_ifs=$IFS
-IFS=.
-set -- $listen
-IFS=$old_ifs
-[ "$#" = 4 ] || refuse listen "NUNTIUS_DOVECOT_LISTEN [$listen], want one IPv4 address"
-for o in "$@"; do
-	case $o in 0 | [1-9] | [1-9][0-9] | 1[0-9][0-9] | 2[0-4][0-9] | 25[0-5]) ;;
-	*) refuse listen "NUNTIUS_DOVECOT_LISTEN [$listen], want one IPv4 address" ;;
-	esac
-done
-[ "$listen" != 0.0.0.0 ] || refuse listen "NUNTIUS_DOVECOT_LISTEN [$listen], want the container's own address"
+check_listen NUNTIUS_DOVECOT_LISTEN "${NUNTIUS_DOVECOT_LISTEN:-}"
 
 # 8: the image's names and ids, which dovecot.conf uses by name.
 for want in passwd:vmail:1000:1000 passwd:dovenull:2527:2527 group:nuntius-edge-auth:2526 group:nuntius-dovecot-api:2528; do

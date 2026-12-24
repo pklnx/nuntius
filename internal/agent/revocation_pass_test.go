@@ -839,7 +839,6 @@ func randomKicks(t *testing.T, seed uint64) {
 		oldEnd  time.Time // until when such a login may still connect
 		closes  closeBound
 	)
-	d.newS = seed%2 == 0
 	d.afterCall = func(call string) {
 		if call == "stop" && d.stopErr == nil && !closes.add(w.now) {
 			t.Errorf("too many forced closes: %v; trace %v", closes, trace)

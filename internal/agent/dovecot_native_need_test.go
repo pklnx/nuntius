@@ -37,9 +37,12 @@ func (n *native) needPhase(phase string) {
 	switch phase {
 	case "hold":
 		n.hold()
-	case "edge-up": // a new edge container: the journal follows its S
+	case "edge-up": // after a Docker restart: another S than the journal's
 		n.until("the edge's greeting", func() bool {
-			_, err := n.a.greeting(context.Background(), EdgeDovecot)
+			g, err := n.a.greeting(context.Background(), EdgeDovecot)
+			if err == nil && g.Start == n.rec(EdgeDovecot).Start {
+				t.Fatal("a Docker restart kept S")
+			}
 			return err == nil
 		})
 	case "late-reload": // N5b

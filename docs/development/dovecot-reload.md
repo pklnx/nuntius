@@ -366,7 +366,8 @@ timing can be steered).
   `stop` gets no answer (the connection drops) and cannot be probed without
   running it. After the restart anvil and the login processes had the same
   pids as before, and `NUNTIUS_START` from the container's environment was
-  the same, so neither proves the restart: the new set's marker does.
+  the same, so neither proved the restart. Since pklnx/nuntius#44
+  `nuntius-dovecot-start` makes a new `NUNTIUS_START` on every start.
 
 **M2 now.** The K = 1 step starts its generation with a 16-wide login burst
 (16 auth-workers, checked) and spreads 48 IMAP and 13 POP3 sessions over

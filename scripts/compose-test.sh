@@ -56,8 +56,9 @@
 #     edge-addresses, which also has no network and a read-only root.
 #     edge-postfix's entrypoint is its image's with the edge address check
 #     put in after `tini --`, and its command is the image's (#66).
-# 11  volumes: a user line in store-users and a message over LMTP to
-#     store-dovecot land as a file in the named volume store-mail;
+# 11  volumes: store-dovecot without an agent defers mail (451); with a
+#     user line and a throwaway mail key in the volume store-dovecot, a message
+#     over LMTP lands as an encrypted file in the named volume store-mail;
 #     edge-vmail stays empty; no container has an anonymous volume.
 # 12  edge tempfail (scripts/compose-edge-test.sh, before the template is
 #     waited for): nuntius-edge waits without a replica, LMTP RCPT to
@@ -834,6 +835,35 @@ for s in "${expected_services[@]}"; do
 	uids=$(awk '{ print $1 }' <<<"$procs" | sort -un | xargs)
 	$ok && pass "test 10: $s: CapAdd [${caps}], CapDrop ALL, no-new-privileges, PidsLimit $pids, uids [$uids]"
 done
+# Store Dovecot starts through the same start script, which makes the start
+# token, and each role's doveadm socket directory is mounted into its Dovecot
+# only (pklnx/nuntius#44; the agent joins them with its service).
+c=$(container store-dovecot)
+if [ -n "$c" ]; then
+	got=$(docker inspect "$c" | jq -c '.[0].Config | [.Entrypoint, .Cmd]')
+	[ "$got" = '[["/usr/bin/tini","--"],["/usr/local/bin/nuntius-dovecot-start","store"]]' ] &&
+		pass "test 10: store-dovecot runs nuntius-dovecot-start store" || fail "test 10: store-dovecot runs $got, want nuntius-dovecot-start store after tini"
+fi
+for want in 'edge 0:2528 reload who "proxy kick" "process status" stop' 'store 1000:1000 reload'; do
+	read -r r owner allowed <<<"$want"
+	mounted=""
+	for s in "${expected_services[@]}" "${oneshot_services[@]}"; do
+		c=$(container "$s")
+		[ -n "$c" ] || continue
+		mounted+=$(docker inspect "$c" | jq -r --arg v "${project}_$r-dovecot-api" --arg s "$s" '.[0].Mounts[] | select(.Name == $v) | "\($s):\(.Destination)"')
+	done
+	c=$(container "$r-dovecot")
+	got=$(docker exec "$c" stat -c '%u:%g %a' /run/nuntius/dovecot-api 2>&1 || true)
+	options=$(docker exec "$c" awk '$5 == "/run/nuntius/dovecot-api" { print $6 }' /proc/self/mountinfo || true)
+	commands=$(docker exec "$c" doveconf -h doveadm_allowed_commands 2>/dev/null || true)
+	if [ "$mounted" = "$r-dovecot:/run/nuntius/dovecot-api" ] && [ "$got" = "$owner 750" ] && [[ $options == rw,nosuid,nodev,noexec* ]]; then
+		pass "test 10: the doveadm socket directory of $r-dovecot is its own: $got, $options"
+	else
+		fail "test 10: $r-dovecot-api is mounted as [$mounted], $got, [$options], want only in $r-dovecot, $owner 750, nosuid,nodev,noexec"
+	fi
+	[ "$commands" = "$allowed" ] && pass "test 10: the agent's key may run on $r-dovecot: $commands" ||
+		fail "test 10: the agent's key may run [$commands] on $r-dovecot, want [$allowed]"
+done
 # The one-shot guard has exited: its configuration, not its processes.
 for s in "${oneshot_services[@]}"; do
 	c=$(container "$s")
@@ -882,23 +912,42 @@ echo "---- test 11: volumes"
 named_volumes=$(jq -r '.volumes[].name' <<<"$config" | sort | xargs)
 
 store_addr=$(jq -r '.services["store-dovecot"].networks["store-private"].ipv4_address' <<<"$config")
-# store-users belongs to root (the agent writes it from 0.2.0 on); the
-# Dovecot user only reads it. Publish the complete bounded fixture before
+lmtp_probe() {
+	client store-private smtp_talk "$store_addr" 24 "LHLO probe.example.org" "MAIL FROM:<sender@example.org>" "RCPT TO:<probe@example.org>" "$@" "QUIT" || true
+}
+# Without an agent the volume is empty: a temporary refusal, never a 5xx.
+lmtp=$(lmtp_probe)
+if grep -q '^451 4\.3\.0 <probe@example\.org>' <<<"$lmtp"; then
+	pass "test 11: store-dovecot without an agent: $(grep -m1 '^451' <<<"$lmtp")"
+else
+	fail "test 11: LMTP RCPT to a store without an agent did not get 451 4.3.0: $(tr '\n' ' ' <<<"$lmtp" | cut -c1-400)"
+fi
+# What the agent will write into store-dovecot: a throwaway mail key with
+# nuntius.conf, and the users. Here the lines carry a password, so that the gate
+# tests can log in directly. Publish the complete bounded fixture before
 # its first lookup: passwd-file sync caches within an ioloop second, so
 # appending load users after seeding mail can race the first load login.
-helper --network none --user 0 --entrypoint sh -v "${project}_store-users:/u" "$helper_image" \
-	-c '{
+helper --network none --user 0 --entrypoint sh -v "${project}_store-dovecot:/d" "$(docker inspect -f '{{.Image}}' "$(container store-dovecot)")" \
+	-c 'set -e
+	cd /d
+	openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out private.pem
+	openssl pkey -in private.pem -pubout -out public.pem
+	{
 	  echo "probe@example.org:{PLAIN}compose-test::::::"
 	  i=0
 	  while [ "$i" -lt 192 ]; do
 	    printf "load%s@example.org:{PLAIN}compose-test::::/srv/vmail/example.org/probe::\n" "$i"
 	    i=$((i+1))
 	  done
-	} >/u/users.passwd && chmod 0644 /u/users.passwd' ||
-	fail "test 11: could not write the user line into store-users"
-lmtp=$(client store-private smtp_talk "$store_addr" 24 "LHLO probe.example.org" \
-	"MAIL FROM:<sender@example.org>" "RCPT TO:<probe@example.org>" "DATA" \
-	$'Subject: nuntius compose test 11\r\n\r\ntest 11\r\n.' "QUIT") || true
+	} >users
+	dir=/var/lib/nuntius/store-dovecot
+	printf "crypt_global_public_key_file = %s\ncrypt_global_private_key main {\n  crypt_private_key_file = %s\n}\n" \
+	  "$dir/public.pem" "$dir/private.pem" >nuntius.conf
+	chmod 0644 private.pem public.pem users nuntius.conf' ||
+	fail "test 11: could not write the store's fixture into store-dovecot"
+docker compose restart store-dovecot >/dev/null 2>&1 && docker compose up -d --no-build --pull never --no-deps --wait --wait-timeout 60 store-dovecot >/dev/null 2>&1 ||
+	fail "test 11: store-dovecot did not become healthy with a mail key"
+lmtp=$(lmtp_probe "DATA" $'Subject: nuntius compose test 11\r\n\r\ntest 11 plain text\r\n.')
 if [[ $lmtp == *"250 2.0.0 <probe@example.org>"*"Saved"* ]]; then
 	pass "test 11: LMTP to store-dovecot: $(grep -m1 'Saved' <<<"$lmtp")"
 else
@@ -910,6 +959,9 @@ files=$(helper --network none --user 1000:1000 --entrypoint sh -v "${project}_st
 if [[ $files == /m/example.org/probe/Maildir/new/* ]]; then
 	files=${files%%$'\n'*}
 	pass "test 11: the message is in the named volume store-mail: ${files#/m/}"
+	plain=$(helper --network none --user 1000:1000 --entrypoint sh -v "${project}_store-mail:/m:ro" "$helper_image" \
+		-c 'grep -rlF "test 11 plain text" /m; grep -qF CRYPTED "$1" || echo "no mail_crypt header"' _ "$files" 2>&1 || true)
+	[ -z "$plain" ] && pass "test 11: it is stored encrypted" || fail "test 11: not stored encrypted: $plain"
 else
 	fail "test 11: no message in the named volume store-mail (found: [$files])"
 fi

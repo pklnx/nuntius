@@ -149,6 +149,7 @@ type decision struct {
 	state sessionState
 	start string
 	cause string
+	kicks bool // a forced close for revoked sessions, not for a need reload
 }
 
 // needDecision is the need reload's decision of steps 1 and 7 (design 6 as
@@ -397,6 +398,7 @@ func (p *apply) loadedTarget(ctx context.Context, g dovecotapi.Greeting) error {
 			case d.act == actClose:
 				return p.closeLoaded(ctx, d)
 			}
+			p.rec.CloseNeed = false // the kicks and the reload did what an earlier close did not
 		}
 	}
 	return p.observed(g, newStart)
@@ -489,14 +491,25 @@ func (p *apply) closeLoaded(ctx context.Context, d decision) error {
 	return p.forcedClose(ctx, d)
 }
 
-// closeAgain repeats a closeLoaded without effect, also one that never ran
-// because the agent ended before the stop. No need signal is left for it, so
-// nothing else would. It lasts while anvil is not the one of the baseline.
+// closeAgain repeats a forced close without effect once its set is loaded, also
+// one that never ran because the agent ended before the stop. No need signal is
+// left for it, so nothing else would. The close of a need reload is repeated
+// until S changes; one for revoked sessions only while anvil is not the one of
+// the baseline, because the kick pass repeats it itself. Until then the role is
+// unhealthy.
 func (p *apply) closeAgain(ctx context.Context) error {
-	if !p.rec.CloseOpen || p.rec.Marker != p.rec.PreviousMarker || p.mem.anvilS == "" || p.mem.anvilS != p.rec.Start {
+	d := decision{act: actClose, start: p.rec.Start, cause: causeAnvilRestarted}
+	switch {
+	case !p.rec.CloseOpen:
+		return nil
+	case p.rec.Marker == p.rec.PreviousMarker && p.mem.anvilS != "" && p.mem.anvilS == p.rec.Start:
+		d.kicks = !p.rec.CloseNeed
+	case p.rec.CloseNeed:
+		d.cause = causeCloseNoEffect
+	default:
 		return nil
 	}
-	d := p.closeGate(decision{act: actClose, start: p.rec.Start, cause: causeAnvilRestarted})
+	d = p.closeGate(d)
 	if d.act != actClose {
 		return nil
 	}
@@ -530,7 +543,7 @@ func (p *apply) forcedClose(ctx context.Context, d decision) error {
 	if now.Sub(time.Unix(last.CloseAt, 0)) >= closeReset {
 		count = 0
 	}
-	p.rec.CloseLog = CloseLog{CloseAt: now.Unix(), CloseCount: count + 1, CloseStart: g.Start, CloseOpen: true}
+	p.rec.CloseLog = CloseLog{CloseAt: now.Unix(), CloseCount: count + 1, CloseStart: g.Start, CloseOpen: true, CloseNeed: last.CloseNeed || !d.kicks}
 	p.rec.Phase, p.rec.ReloadPIDs = PhaseCloseSent, nil
 	if err := p.save(); err != nil {
 		return err
@@ -622,11 +635,11 @@ func (p *apply) resumeClose(ctx context.Context) error {
 
 // judgeClose decides what a stop did; false means that it is too early. All
 // sessions from before the stop are gone if S is another one than right before
-// it, or if the API socket was refused or gone since: Dovecot's master holds
-// it, and no login process can reach it. No greeting, a timeout or a full
-// socket prove nothing. Before the greeting carries a real S per start (part B
-// of pklnx/nuntius#44) a restart may keep S, so a target marker that was not
-// there right before the stop is a proof too.
+// it (every start makes its own, nuntius-dovecot-start), or if the API socket
+// was refused or gone since: Dovecot's master holds it. No login process can
+// answer the greeting or reach the socket. No greeting, a timeout, a full
+// socket and the target's marker under the same S prove nothing: an earlier
+// reload may have loaded the pointer.
 func (p *apply) judgeClose(ctx context.Context) (bool, error) {
 	// The API first: after an outage its answer comes from the new Dovecot,
 	// and then so does the greeting.
@@ -637,7 +650,7 @@ func (p *apply) judgeClose(ctx context.Context) (bool, error) {
 	down := p.mem.closeDown == p.rec.CloseAt
 	g, gerr := p.a.greeting(ctx, p.v)
 	o := p.classify(g, gerr)
-	restarted := gerr == nil && p.rec.CloseStart != "" && (g.Start != p.rec.CloseStart || o == outTarget)
+	restarted := gerr == nil && p.rec.CloseStart != "" && g.Start != p.rec.CloseStart
 	switch {
 	case !restarted && !up && (down || o == outNone):
 		return false, nil // unreachable, or still ending
@@ -676,9 +689,8 @@ func (p *apply) closeLost() {
 }
 
 // closed is a proven forced close, whatever Dovecot shows now. Every session
-// and every process is gone, so the baseline starts again even when S and the
-// pids repeat (a Docker restart keeps the container's environment); the
-// persistent causes are probed again. Another marker than the target's is then
+// and every process is gone, so the baseline starts again even when the pids
+// repeat; the persistent causes are probed again. Another marker than the target's is then
 // the probe's matter.
 func (p *apply) closed(ctx context.Context, g dovecotapi.Greeting, gerr error) error {
 	p.a.log().Warn("dovecot: the forced close is done: every session from before it has ended", "volume", p.v)
@@ -689,7 +701,7 @@ func (p *apply) closed(ctx context.Context, g dovecotapi.Greeting, gerr error) e
 	o := p.classify(g, gerr)
 	p.seeStart(g.Start)
 	if gerr == nil {
-		p.rec.CloseOpen = false // also if S repeats
+		p.rec.CloseOpen, p.rec.CloseNeed = false, false // also if S repeats
 	}
 	if o == outTarget {
 		return p.observed(g, true)
@@ -722,7 +734,10 @@ func (p *apply) closeFailed(ctx context.Context, g dovecotapi.Greeting, gerr err
 	var err error
 	switch o := p.classify(g, gerr); {
 	case o == outTarget:
-		// The set was loaded already, unseen: there was no greeting.
+		// The set is loaded all the same: by an earlier reload, or unseen while
+		// there was no greeting. It has no previous one to go back to, which
+		// is also how closeAgain knows a close without effect.
+		p.rec.Previous, p.rec.PreviousMarker = p.rec.Set, p.rec.Marker
 		err = p.observed(g, g.Start != p.rec.Start)
 	case o == outFailed:
 		err = p.commitForward(ctx)

@@ -27,15 +27,14 @@ type Config struct {
 	Status                                         map[Volume]string
 	Release                                        string
 	// DovecotAPI is the doveadm HTTP API socket of each Dovecot volume's
-	// service; DovecotIMAP its private plain IMAP address (port 143) for the
-	// greeting probe. Without an IMAP address the agent writes sets and the
+	// service; DovecotIMAP its private address: LMTP (port 24) for the greeting
+	// probe, IMAP (port 143) for the banner probe. Without one the agent writes sets and the
 	// pointer but never observes a marker, so nothing is applied (pklnx/nuntius#40,
 	// design 12).
 	DovecotAPI  map[Volume]string
 	DovecotIMAP map[Volume]netip.Addr
 	// PostfixSMTP is the edge Postfix's private SMTP address (port 25) for the
-	// banner probe. The LMTP probe uses DovecotIMAP with port 24. A missing
-	// address, like a missing Status[EdgeReplica], means "unhealthy".
+	// banner probe. A missing address, like a missing Status[EdgeReplica], means "unhealthy".
 	PostfixSMTP netip.Addr
 }
 

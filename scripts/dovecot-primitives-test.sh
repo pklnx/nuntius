@@ -39,7 +39,7 @@ done
 dimg=$NUNTIUS_DOVECOT_TEST_IMAGE
 gimg=$NUNTIUS_GATE_TEST_IMAGE
 fixture=scripts/testdata/dovecot-primitives
-p="nuntius-prim-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+p="${NUNTIUS_TEST_PREFIX:-nuntius-prim}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 failures=0
 containers=()
 volumes=()
@@ -237,8 +237,8 @@ store_t=$(probe store -mode write -set 1)
 dovecot_create store "$store_ip"
 dovecot_create edge "$edge_ip"
 docker start "$p-store" "$p-edge" >/dev/null
-edge_s=$(probe edge -mode marker -imap "$edge_ip:143" -marker "$edge_t")
-store_s=$(probe store -mode marker -imap "$store_ip:143" -marker "$store_t")
+edge_s=$(probe edge -mode marker -lmtp "$edge_ip:24" -marker "$edge_t")
+store_s=$(probe store -mode marker -lmtp "$store_ip:24" -marker "$store_t")
 pass "markers seen: edge and store greet with their T and an S"
 
 echo '---- doveconf'
@@ -266,14 +266,14 @@ for r in edge store; do
 	[ "$r" = edge ] || ip=$store_ip t_old=$store_t s_old=$store_s
 	t_new=$(probe "$r" -mode write -set 2)
 	probe "$r" -mode reload
-	s_new=$(probe "$r" -mode marker -imap "$ip:143" -marker "$t_new")
+	s_new=$(probe "$r" -mode marker -lmtp "$ip:24" -marker "$t_new")
 	if [ "$t_new" != "$t_old" ] && [ "$s_new" = "$s_old" ]; then
 		pass "$r: reload shows the new marker with the same S"
 	else
 		fail "$r: after the reload T $t_old → $t_new, S $s_old → $s_new"
 	fi
 	docker restart "$p-$r" >/dev/null
-	s_restart=$(probe "$r" -mode marker -imap "$ip:143" -marker "$t_new")
+	s_restart=$(probe "$r" -mode marker -lmtp "$ip:24" -marker "$t_new")
 	if [ "$s_restart" != "$s_new" ]; then
 		pass "$r: restart keeps T and changes S"
 	else

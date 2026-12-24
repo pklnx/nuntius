@@ -82,8 +82,6 @@ type fakeDovecot struct {
 	// stop the Dovecot is back after outage greeting probes, or never.
 	stopErr            error
 	stopLost, noReturn bool
-	// newS gives the return after a stop a new S, as part B of #44 will.
-	newS bool
 	// greetErr is the greeting's answer while the API still answers.
 	greetErr error
 	// oldReturn makes the next return after a stop load this nuntius.conf
@@ -147,7 +145,7 @@ func (f *fakeDovecot) Start() {
 }
 
 // returnLocked is the restart policy's start after a stop: the pointer on
-// disk is loaded, S and the pids repeat.
+// disk is loaded under a new S; the pids repeat.
 func (f *fakeDovecot) returnLocked() {
 	f.up, f.sessions, f.hidden, f.heldConf = true, nil, nil, nil
 	f.key, f.marker, f.anvilListed, f.whoAsked = "", "", false, false
@@ -157,9 +155,7 @@ func (f *fakeDovecot) returnLocked() {
 	}
 	f.loadConf(raw)
 	f.login, f.anvil = slices.Clone(f.bootLogin), f.bootAnvil
-	if f.newS {
-		f.start = randomHex16()
-	}
+	f.start = randomHex16()
 }
 
 // Stop stops the container; reloads it still held are lost.

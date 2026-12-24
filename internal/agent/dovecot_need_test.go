@@ -1083,7 +1083,7 @@ func TestForcedCloseRefused(t *testing.T) {
 }
 
 // Counter-proof rows: a close counted as done without the marker, or a
-// baseline that is kept because S repeats, fails this test.
+// baseline that is kept because anvil's pid repeats, fails this test.
 func TestForcedCloseProof(t *testing.T) {
 	t.Run("baseline-reset", func(t *testing.T) {
 		f, pki := needFixture(t)
@@ -1094,7 +1094,7 @@ func TestForcedCloseProof(t *testing.T) {
 		m, tr, err := f.nextNeed(pki)
 		must(t, err)
 		requireClosed(t, f, 0)
-		if r := f.rec(); r.Start != s || r.AnvilPID != 0 || f.done != done+1 || !f.status().Healthy {
+		if r := f.rec(); r.Start == s || r.AnvilPID != 0 || f.done != done+1 || !f.status().Healthy {
 			t.Fatalf("after the close: %+v, S was %s, status %+v", r, s, f.status())
 		}
 		must(t, f.run(m, tr))

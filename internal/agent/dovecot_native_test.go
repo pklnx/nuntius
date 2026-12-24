@@ -64,7 +64,7 @@ func TestDovecotApplyNative(t *testing.T) {
 		n.storeBundle(1, nil)
 		mesh, err := netip.ParsePrefix(os.Getenv("NUNTIUS_MESH"))
 		must(t, err)
-		raw := []byte(`{"version":1,"listeners":[{"port":20000,"remote":"` + os.Getenv("NUNTIUS_STORE_GATE_MESH") + `:7143","store":"s1.store.nuntius.internal"}]}`)
+		raw := []byte(`{"version":1,"listeners":[{"port":20000,"remote":"` + os.Getenv("NUNTIUS_STORE_GATE_MESH") + `:7143","store":"s1.store.nuntius.internal"},{"port":20002,"remote":"` + os.Getenv("NUNTIUS_STORE_GATE_MESH") + `:7024","store":"s1.store.nuntius.internal"}]}`)
 		routes, err := gate.ValidateEgress(raw, []netip.Prefix{mesh})
 		must(t, err)
 		g, err := gatebundle.PublishWithFloor("/gate/edge", "egress.json", raw, 0, 1, func(uint64) error { return nil })
@@ -234,8 +234,12 @@ func TestDovecotApplyNative(t *testing.T) {
 			t.Fatalf("lost key not loud: %+v %+v", n.rec(StoreDovecot), n.a.DovecotStatus(StoreDovecot))
 		}
 	case "key-after-restart": // N7, after the Dovecot restart
+		start := n.rec(StoreDovecot).Start
 		must(t, n.step(StoreDovecot, "m6"))
 		n.observed(StoreDovecot, 0)
+		if n.rec(StoreDovecot).Start == start {
+			t.Fatal("a Docker restart of the store kept S")
+		}
 	case "anvil-baseline": // N11: journals the baseline, prints anvil's pid
 		must(t, n.step(EdgeDovecot, "m7"))
 		n.observed(EdgeDovecot, 0)
@@ -253,7 +257,7 @@ func TestDovecotApplyNative(t *testing.T) {
 		}
 		n.reloads(0)
 	default:
-		if !n.revokePhase(phase) {
+		if !n.configPhase(phase) && !n.revokePhase(phase) {
 			n.needPhase(phase)
 		}
 	}

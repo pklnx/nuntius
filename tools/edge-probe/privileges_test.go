@@ -399,28 +399,11 @@ service managesieve-login {
 }
 `
 
-// privilegesFixture is the doveadm listener in pklnx/nuntius#49's design 5
-// form (root, group nuntius-dovecot-api, 0660, in a root:2528 0750
-// directory) and #2's lifecycle setting, appended to the production file.
-const privilegesFixture = `
-# Fixture of TestEdgeDovecotPrivileges (never production).
-shutdown_clients = no
-doveadm_api_key = @KEY@
-service doveadm {
-  unix_listener /run/nuntius/dovecot-api/doveadm.sock {
-    type = http
-    user = root
-    group = nuntius-dovecot-api
-    mode = 0660
-  }
-}
-`
-
 // TestEdgeDovecotPrivileges runs the production configuration under the
 // production runtime against the real nuntius-edge and a TLS store Dovecot
 // that accepts the master user, with the agent's files (nuntius.conf with a
-// greeting marker and the CA, the client key) and a doveadm socket in
-// pklnx/nuntius#49's form on read-only and fixture mounts. It checks the
+// greeting marker, the CA and the doveadm API key, the client key) and the
+// doveadm socket's volume. It checks the
 // process table and replays every process identity (-mode identities), the
 // login chroot, the greeting marker, proxyKick of a session in the current
 // and in the old generation, the listen address after a reload, and that a
@@ -471,17 +454,15 @@ func TestEdgeDovecotPrivileges(t *testing.T) {
 
 	marker := "nuntius-49-" + randomHex(t, 8)
 	agent := newVolume(t, "agent")
-	nuntiusConf := fmt.Sprintf("login_greeting = %s\nssl_client_ca_file = /var/lib/nuntius/edge-dovecot/ca.pem\nssl_client_cert_file = /var/lib/nuntius/edge-dovecot/client.crt\nssl_client_key_file = /var/lib/nuntius/edge-dovecot/client.key\n", marker)
+	apiKey := randomHex(t, 16)
+	nuntiusConf := fmt.Sprintf("login_greeting = %s\ndoveadm_api_key = %s\nssl_client_ca_file = /var/lib/nuntius/edge-dovecot/ca.pem\nssl_client_cert_file = /var/lib/nuntius/edge-dovecot/client.crt\nssl_client_key_file = /var/lib/nuntius/edge-dovecot/client.key\n", marker, apiKey)
 	initVolume(t, agent, "65532:1000", "0750", map[string]fixtureFile{
 		"nuntius.conf": {[]byte(nuntiusConf), "0640", "65532:1000"},
 		"ca.pem":       {pki.ca, "0640", "65532:1000"},
 		"client.crt":   {pki.clientCert, "0640", "65532:1000"},
 		"client.key":   {pki.clientKey, "0640", "65532:1000"},
 	})
-	api := apiVolume(t)
-	apiKey := randomHex(t, 16)
-	config := append(productionFile(t, "dovecot.conf"), []byte(strings.ReplaceAll(privilegesFixture, "@KEY@", apiKey))...)
-	p := startEdgeDovecot(t, edgeDovecot{config: config, authVol: e.authVol, agentVol: agent, apiVol: api, network: network, ip: edgeIP})
+	p := startEdgeDovecot(t, edgeDovecot{authVol: e.authVol, agentVol: agent, network: network, ip: edgeIP})
 	start := time.Now()
 
 	// An LMTP lookup starts an auth worker, so its identity is replayed too.

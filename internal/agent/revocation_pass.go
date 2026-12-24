@@ -479,7 +479,7 @@ func (a *Agent) closeForKicks(ctx context.Context, p *apply, start, cause string
 		a.blockKicks(cause)
 		return kicksBlocked, nil
 	}
-	d := p.closeGate(decision{act: actClose, start: start, cause: cause})
+	d := p.closeGate(decision{act: actClose, start: start, cause: cause, kicks: true})
 	if d.act == actClose {
 		if start != "" && p.rec.Start != start {
 			// An earlier restart must not count as the proof of this close.

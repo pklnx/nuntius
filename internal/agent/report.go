@@ -465,7 +465,7 @@ func (a *Agent) dovecotRow(ctx context.Context, c *candidate, s State, v Volume,
 		case !status.Healthy:
 			return "the last apply step was not healthy"
 		case a.banner(ctx, v) != nil:
-			return "LMTP does not greet on the private address"
+			return "IMAP does not greet on the private address"
 		}
 		return ""
 	}

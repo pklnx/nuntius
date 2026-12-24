@@ -35,11 +35,11 @@ type Options struct {
 	Dial    func(context.Context, string, string) (net.Conn, error)
 	Observe func(context.Context, string) (gate.Status, error)
 	// EdgeStatus replaces the reader of nuntius-edge's status socket, Banner
-	// the SMTP (Postfix) or LMTP (a Dovecot volume) banner probe.
+	// the SMTP (Postfix) or IMAP (a Dovecot volume) banner probe.
 	EdgeStatus func(context.Context, string) (edge.Status, error)
 	Banner     func(context.Context, Volume) error
 	Result     func(error)
-	// DovecotAPI and Greeting replace the doveadm socket client and the IMAP
+	// DovecotAPI and Greeting replace the doveadm socket client and the LMTP
 	// greeting probe of a Dovecot volume (local fixtures only).
 	DovecotAPI func(Volume, string) (DovecotAPI, error)
 	Greeting   func(context.Context, Volume) (dovecotapi.Greeting, error)

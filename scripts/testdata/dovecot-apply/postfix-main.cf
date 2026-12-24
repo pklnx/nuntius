@@ -1,0 +1,15 @@
+# scripts/dovecot-apply-test.sh, the interrupted delivery: a Postfix that hands
+# all mail to edge Dovecot over LMTP. pklnx/nuntius#5 owns the real main.cf.
+compatibility_level = 3.10
+myhostname = mail.example.test
+maillog_file = /dev/stdout
+inet_interfaces = loopback-only
+inet_protocols = ipv4
+mydestination =
+local_recipient_maps =
+alias_maps =
+alias_database =
+default_transport = lmtp:inet:[@EDGE@]:24
+transport_maps = inline:{ { reject.test = error:5.1.1 no such user } }
+smtp_tls_security_level = none
+lmtp_tls_security_level = none

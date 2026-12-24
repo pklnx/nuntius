@@ -54,12 +54,12 @@ func TestDovecotConfiguration(t *testing.T) {
 	if !strings.Contains(base, "lua_file = /etc/dovecot/nuntius.lua") || strings.Contains(base, "nuntius-tempfail.lua") || strings.Count(base, "passdb ") != 1 {
 		t.Fatalf("production passdb contract: %s", base)
 	}
-	keys := []string{"auth_cache_size", "ssl_client_require_valid_cert", "auth_mechanisms", "auth_failure_delay", "service/auth-worker/process_limit"}
+	keys := []string{"auth_cache_size", "ssl_client_require_valid_cert", "auth_mechanisms", "auth_failure_delay", "service/auth-worker/process_limit", "shutdown_clients"}
 	want := strings.Fields(doveconf(t, "", append([]string{"-h"}, keys...)...))
-	if strings.Join(want, " ") != "0 yes plain 2 secs 16" {
+	if strings.Join(want, " ") != "0 yes plain 2 secs 16 no" {
 		t.Fatalf("hardening values: %q", want)
 	}
-	weaker := "ssl_client_require_valid_cert = no\nauth_cache_size = 10M\nauth_mechanisms = plain login cram-md5\nauth_failure_delay = 0\nservice auth-worker {\n  process_limit = 64\n}\n"
+	weaker := "ssl_client_require_valid_cert = no\nauth_cache_size = 10M\nauth_mechanisms = plain login cram-md5\nauth_failure_delay = 0\nshutdown_clients = yes\ndoveadm_allowed_commands = fetch\nservice auth-worker {\n  process_limit = 64\n}\n"
 	got := strings.Fields(doveconf(t, weaker, append([]string{"-h"}, keys...)...))
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("a weaker nuntius.conf changed the hardening: %q, want %q", got, want)

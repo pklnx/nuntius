@@ -166,8 +166,11 @@ func (a *Agent) dovecotAPI(v Volume, key string) (DovecotAPI, error) {
 	return dovecotapi.New(socket, key, role)
 }
 
-// greeting probes the role's private plain IMAP listener. Without a
-// configured address there is never a greeting: nothing is observed.
+// greeting reads the marker and S from the role's private LMTP listener, which
+// no login process can answer on the edge (dovecotapi.Greeting). On the store
+// every process has one uid, so there it is no proof against a compromised
+// login process; the store has no forced close, and only edges reach it.
+// Without a configured address there is never a greeting: nothing is observed.
 func (a *Agent) greeting(ctx context.Context, v Volume) (dovecotapi.Greeting, error) {
 	if a.opt.Greeting != nil {
 		return a.opt.Greeting(ctx, v)
@@ -178,7 +181,7 @@ func (a *Agent) greeting(ctx context.Context, v Volume) (dovecotapi.Greeting, er
 	}
 	return dovecotapi.ProbeGreeting(ctx, func(ctx context.Context) (net.Conn, error) {
 		var d net.Dialer
-		return d.DialContext(ctx, "tcp", netip.AddrPortFrom(addr, 143).String())
+		return d.DialContext(ctx, "tcp", netip.AddrPortFrom(addr, 24).String())
 	})
 }
 
@@ -845,14 +848,17 @@ func (p *apply) deferralRollback() error {
 	return p.deferredBack()
 }
 
-// deferredBack journals a deferral rollback: observed at P, no failed set.
+// deferredBack journals a deferral rollback: observed at P. The undo of a close
+// of the loaded set keeps an earlier failed set: a reload of it may still come.
 func (p *apply) deferredBack() error {
 	d, err := p.setDigest(p.rec.Previous)
 	if err != nil {
 		return err
 	}
+	if p.rec.Set != p.rec.Previous {
+		p.rec.FailedSet, p.rec.FailedMarker = 0, ""
+	}
 	p.rec.Set, p.rec.Marker, p.rec.SetSHA256 = p.rec.Previous, p.rec.PreviousMarker, d
-	p.rec.FailedSet, p.rec.FailedMarker = 0, ""
 	p.rec.ReloadPIDs = nil
 	p.rec.Phase = PhaseObserved
 	if err := p.save(); err != nil {
@@ -899,7 +905,7 @@ func (p *apply) seeStart(start string) {
 	if !p.rec.CloseOpen {
 		p.rec.CloseCount = 0
 	}
-	p.rec.Start, p.rec.CloseOpen = start, false
+	p.rec.Start, p.rec.CloseOpen, p.rec.CloseNeed = start, false, false
 }
 
 // observed is step 10.
@@ -1209,8 +1215,8 @@ func (p *apply) anvilBaseline(start string, anvil int) (restarted bool, err erro
 		restarted = p.rec.AnvilPID != anvil
 	default:
 		if restarted = p.rec.AnvilPID != anvil; !restarted {
-			// The baseline's pid again: the container restarted and kept
-			// S (a Docker restart), so no session is hidden.
+			// The baseline's pid under the same S: this is the anvil of the
+			// baseline. (A restarted container has another S.)
 			p.mem.anvilS = ""
 		}
 	}

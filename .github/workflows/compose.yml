@@ -215,11 +215,13 @@ jobs:
       # as a new agent per phase against real edge and store Dovecots of the
       # verified nuntius-dovecot image (migration, first apply, data-only G,
       # mail_crypt, deferral, refused set, API key, anvil restart, need reload,
-      # SIGKILLs of the agent, forced close). The test binary runs in the
-      # verified Nuntius image.
+      # SIGKILLs of the agent, forced close, a Postfix delivery that the close
+      # interrupts), with the production dovecot.conf of both roles
+      # (pklnx/nuntius#44). The test binary runs in the verified Nuntius image.
       - name: Native Dovecot apply (agent)
         env:
           NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
+          NUNTIUS_POSTFIX_TEST_IMAGE: ${{ steps.postfix.outputs.image }}
           NUNTIUS_GATE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
           GOENV: "off"
           GOFLAGS: -mod=readonly

@@ -166,6 +166,11 @@ func TestProbeBanner(t *testing.T) {
 		"refused":     {"554 no service\r\n", false},
 		"no code":     {"* OK ready\r\n", false},
 		"nothing":     {"", false},
+		"imap":        {"* OK [CAPABILITY IMAP4rev1] Dovecot ready.\r\n", true},
+		"imap long":   {"* OK [CAPABILITY " + strings.Repeat("x", 900) + "] ready\r\n", true},
+		"imap waits":  {"* OK Waiting for authentication process to respond..\r\n", false},
+		"imap bye":    {"* BYE Disconnected.\r\n", false},
+		"imap 220":    {"220 mail.example.test ESMTP\r\n", false},
 	} {
 		client, server := net.Pipe()
 		said := make(chan string, 1)
@@ -179,21 +184,25 @@ func TestProbeBanner(t *testing.T) {
 			b, _ := io.ReadAll(server)
 			said <- string(b)
 		}()
-		e := probeBanner(context.Background(), func(context.Context) (net.Conn, error) { return client, nil })
+		proto := smtpBanner
+		if strings.HasPrefix(name, "imap") {
+			proto = imapBanner
+		}
+		e := probeBanner(context.Background(), proto, func(context.Context) (net.Conn, error) { return client, nil })
 		if (e == nil) != tc.ok || e != nil && !errors.Is(e, errBanner) {
 			t.Errorf("%s: %v", name, e)
 		}
-		if got := <-said; tc.ok && got != "QUIT\r\n" {
+		if got := <-said; tc.ok && got != proto.quit {
 			t.Errorf("%s: the probe said %q", name, got)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	client, server := net.Pipe()
 	defer func() { _ = server.Close() }()
-	if e := probeBanner(ctx, func(context.Context) (net.Conn, error) { cancel(); return client, nil }); !errors.Is(e, errBanner) {
+	if e := probeBanner(ctx, smtpBanner, func(context.Context) (net.Conn, error) { cancel(); return client, nil }); !errors.Is(e, errBanner) {
 		t.Errorf("a silent peer: %v", e)
 	}
-	if e := probeBanner(context.Background(), func(context.Context) (net.Conn, error) { return nil, errors.New("refused by 10.0.0.1") }); !errors.Is(e, errBanner) {
+	if e := probeBanner(context.Background(), smtpBanner, func(context.Context) (net.Conn, error) { return nil, errors.New("refused by 10.0.0.1") }); !errors.Is(e, errBanner) {
 		t.Errorf("no connection: %v", e)
 	}
 	// A missing address is unhealthy, never assumed healthy.

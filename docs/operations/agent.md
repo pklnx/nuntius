@@ -220,7 +220,7 @@ Roles are `agent`, `edge`, `edge-dovecot` and `store`.
 | `the volume is not written`, `Postfix does not greet on its private address` | See "Postfix volume messages"; check `--edge-postfix-smtp` and that Postfix runs |
 | `Dovecot does not show the set on the volume`, `the last apply step was not healthy`, `no complete set is on the volume`, `the volume cannot be read`, `users and master of the current generation are not written yet` | Dovecot is down or has not loaded the set; see "Dovecot apply messages" |
 | `the volume does not hold the files of the current generation` | A new set waits for old sessions to end, see "Dovecot apply messages"; or `users` or `master` was changed from outside or by an agent upgrade: the next generation writes them again |
-| `LMTP does not greet on the private address` | Dovecot answers IMAP but not LMTP on port 24: read its log |
+| `IMAP does not greet on the private address` | Dovecot answers LMTP but not IMAP on port 143: read its log |
 
 WARN `report: the status of nuntius-edge contradicts itself or the written
 replica; it is ignored` comes once when that starts.
@@ -294,7 +294,7 @@ is already open is not ended.
 | `forced close refused: stop not allowed` | Put `stop` into edge Dovecot's `doveadm_allowed_commands` and restart it |
 | `the forced close for revoked sessions is not proven`, `the forced close had no effect: old sessions may still be open` | See the messages on the forced close under "Dovecot apply messages" |
 | ends in `forced closes are limited to one per hour, next at …` | See "Repeated forced closes" below |
-| `no greeting with the Nuntius marker for 5 minutes: the kicks are not confirmed` | Edge Dovecot runs without the agent's `nuntius.conf`, or its login service does not answer. Restart it |
+| `no greeting with the Nuntius marker for 5 minutes: the kicks are not confirmed` | Edge Dovecot runs without the agent's `nuntius.conf`, or its LMTP service does not answer. Restart it |
 | anything else | The agent is about to close edge Dovecot, or waits for an open change of its set. If it stays, restart edge Dovecot: that ends every session |
 
 The role `edge` also gets the cause `revoked sessions could not be ended for 5
@@ -315,8 +315,9 @@ next one, a session of a user who lost access can stay open: about an hour at
 most, or 5 minutes more if edge Dovecot does not greet. If `stop` is refused
 or has no effect, or the API refuses the agent's key, it stays open until you
 restart edge Dovecot. Fix the cause (it stands before the note on the
-limit), then restart edge Dovecot. The restart ends every session at once. It
-usually also starts the count again, but do not rely on that.
+limit), then restart edge Dovecot. The restart ends every session at once and
+starts the count again, unless it follows a `stop` that has not ended Dovecot
+yet: that restart still counts as the close's.
 
 These lines are ERROR too. Every session ends once after them:
 
@@ -383,7 +384,7 @@ waits.
   Dovecot kept running. The agent tries again after a minute, from the fourth
   close on after an hour. Restart edge Dovecot to end the old sessions now.
 - Cause `the greeting does not carry the Nuntius marker: restart edge Dovecot`:
-  edge Dovecot runs without the agent's `nuntius.conf`, or its login service does
+  edge Dovecot runs without the agent's `nuntius.conf`, or its LMTP service does
   not answer. The agent neither reloads nor stops it for a new set. Restart it.
 - ERROR `edge Dovecot did not return after the forced close: check the restart
   policy`: `edge-dovecot` needs `restart: unless-stopped` or `always`
@@ -401,9 +402,7 @@ waits.
   until edge Dovecot is restarted; a needed one is a forced close (above).
   If this appears during a needed reload, the agent closes right away, also
   when the new set was loaded already: the cause of the forced close then
-  ends in `(seen after the reload)`. If the role stays unhealthy although
-  edge Dovecot was restarted, restart the agent too: `docker restart` keeps
-  the start token by which the agent tells the restart.
+  ends in `(seen after the reload)`.
 - WARN `the session state is unknown; the next pass probes again` (with
   `cause`): the check after a start of edge Dovecot got no usable answer. The
   agent repeats it on every pass. If it persists, read edge Dovecot's log.
@@ -430,9 +429,8 @@ waits.
   rolled-back set while the pointer names another`, followed by `agent
   journal recovery required`: something other than the agent wrote into the
   Dovecot volume or its configuration, or something other than Dovecot's
-  configuration answered the agent's greeting probe on the private IMAP
-  listener (on the edge, a compromised login process can; the greeting path
-  is the login processes'). `a restart loaded the rolled-back set while the
+  configuration answered the agent's greeting probe on the private LMTP
+  listener. `a restart loaded the rolled-back set while the
   pointer names another` can also follow a Dovecot restart in the instant
   between a delayed load of a refused set and the agent's rollback. Preserve
   the volume and the journal as for every recovery error.
