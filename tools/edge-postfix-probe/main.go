@@ -1,6 +1,7 @@
 // Command edge-postfix-probe is a bounded, synthetic SMTP client run inside a
-// real Postfix fixture container. It never sends DATA, so no mail is accepted
-// or delivered. It is not copied into production images.
+// real Postfix fixture container. Its first modes never send DATA, so no mail is
+// accepted or delivered; receiving.go has those that do, and the LMTP server that
+// takes the mail. It is not copied into production images.
 package main
 
 import (
@@ -29,13 +30,33 @@ const (
 
 func main() {
 	mode := flag.String("mode", "", "ready, groups, socket, recipients, senders, partial, unavailable or sasl-unavailable (synthetic only)")
+	address := flag.String("addr", "", "address and port of the modes talk, hold and lmtp")
+	count := flag.Int("n", 1, "connections of the mode hold")
+	wait := flag.Duration("wait", 10*time.Second, "longest wait for a greeting in the mode hold")
 	flag.Parse()
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
-	defer cancel()
-	if err := probe(ctx, *mode); err != nil {
+	var err error
+	switch *mode {
+	case "hold":
+		err = hold(*address, *count, *wait)
+	case "lmtp":
+		err = lmtp(context.Background(), *address)
+	case "talk":
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+		defer cancel()
+		err = talk(ctx, *address, flag.Arg(0))
+	default:
+		err = bounded(*mode)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "FAIL edge-postfix-probe:", err)
 		os.Exit(1)
 	}
+}
+
+func bounded(mode string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+	defer cancel()
+	return probe(ctx, mode)
 }
 
 type smtpPeer struct {

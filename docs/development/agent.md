@@ -598,14 +598,17 @@ differently, the Postfix step takes one new number instead of ending in
 | `generation` missing, above the reserved number or below the journaled one; files other than the journaled ones | One WARN with the cause, then written again under a higher number, also at the same G |
 | Foreign name, link, wrong owner or mode, unreadable `generation` | `ErrRecovery`; nothing is overwritten |
 
-**Known limit of the reload** (measured, Postfix 3.10.13, for every new
-`generation`): a connection that comes within a few milliseconds of the reload can
-stop all later ones. Port 25 then gives them no greeting until a client that was
-connected at the reload has left; another reload does not help. It happens when every
-`smtpd` has a client, and also with an idle one: in 12 of 25 tries with a
-connection 1 ms after the SIGHUP, in none from 6 ms on. Senders try again later,
-and the `postfix` row is unhealthy. A restart of the container ends it.
-pklnx/nuntius#5 part 2 takes this reload out of the template.
+**The template does not reload Postfix** (`NUNTIUS_RELOAD_COMMAND: "true"`,
+pklnx/nuntius#5). Every connection gets a new `smtpd`, which reads `tls.pem` when it
+starts, so a new certificate needs no reload. The watcher still logs each new
+`generation`.
+
+The reason is a limit of `postfix reload` (measured, Postfix 3.10.13): a connection
+that comes within a few milliseconds of the reload can stop all later ones. Port 25
+then gives them no greeting until a client that was connected at the reload has left;
+another reload does not help. It happens when every `smtpd` has a client, and also with
+an idle one: in 12 of 25 tries with a connection 1 ms after the SIGHUP, in none from
+6 ms on. A restart of the container ends it. The image itself still reloads by default.
 
 The step runs in every pass, also when a gate does not show its files. Then G
 stays behind at that gate, but a wiped Postfix volume is written again.

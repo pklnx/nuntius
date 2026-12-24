@@ -775,7 +775,8 @@ edge_started() {
 # options, none for no tmpfs), ro (read-only root, yes/no), groups
 # (--group-add), entry (an entrypoint that runs before the start check,
 # setpriv's options), user (--user), listen (NUNTIUS_DOVECOT_LISTEN), api
-# (the volume of the doveadm socket directory), extra
+# (the volume of the doveadm socket directory), lmtp (the mount of the LMTP
+# proxy's temporary files, none for no mount), extra
 # (more docker run options, one per word), tiniwarn (yes: tini is not pid
 # 1 and warns before the refusal).
 edge_case() {
@@ -784,6 +785,7 @@ edge_case() {
 	local vmail="$prefix-vmail:ro,nocopy" auth="$prefix-auth:ro" agent="" caps="CHOWN KILL SETGID SETUID SYS_CHROOT" nnp=yes
 	local run="rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0755" tmp="rw,noexec,nosuid,nodev,size=8m,mode=1777"
 	local ro=yes groups="" entry="" user=0:0 listen=127.0.0.1 extra="" tiniwarn=no api="$prefix-api"
+	local lmtp="-v $prefix-lmtp-temp:/var/lib/nuntius-lmtp-temp"
 	for kv in "$@"; do
 		k=${kv%%=*} v=${kv#*=}
 		case $k in
@@ -797,6 +799,7 @@ edge_case() {
 		user) user=$v ;;
 		listen) listen=$v ;;
 		api) api=$v ;;
+		lmtp) lmtp=$v ;;
 		extra) extra=$v ;;
 		tiniwarn) tiniwarn=$v ;;
 		ro) ro=$v ;;
@@ -814,6 +817,8 @@ edge_case() {
 		-v "$api:/run/nuntius/dovecot-api:nocopy")
 	[ "$run" = none ] || args+=(--tmpfs "/run/dovecot:$run")
 	[ "$tmp" = none ] || args+=(--tmpfs "/tmp:$tmp")
+	# shellcheck disable=SC2206 # docker run options, one per word
+	[ "$lmtp" = none ] || args+=($lmtp)
 	# shellcheck disable=SC2206 # docker run options, one per word
 	[ -z "$extra" ] || args+=($extra)
 	for v in $caps; do args+=(--cap-add "$v"); done
@@ -879,6 +884,13 @@ edge_matrix() {
 	volumes+=("$prefix-vmail")
 	docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges:true \
 		-v "$prefix-vmail:/srv/vmail" --entrypoint true "$ref"
+	# A new volume takes 1000:1000 0700 from the image. The wrong ones have the
+	# owner and mode of a volume whose directory the image does not have.
+	docker volume create "$prefix-lmtp-temp" >/dev/null
+	volumes+=("$prefix-lmtp-temp")
+	edge_volume lmtp-temp-root 0:0 0755
+	edge_volume lmtp-temp-wide 1000:1000 0750
+	edge_volume lmtp-temp-used 1000:1000 0700 stray 1000:1000 0600
 	edge_volume vmail-010 1000:1000 0700
 	edge_volume vmail-full 1000:1000 0750 stray 1000:1000 0640
 	edge_volume vmail-root 0:0 0750
@@ -978,7 +990,7 @@ edge_matrix() {
 	# Check 3's allowlist (review N3 of PR #70).
 	edge_case 'a read-only bind over the start check' refuse 'mounts: unexpected mount /usr/local/bin/nuntius-dovecot-start' \
 		"extra=--mount type=bind,src=$edge_fixture/start-copy,dst=/usr/local/bin/nuntius-dovecot-start,readonly"
-	edge_case 'a read-only volume at /var' refuse 'mounts: unexpected mount /var' "extra=-v $prefix-api-plain:/var:ro,nocopy"
+	edge_case 'a read-only volume at /var' refuse 'mounts: unexpected mount /var' lmtp=none "extra=-v $prefix-api-plain:/var:ro,nocopy"
 	edge_case 'a read-only volume at /usr/lib/dovecot' refuse 'mounts: unexpected mount /usr/lib/dovecot' "extra=-v $prefix-api-plain:/usr/lib/dovecot:ro,nocopy"
 	edge_case 'a read-only file at a new top-level path' refuse 'mounts: unexpected mount /scratch' "extra=--mount type=bind,src=$edge_fixture/stray,dst=/scratch,readonly"
 	edge_case 'a read-only file at /probe (the tests'"'"' probe)' start '' "extra=--mount type=bind,src=$edge_fixture/stray,dst=/probe,readonly"
@@ -998,6 +1010,13 @@ edge_matrix() {
 	# Under /proc, /sys and /dev only Docker's own kernel file systems.
 	edge_case "a writable tmpfs volume under /dev" refuse "mounts: /dev/hostshm is tmpfs, want Docker's kernel file system there" "extra=-v $prefix-api:/dev/hostshm:nocopy"
 	edge_case "a disk volume under /dev" refuse "want Docker's kernel file system there" "extra=-v $prefix-api-plain:/dev/x:ro,nocopy"
+	local temp=/var/lib/nuntius-lmtp-temp
+	edge_case 'no volume for the LMTP temporary files' refuse "mounts: $temp is not a mount" lmtp=none
+	edge_case 'LMTP temporary files in memory' refuse "mounts: $temp is tmpfs, want a volume on disk" "lmtp=--tmpfs $temp:uid=1000,gid=1000,mode=0700"
+	edge_case 'LMTP temporary files read-only' refuse "mounts: $temp is ro" "lmtp=-v $prefix-lmtp-temp:$temp:ro"
+	edge_case 'LMTP temporary files 0:0 0755' refuse "mounts: $temp is 0:0 755, want 1000:1000 700" "lmtp=-v $prefix-lmtp-temp-root:$temp:nocopy"
+	edge_case 'LMTP temporary files 0750' refuse "mounts: $temp is 1000:1000 750, want 1000:1000 700" "lmtp=-v $prefix-lmtp-temp-wide:$temp:nocopy"
+	edge_case 'a leftover LMTP temporary file' start '' "lmtp=-v $prefix-lmtp-temp-used:$temp:nocopy"
 	edge_case '/tmp not tmpfs' refuse 'mounts: /tmp is not a tmpfs mount' tmp=none
 	edge_case '/run/dovecot a volume' refuse 'mounts: /run/dovecot is ' run=none "extra=-v $prefix-api-plain:/run/dovecot:nocopy"
 	edge_case 'pid: host' refuse 'pid-namespace: pid 1 is ' 'extra=--pid host' tiniwarn=yes
@@ -1023,7 +1042,7 @@ edge_matrix() {
 		--mount "type=bind,src=$edge_conf/dovecot.conf,dst=/etc/dovecot/dovecot.conf,readonly" \
 		--mount "type=bind,src=$edge_conf/nuntius.lua,dst=/etc/dovecot/nuntius.lua,readonly" \
 		-v "$prefix-vmail:/srv/vmail:ro,nocopy" -v "$prefix-auth:/run/nuntius-edge-auth:ro" -v "$prefix-agent-noca:/var/lib/nuntius/edge-dovecot:ro" \
-		"$ref" /usr/local/bin/nuntius-dovecot-start edge 2>&1) || true
+		-v "$prefix-lmtp-temp:/var/lib/nuntius-lmtp-temp" "$ref" /usr/local/bin/nuntius-dovecot-start edge 2>&1) || true
 	[[ $out != *"$marker"* ]] || fail "start check: the refusal shows a file's content: $out"
 	pass "start check: the doveconf refusal names no file content"
 	rm -rf "$edge_fixture"

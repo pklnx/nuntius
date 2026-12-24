@@ -849,7 +849,7 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   containers cannot reach host services through a bridge. Debugging from
   the host therefore goes through `docker compose exec` or a helper
   container on the network. In 0.1.0 no traffic crosses roles (the gates
-  come with 0.2.0), Postfix has no domains (`454 4.7.1`, deferred), the
+  come with 0.2.0), the
   edge Dovecot answers every lookup with a temporary failure, and every
   Unbound refuses everything but its health zone.
 - **Every container** drops all capabilities, runs with
@@ -875,7 +875,8 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   secrets](#control-secrets)), `control-gate-pki` (the control gate's
   material, written by `nuntius`; see [The control gate's
   bundle](#the-control-gates-bundle)), `postgres-data`,
-  `valkey-data`, `postfix-spool`, `edge-vmail` (stays empty),
+  `valkey-data`, `postfix-spool`, `edge-vmail` (stays empty), `edge-lmtp-temp` (edge
+  Dovecot's temporary files),
   `store-mail`, `store-index`, `store-dovecot` (what the agent writes
   for store Dovecot, read-only there), `rspamd-data` and `sogo-spool`, the
   agent's own `agent-identity`, `agent-journal`, `agent-staging` and

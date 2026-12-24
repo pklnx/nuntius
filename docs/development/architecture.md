@@ -227,7 +227,9 @@ their source and the milestone test that proves them.
   user's mail on the edge. The edge's `/srv/vmail` is a named, empty volume
   ([`prototypes/dovecot-proxy/compose.yml:26-28`](../../prototypes/dovecot-proxy/compose.yml) shows the
   named volume of the prototype). **Test:** the Compose test of #5 and 0.2.0
-  asserts the volume stays empty, as #3's check 7 did.
+  asserts the volume stays empty, as #3's check 7 did. In short: the edge stores
+  no mail, except Postfix's queue and one temporary file without a name during a
+  delivery (volume `edge-lmtp-temp`, "Receiving mail" in section 3).
 - **R-ROUTE-COMPLETE** (#3 F3): the lookup code returns either "user
   unknown" or an entry with `proxy=y` and `host`; no code path returns a found
   user without both. **Test:** one unit test per path in 0.2.0.
@@ -533,8 +535,50 @@ The bounded version1 replica and read-only lookup primitives are specified in
 `nuntius edge` ([Edge service](edge-service.md), pklnx/nuntius#4): its core,
 socketmaps and status socket are part 1 (pklnx/nuntius#33), Dovecot
 authentication over the Lua passdb part 2 (pklnx/nuntius#34); the Compose role
-(pklnx/nuntius#35), real agent publication (pklnx/nuntius#2) and production
-Postfix wiring (pklnx/nuntius#5) remain separate acceptance work.
+(pklnx/nuntius#35), real agent publication (pklnx/nuntius#2) and the production
+Postfix, below (pklnx/nuntius#5).
+
+**Receiving mail** (pklnx/nuntius#5, part 2). Port 25 → Postfix → LMTP → edge
+Dovecot → the store. The configuration is `edge-postfix-main` in
+`docker-compose.yml` and `deploy/edge/postfix/master.cf`, with the reasons next to
+the settings.
+
+- **No relay.** Nothing is local, no network is trusted, and there is no service
+  that sends mail to other servers. Even with a trusted network by mistake, foreign
+  mail would only be put off.
+- **5xx only from Postfix, and only with an answer of `nuntius-edge`**: `550 5.1.1`
+  for an unknown or disabled recipient, `554 5.7.1` for a foreign one. Without an
+  answer every recipient gets `451`. Mail that is accepted is never returned because
+  of an answer from behind (`soft_bounce` on `lmtp`).
+- **`name+word@` arrives at `name@`** (maintainer, 2026-12-24).
+- **8 deliveries at once.** Edge Dovecot has 12 LMTP places; the agent and the health
+  check need one each, and up to two are just closing.
+- **The places are shared by all stores.** A store that accepts connections and then
+  stays silent can hold them, up to 30 s for each mail, so mail for the other stores
+  is late. No mail is lost. For 50 mailboxes this needs no mechanism; the plan for
+  more servers (1.1.0) should look at it again.
+- **A new `smtpd` for each connection** (`max_use=1`). An `smtpd` remembers which
+  domains are foreign; an old one would refuse mail for a new domain for good. It
+  also reads a new certificate without a reload, so the template never reloads
+  Postfix. A reload can keep port 25 silent for minutes ([agent](agent.md),
+  "Postfix writer").
+- **40 connections, 10 for one client** (IPv6: one /64). Postfix waits 300 s for a
+  silent client. When all 40 are taken, it waits only 10 s in the connections that
+  start after that; those already open keep their 300 s.
+- **A mail must arrive with 5000 bytes per second** (`smtpd_min_data_rate`), with up
+  to 300 s in arrears, or 10 s in those later connections. Measured with four
+  clients that hold all 40 connections at 700 bytes per second: with Postfix's 500
+  another client got no greeting for 325 s, the whole test; with 5000 it was always
+  greeted within 8 s. While places are free, 1 MB still arrives from an honest
+  sender with 3 kB per second.
+- **Four clients can still hold the port** if they send faster, or a valid command
+  every few seconds. Mail is then late, not lost. Shared protection against this
+  comes with 0.3.0 (pklnx/nuntius#8).
+- **Free space.** Below 5 GiB (`queue_minfree`) new mail is put off with `452`. This
+  covers 40 mails being received and 8 being delivered, 100 MiB each.
+- **Edge Dovecot's temporary files are on disk**, not in memory: with `/tmp` (8 MiB)
+  Dovecot keeps large mails in memory. Eight of 50 MB at once reached the memory
+  limit (384 MiB), and ten ended processes. No mail was lost; Postfix kept it.
 
 ## 4. Authentication: who verifies passwords
 
@@ -1084,7 +1128,7 @@ comment 6812459586; it adds no new requirement):
 
 | Image | Reload path | When |
 |---|---|---|
-| Postfix | watcher → `postfix reload`; the agent sees no acknowledgement, so it reports no applied generation, only the SMTP greeting | #5 part 1, measured there |
+| Postfix | none since pklnx/nuntius#5: a new `smtpd` for each connection reads the files. The image still can (watcher → `postfix reload`). The agent reports no applied generation, only the SMTP greeting | #5 part 1, measured there |
 | Unbound | watcher → `unbound-control reload` | #5 part 1, measured in its test |
 | Dovecot | doveadm HTTP API from the agent, as above; no watcher | 0.2.0 |
 | rspamd | data by path template needs no reload; config reload goes through the controller, decided together with rspamd's agent config | 0.3.0 |
@@ -1370,8 +1414,8 @@ From review 4, N14 to N16 and review 5, N20.
   filtered keep working for at least 5 days (7 days validity, minus up to 1
   day since the last reissue, minus the 1-day not-ready margin). New inbound
   mail waits for Valkey from the start (section 6). Deferred, not bounced,
-  holds within queue lifetimes: the edge sets `maximal_queue_lifetime = 7d`
-  (Postfix's default is 5 days, upstream), and mail refused with 4xx waits in
+  holds within queue lifetimes: the edge keeps mail 30 days until 0.3.0, then
+  7 (Postfix's default is 5 days, upstream), and mail refused with 4xx waits in
   the sender's queue under the sender's lifetime (property 3, section 13).
 - **Rejected:** 24-hour certificates, because they bound a control outage to
   24 hours (N16); short certificates without a list, because revocation would
@@ -1724,7 +1768,7 @@ cached yet).
 | control | nuntius | measured idle 3.9 MiB (#26). The CLI runs in the same cgroup, with one Argon2id (64 MiB array, about 75 MiB) at a time under the hash lock. The peak with `serve` is about 90 MiB, and about 154 MiB if a release lags (predicted; #95's test 7b measures `memory.peak`; CD-C4 of #95 and #96). | 256 MiB |
 | control | postgres | measured idle 31 MiB (#26); upstream default `shared_buffers` 128 MB | 384 MiB |
 | control | valkey | measured idle 4.0 MiB (#26); predicted: Bayes tokens dominate | 256 MiB |
-| edge | postfix | measured idle 7.0 MiB (#26), 9.7–9.8 MiB (#3 F7) | 128 MiB |
+| edge | postfix | measured idle 7.0 MiB (#26), 9.7–9.8 MiB (#3 F7); about 105 MiB with all 40 connections and 8 deliveries (pklnx/nuntius#5) | 256 MiB |
 | edge | dovecot proxy | measured idle 9.3 MiB (#26), 9.7–11.0 MiB (#3 F7), plus login processes per connection; the limit with the login limits of section 5 (maintainer, 2026-12-06) | 384 MiB |
 | edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak; pklnx/nuntius#112 frees each array before its worker takes the next login ([Edge service](edge-service.md), "Throughput tuning"). | 384 MiB |
 | edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
@@ -1779,23 +1823,23 @@ all roles on a two-vCPU host. Control's observed Docker memory snapshot was
 about 6.7 MiB during these probes; this is not a saturated control benchmark.
 
 Per role (sum of the limits above, without gate, agent and `unbound`):
-control 896 MiB, edge 1056 MiB, store 1024 MiB, filter 3840 MiB, groupware
+control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
 640 MiB.
 
-- **All roles on one server:** the sum of the limits is **8128 MiB, about
-  7.9 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
+- **All roles on one server:** the sum of the limits is **8256 MiB, about
+  8.1 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
   of it.
 
-  Arithmetic: per role 896 + 1056 + 1024 + 3840 + 640 = 7456, plus gates
-  4 × 32 + 64 = 192, the agent 96 and `unbound` 3 × 128 = 384, gives 8128.
+  Arithmetic: per role 896 + 1184 + 1024 + 3840 + 640 = 7584, plus gates
+  4 × 32 + 64 = 192, the agent 96 and `unbound` 3 × 128 = 384, gives 8256.
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
     plus 128 MiB since `nuntius` went to 256 MiB.
   - 0.2.0 adds three gates (128 MiB), the agent (96 MiB), `nuntius-edge`
-    (384 MiB), `edge-acme` (32 MiB), 128 MiB for the edge's Dovecot and
-    512 MiB for the store's (pklnx/nuntius#5), so the 0.2.0 template totals
-    **7744 MiB**. Without the profile `acme` it is 7712 MiB.
+    (384 MiB), `edge-acme` (32 MiB), 128 MiB for the edge's Dovecot,
+    512 MiB for the store's and 128 MiB for Postfix (pklnx/nuntius#5), so the
+    0.2.0 template totals **7872 MiB**. Without the profile `acme` it is 7840 MiB.
   - The filter and groupware gates (64 MiB), rspamd-proxy (128 MiB),
     groupware-web (64 MiB) and freshclam (128 MiB) add 384 MiB in later
     milestones.
@@ -1812,7 +1856,7 @@ control 896 MiB, edge 1056 MiB, store 1024 MiB, filter 3840 MiB, groupware
   from 8 GiB with the Argon2id limits), **with Docker Engine 28 or later**
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
-  8128 MiB. All limits follow from one target size, 50 active mailboxes on
+  8256 MiB. All limits follow from one target size, 50 active mailboxes on
   such a server (maintainer, 2026-12-24; [Every limit](#every-limit)). The rest is for the host, Docker and the page cache. Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204
@@ -1904,7 +1948,13 @@ what it is stands behind the links and in the budget above. For a larger server 
 | `nuntius-edge`: map connections | 128 | `maxMapConnections`, `internal/edge/socketmap.go` | Further ones wait |
 | Edge Dovecot: IMAP login processes | 12 | `imap-login`, `deploy/edge/dovecot/dovecot.conf` | With 64 connections each: 768. What a client sees above that is not measured |
 | Edge Dovecot: POP3 login processes | 4 | `pop3-login`, same file | 256 connections. Together with IMAP 1024, the most the agent can list ([agent](agent.md)) |
-| Edge Dovecot: deliveries | 12 | `lmtp`, same file | No greeting for a further one. The agent and the health check need a place too, so Postfix must stay at 10 or fewer |
+| Edge Dovecot: deliveries | 12 | `lmtp`, same file | No greeting for a further one. The agent and the health check need a place each, so Postfix stays at 8 (below) |
+| Port 25: connections | 40 | `smtp`, `deploy/edge/postfix/master.cf` | Further ones wait without a greeting. Connections that start then have much shorter time limits (section 3, "Receiving mail") |
+| Port 25: connections of one client | 10 | `smtpd_client_connection_count_limit`, `docker-compose.yml` | `421`, the other server tries again. For IPv6 a client is a /64 |
+| Port 25: slowest sender | 5000 | `smtpd_min_data_rate` in bytes per second, `deploy/edge/postfix/master.cf` | `421` after 300 s in arrears; the other server tries again |
+| Postfix: deliveries to edge Dovecot | 8 | `lmtp`, same file; `lmtp_destination_concurrency_limit`, `docker-compose.yml` | Mail waits in the queue. The two must be the same (`TestReceivingNumbers`) |
+| Free disk that new mail needs | 5368709120 | `queue_minfree` in bytes, `docker-compose.yml` | 5 GiB. Below it new mail is put off (`452`) |
+| Days that mail waits in the queue | 30 | `maximal_queue_lifetime`, `docker-compose.yml` | The mail is deleted, and a sender at another server is not told ([mail](../operations/mail.md#mail-that-waits)). 7 days again with 0.3.0 (pklnx/nuntius#128) |
 | Edge gate: connections | 512 | `DefaultMaxConns`, `internal/gate/config.go`; `--max-conns` | Closed at once; the gate logs `the connection cap is reached` |
 | Store gate: connections | 256 | As above | As above: a login fails for now, a delivery is put off (`451`) |
 | Control gate: connections | 128 | As above | As above: an agent tries again later |
@@ -1915,7 +1965,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Store: deliveries | 20 | `lmtp`, same file | The delivery is put off |
 | Store: IMAP sessions of one user from one address | 20 | `mail_max_userip_connections`, same file | The login fails for now. A limit per user comes with part 3 of pklnx/nuntius#5 |
 | Store: POP3 sessions of one user from one address | 3 | As above, in `protocol pop3` | As for IMAP |
-| Mail size | not set | `edge-postfix-main`, `docker-compose.yml` | Postfix's default is 10,240,000 bytes. Without effect so far: port 25 takes no mail before part 2 of pklnx/nuntius#5 |
+| Mail size | 104857600 | `message_size_limit` in bytes, `edge-postfix-main`, `docker-compose.yml` | 100 MiB, about 73 MB of attachments. A larger mail is refused for good (`552`) |
 | Attachment that ClamAV scans | 20000000 | `max_size` in bytes, `deploy/filter/rspamd/local.d/antivirus.conf` | A larger one is not scanned. No mail reaches the filter before 0.3.0 |
 | Attachment that olefy scans | 10000000 | `max_size` in bytes, `deploy/filter/rspamd/local.d/external_services.conf` | As above |
 | Memory / processes of `nuntius` | 256 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. `GOMEMLIMIT` and the CLI share it |
@@ -1924,7 +1974,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `control-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `agent` | 96 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap |
 | Memory / processes of `edge-addresses` | 16 MiB / 16 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Runs only for a moment at the start |
-| Memory / processes of `edge-postfix` | 128 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `edge-postfix` | 256 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. About 105 MiB with all 40 connections in use (measured) |
 | Memory / processes of `edge-acme` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `nuntius-edge` | 384 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap. Logins and mail for this edge fail for now until it is back |
 | Memory / processes of `edge-dovecot` | 384 MiB / 200 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If a login process ends, up to 64 connections end with it |
@@ -2067,9 +2117,11 @@ reviews. The bold parts are the refinement.
    a full mailbox; the edge never stores mail and never answers 5xx for a
    recipient; only Postfix's RCPT check rejects unknown or disabled
    recipients**. This holds within queue
-   lifetimes: the edge keeps deferred mail 7 days
-   (`maximal_queue_lifetime = 7d`); a longer outage bounces it, and mail
-   refused with 4xx follows the sender's queue lifetime.
+   lifetimes: the edge keeps deferred mail 30 days until outbound mail exists
+   (0.3.0), then 7 (maintainer, 2026-12-24), because until then the edge cannot tell a
+   sender at another server that a mail was given up. The change back to 7 days ends
+   all mail that has waited longer at its next try. Mail refused with 4xx follows
+   the sender's queue lifetime.
 4. Secrets and keys stay protected; **each server receives only the secrets
    of its roles; the edge's auth sockets are unix sockets shared only by the
    edge's Dovecot and Postfix; no internal listener relies on an

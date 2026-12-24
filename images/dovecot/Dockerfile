@@ -41,7 +41,8 @@ COPY --chmod=0755 dovecot/nuntius-dovecot-start /usr/local/bin/nuntius-dovecot-s
 # (no home, no shell, no supplementary group) runs the edge's chrooted login
 # processes; nuntius-edge-auth 2526 is the auth socket's group, held only by
 # the edge's auth workers; nuntius-dovecot-api 2528 is the group of the
-# agent-only doveadm socket (pklnx/nuntius#44). /run/dovecot is 0755 for the
+# agent-only doveadm socket (pklnx/nuntius#44). /var/lib/nuntius-lmtp-temp gives
+# a new volume edge-lmtp-temp its owner and mode (pklnx/nuntius#5). /run/dovecot is 0755 for the
 # store, so Dovecot does not fix its mode at every start. The image's
 # setuid and setgid bits are stripped: the edge master runs as root
 # (defence in depth beside no-new-privileges; check-install scans for them).
@@ -54,6 +55,7 @@ RUN --network=none groupadd --system --gid 1000 vmail \
  && groupadd --system --gid 2528 nuntius-dovecot-api \
  && install -d -o 1000 -g 1000 -m 0750 /srv/vmail /var/lib/dovecot \
  && install -d -o 1000 -g 1000 -m 0755 /run/dovecot \
+ && install -d -o 1000 -g 1000 -m 0700 /var/lib/nuntius-lmtp-temp \
  && find / -xdev -type f -perm /6000 -exec chmod ug-s {} + \
  && ldconfig \
  && sh /usr/share/dovecot/nuntius/check-install
