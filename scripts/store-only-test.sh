@@ -14,7 +14,8 @@
 #     mail is encrypted on this store and not on the other one.
 #  4. Control, its database and its gate are stopped and both agents restarted: mail
 #     and logins go on, on both stores. After control's start, disabling a
-#     mailbox takes effect, and so does enabling it again.
+#     mailbox takes effect, and so does enabling it again, and a new mailbox
+#     reaches the store server.
 #  5. No container restarted by itself or ran out of memory; the token and the
 #     password are in no log of the store server, no argument and no environment.
 #
@@ -111,8 +112,9 @@ mail_works() {
 }
 store_is() { [ "$(./nuntius server list 2>/dev/null | awk '$1 == "store-two" { print $3 }')" = "$1" ]; }
 store2_says() { grep -q -- "$1" <<<"$(store2 logs --no-log-prefix --since "$since" agent 2>&1)"; }
+first_says() { grep -q -- "$1" <<<"$(docker compose logs --no-log-prefix --since "$since" agent 2>&1)"; }
 sql_is() { [ "$(control_sql "$1" 2>/dev/null)" = "$2" ]; }
-now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+now() { date -u +%Y-%m-%dT%H:%M:%S.%NZ; }
 
 echo "---- 28: the override"
 # compose.yml repeats store-gate's command: it must be the template's with nothing
@@ -173,14 +175,18 @@ got=$(docker compose exec -T -u 1000:1000 store-dovecot sh -c "$files")
 
 echo "---- 28: control is away"
 docker compose stop nuntius control-gate postgres
-since=$(now)
-docker compose restart agent
-store2 restart agent
-store2_says 'msg=enrolled' && fail "the restarted agent joined again" || true
-until_ok 60 "without control the restarted agent asks in vain" store2_says 'agent: not ready' || true
+docker compose stop agent
+store2 stop agent
+since=$(now) # after both stops: only the new processes count
+docker compose start agent
+store2 start agent
+until_ok 60 "without control the first server's new agent asks in vain" first_says 'agent: not ready' || true
+until_ok 60 "without control the store server's new agent asks in vain" store2_says 'agent: not ready' || true
 mail_works outage
 docker compose start postgres nuntius control-gate
-until_ok 120 "control is back, its agent is ready" store2_says 'agent: ready' || true
+until_ok 120 "control is back, the first server's agent is ready" first_says 'agent: ready' || true
+until_ok 120 "control is back, the store server's agent is ready" store2_says 'agent: ready' || true
+if first_says 'msg=enrolled' || store2_says 'msg=enrolled'; then fail "a restarted agent joined again"; else pass "both agents kept their identity"; fi
 for m in bob carol; do
 	./nuntius mailbox set "$m@example.test" --state disabled || die "mailbox set"
 	until_ok 180 "after the outage: disabled, $m cannot log in" login_is "$m" 'NO \[AUTHENTICATIONFAILED\]' || fail "$(imap "$m")"
@@ -188,6 +194,9 @@ for m in bob carol; do
 	until_ok 120 "active again, $m can log in" login_is "$m" OK || fail "$(imap "$m")"
 done
 mail_works recovery
+# Only the store server's agent can bring a new mailbox to its Dovecot.
+./nuntius mailbox add dave@example.test --store store-two.store.nuntius.internal --quota 1GiB --password-stdin <<<"$password" || die "mailbox add"
+until_ok 120 "a new mailbox reaches the store server after the outage" delivered dave new || fail "$(deliver dave again)"
 
 echo "---- 28: secrets and restarts"
 store2 logs --no-log-prefix >"$tmp/logs" 2>&1
