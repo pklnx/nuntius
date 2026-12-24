@@ -9,21 +9,24 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // Admission bounds include the entire encoded file and all referenced targets.
+// Control checks the counts of internal/store before it accepts a change.
 const (
 	Version        = 1
 	MaxBytes       = 8 << 20
-	MaxRecords     = 100000
-	MaxMailboxes   = 20000
-	MaxAliases     = 20000
-	MaxTargets     = 100
+	MaxRecords     = store.MaxRecords
+	MaxMailboxes   = store.MaxMailboxes
+	MaxAliases     = store.MaxAliases
+	MaxTargets     = store.MaxTargets
 	MaxStores      = 64
 	MaxResultBytes = 64 << 10
 	MaxAnchorBytes = 4 << 10
 	MaxCRLBytes    = 32 << 10
-	MaxCRLEntries  = 1024
+	MaxCRLEntries  = store.MaxCRLEntries
 )
 
 // Identity is pinned by the trusted local agent before the first load. EdgeGateIP

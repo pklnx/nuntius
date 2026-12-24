@@ -39,6 +39,9 @@ func (s *Store) CreateAlias(ctx context.Context, addr Address, targets []Address
 				return audit{}, err
 			}
 		}
+		if err := checkTargets(ctx, q, row.ID, addr, growsAliases); err != nil {
+			return audit{}, err
+		}
 		a = Alias{ID: row.ID, Address: addr, Active: row.Active, Targets: targets, CreatedAt: row.CreatedAt.Time}
 		return audit{object: addr.String(), details: map[string]any{"targets": addressTexts(targets)}}, nil
 	})
@@ -83,6 +86,13 @@ func (s *Store) UpdateAlias(ctx context.Context, addr Address, c AliasChange) er
 			}
 			if n == 0 {
 				return audit{}, notFound("alias target", t.String())
+			}
+		}
+		// Every Add is a new row and every Remove a deleted one, so an
+		// update that does not grow the alias passes above a limit too.
+		if len(c.Add) > len(c.Remove) {
+			if err := checkTargets(ctx, q, id, addr, growsRows); err != nil {
+				return audit{}, err
 			}
 		}
 		if len(c.Add) > 0 {

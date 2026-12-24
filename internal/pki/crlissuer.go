@@ -181,7 +181,7 @@ func (h *hooks) call(f func()) {
 
 // MaxPublicationCRLEntries bounds one publication list before signing. Ordinary
 // immediate revocation issuance retains its complete, untruncated list semantics.
-const MaxPublicationCRLEntries = 1024
+const MaxPublicationCRLEntries = store.MaxCRLEntries
 
 // ErrPublicationCRLLimit refuses a candidate before any list is signed.
 var ErrPublicationCRLLimit = errors.New("publication revocation entry limit exceeded")
