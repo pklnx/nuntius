@@ -1805,7 +1805,7 @@ control 896 MiB, edge 1056 MiB, store 1024 MiB, filter 3840 MiB, groupware
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
   8128 MiB. All limits follow from one target size, 50 active mailboxes on
-  such a server (maintainer, 2026-12-24). The rest is for the host, Docker and the page cache. Disk: the images of the template,
+  such a server (maintainer, 2026-12-24; [Every limit](#every-limit)). The rest is for the host, Docker and the page cache. Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204
   MB, Dovecot 182 MB, olefy 170 MB, Postfix 125 MB, Valkey 116 MB,
@@ -1819,16 +1819,12 @@ control 896 MiB, edge 1056 MiB, store 1024 MiB, filter 3840 MiB, groupware
   no values of the installation go into this repository or onto GitHub.
 - **The store limit scales with sessions** (review 1, N8): IDLE clients
   hold sessions, which an idle measurement does not show. Every session is one
-  process. The target of 50 active mailboxes gives four IMAP sessions each
-  (maintainer, 2026-12-24), and the numbers fit together (pklnx/nuntius#5):
-
-  | Limit | Value | Where |
-  |---|---:|---|
-  | IMAP / POP3 / LMTP sessions | 200 / 20 / 20 | `process_limit`, `deploy/store/dovecot/dovecot.conf` |
-  | Sessions per user and client address | 20 IMAP, 3 POP3; no limit per user until part 3 of pklnx/nuntius#5 | `mail_max_userip_connections`, same file |
-  | Connections of the store gate | 256: the 240 sessions and 16 logins in progress, so open sessions alone do not keep mail out. Logins that wait count too: with 200 IMAP sessions, 56 of them delay a delivery (451) | `DefaultMaxConns`, `internal/gate/config.go` |
-  | Processes | 512: one per connection of the gate, and Dovecot's own (measured peak 256 with 200 logins at once) | `pids_limit` |
-  | Memory | 1 GiB | `mem_limit` |
+  process, so the limits of store Dovecot, its processes, its memory and the store
+  gate belong together ([Every limit](#every-limit), pklnx/nuntius#5). The gate's
+  256 connections are the 240 sessions and 16 logins in progress, so open sessions
+  alone do not keep mail out. Logins that wait count too: with 200 IMAP sessions,
+  56 of them delay a delivery (`451`). With 200 logins at once the container had at
+  most 256 processes (measured).
 
   Measured on arm64 with 200 IMAP sessions, 196 of them on inboxes of 4,000
   encrypted mails (median 4 KB, some of 1 MB) and four on an inbox of 50,000.
@@ -1872,6 +1868,85 @@ control 896 MiB, edge 1056 MiB, store 1024 MiB, filter 3840 MiB, groupware
   stops (bans come with 0.3.0). Maps, health and, because edge Dovecot
   runs 16 auth workers against the edge's admission of 10, the LMTP
   lookup stay answered.
+
+### Every limit
+
+All limits follow from one target size (maintainer, 2026-12-24): **50 active
+mailboxes on one server with all roles, 12 GiB of memory and 2 vCPU**. A person is
+counted with about four IMAP connections, so 50 people need 200. That is an
+assumption, not a measurement.
+
+`internal/limits` compares every row of this table with the files. Why a value is
+what it is stands behind the links and in the budget above. For a larger server see
+[Larger server](../operations/larger-server.md).
+
+| Limit | Value | Set in | When it is reached |
+|---|---:|---|---|
+| Mailboxes in one installation | 20000 | `MaxMailboxes`, `internal/edgereplica/format.go` | The rule for the publication below. Disabled ones count too |
+| Aliases in one installation | 20000 | `MaxAliases`, same file | As for mailboxes |
+| Targets of one alias | 100 | `MaxTargets`, same file | The rule for the publication below, for the whole installation, not only this alias. `alias add` and `alias set` accept target 101 |
+| Records in one installation | 100000 | `MaxRecords`, same file | The rule for the publication below. Counted together: groups, domains, alias domains, mailboxes, aliases, each target of an alias, send-as addresses, servers, stores and revoked certificates |
+| Active stores | 64 | `MaxStores`, same file | A further store stays `joining`, WARN `store_limit` ([agent](../operations/agent.md#store-activation)) |
+| Password checks at once | 2 | `cryptoWorkers`, `internal/edge/admission.go` | The next logins wait, up to 5 s, then they fail for now ([edge service](edge-service.md#admission-and-resource-limits)) |
+| Password checks that wait | 8 | `maxQueuedPasswords`, same file | A further login fails at once with a temporary error and counts as `queue_full` |
+| Memory of one Argon2id check | 64 MiB | `argonMemory`, `internal/password/password.go` | Fixed, with 3 passes and 1 lane (section 4) |
+| Edge Dovecot: auth workers | 16 | `auth-worker`, `deploy/edge/dovecot/dovecot.conf` | Password checks and LMTP lookups wait in Dovecot. Must stay above the 10 of the two rows above, and at 16 or more ([reload](dovecot-reload.md)) |
+| `nuntius-edge`: login connections | 64 | `maxAuthConnections`, `internal/edge/admission.go` | Further ones wait |
+| `nuntius-edge`: login requests at once | 32 | `maxAuthRequests`, same file | `503`, a temporary error for the login |
+| `nuntius-edge`: map connections | 128 | `maxMapConnections`, `internal/edge/socketmap.go` | Further ones wait |
+| Edge Dovecot: IMAP login processes | 12 | `imap-login`, `deploy/edge/dovecot/dovecot.conf` | With 64 connections each: 768. What a client sees above that is not measured |
+| Edge Dovecot: POP3 login processes | 4 | `pop3-login`, same file | 256 connections. Together with IMAP 1024, the most the agent can list ([agent](agent.md)) |
+| Edge Dovecot: deliveries | 12 | `lmtp`, same file | No greeting for a further one. The agent and the health check need a place too, so Postfix must stay at 10 or fewer |
+| Edge gate: connections | 512 | `DefaultMaxConns`, `internal/gate/config.go`; `--max-conns` | Closed at once; the gate logs `the connection cap is reached` |
+| Store gate: connections | 256 | As above | As above: a login fails for now, a delivery is put off (`451`) |
+| Control gate: connections | 128 | As above | As above: an agent tries again later |
+| Control: agent connections | 32 | `agentSlots`, `internal/agentapi/service.go` | Further ones wait |
+| ACME responder: connections | 64 | `maxConns`, `internal/acmeresponder/responder.go` | Further ones wait |
+| Store: IMAP sessions | 200 | `imap`, `deploy/store/dovecot/dovecot.conf` | The login fails for now; Dovecot logs `process_limit (200) reached` ([stored mail](../operations/mail.md#number-of-connections)) |
+| Store: POP3 sessions | 20 | `pop3`, same file | As for IMAP |
+| Store: deliveries | 20 | `lmtp`, same file | The delivery is put off |
+| Store: IMAP sessions of one user from one address | 20 | `mail_max_userip_connections`, same file | The login fails for now. A limit per user comes with part 3 of pklnx/nuntius#5 |
+| Store: POP3 sessions of one user from one address | 3 | As above, in `protocol pop3` | As for IMAP |
+| Mail size | not set | `edge-postfix-main`, `docker-compose.yml` | Postfix's default is 10,240,000 bytes. Without effect so far: port 25 takes no mail before part 2 of pklnx/nuntius#5 |
+| Attachment that ClamAV scans | 20000000 | `max_size` in bytes, `deploy/filter/rspamd/local.d/antivirus.conf` | A larger one is not scanned. No mail reaches the filter before 0.3.0 |
+| Attachment that olefy scans | 10000000 | `max_size` in bytes, `deploy/filter/rspamd/local.d/external_services.conf` | As above |
+| Memory / processes of `nuntius` | 256 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. `GOMEMLIMIT` and the CLI share it |
+| Memory / processes of `postgres` | 384 MiB / 256 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. One process per connection, 100 connections by default |
+| Memory / processes of `valkey` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `control-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `agent` | 96 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap |
+| Memory / processes of `edge-addresses` | 16 MiB / 16 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Runs only for a moment at the start |
+| Memory / processes of `edge-postfix` | 128 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `edge-acme` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `nuntius-edge` | 384 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap. Logins and mail for this edge fail for now until it is back |
+| Memory / processes of `edge-dovecot` | 384 MiB / 200 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If a login process ends, up to 64 connections end with it |
+| Memory / processes of `edge-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `store-dovecot` | 1024 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. One process per session |
+| Memory / processes of `filter-rspamd` | 512 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `filter-clamd` | 2944 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. The daily reload needs most of it |
+| Memory / processes of `filter-olefy` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `filter-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `groupware-sogo` | 512 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `groupware-memcached` | 64 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Its own limit is 48 MiB (`-m 48`): it then drops the oldest entries |
+| Memory / processes of `control-gate` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Goes with its connections |
+| Memory / processes of `edge-gate` | 64 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | As for `control-gate` |
+| Memory / processes of `store-gate` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | As for `control-gate` |
+
+**The rule for the publication.** Above one of these limits control refuses each
+[publication](desired-state-publication.md), also the daily renewal, and logs WARN
+`desired state not ready` about every second. First only changes are missing: a new
+password or a disabled mailbox does not reach the edges. At the store deadline
+(`CRL.NextUpdate - 24h`, [edge service](edge-service.md)), 5 to 6 days after the last
+good publication, **every login fails and all mail is put off, for all users**. The
+next good publication ends it.
+
+**The rule for containers.** Above its memory a container first uses swap, if the
+host has some and the row does not say otherwise. Then the kernel ends a process in
+it. If that was its main process, Docker starts the container again. Above its
+number of processes (threads count too) a new one cannot start. Dovecot, Postfix and
+PostgreSQL go on with those they have. Our Go programs (`nuntius`, `agent`,
+`nuntius-edge`, `edge-acme` and the gates) end when they cannot start a thread;
+Docker starts them again, and the connections of a gate end with it.
 
 ## 10. Data model sketch
 

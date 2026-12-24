@@ -90,6 +90,8 @@ What the limits do not do:
 When all IMAP connections are in use, the log of `store-dovecot` says
 `service(imap): process_limit (200) reached`.
 
+For more than about 50 active mailboxes see [Larger server](larger-server.md).
+
 ## When something is missing
 
 | What happened | What Nuntius does |
