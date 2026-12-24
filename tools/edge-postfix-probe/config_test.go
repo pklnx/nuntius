@@ -84,6 +84,12 @@ func TestReceivingSettings(t *testing.T) {
 		{"smtp inet", smtp, "  -o smtpd_min_data_rate=5000"},
 		// An idle connection would hold one of edge Dovecot's places.
 		{"lmtp unix", lmtp, "  -o lmtp_connection_cache_on_demand=no"},
+		// Other lines refuse foreign mail too, so "no relay" passes without these.
+		{"main.cf", main, "      mynetworks ="},
+		{"main.cf", main, "      smtpd_recipient_restrictions = reject_unlisted_recipient"},
+		{"main.cf", main, "      default_transport = retry:4.4.1 mail to other servers is not available yet"},
+		{"main.cf", main, "      relay_transport = $$default_transport"},
+		{"main.cf", main, "      smtp_dns_support_level = disabled"},
 		{"main.cf", main, "      smtpd_client_ipv6_prefix_length = 64"},
 		{"main.cf", main, "      smtpd_per_request_deadline = yes"},
 		{"main.cf", main, "      smtpd_peername_lookup = no"},
