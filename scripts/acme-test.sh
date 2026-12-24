@@ -279,9 +279,9 @@ nuntius tls renew
 grep -q '^no_new_order_before ' <<<"$(nuntius tls status)" || fail "the status does not show the issuance budget"
 nuntius tls renew --new-key
 wait_log nuntius 'public certificate issued' 2
-wait_log edge 'validation answered' 2
 has "$(nuntius tls status --check)" 'certificate_version 2'
 [ "$(issued)" = 2 ] || fail "$(issued) certificates after --new-key"
+[ "$(docker logs "$p-pebble" 2>&1 | grep -c 'set VALID by completed challenge')" = 2 ] || fail "the renewal was not validated again"
 echo "PASS --new-key orders at once (${SECONDS}s)"
 # nuntius ends within the recording; what follows uses clients of its own.
 docker stop "$p-nuntius" >/dev/null
