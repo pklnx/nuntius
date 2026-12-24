@@ -405,12 +405,16 @@ func (p *apply) decide(ctx context.Context, m dovecotset.Material, t dovecotset.
 	// protect; a first apply or a lost pointer writes at once and step 7
 	// classifies again before any reload. A need reload does not wait for
 	// old sessions or the spacing; it writes nothing only while no reload
-	// and no forced close could follow.
+	// and no forced close could follow. A need close that had no effect goes
+	// before a new set: a normal apply would wait for the very session that
+	// close must end, and the role would read healthy meanwhile.
 	switch {
 	case need != "":
 		if d, err := p.needDecision(ctx); err != nil || d.act == actWait || d.act == actRefused {
 			return err
 		}
+	case loaded && p.rec.CloseNeed:
+		return p.closeAgain(ctx)
 	case loaded:
 		if _, ok, err := p.allowed(ctx); err != nil || !ok {
 			return err
