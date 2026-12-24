@@ -46,7 +46,8 @@ type postfixFile struct {
 	content func(*candidate) ([]byte, error)
 }
 
-// postfixFiles is the compiled list, in write and digest order.
+// postfixFiles is the compiled list, in write and digest order. A file that needs
+// more than the public certificate also needs a place in heldCertificateStep.
 var postfixFiles = []postfixFile{{postfixTLSFile, func(c *candidate) ([]byte, error) { return c.serverPEM(), nil }}}
 
 type postfixContent struct {

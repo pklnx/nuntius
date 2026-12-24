@@ -262,7 +262,7 @@ func (g *Gate) serveIngress(grp *group, raw net.Conn) {
 			return
 		}
 	}
-	in, out := pipe(p, tc, target, false)
+	in, out := pipe(p, tc, target)
 	identity, serial := "none", ""
 	if h.chain != nil {
 		identity = fmt.Sprintf("%s:%d", h.id.Purpose, h.id.ServerID)
@@ -367,27 +367,24 @@ func (g *Gate) dial(addr netip.AddrPort) (net.Conn, error) {
 	return g.opt.Dial(ctx, "tcp", addr.String())
 }
 
-// copyBufSize is the pooled copy buffer per direction of an ingress
-// session (V1). 4 KiB instead of io.Copy's 32 KiB (or one 16 KiB record)
-// saves about 22 KiB per session against 16 KiB buffers; the gate then
-// writes records of at most 4 KiB, 22 bytes of overhead each.
+// copyBufSize is the pooled copy buffer per direction of a session (V1).
+// 4 KiB instead of io.Copy's 32 KiB (or one 16 KiB record) saves about
+// 22 KiB per session against 16 KiB buffers; an ingress gate then writes
+// records of at most 4 KiB, 22 bytes of overhead each.
 const copyBufSize = 4 << 10
 
 var copyBufs = sync.Pool{New: func() any { b := make([]byte, copyBufSize); return &b }}
 
 // pipe copies both ways with half-close until both directions end, then
-// closes p. It returns the bytes from the client and to the client. For
-// egress (splice) both sides are TCP connections and io.Copy moves the
-// bytes in the kernel (G7); for ingress a pooled buffer per direction
-// replaces io.Copy's 32 KiB.
-func pipe(p *proxied, client, target net.Conn, splice bool) (in, out int64) {
+// closes p. It returns the bytes from the client and to the client.
+func pipe(p *proxied, client, target net.Conn) (in, out int64) {
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		out = half(p, client, target, splice)
+		out = half(p, client, target)
 	}()
-	in = half(p, target, client, splice)
+	in = half(p, target, client)
 	wg.Wait()
 	p.close()
 	return in, out
@@ -395,18 +392,14 @@ func pipe(p *proxied, client, target net.Conn, splice bool) (in, out int64) {
 
 // half copies src to dst. At src's end it closes dst's write side, so the
 // other direction goes on (half-close); on an error it ends both.
-func half(p *proxied, dst, src net.Conn, splice bool) int64 {
-	var n int64
-	var err error
-	if splice {
-		n, err = io.Copy(dst, src)
-	} else {
-		bp := copyBufs.Get().(*[]byte)
-		// The wrappers hide ReadFrom and WriteTo, which would allocate a
-		// 32 KiB buffer of their own.
-		n, err = io.CopyBuffer(writerOnly{dst}, readerOnly{src}, *bp)
-		copyBufs.Put(bp)
-	}
+func half(p *proxied, dst, src net.Conn) int64 {
+	bp := copyBufs.Get().(*[]byte)
+	// The wrappers hide ReadFrom and WriteTo: between a TLS and a TCP
+	// connection they would allocate a 32 KiB buffer of their own, and between
+	// two TCP connections (egress) splice moves up to 1 MiB into a pipe in the
+	// kernel, which waits there for a slow reader (pklnx/nuntius#143).
+	n, err := io.CopyBuffer(writerOnly{dst}, readerOnly{src}, *bp)
+	copyBufs.Put(bp)
 	if err != nil {
 		p.close()
 		return n

@@ -44,6 +44,9 @@ var (
 	ErrTLSNotACME = errors.New("the mode is not acme: there is nothing to renew")
 	// ErrTLSUnhealthy is the failed check of tls status --check.
 	ErrTLSUnhealthy = errors.New("no valid public certificate is active, or less than a quarter of its lifetime is left")
+	// ErrTLSBehind is the other failed check: no edge that is ahead takes a
+	// renewal, long before the certificate runs out.
+	ErrTLSBehind = errors.New("it has seen a newer state than this database")
 )
 
 func newP256() (*ecdsa.PrivateKey, []byte, []byte, error) {
@@ -233,10 +236,18 @@ func CheckTLS(ctx context.Context, st *store.Store, c Config) error {
 	if err != nil {
 		return err
 	}
-	if s.Profile == nil || urgentTLS(s, c.now()) {
-		return ErrTLSUnhealthy
+	ahead, err := ss.TLSAhead(ctx, s)
+	if err != nil {
+		return err
 	}
-	return nil
+	var bad []error
+	if ahead.ID != 0 {
+		bad = append(bad, tlsBehind(ahead))
+	}
+	if s.Profile == nil || urgentTLS(s, c.now()) {
+		bad = append(bad, ErrTLSUnhealthy)
+	}
+	return errors.Join(bad...)
 }
 
 // orderStatus writes the part of the status that only the mode acme has.

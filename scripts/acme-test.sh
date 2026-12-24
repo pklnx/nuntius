@@ -9,14 +9,18 @@
 #   pebble     the ACME test server (tools/acme-probe/docker-compose.yml)
 #   front      ends TLS for the issuer's name in front of Pebble (acme-probe)
 #   edge       takes and serves the challenge as agent and responder will
-#   recorder   one in the network namespace of nuntius, one in the resolver's
+#   holder     owns the network namespace of nuntius, so that it is there before
+#              nuntius starts and stays when nuntius is killed
+#   recorder   one in the holder's network namespace, one in the resolver's
 #
 # Shown: `tls terms`, `configure`, `renew` and `status --check`; an order that
 # survives a killed nuntius; one certificate for it; a second one only with
 # --new-key; the resolver opens the issuer's name only, refuses a forged
 # signature, and leads to no private address (proof 3); no contact with any host
-# or name outside of a closed list, over all recordings. A recording counts only
-# if it holds a marker packet from its start and from its end, and lost no packet.
+# or name outside of a closed list, over all recordings, from before the first
+# packet of nuntius on; before ACME is configured, no contact but the database. A
+# recording counts only if it holds a marker packet from its start and from its
+# end, and lost no packet.
 #
 # Counter-proofs: the same client without its host check, redirected to another
 # name and to an address, is in the record; without the test's CA file the image
@@ -56,12 +60,12 @@ cleanup() {
 	local rc=$? c
 	set +e
 	if [ "$rc" != 0 ]; then
-		for c in nuntius edge front pebble resolver authority record-nuntius record-resolver; do
+		for c in nuntius edge front pebble resolver authority record-nuntius record-resolver last-nuntius last-resolver; do
 			echo "---- last log lines of $p-$c"
 			docker logs "$p-$c" 2>&1 | tail -n 25
 		done
 	fi
-	for c in run record-nuntius record-resolver nuntius edge front pebble resolver authority database; do docker rm -f -v "$p-$c" >/dev/null 2>&1; done
+	for c in run record-nuntius record-resolver last-nuntius last-resolver nuntius holder edge front pebble resolver authority database; do docker rm -f -v "$p-$c" >/dev/null 2>&1; done
 	for c in "${volumes[@]}"; do docker volume rm "$c" >/dev/null || rc=1; done
 	[ -z "$network" ] || docker network rm "$network" >/dev/null || rc=1
 	rm -r "$tmp" || rc=1
@@ -91,27 +95,37 @@ issued() { docker logs "$p-pebble" 2>&1 | grep -c 'Issued certificate serial' ||
 
 # No healthcheck: that of a recorder would run in the namespace it records.
 locked=(--pull never --no-healthcheck --cap-drop ALL --security-opt "no-new-privileges:true")
-# record_start: both recorders run, in the namespaces of the running containers.
+# record_start: both recorders run, in the namespaces of nuntius and the resolver.
 record_start() {
-	local c
+	local c ns
 	for c in nuntius resolver; do
+		ns=$c
+		[ "$c" != nuntius ] || ns=holder
 		docker run -d --name "$p-record-$c" "${locked[@]}" --cap-add NET_ADMIN --cap-add NET_RAW --user 0:0 --read-only \
-			--network "container:$p-$c" -v "$p-bin:/probe:ro" --entrypoint /probe/acme-probe "$nimg" -mode record >/dev/null
+			--network "container:$p-$ns" -v "$p-bin:/probe:ro" --entrypoint /probe/acme-probe "$nimg" -mode record >/dev/null
 	done
 	for c in nuntius resolver; do wait_log "record-$c" 'MARK start'; done
+}
+# record_next <name>: as record_stop, but the next recording runs before this one
+# ends, so nothing goes unrecorded in between.
+record_next() {
+	local c
+	for c in nuntius resolver; do docker rename "$p-record-$c" "$p-last-$c"; done
+	record_start
+	record_stop "$1" last
 }
 # record_stop <name>: ends both recordings, checks that they are whole, and adds
 # them to $tmp/<name>.<container>.
 record_stop() {
-	local c log
+	local c log which=${2:-record}
 	for c in nuntius resolver; do
-		docker stop -t 30 "$p-record-$c" >/dev/null
-		log=$(docker logs "$p-record-$c" 2>&1)
+		docker stop -t 30 "$p-$which-$c" >/dev/null
+		log=$(docker logs "$p-$which-$c" 2>&1)
 		has "$log" 'MARK start'
 		has "$log" 'MARK end'
 		has "$log" 'COMPLETE'
 		grep -v '^MARK \|^COMPLETE$' <<<"$log" >>"$tmp/$1.$c" || :
-		docker rm "$p-record-$c" >/dev/null
+		docker rm "$p-$which-$c" >/dev/null
 	done
 }
 # closed <file> <line>...: the record holds nothing but these lines.
@@ -174,12 +188,19 @@ for c in authority resolver; do wait_log "$c" 'start of service'; done
 env=(-e "NUNTIUS_DATABASE_URL=postgres://postgres:acme-test-only@$n4.5:5432/postgres?sslmode=disable"
 	-e NUNTIUS_KEK_FILE=/var/lib/nuntius/kek/kek)
 acme=(-e "NUNTIUS_ACME_RESOLVER=$n4.54" -v "$tmp/w/ca.pem:/etc/ssl/certs/ca-certificates.crt:ro")
+docker run -d --name "$p-holder" "${locked[@]}" --read-only --network "$network" --ip $n4.60 --entrypoint sleep "$uimg" infinity >/dev/null
+record_start
 docker run -d --name "$p-nuntius" "${locked[@]}" --read-only --memory 256m --pids-limit 128 \
-	--network "$network" --ip $n4.60 -e GOMEMLIMIT=128MiB "${env[@]}" "${acme[@]}" \
+	--network "container:$p-holder" -e GOMEMLIMIT=128MiB "${env[@]}" "${acme[@]}" \
 	-v "$p-kek:/var/lib/nuntius/kek" -v "$p-gate:/var/lib/nuntius/control-gate" "$nimg" >/dev/null
 wait_log nuntius 'msg=listening'
 wait_log nuntius 'ACME worker started'
 docker exec "$p-database" psql -qU postgres -c "INSERT INTO servers(id,name,roles,joined_at) OVERRIDING SYSTEM VALUE VALUES(1,'acme-edge','{edge}',now())"
+record_next start
+closed "$tmp/start.nuntius" "OUT tcp $n4.5 5432"
+has "$(cat "$tmp/start.nuntius")" "OUT tcp $n4.5 5432"
+closed "$tmp/start.resolver"
+echo "PASS from its first packet on, nuntius contacts only its database until ACME is configured (${SECONDS}s)"
 
 # ---- the resolver of the template ----
 # upstream: the servers that the resolver has turned to. Without a question,
@@ -200,7 +221,6 @@ answers() {
 }
 for name in other.example.net letsencrypt.org api.letsencrypt.org front.example.net; do answers REFUSED "$name"; done
 out=$(upstream) && [ -z "$out" ] || fail "the resolver has asked for a refused name: $out"
-record_start
 answers "NOERROR $n4.10" "$issuer"
 answers "NOERROR ${n6}:10" "$issuer" -6
 answers "NOERROR $n4.10" "good.$issuer"
@@ -216,15 +236,15 @@ done
 # Its only name server has a private address: nobody asks there.
 answers SERVFAIL "x.inside.$issuer"
 [ -n "$(upstream)" ] || fail "the list of asked servers stays empty after questions"
-record_stop names
-out=$(grep '^OUT' "$tmp/names.resolver" | grep -v "^OUT udp $n4\.53 53\$\|^OUT dns-answer $n4\." || :)
+record_next names
+closed "$tmp/names.nuntius" "OUT tcp $n4.5 5432"
+out=$(grep '^OUT' "$tmp/names.resolver" | grep -v "^OUT udp $n4\.53 53\$\|^OUT dns-answer $n4\.\|^OUT icmp-error $n4\." || :)
 [ -z "$out" ] || fail "the resolver has contacted: $out"
 echo "PASS the resolver knows only the issuer's name, checks signatures and leads to no private address (${SECONDS}s)"
 
 # ---- the first certificate, with a killed nuntius in the middle ----
 # The record below must hold the question for the issuer, not a cached answer.
 docker exec "$p-resolver" unbound-control flush_zone . >/dev/null
-record_start
 [ "$(nuntius tls terms)" = "$terms" ] || fail "tls terms does not print the issuer's terms"
 configure=(tls configure --dns-name mail.example.org --edge 1 --contact-email postmaster@example.test)
 if nuntius "${configure[@]}" >/dev/null 2>&1; then fail "configured without agreement to the terms"; fi
@@ -239,9 +259,7 @@ for i in $(seq 150); do
 done
 has "$status" 'order pending'
 docker kill "$p-nuntius" >/dev/null
-record_stop main
 docker start "$p-nuntius" >/dev/null
-record_start
 wait_log nuntius 'ACME worker started' 2
 docker run -d --name "$p-edge" "${locked[@]}" --read-only --network "$network" --ip $n4.20 "${env[@]}" \
 	-v "$p-bin:/probe:ro" -v "$p-kek:/var/lib/nuntius/kek:ro" --entrypoint /probe/acme-probe "$nimg" -mode edge -server 1 >/dev/null
@@ -264,15 +282,21 @@ wait_log nuntius 'public certificate issued' 2
 has "$(nuntius tls status --check)" 'certificate_version 2'
 [ "$(issued)" = 2 ] || fail "$(issued) certificates after --new-key"
 echo "PASS --new-key orders at once (${SECONDS}s)"
+# nuntius ends within the recording; what follows uses clients of its own.
+docker stop "$p-nuntius" >/dev/null
 record_stop main
+# late: an answer that comes after its socket is closed gives an ICMP error, to
+# the server that answered or, from the own kernel, to the own address.
+late=("OUT icmp-error $n4.5" "OUT icmp-error $n4.54" "OUT icmp-error $n4.60" "OUT icmp-error $n4.10" "OUT icmp-error ${n6}:10")
 # What nuntius may reach: its database, its resolver, the issuer.
-allowed=("OUT tcp $n4.5 5432" "OUT udp $n4.54 53" "DNS $issuer." "OUT tcp $n4.10 443" "OUT tcp ${n6}:10 443")
+allowed=("OUT tcp $n4.5 5432" "OUT udp $n4.54 53" "DNS $issuer." "OUT tcp $n4.10 443" "OUT tcp ${n6}:10 443"
+	"${late[@]}")
 closed "$tmp/main.nuntius" "${allowed[@]}"
 for line in "${allowed[@]:0:3}"; do has "$(cat "$tmp/main.nuntius")" "$line"; done
 grep -Fxq -e "${allowed[3]}" -e "${allowed[4]}" "$tmp/main.nuntius" || fail "the record does not hold the issuer"
 # The resolver asks for the issuer's name, where its CNAME leads, the zones and
 # their keys on the way, and reports its trust anchor (_ta-4e54, RFC 8145).
-closed "$tmp/main.resolver" "OUT udp $n4.53 53" "OUT dns-answer $n4.60" 'DNS .' 'DNS _ta-4e54.' 'DNS org.' 'DNS letsencrypt.org.' \
+closed "$tmp/main.resolver" "OUT udp $n4.53 53" "OUT dns-answer $n4.60" "OUT icmp-error $n4.53" "OUT icmp-error $n4.54" "OUT icmp-error $n4.60" 'DNS .' 'DNS _ta-4e54.' 'DNS org.' 'DNS letsencrypt.org.' \
 	'DNS api.letsencrypt.org.' "DNS $issuer." 'DNS net.' 'DNS example.net.' 'DNS ns.example.net.' 'DNS front.example.net.'
 has "$(cat "$tmp/main.resolver")" "DNS $issuer."
 echo "PASS the records of nuntius and its resolver hold nothing outside of the closed list"
@@ -281,7 +305,7 @@ echo "PASS the records of nuntius and its resolver hold nothing outside of the c
 redirect() { # redirect <record name> <target> <binary>
 	front -redirect "$2"
 	record_start
-	if out=$(docker run --rm --name "$p-run" "${locked[@]}" --network "container:$p-nuntius" "${acme[@]}" \
+	if out=$(docker run --rm --name "$p-run" "${locked[@]}" --network "container:$p-holder" "${acme[@]}" \
 		-v "$p-bin:/probe:ro" --entrypoint "$3" "$nimg" tls terms 2>&1); then fail "$3 followed a redirect to $2: $out"; fi
 	record_stop "$1"
 }

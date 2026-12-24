@@ -57,6 +57,9 @@ type TLSWorker struct {
 	polls       int
 	// loud is when the last ERROR was logged.
 	loud time.Time
+	// rests and silent say that the worker has logged why it waits: for an edge
+	// that is ahead, or for any report.
+	rests, silent bool
 }
 
 func (w *TLSWorker) init() {
@@ -176,6 +179,22 @@ func (w *TLSWorker) step(ctx context.Context, ss *store.TLSWorkerSession) (time.
 	if p == nil || p.Mode != "acme" || s.Account == nil {
 		return workerIdle, nil
 	}
+	// An edge that is ahead takes no challenge, and every try would raise T: an old
+	// copy of control would get past the edges by itself. Only the operator ends
+	// this. A report that comes during a step lets that one step through; the next
+	// one that could raise T waits for the edges first.
+	ahead, err := ss.Ahead(ctx, s)
+	if err != nil {
+		return 0, err
+	}
+	if ahead.ID != 0 {
+		if !w.rests {
+			w.Log.Warn("public certificate not renewed until this is solved", "err", tlsBehind(ahead))
+		}
+		w.rests = true
+		return workerIdle, nil
+	}
+	w.rests = false
 	now := w.now()
 	if p.LastIssuedAt != nil && p.LastIssuedAt.After(now) {
 		return 0, ss.IssuedNow(ctx, s, now)
@@ -260,6 +279,21 @@ func (w *TLSWorker) authorize(ctx context.Context, ss *store.TLSWorkerSession, s
 	if open && w.asked && !w.told {
 		return w.tell(ctx, ss, s, o, a)
 	}
+	if !open && !w.told {
+		// Without an edge that would answer, a challenge only raises T, and a copy of
+		// control that the edges do not reach must not count up in the meantime. It is
+		// no failure: after a start the edges need a moment to report.
+		silent, err := ss.Silent(ctx, now.Add(-edgeWait))
+		if err != nil {
+			return 0, err
+		}
+		if silent && !w.silent {
+			w.Log.Warn("public certificate not renewed until an edge reports again")
+		}
+		if w.silent = silent; silent {
+			return workerIdle, nil
+		}
+	}
 	r, err := w.Issuer.Order(ctx, a, o.URL)
 	if err != nil {
 		return 0, w.fail(ctx, ss, s, err, restartGone(err))
@@ -299,6 +333,10 @@ func (w *TLSWorker) authorize(ctx context.Context, ss *store.TLSWorkerSession, s
 		}
 		return 1
 	})
+	// A report can have come during the requests; the next step rests then.
+	if ahead, err := ss.Ahead(ctx, s); err != nil || ahead.ID != 0 {
+		return 0, err
+	}
 	return 0, ss.Challenge(ctx, s, out, now.Add(challengeLife))
 }
 

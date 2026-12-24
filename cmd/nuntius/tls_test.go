@@ -71,6 +71,9 @@ func TestTLSActualCLI(t *testing.T) {
 	if _, e := run("tls", "status", "--check"); !errors.Is(e, secrets.ErrTLSUnhealthy) {
 		t.Fatal("no certificate passes the check", e)
 	}
+	if _, e := run("tls", "after-restore"); e == nil || !strings.Contains(e.Error(), "run tls configure first") {
+		t.Fatal("after-restore without a profile", e)
+	}
 	if _, e := run("tls", "configure", "--dns-name", "mail.example.org", "--edge", "101", "--mode", "imported"); e != nil {
 		t.Fatal(e)
 	}
@@ -99,6 +102,54 @@ func TestTLSActualCLI(t *testing.T) {
 	}
 	if out, e := run("tls", "status", "--check"); e != nil || !strings.Contains(out, "\nedges [102]\ndropped_edges [101]\n") {
 		t.Fatal("drop not in the status", e, out)
+	}
+	if out, e := run("tls", "after-restore"); e != nil || !strings.HasPrefix(out, "nothing changed: ") {
+		t.Fatal("after-restore without a newer report", e, out)
+	}
+	if _, e := db.Exec(ctx, `INSERT INTO public_tls_status(server_id,tls_sequence,content_id,state,conflict,challenge,postfix_version,dovecot_version,observed_at) VALUES(102,40,repeat('a',64),'certificate','','none',1,1,now())`); e != nil {
+		t.Fatal(e)
+	}
+	if out, e := run("tls", "status", "--check"); !errors.Is(e, secrets.ErrTLSBehind) || errors.Is(e, secrets.ErrTLSUnhealthy) || !strings.HasPrefix(out, "attention edge 102 (cli-second) refuses this control: ") || !strings.Contains(out, "`server remove cli-second`") || !strings.Contains(out, "edge 102 waiting: ") {
+		t.Fatal("status does not say that an edge is ahead", e, out)
+	}
+	// Another writer is faster: the command reads again, and does not fail.
+	obs, e := pgx.Connect(ctx, u)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = obs.Close(ctx) }()
+	other, e := db.Begin(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = other.Exec(ctx, `SELECT pg_advisory_xact_lock($1::int,0)`, store.LockClassDesiredState); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = other.Exec(ctx, `UPDATE public_tls_profile SET tls_sequence=tls_sequence+1`); e != nil {
+		t.Fatal(e)
+	}
+	done := make(chan error, 1)
+	go func() {
+		out, e := run("tls", "after-restore")
+		if e == nil && !strings.HasSuffix(out, " to 41, above the report of edge 102 (cli-second)\n") {
+			e = errors.New(out)
+		}
+		done <- e
+	}()
+	storetest.WaitFor(t, obs, done, "after-restore to wait for the other writer", storetest.AdvisoryWaitQuery, store.LockClassDesiredState)
+	if e := other.Commit(ctx); e != nil {
+		t.Fatal(e)
+	}
+	select {
+	case e := <-done:
+		if e != nil {
+			t.Fatal("after-restore", e)
+		}
+	case <-ctx.Done():
+		t.Fatal("after-restore does not end")
+	}
+	if out, e := run("tls", "status", "--check"); e != nil || strings.Contains(out, "attention") || !strings.Contains(out, "\ntls_sequence 41\n") {
+		t.Fatal("T after a restore", e, out)
 	}
 	if _, e := run("tls", "import", "--bundle-file", file, "extra"); e == nil {
 		t.Fatal("extra CLI argument")

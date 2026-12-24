@@ -22,6 +22,7 @@ const (
 	counts          = "internal/store/limits.go"
 	admission       = "internal/edge/admission.go"
 	gate            = "internal/gate/config.go"
+	gateBuffers     = "internal/gate/buffers.go"
 	postfixServices = "deploy/edge/postfix/master.cf"
 )
 
@@ -61,6 +62,8 @@ var sources = map[string]struct{ file, expr string }{
 	"Edge gate: connections":                         {gate, `DefaultMaxConns = .*RoleEdge: (\d+)`},
 	"Store gate: connections":                        {gate, `DefaultMaxConns = .*RoleStore: (\d+)`},
 	"Control gate: connections":                      {gate, `DefaultMaxConns = .*RoleControl: (\d+)`},
+	"Gates: receive buffer, each side":               {gateBuffers, `recvBuffer = (\d+) << 10`},
+	"Gates: send buffer, each side":                  {gateBuffers, `sendBuffer = (\d+) << 10`},
 	"Control: agent connections":                     {"internal/agentapi/service.go", `agentSlots: make\(chan struct\{\}, (\d+)\)`},
 	"ACME responder: connections":                    {"internal/acmeresponder/responder.go", constant("maxConns")},
 	"Store: IMAP sessions":                           {storeConf, processes("imap")},
@@ -108,6 +111,8 @@ func TestTableOfLimits(t *testing.T) {
 		want[row] = found[0][1]
 	}
 	want["Memory of one Argon2id check"] += " MiB"
+	want["Gates: receive buffer, each side"] += " KiB"
+	want["Gates: send buffer, each side"] += " KiB"
 
 	var template struct {
 		Services map[string]struct {
@@ -165,6 +170,40 @@ func TestTableOfLimits(t *testing.T) {
 	for row, value := range want {
 		if _, ok := got[row]; !ok {
 			t.Errorf("%s: %s in the files, no row in the table", row, value)
+		}
+	}
+}
+
+// The edge gate and the store gate have room for every connection they allow,
+// with the socket buffers of both sides full in both directions, and for Go:
+// otherwise slow readers end the gate and all its connections
+// (pklnx/nuntius#143). Linux doubles the size a program sets for a buffer.
+func TestGateMemory(t *testing.T) {
+	number := func(text, expr string) int {
+		t.Helper()
+		found := regexp.MustCompile(expr).FindStringSubmatch(text)
+		if found == nil {
+			t.Fatalf("no match for %s", expr)
+		}
+		n, err := strconv.Atoi(found[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	buffers := read(t, gateBuffers)
+	const sides, doubled = 2, 2
+	perConnection := sides * doubled * (number(buffers, `recvBuffer = (\d+) << 10`) + number(buffers, `sendBuffer = (\d+) << 10`)) // KiB
+	for service, role := range map[string]string{"edge-gate": "RoleEdge", "store-gate": "RoleStore"} {
+		_, block, ok := strings.Cut(read(t, compose), "\n  "+service+":\n")
+		if !ok {
+			t.Fatalf("docker-compose.yml has no %s", service)
+		}
+		limit := number(block, `(?m)^    mem_limit: (\d+)m$`)
+		goLimit := number(block, `(?m)^      GOMEMLIMIT: (\d+)MiB$`)
+		sockets := number(read(t, gate), `DefaultMaxConns = .*`+role+`: (\d+)`) * perConnection / 1024
+		if sockets+goLimit > limit {
+			t.Errorf("%s: %d MiB of socket buffers and %d MiB for Go do not fit into %d MiB", service, sockets, goLimit, limit)
 		}
 	}
 }

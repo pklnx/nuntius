@@ -169,8 +169,7 @@ func New(cfg Config, opt Options) (*Gate, error) {
 		opt.HealthAddr = DefaultHealthAddr
 	}
 	if opt.Dial == nil {
-		var d net.Dialer
-		opt.Dial = d.DialContext
+		opt.Dial = dialer.DialContext
 	}
 	g := &Gate{
 		cfg: cfg, opt: opt, log: opt.Log, clock: opt.Clock,
@@ -271,10 +270,9 @@ func (g *Gate) startStatic() error {
 // bind listens on every address of grp. It closes what it opened when one
 // address fails.
 func (g *Gate) bind(grp *group) ([]net.Listener, error) {
-	var lc net.ListenConfig
 	lns := make([]net.Listener, 0, len(grp.addrs))
 	for _, a := range grp.addrs {
-		ln, err := lc.Listen(g.ctx, "tcp", a.String())
+		ln, err := listener.Listen(g.ctx, "tcp", a.String())
 		if err != nil {
 			closeAll(lns)
 			return nil, err

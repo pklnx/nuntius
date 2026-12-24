@@ -143,10 +143,22 @@ result is dropped.
 - **A 404 after that request** proves nothing: the issuer may have issued and not
   find it yet. The order then counts as issued, also for the budget, and the
   download is tried again with the waits above. Only when the 56 hours are over
-  does a 404 allow a new order.
+  does a 404 allow a new order. A 404 while the order is `processing` counts as
+  issued, even if the finalize request was never sent.
+- **After an order that the issuer lost**, a new one comes after about four days (56
+  hours plus the daily tries); `tls renew --new-key` passes the wait.
 - **Edges**: the issuer may ask any edge, so all must report the challenge as
   ready, for up to 10 minutes. If no certificate is valid, or less than a quarter
   of its lifetime is left, the ready edges are enough, once in 24 hours.
+- **An edge that is ahead** ([T](#t-and-the-content-id)) stops all of this. Each try
+  puts a challenge out and takes it back, which raises T twice, so an old copy of
+  control would pass the edges' T by itself within days. While an assigned edge is
+  ahead, no order starts, an open one rests, and one WARN says why. No wait is set, so
+  the worker goes on within a minute after `tls after-restore`, `server remove` or a
+  drop. Servers that get no certificate from this control do not count. For the same
+  reason no challenge goes out when assigned edges have reported before, but none in
+  the last 10 minutes. That is no failure: the worker logs it once and looks again
+  every minute.
 - **A refused chain** (it does not match the key, the names or a limit) is dropped
   and downloaded again every hour. After the 56 hours a new order is allowed, so no
   operator is needed. A chain that is not valid *yet* is kept until it is.
@@ -188,11 +200,38 @@ names, key or challenge.
 The restored database can also hold a drop that the operator had taken back. So a
 drop is stored with its own T, and `dropped` carries it as `dropped_sequence`. The
 edge obeys only if that T is higher than the T of the last answer that gave it a
-certificate. After a restore, an edge first refuses every answer until T has
-passed the last T it saw. Each change raises T by one, for example a `tls import`.
-`tls status` shows T and what the edges report, so it takes `observed_T` minus
-`tls_sequence` plus one changes. Then assign the edge, or name it with
-`--drop-edge` again: a drop from before that point stays without effect.
+certificate.
+
+After a restore, an edge refuses every answer, a challenge too, until T has passed
+the last T it saw. `tls after-restore` raises T once, to one above the highest that
+an existing edge reports, if an edge is ahead or has seen other content under the
+same T. It changes nothing else: not the content, the T of a drop, the order or the
+worker's waits. It refuses a report more than 1,000,000 ahead, which no history of
+one deployment can reach, so an edge that lies cannot use T up.
+
+The restored database also gives certificate versions again, and imports before the
+command already use them. So a version is not unique over a restore, and nobody
+compares it with one from before: the edge forgets the numbers that come again
+([agent](agent.md#public-tls-pklnxnuntius100)), and `tls status` does not count the
+versions of an edge that shows a conflict or a higher T. Such an edge, like every
+assigned edge whose services have another version than the active one, gets a line
+`waiting`. If `agent_status` has had no report of the role `edge` for five minutes, the
+line says so: an agent that refuses G sends none.
+
+**Control never does this by itself.** The refusal is what protects the edges from an
+old copy of control that somebody starts by mistake: it would hand out an old
+certificate, perhaps with a key that has leaked. Control cannot tell such a copy from
+a restore that is meant, and an edge can only tell that T went back. So an operator
+says it ([Restore a backup](../operations/tls.md#restore-a-backup)). Only then
+assign or drop edges: a drop made before stays without effect on an edge whose
+certificate has a higher T. An import before it is fine: the edge then goes straight
+to that certificate.
+
+Without an operator, T rises only through the ACME worker, which rests while an edge is
+ahead, and by one when `serve` starts with a new version of the content ID's formula.
+
+Control does say it: `tls status` begins with `attention edge …` and `--check` fails
+while a server that is not removed is ahead in this sense.
 
 Delivery has no clock. An expired certificate, or one with the names from before
 a configuration, is still delivered: the challenge that replaces it travels in

@@ -104,7 +104,6 @@ func TestGateProcess(t *testing.T) {
 	if role == RoleStore {
 		cfg.Mesh, cfg.Target = []netip.Addr{ip("NUNTIUS_GATE_MESH")}, ip("NUNTIUS_GATE_MESH")
 	}
-	var d net.Dialer
 	g, err := New(cfg, Options{
 		Log:            slog.New(slog.NewTextHandler(os.Stdout, nil)),
 		ReadGeneration: readGeneration,
@@ -114,7 +113,7 @@ func TestGateProcess(t *testing.T) {
 			if role == RoleStore {
 				addr = target
 			}
-			return d.DialContext(ctx, network, addr)
+			return dialer.DialContext(ctx, network, addr)
 		},
 	})
 	if err != nil {

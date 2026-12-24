@@ -26,17 +26,17 @@ import (
 // new entry point must be classified here and given a behavioral test; this is
 // not a claim that arbitrary external SQL writers participate in publication.
 func TestDesiredWriterEntryPointInventory(t *testing.T) {
-	// TLSState/TLSDelivery/WalkSecrets/OptionalSecrets/TLSObservations and purpose
+	// TLSState/TLSDelivery/WalkSecrets/OptionalSecrets/TLSObservations/TLSAhead/Ahead/Silent and purpose
 	// checks are bounded reads. AlignTLSContent raises only T, under 9801.
-	// ConfigureTLS/ImportTLS/RenewTLS and TLSWorkerSession serialize through tlsWrite's9801
+	// ConfigureTLS/ImportTLS/RenewTLS/RaiseTLSAfterRestore and TLSWorkerSession serialize through tlsWrite's9801
 	// boundary but intentionally do not dirty G: TestPublicTLSKeepsRealBasePublication.
 	// TLS fences/rollback/cancellation have dedicated state-preservation tests.
 	want := map[string][]string{
 		"write":    {"AddMailbox", "ConfigureServer", "CreateAlias", "CreateAliasDomain", "CreateDomain", "CreateGroup", "CreateMailbox", "CreateSendAs", "CreateServer", "CreateStore", "PKIWrite", "PKIWriteChanged", "RenameGroup", "SetDomainActive", "SetSendAsActive", "SetServerRoles", "SetStoreRouting", "SetStoreState", "UpdateAlias", "UpdateAliasDomain", "UpdateMailbox"},
 		"BeginTx":  {"AgentTransaction", "AlignTLSContent", "CreateSecrets", "PKITransaction", "PublicationTransaction", "TLSDelivery", "WalkSecrets", "WithHashLock", "tlsState", "tlsWrite", "write"},
 		"Query":    {"OptionalSecrets", "Secrets", "TLSObservations", "WalkSecrets"},
-		"QueryRow": {"AlignTLSContent", "DesiredPublication", "InstallMasterHash", "Keyring", "LockTLSWorker", "MasterHash", "Ping", "Secrets"},
-		"Exec":     {"ConfigureTLS", "CreateSecrets", "Failed", "ImportTLS", "InstallMasterHash", "Issued", "ListenCRL", "ListenDesiredState", "LockSecrets", "Ordered", "RenewTLS", "Select", "SetLastExport", "exec"},
+		"QueryRow": {"AlignTLSContent", "DesiredPublication", "InstallMasterHash", "Keyring", "LockTLSWorker", "MasterHash", "Ping", "Secrets", "Silent"},
+		"Exec":     {"ConfigureTLS", "CreateSecrets", "Failed", "ImportTLS", "InstallMasterHash", "Issued", "ListenCRL", "ListenDesiredState", "LockSecrets", "Ordered", "RaiseTLSAfterRestore", "RenewTLS", "Select", "SetLastExport", "exec"},
 	}
 	got := map[string][]string{}
 	entries, err := os.ReadDir(".")

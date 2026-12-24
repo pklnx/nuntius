@@ -166,6 +166,26 @@ func TestTLSConfigurationAndImportLifecycle(t *testing.T) {
 		t.Fatal("removed recipient accepted")
 	}
 }
+
+func TestRetryTLSConflict(t *testing.T) {
+	other := errors.New("other")
+	for _, c := range []struct {
+		conflicts, calls int
+		then, want       error
+	}{{0, 1, nil, nil}, {3, 4, nil, nil}, {9, 4, nil, store.ErrTLSConflict}, {1, 2, other, other}} {
+		calls := 0
+		err := RetryTLSConflict(func() error {
+			if calls++; calls <= c.conflicts {
+				return store.ErrTLSConflict
+			}
+			return c.then
+		})
+		if calls != c.calls || !errors.Is(err, c.want) {
+			t.Errorf("%d conflicts: %d calls, %v", c.conflicts, calls, err)
+		}
+	}
+}
+
 func TestTLSFenceAndExhaustion(t *testing.T) {
 	st, c, db := tlsFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), testwait.Limit(t))

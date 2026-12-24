@@ -638,8 +638,7 @@ func (h *harness) dial(ctx context.Context, network, addr string) (net.Conn, err
 		// As a closed port: refused at once.
 		return nil, fmt.Errorf("dial %s: %w", addr, syscall.ECONNREFUSED)
 	}
-	var d net.Dialer
-	return d.DialContext(ctx, network, tg.ln.Addr().String())
+	return dialer.DialContext(ctx, network, tg.ln.Addr().String())
 }
 
 // start runs the gate; Cleanup stops it and checks that Run returned nil.

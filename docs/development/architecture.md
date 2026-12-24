@@ -1806,7 +1806,7 @@ cached yet).
 | groupware | sogo | measured idle 24 MiB without a database (#26) | 512 MiB |
 | groupware | memcached | measured idle 2.1 MiB (#26) | 64 MiB |
 | groupware | groupware-web | predicted | 64 MiB |
-| every role | gate | Go TLS/passthrough proxy; measured store peaks below 19 MiB at 192 sessions and edge peaks below 25 MiB at 512 sessions on native amd64/arm64, including stalled readers (details below). 0.2.0 runs three: control, edge and store. Filter (0.3.0) and groupware (0.5.0) follow. The edge gate relays both legs: up to 40.9 MB with 64 stalled 1 MiB fetches ([Dovecot reload](dovecot-reload.md)). | 32 MiB each, the edge gate 64 MiB; 192 MiB for five roles |
+| every role | gate | Go TLS and passthrough proxy: at most 256 KiB in socket buffers for each connection, and Go's memory ("The gates' limits" below). 0.2.0 runs three: control, edge and store. Filter (0.3.0) and groupware (0.5.0) follow. | 32 MiB; the edge gate 192 MiB, the store gate 128 MiB; 416 MiB for five roles |
 | every server | agent | measured peak up to 67 MB with a replica of 20,000 users (#42) | 96 MiB |
 | edge, filter, control | unbound | measured idle 8.5 MiB each (#26) | 128 MiB each, 384 MiB for three |
 
@@ -1839,7 +1839,10 @@ limited by the store's cap, which was 192 sessions then and is 256 connections
 since pklnx/nuntius#5. No OOM or unexpected restart occurred and an
 extra connection above each cap was refused. The largest later observed edge peak was
 25186304 bytes in the same stalled-reader workload on arm64
-(CI43973039267); every peak observed here remains below 33554432 bytes. The edge gate has 64 MiB since pklnx/nuntius#44, because of the larger fetches named above.
+(CI43973039267). In that workload only four sessions stalled, with 1 MiB each, and the
+gates did not yet bound what a connection holds: with 200 sessions that read a mail of
+1 MB at once the edge gate was ended at 64 MiB (pklnx/nuntius#143). Since then all
+sessions of the workload stall.
 
 These are actual cgroup values including kernel socket/splice memory, not
 Go heap or RSS. Peaks are cumulative and later baselines retain allocations,
@@ -1849,24 +1852,53 @@ runners with GOMAXPROCS=2; they are not a sustained throughput guarantee for
 all roles on a two-vCPU host. Control's observed Docker memory snapshot was
 about 6.7 MiB during these probes; this is not a saturated control benchmark.
 
+**The gates' limits** follow from what one connection can hold (pklnx/nuntius#143):
+
+- Linux charges socket buffers to the container and lets them grow to several MiB. The
+  gates set them: 32 KiB each for receiving and sending (`recvBuffer`, `sendBuffer`,
+  `internal/gate/buffers.go`), which Linux doubles to 64 KiB. A direction whose reader is
+  slow holds 64 KiB before and 64 KiB behind the gate, so a connection holds at most
+  2 × 128 = 256 KiB. The gates copy through a buffer of 4 KiB and do not use `splice`,
+  whose pipe holds up to 1 MiB more.
+- Measured with a peer that sends without end and a reader that never reads: 2.7 to
+  4.4 MiB for each connection before, 120 KiB now; in both directions up to 8.7 MiB
+  before, 240 KiB now. Before, 20 connections held 67 MiB, and one user may have that many.
+- Go holds about 59 KiB for a connection with TLS and about 20 KiB for a passthrough. Its
+  soft limit is 24 MiB (`GOMEMLIMIT`).
+
+| Gate | Connections | Socket buffers, all full both ways | Go | Sum | `mem_limit` |
+|---|---:|---:|---:|---:|---:|
+| edge | 512 | 128 MiB | 24 MiB | 152 MiB | 192 MiB |
+| store | 256 | 64 MiB | 24 MiB | 88 MiB | 128 MiB |
+| control | 128 | 32 MiB | 24 MiB | 56 MiB | 32 MiB |
+
+The rest is for the kernel's own data about each connection. `TestGateMemory` checks edge
+and store. One user has at most 39 IMAP and 7 POP3 connections, 12 MiB. Above its
+number of connections a gate closes new ones and goes on. The control gate keeps
+32 MiB: only agents connect to it, up to 32 of them, with small messages.
+
+The fixed buffer also bounds the rate of one connection between two servers, to about
+32 KiB for each round trip: 32 MB/s at 1 ms, 3 MB/s at 10 ms. On one server it costs
+nothing that a mail program can see.
+
 Per role (sum of the limits above, without gate, agent and `unbound`):
 control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
 640 MiB.
 
-- **All roles on one server:** the sum of the limits is **8256 MiB, about
-  8.1 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
+- **All roles on one server:** the sum of the limits is **8480 MiB, about
+  8.3 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
   of it.
 
   Arithmetic: per role 896 + 1184 + 1024 + 3840 + 640 = 7584, plus gates
-  4 × 32 + 64 = 192, the agent 96 and `unbound` 3 × 128 = 384, gives 8256.
+  3 × 32 + 192 + 128 = 416, the agent 96 and `unbound` 3 × 128 = 384, gives 8480.
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
     plus 128 MiB since `nuntius` went to 256 MiB.
-  - 0.2.0 adds three gates (128 MiB), the agent (96 MiB), `nuntius-edge`
+  - 0.2.0 adds three gates (352 MiB), the agent (96 MiB), `nuntius-edge`
     (384 MiB), `edge-acme` (32 MiB), 128 MiB for the edge's Dovecot,
     512 MiB for the store's and 128 MiB for Postfix (pklnx/nuntius#5), so the
-    0.2.0 template totals **7872 MiB**. Without the profile `acme` it is 7840 MiB.
+    0.2.0 template totals **8096 MiB**. Without the profile `acme` it is 8064 MiB.
   - The filter and groupware gates (64 MiB), rspamd-proxy (128 MiB),
     groupware-web (64 MiB) and freshclam (128 MiB) add 384 MiB in later
     milestones.
@@ -1875,7 +1907,7 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   each start, before the services with published ports, and is not counted.
 
   **A store-only server** (#93's second server) has `store-dovecot`, its
-  gate and the agent: 1024 + 32 + 96 = 1152 MiB.
+  gate and the agent: 1024 + 128 + 96 = 1248 MiB.
 
   Measured idle, the 14 use about 1.2 GiB (1189 MiB), 956 MiB of it clamd
   (#26); CPU is 0.00–0.16 % per container. **Minimum server: 12 GiB
@@ -1883,7 +1915,7 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   from 8 GiB with the Argon2id limits), **with Docker Engine 28 or later**
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
-  8256 MiB. All limits follow from one target size, 50 active mailboxes on
+  8480 MiB. All limits follow from one target size, 50 active mailboxes on
   such a server (maintainer, 2026-12-24; [Every limit](#every-limit)). The rest is for the host, Docker and the page cache. Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204
@@ -2012,6 +2044,8 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Store gate: connections | 256 | As above | As above: a login fails for now, a delivery is put off (`451`). IMAP and POP3 together get 220 |
 | Control gate: connections | 128 | As above | As above: an agent tries again later |
 | Edge and store gate: connections kept for mail | 36 | `deliveryReserve`, `internal/gate/limit.go` | IMAP and POP3 cannot take them, so logins never keep mail out |
+| Gates: receive buffer, each side | 32 KiB | `recvBuffer`, `internal/gate/buffers.go` | Linux doubles it. The sender waits until the reader goes on |
+| Gates: send buffer, each side | 32 KiB | `sendBuffer`, same file | As above |
 | Control: agent connections | 32 | `agentSlots`, `internal/agentapi/service.go` | Further ones wait |
 | ACME responder: connections | 64 | `maxConns`, `internal/acmeresponder/responder.go` | Further ones wait |
 | Store: IMAP sessions | 200 | `imap`, `deploy/store/dovecot/dovecot.conf` | The login fails for now; Dovecot logs `process_limit (200) reached` ([stored mail](../operations/mail.md#number-of-connections)) |
@@ -2041,8 +2075,8 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `groupware-sogo` | 512 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `groupware-memcached` | 64 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Its own limit is 48 MiB (`-m 48`): it then drops the oldest entries |
 | Memory / processes of `control-gate` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Goes with its connections |
-| Memory / processes of `edge-gate` | 64 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | As for `control-gate` |
-| Memory / processes of `store-gate` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | As for `control-gate` |
+| Memory / processes of `edge-gate` | 192 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | As for `control-gate`. Has room for all its connections with full buffers |
+| Memory / processes of `store-gate` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | As for `edge-gate` |
 
 **The rule for the publication.** Control refuses a change that would go above one
 of these limits: exit 1, a message that names the limit, and nothing is kept
