@@ -34,6 +34,14 @@ fail() {
 	exit 1
 }
 if [ "${1:-}" != inside ]; then
+	# The resolver takes the same IPv4 ranges out of its answers, in both of its
+	# lists, and all of IPv6 but 2000::/3.
+	want="$(sed -n '/set blocked4/,/^	}/p' deploy/control/egress.nft | grep -oE '[0-9]+(\.[0-9]+){3}(/[0-9]+)?' | sort | xargs) 4000::/2 8000::/1 ::/3"
+	for list in private-address do-not-query-address; do
+		got=$(sed -n "s/^	$list: //p" deploy/control/unbound.conf | LC_ALL=C sort | xargs)
+		[ "$got" = "$(xargs -n1 <<<"$want" | LC_ALL=C sort | xargs)" ] || fail "$list in unbound.conf has [$got], egress.nft closes [$want]"
+	done
+	echo "PASS the resolver and the firewall file close the same ranges"
 	for c in nft ip unshare python3; do command -v "$c" >/dev/null || fail "$c is not installed"; done
 	sudo=
 	[ "$(id -u)" = 0 ] || sudo=sudo
@@ -155,14 +163,17 @@ def serve(ports):
     signal.pause()
 
 
-def ask(line):
+def ask(number, line):
     proto, src, dst, port = line.split()[1:5]
     kind = socket.SOCK_STREAM if proto == "tcp" else socket.SOCK_DGRAM
     with socket.socket(socket.AF_INET6 if ":" in dst else socket.AF_INET, kind) as s:
         s.settimeout(3)
         try:
-            if src != "-":
-                s.bind((src, 0))
+            # A UDP source port of its own, never one of an earlier check: conntrack
+            # would still know that flow and take the packet for part of it.
+            own = int(sys.argv[2]) + number if proto == "udp" else 0
+            if src != "-" or own:
+                s.bind(("" if src == "-" else src, own))
             s.connect((dst, int(port)))
             s.sendall(b"x")
             return "open" if s.recv(1) == b"x" else "closed"
@@ -174,7 +185,7 @@ def check():
     """Reads '<open|closed> <proto> <source> <address> <port>' lines."""
     lines = [l.strip() for l in sys.stdin if l.strip()]
     with concurrent.futures.ThreadPoolExecutor(len(lines)) as pool:
-        wrong = [f"{l}: {got}" for l, got in zip(lines, pool.map(ask, lines)) if l.split()[0] != got]
+        wrong = [f"{l}: {got}" for l, got in zip(lines, pool.map(ask, range(len(lines)), lines)) if l.split()[0] != got]
     print("\n".join(wrong))
     sys.exit(bool(wrong))
 
@@ -226,8 +237,8 @@ blocked() {
 	for p in $2; do echo "tcp $3 $public4 $p"; echo "tcp $4 $public6 $p"; done
 	for a in $private4; do echo "tcp $3 $a $1"; done
 	for a in ${private6% *}; do echo "tcp $4 $a $1"; done
-	for a in $host4; do echo "tcp $3 $a 22"; echo "tcp $3 $a 443"; done
-	for a in $host6; do echo "tcp $4 $a 22"; echo "tcp $4 $a 443"; done
+	for a in $host4; do echo "tcp $3 $a 22"; echo "tcp $3 $a 443"; echo "udp $3 $a 22"; done
+	for a in $host6; do echo "tcp $4 $a 22"; echo "tcp $4 $a 443"; echo "udp $4 $a 22"; done
 	# Another container, and the port it has published.
 	echo "tcp $3 172.29.3.10 443"
 	echo "tcp $4 fd7c:3b9e:5a21:3::10 443"
@@ -245,6 +256,7 @@ blocked_nuntius=$(
 blocked_unbound=$(
 	blocked 53 "22 25 80 443" $u4 $u6
 	for a in $private4; do echo "udp $u4 $a 53"; done
+	for a in ${private6% *}; do echo "udp $u6 $a 53"; done
 )
 # What the file must never touch: mail out and in, the operator, the host.
 others() {
@@ -252,11 +264,15 @@ others() {
 	run out open <<<"$(printf 'tcp - %s 25\n' 192.0.2.10 2001:db8::10; printf 'tcp - %s 22\n' 192.0.2.10 2001:db8::10 203.0.113.1)"
 	run host open <<<"$(printf 'tcp - %s 443\n' $public4 $public6 192.168.77.5; echo "tcp - 172.29.3.10 25")"
 }
-# run <where> <open|closed>: the cases on stdin have this result.
+# run <where> <open|closed>: the cases on stdin have this result. Each call has
+# its own 200 UDP source ports, below those that the kernel gives out.
+ports=10000
 run() {
 	local in=() out
+	ports=$((ports + 200))
+	[ "$ports" -lt 32000 ] || fail "no UDP source ports left"
 	[ "$1" = host ] || in=(ip netns exec "$1")
-	out=$(sed "/./s/^/$2 /" | "${in[@]}" python3 /run/probe.py check) || fail "$when: from $1, wanted and got: $out"
+	out=$(sed "/./s/^/$2 /" | "${in[@]}" python3 /run/probe.py check "$ports") || fail "$when: from $1, wanted and got: $out"
 }
 # all <open|closed>: the result of what the file blocks.
 all() {
