@@ -206,6 +206,40 @@ func TestManifestPinnedGenerationAndCurrentAuthorization(t *testing.T) {
 	r, b = c.request("GET", "/agent/v1/bundles/agent?generation=2", "", "If-None-Match: "+tag+"\r\n")
 	status(t, r, 403, b)
 }
+
+// A store server that was taken over gets nothing of an edge or of another store
+// (pklnx/nuntius#7): no certificate that opens a store gate, no edge publication,
+// and no request can name another server.
+func TestStoreServerGetsNothingOfOthers(t *testing.T) {
+	f := newFixture(t)
+	_, leaf := f.joined(t, "store-two", []string{"store"})
+	must(t, f.st.ConfigureServer(context.Background(), "store-two", store.DesiredConfig{StoreIPv4: netip.MustParseAddr("10.8.0.31"), Mesh: f.p.Mesh}))
+	_, err := f.p.Publish(context.Background(), f.now())
+	must(t, err)
+	c := f.dial(t, true, leaf)
+	csr, _ := pkitest.CSR(t)
+	before := f.counts(t)
+	for _, role := range []string{"edge-dovecot", "nuntius-edge"} {
+		raw, err := json.Marshal(agentprotocol.CertificateRequest{Version: 1, Purpose: role, Role: role, CSR: base64.StdEncoding.EncodeToString(csr)})
+		must(t, err)
+		r, b := c.request("POST", "/agent/v1/certificates", string(raw), "")
+		status(t, r, 403, b)
+	}
+	if f.counts(t) != before {
+		t.Fatal("a refused certificate changed something")
+	}
+	for path, want := range map[string]int{
+		"store?generation=2":          200,
+		"edge?generation=2":           403,
+		"edge-dovecot?generation=2":   403,
+		"store?generation=2&server=1": 400,
+		"store/1?generation=2":        404,
+	} {
+		r, b := c.request("GET", "/agent/v1/bundles/"+path, "", "")
+		status(t, r, want, b)
+	}
+}
+
 func TestBootstrapRouteSeparationAndRedemption(t *testing.T) {
 	f := newFixture(t)
 	c := f.dial(t, false, nil)
