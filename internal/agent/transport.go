@@ -30,6 +30,9 @@ import (
 var errTransport = errors.New("agent control request refused")
 var errChanged = errors.New("agent generation changed")
 
+// errUnchanged: control confirmed the ETag of a conditional request.
+var errUnchanged = errors.New("agent answer unchanged")
+
 type transport struct {
 	cfg  Config
 	id   *identity
@@ -109,7 +112,7 @@ func (t *transport) connect(ctx context.Context, bootstrap bool, pin [32]byte, l
 	}
 	return nil, errTransport
 }
-func (t *transport) request(ctx context.Context, bootstrap bool, pin [32]byte, list *pki.CRL, method, path string, body []byte) (*http.Response, func(), error) {
+func (t *transport) request(ctx context.Context, bootstrap bool, pin [32]byte, list *pki.CRL, method, path string, body []byte, etag string) (*http.Response, func(), error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	tr := &http.Transport{Proxy: nil, DisableKeepAlives: true, DisableCompression: true, MaxConnsPerHost: 1, MaxResponseHeaderBytes: 4096, ResponseHeaderTimeout: 5 * time.Second,
 		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return t.connect(ctx, bootstrap, pin, list) }}
@@ -125,6 +128,9 @@ func (t *transport) request(ctx context.Context, bootstrap bool, pin [32]byte, l
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
 	resp, e := client.Do(req)
 	if e != nil {
 		closeAll()
@@ -135,6 +141,10 @@ func (t *transport) request(ctx context.Context, bootstrap bool, pin [32]byte, l
 		cleanup()
 		return nil, func() {}, errChanged
 	}
+	if etag != "" && resp.StatusCode == http.StatusNotModified {
+		cleanup()
+		return nil, func() {}, errUnchanged
+	}
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "" || resp.ContentLength < 0 {
 		cleanup()
 		return nil, func() {}, errTransport
@@ -142,12 +152,17 @@ func (t *transport) request(ctx context.Context, bootstrap bool, pin [32]byte, l
 	return resp, cleanup, nil
 }
 func (t *transport) small(ctx context.Context, bootstrap bool, pin [32]byte, list *pki.CRL, method, path string, body []byte, limit int) ([]byte, error) {
-	r, done, e := t.request(ctx, bootstrap, pin, list, method, path, body)
+	r, done, e := t.request(ctx, bootstrap, pin, list, method, path, body, "")
 	if e != nil {
 		return nil, e
 	}
 	defer done()
 	defer func() { _ = r.Body.Close() }()
+	return readBody(r, limit)
+}
+
+// readBody reads one answer of exactly the announced length, at most limit.
+func readBody(r *http.Response, limit int) ([]byte, error) {
 	if r.ContentLength > int64(limit) {
 		return nil, errTransport
 	}
@@ -379,7 +394,7 @@ func (t *transport) fetch(ctx context.Context, desc agentprotocol.Bundle, g int6
 	if !ok {
 		return ErrPublication
 	}
-	r, done, e := t.request(ctx, false, [32]byte{}, nil, "GET", "/agent/v1/bundles/"+desc.Kind+"?generation="+strconv.FormatInt(g, 10), nil)
+	r, done, e := t.request(ctx, false, [32]byte{}, nil, "GET", "/agent/v1/bundles/"+desc.Kind+"?generation="+strconv.FormatInt(g, 10), nil, "")
 	if e != nil {
 		return e
 	}

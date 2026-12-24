@@ -75,6 +75,7 @@ type Agent struct {
 	// put a fixture list here.
 	postfixFiles []postfixFile
 	postfix      postfixMemory
+	tls          tlsMemory
 	kicks        kickMemory
 	// hook is the unexported crash hook of the writers, the Dovecot apply and
 	// the report; nil in production.
@@ -120,6 +121,9 @@ func (a *Agent) openJournal() error {
 		return e
 	}
 	a.journal = j
+	if e = a.openPublicTLS(); e != nil {
+		return e
+	}
 	receipts, e := trustReceipts(a.id.state.Trust)
 	if e != nil {
 		return e
@@ -208,6 +212,11 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 	}
 	// Before anything that needs control: revoked sessions end without it.
 	if e := a.kickPass(ctx); e != nil {
+		return e
+	}
+	// Before everything that needs a publication: a challenge has a deadline,
+	// and it also ends without control.
+	if e := a.publicTLSPass(ctx); e != nil {
 		return e
 	}
 	if e := a.recoverExpired(ctx); e != nil {

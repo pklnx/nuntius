@@ -149,8 +149,9 @@ tokens (#96 part 2), with foreign keys to `servers`.
 [Public mail TLS state](public-tls.md) describes the state, the ACME worker and what
 control answers each edge; [the operator page](../operations/tls.md) describes the
 `tls` commands. The [ACME responder](public-tls.md#the-acme-responder) (`edge-acme`)
-is in the template and waits for challenges. The template does not switch the worker
-on yet, and there is no asking agent and no public mail listener.
+is in the template and waits for challenges, which
+[the agent](agent.md#public-tls-pklnxnuntius100) fetches from control. The template
+does not switch the worker on yet, and there is no public mail listener.
 
 ## Control secrets
 

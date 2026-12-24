@@ -80,7 +80,8 @@ func TestAgentStagingLifetime(t *testing.T) {
 	if e = f.a.Reconcile(f.ctx); !errors.Is(e, ErrNotReady) {
 		t.Fatal(e)
 	}
-	if calls.Load() < 2 || !empty.Load() {
+	// The public TLS answer and its report come first, then the manifest.
+	if calls.Load() < 4 || !empty.Load() {
 		t.Fatal("obsolete staging overlapped the fresh fetch")
 	}
 	f.a.opt.Observe = observe
@@ -93,7 +94,8 @@ func TestAgentStagingLifetime(t *testing.T) {
 	f.publish()
 	calls.Store(0)
 	f.a.transport.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
-		if calls.Add(1) == 3 {
+		// After public TLS (two), the manifest and one bundle.
+		if calls.Add(1) == 5 {
 			return nil, errors.New("synthetic role fetch refusal")
 		}
 		return dial(ctx, network, address)

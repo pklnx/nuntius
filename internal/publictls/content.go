@@ -10,7 +10,7 @@ import (
 // ContentVersion is the version of the formula of Content.ID. Any change of the
 // formula needs a new version: control then raises T once at its next start.
 // Without that every edge would see its T with another ID, which is a conflict.
-const ContentVersion = 1
+const ContentVersion = 2
 
 // Content holds the public facts that decide every edge's answer. Its ID says
 // whether something changed; T says which of two answers is newer. Control
@@ -23,6 +23,8 @@ type Content struct {
 	// Edges are the assigned servers and Dropped the ones an operator dropped;
 	// removed servers are in neither.
 	Edges, Dropped []int64
+	// DropSequences has the T of each drop, in the order of Dropped.
+	DropSequences []int64
 	// CertificateVersion is 0 and Chain empty without a certificate. Chain is the
 	// whole canonical PEM: the same leaf with other issuers is another answer.
 	CertificateVersion int
@@ -65,6 +67,7 @@ func (c Content) ID() string {
 	d.texts(c.Names)
 	d.numbers(c.Edges)
 	d.numbers(c.Dropped)
+	d.numbers(c.DropSequences)
 	d.number(int64(c.CertificateVersion))
 	d.text(string(c.Chain))
 	if c.Challenge == nil {

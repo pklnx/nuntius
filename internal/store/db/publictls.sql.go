@@ -10,24 +10,29 @@ import (
 )
 
 const publicTLSDroppedEdges = `-- name: PublicTLSDroppedEdges :many
-SELECT e.server_id FROM public_tls_edge e JOIN servers s ON s.id = e.server_id
+SELECT e.server_id, e.dropped_sequence::bigint AS dropped_sequence FROM public_tls_edge e JOIN servers s ON s.id = e.server_id
 WHERE e.dropped_at IS NOT NULL AND s.removed_at IS NULL ORDER BY e.server_id LIMIT 65
 `
 
+type PublicTLSDroppedEdgesRow struct {
+	ServerID        int64
+	DroppedSequence int64
+}
+
 // The edges whose certificate an operator took away.
-func (q *Queries) PublicTLSDroppedEdges(ctx context.Context) ([]int64, error) {
+func (q *Queries) PublicTLSDroppedEdges(ctx context.Context) ([]PublicTLSDroppedEdgesRow, error) {
 	rows, err := q.db.Query(ctx, publicTLSDroppedEdges)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []int64
+	var items []PublicTLSDroppedEdgesRow
 	for rows.Next() {
-		var server_id int64
-		if err := rows.Scan(&server_id); err != nil {
+		var i PublicTLSDroppedEdgesRow
+		if err := rows.Scan(&i.ServerID, &i.DroppedSequence); err != nil {
 			return nil, err
 		}
-		items = append(items, server_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

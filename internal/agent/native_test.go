@@ -235,14 +235,11 @@ func BenchmarkAgentNativeController(b *testing.B) {
 	phase := 0
 	var firstG, secondG, thirdG int64
 	var seenStarted, seenEnded int32
-	observations := 0
+	// No bound on the number of events: it follows the timing of the writes. The
+	// script's waits (120 s per phase) and -test.timeout end a run that hangs.
 	for {
 		select {
 		case <-events:
-			observations++
-			if observations > 256 {
-				b.Fatal("native phase observation bound exceeded")
-			}
 			deadline.Reset(testwait.Limit(b))
 		case <-deadline.C:
 			b.Fatal("native agent did not finish its complete maximum publications")

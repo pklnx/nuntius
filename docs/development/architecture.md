@@ -1933,7 +1933,7 @@ per-edge counter (section 6).
 Local public mail TLS state is described in [Public mail TLS state](public-tls.md).
 Optional account/challenge/mail keys are sealed separately from the six-name
 internal PKI, with exact immutable version references and independent T/epoch.
-Control answers each edge over the agent API, but no agent asks yet. `serve` has
+Control answers each edge over the agent API, and the agent asks on every pass. `serve` has
 an ACME worker that gets and renews the certificate (pklnx/nuntius#98), but the
 template does not switch it on: there is no DNS/issuer egress and no change of
 the public listeners.

@@ -71,6 +71,7 @@ func (w *reportWorld) noControl() {
 	w.a.transport = &transport{cfg: w.cfg, id: w.id, now: w.a.now, dial: func(context.Context, string, string) (net.Conn, error) {
 		return nil, errTransport
 	}}
+	must(w.t, w.a.openPublicTLS())
 }
 
 // The time the agent waits rests on Dovecot's own limit for a proxied login.

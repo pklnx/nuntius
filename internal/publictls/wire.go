@@ -25,7 +25,8 @@ const (
 	// away either, because a restored database can say it by mistake.
 	StateNotAssigned = "not_assigned"
 	// StateDropped: an operator took the certificate away from this edge with
-	// --drop-edge. It is the only answer that does so.
+	// --drop-edge. It is the only answer that does so, and only if the drop is
+	// newer than the certificate (Envelope.DroppedSequence).
 	StateDropped = "dropped"
 )
 
@@ -41,6 +42,11 @@ type Envelope struct {
 	Sequence  int64  `json:"tls_sequence"`
 	ContentID string `json:"content_id"`
 	State     string `json:"state"`
+	// DroppedSequence is the T of the operator's drop, 0 in every other state. An
+	// edge obeys only a drop with a higher T than that of the last answer that
+	// gave it a certificate. After a restore the stored drop can be one that the
+	// operator had already taken back, and Sequence alone does not show that.
+	DroppedSequence int64 `json:"dropped_sequence"`
 	// Mode and Names are the configured ones. They are empty without a profile
 	// and for an edge the profile does not serve.
 	Mode      string     `json:"mode"`
@@ -119,7 +125,7 @@ func checkState(e Envelope) error {
 	case StateNotAssigned, StateDropped:
 		ok = !configured && e.Sequence > 0
 	}
-	if !ok {
+	if dropped := e.State == StateDropped; !ok || dropped != (e.DroppedSequence > 0) || e.DroppedSequence < 0 || e.DroppedSequence > e.Sequence {
 		return ErrInvalid
 	}
 	return nil
@@ -143,6 +149,28 @@ func checkChallenge(c *Challenge) error {
 	return nil
 }
 
+// checkActive admits the fields of a certificate by size and form.
+func checkActive(a *Active) error {
+	n, err := Names(a.Names)
+	if err != nil || !slices.Equal(n, a.Names) || a.CertificateVersion < 1 || a.CertificateVersion > math.MaxInt32 || !validHash(a.Fingerprint) || !validTime(a.NotBefore) || !validTime(a.NotAfter) {
+		return ErrInvalid
+	}
+	return CheckLengths(len(a.Chain), len(a.Key), len(a.Chain)+len(a.Key), 0)
+}
+
+// Check verifies the certificate on its own: canonical chain and key that belong
+// together, and metadata that is the leaf's. Like Validate it has no clock.
+func (a *Active) Check() error {
+	if err := checkActive(a); err != nil {
+		return err
+	}
+	m, err := parseBundle([]byte(a.Key+a.Chain), a.Names)
+	if err != nil || !bytes.Equal(m.Chain, []byte(a.Chain)) || !bytes.Equal(m.KeyPEM, []byte(a.Key)) || m.Fingerprint != a.Fingerprint || m.Leaf.NotBefore.UTC().Format(time.RFC3339) != a.NotBefore || m.Leaf.NotAfter.UTC().Format(time.RFC3339) != a.NotAfter {
+		return ErrInvalid
+	}
+	return nil
+}
+
 // encode checks field admission before JSON allocation. Its schema has no
 // unbounded fields; the final encoded byte check is still authoritative.
 func encode(e Envelope) ([]byte, error) {
@@ -157,11 +185,7 @@ func encode(e Envelope) ([]byte, error) {
 		return nil, err
 	}
 	if a := e.Active; a != nil {
-		n, err := Names(a.Names)
-		if err != nil || !slices.Equal(n, a.Names) || a.CertificateVersion < 1 || a.CertificateVersion > math.MaxInt32 || !validHash(a.Fingerprint) || !validTime(a.NotBefore) || !validTime(a.NotAfter) {
-			return nil, ErrInvalid
-		}
-		if err := CheckLengths(len(a.Chain), len(a.Key), len(a.Chain)+len(a.Key), 0); err != nil {
+		if err := checkActive(a); err != nil {
 			return nil, err
 		}
 	}
@@ -207,11 +231,8 @@ func Validate(e Envelope) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a := e.Active; a != nil {
-		m, err := parseBundle([]byte(a.Key+a.Chain), a.Names)
-		if err != nil || !bytes.Equal(m.Chain, []byte(a.Chain)) || !bytes.Equal(m.KeyPEM, []byte(a.Key)) || m.Fingerprint != a.Fingerprint || m.Leaf.NotBefore.UTC().Format(time.RFC3339) != a.NotBefore || m.Leaf.NotAfter.UTC().Format(time.RFC3339) != a.NotAfter {
-			return nil, ErrInvalid
-		}
+	if a := e.Active; a != nil && a.Check() != nil {
+		return nil, ErrInvalid
 	}
 	return out, nil
 }
