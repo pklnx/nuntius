@@ -991,7 +991,7 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   - `template`: the password interoperability, the agent and ACME tests, then
     the Compose template and everything that needs it running, the release
     bundle and the protection fixtures (about 16 minutes).
-  - `two-stores`: one edge and two mail stores (test 29, about 6 minutes).
+  - `two-stores`: one edge and two mail stores (test 29, about 7 minutes).
 
   A new test goes into the shortest job, unless it needs the state of
   another step; `TestComposeJobs` (`tools/check-image-pins`) lists which test

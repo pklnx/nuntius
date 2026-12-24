@@ -137,8 +137,9 @@ fi
 roles=("mail-one edge-dovecot 200" "mail-one nuntius-edge 200" "mail-one edge-gate 200" "mail-one store-gate 100" "mail-one store-dovecot 100"
 	"store-two store-gate 100" "store-two store-dovecot 100")
 declare -A cgroup=() held=() pids=()
-# cg <role> <file> [key]: from the container's cgroup.
-cg() { ${sudo:-} awk -v k="${3:-}" 'k == "" { print; exit } $1 == k { print $2 }' "/sys/fs/cgroup${cgroup[$1]}/$2"; }
+# cg <role> <file> [key]: from the container's cgroup; 0 if the container has
+# restarted since. The last check of test 29 finds that.
+cg() { ${sudo:-} awk -v k="${3:-}" 'k == "" { print; exit } $1 == k { print $2 }' "/sys/fs/cgroup${cgroup[$1]}/$2" 2>/dev/null || echo 0; }
 # look <moment>: what the kernel cannot take back from each container, so without the
 # page cache, and its processes and threads.
 look() {
@@ -160,12 +161,15 @@ coproc CLIENTS { "$tmp/edge-probe" -mode mail-clients -addr "$EDGE_IPV4:993" -ca
 clients=$CLIENTS_PID
 # The descriptors go away with the coprocess, so these are copies.
 exec 7<&"${CLIENTS[0]}" 8>&"${CLIENTS[1]}"
-# step <line> <pattern of the answer> <what>
+# step <line> <pattern of the answer> <what>. After a lost session the client is gone,
+# and writing to it would end this script.
+lost=
 step() {
 	local got=
-	echo "$1" >&8 2>/dev/null || true
+	[ -z "$lost" ] || return 0
+	echo "$1" >&8
 	IFS= read -r -t 240 got <&7 || true
-	[[ $got =~ ^$2$ ]] && pass "$3: $got" || fail "$3: got [$got] $(tail -n 5 "$tmp/clients.log")"
+	[[ $got =~ ^$2$ ]] && pass "$3: $got" || { lost=1 && fail "$3: got [$got] $(tail -n 5 "$tmp/clients.log")"; }
 }
 step "$password" 'idle sessions=200 .*' "200 sessions of 50 users wait in IDLE"
 look idle
