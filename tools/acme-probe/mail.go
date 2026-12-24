@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -187,13 +188,13 @@ func refuses(ctx context.Context, address string, p mailPort) error {
 	defer func() { _ = s.Close() }()
 	if !p.startTLS {
 		err := tls.Client(s.Conn, &tls.Config{InsecureSkipVerify: true}).HandshakeContext(ctx) //nolint:gosec // any handshake at all is the fault
-		var timeout net.Error
-		if err == nil {
+		switch {
+		case err == nil:
 			return errors.New("TLS starts without a certificate")
-		} else if errors.As(err, &timeout) && timeout.Timeout() {
-			return errors.New("the port does not close the connection")
+		case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+			return nil
 		}
-		return nil
+		return fmt.Errorf("the port does not just close the connection: %w", err)
 	}
 	if _, err := s.smtp("", "220"); err != nil {
 		return err

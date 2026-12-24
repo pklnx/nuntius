@@ -65,6 +65,28 @@ func mailServer(t *testing.T, startTLS, plainAuth bool, cert *tls.Certificate) s
 	return port
 }
 
+// clearServer greets in the clear and stays open.
+func clearServer(t *testing.T, greeting string) string {
+	t.Helper()
+	ln, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = fmt.Fprint(c, greeting)
+			t.Cleanup(func() { _ = c.Close() })
+		}
+	}()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	return port
+}
+
 func TestMailPorts(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -112,6 +134,11 @@ func TestMailPorts(t *testing.T) {
 		port.number = mailServer(t, startTLS, false, nil)
 		if err := refuses(t.Context(), "127.0.0.1", port); err != nil {
 			t.Errorf("STARTTLS %t, no certificate: %v", startTLS, err)
+		}
+	}
+	for _, greeting := range []string{"220 test ESMTP\r\n", "* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] ready\r\n", "+OK ready\r\n"} {
+		if err := refuses(t.Context(), "127.0.0.1", mailPort{number: clearServer(t, greeting)}); err == nil || !strings.Contains(err.Error(), "does not just close") {
+			t.Errorf("a server that says %q in the clear: %v", greeting, err)
 		}
 	}
 	early := mailPort{mailServer(t, true, true, nil), true, "220 ", true}
