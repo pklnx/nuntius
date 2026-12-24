@@ -1,13 +1,16 @@
-// Command acme-probe is the surroundings of nuntius in scripts/acme-test.sh:
-// everything between the unchanged image and Pebble. It is never copied into a
+// Command acme-probe is the surroundings of nuntius in scripts/acme-test.sh and
+// scripts/tls-acceptance-test.sh: everything between the unchanged images and Pebble. It is never copied into a
 // production image.
 //
 //	certs   writes a fresh CA, and certificates for the issuer's name and Pebble
 //	front   ends TLS for the issuer's name in front of Pebble
 //	edge    stands in for one edge: it takes the challenge with the code that
 //	        answers the agent, and serves it on 443
-//	record  records what leaves the network namespace it runs in
+//	record  records what leaves the network namespace it runs in, or what the
+//	        members of a bridge send
 //	ask     asks a resolver for the addresses of a name
+//	ports   checks the certificate on the five mail ports, from outside
+//	hold    keeps an IMAP and an SMTP session open until it is stopped
 package main
 
 import (
@@ -52,14 +55,20 @@ const (
 )
 
 func main() {
-	mode := flag.String("mode", "", "certs, front, edge, record or ask")
-	dir := flag.String("dir", "/w", "certs, front: directory of the certificates")
+	mode := flag.String("mode", "", "certs, front, edge, record, ask, ports or hold")
+	dir := flag.String("dir", "/w", "certs, front, ports, hold: directory of the certificates")
 	pebble := flag.String("pebble", "", "front: Pebble's address")
 	redirect := flag.String("redirect", "", "front: answer every request with a redirect to this URL")
 	server := flag.Int64("server", 0, "edge: server id")
 	resolver := flag.String("resolver", "", "ask: address of the resolver")
 	name := flag.String("name", "", "ask: the name")
 	v6 := flag.Bool("6", false, "ask: for IPv6 addresses")
+	asIs := flag.Bool("as-is", false, "record: add no interface; the namespace has default routes of its own")
+	bridge := flag.String("bridge", "", "record: record the members of this bridge")
+	addresses := flag.String("addresses", "", "ports, hold: the edge addresses, separated by commas")
+	names := flag.String("names", "", "ports, hold: the certificate's names, separated by commas")
+	serial := flag.String("serial", "", "ports, hold: the certificate's serial number in hex; ports: none if there must be no certificate")
+	user := flag.String("user", "", "hold: the mailbox; the password comes in over stdin")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -72,13 +81,28 @@ func main() {
 	case "edge":
 		err = edge(ctx, *server)
 	case "record":
-		err = record(ctx, os.Stdout)
+		if *bridge != "" {
+			err = recordBridge(ctx, os.Stdout, *bridge)
+		} else {
+			err = record(ctx, os.Stdout, !*asIs)
+		}
 	case "ask":
 		err = ask(ctx, os.Stdout, *resolver, *name, *v6)
+	case "ports", "hold":
+		var c *mailClient
+		if c, err = newMailClient(ctx, *dir, strings.Split(*addresses, ","), strings.Split(*names, ","), *serial); err != nil {
+			break
+		}
+		if *mode == "ports" {
+			err = c.ports(ctx, os.Stdout)
+		} else {
+			err = c.hold(ctx, os.Stdin, os.Stdout, *user)
+		}
 	default:
 		err = errors.New("unknown mode")
 	}
-	if err != nil && ctx.Err() == nil {
+	// A recorder and the held sessions are judged after the signal.
+	if err != nil && (ctx.Err() == nil || *mode == "record" || *mode == "hold") {
 		fmt.Fprintln(os.Stderr, "acme-probe:", err)
 		os.Exit(1)
 	}

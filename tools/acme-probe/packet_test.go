@@ -47,3 +47,24 @@ func TestDescribe(t *testing.T) {
 		}
 	}
 }
+
+func TestDescribeFrom(t *testing.T) {
+	v4 := make([]byte, 28)
+	v4[0], v4[9], v4[23] = 0x45, 17, 53
+	copy(v4[12:], []byte{192, 0, 2, 1, 192, 0, 2, 7})
+	v4 = append(append(v4, make([]byte, 12)...), 1, 'M', 0, 0, 1, 0, 1)
+	v6 := make([]byte, 60)
+	v6[0], v6[6], v6[8], v6[23], v6[24], v6[39], v6[43], v6[53] = 0x60, 6, 0x20, 1, 0x20, 9, 25, 2
+	for _, c := range []struct {
+		packet []byte
+		want   []string
+	}{
+		{v4, []string{"192.0.2.1 udp 192.0.2.7 53", "192.0.2.1 DNS m."}},
+		{v6, []string{"2000::1 tcp 2000::9 25"}},
+		{[]byte{1}, []string{"unreadable unreadable"}},
+	} {
+		if got := describeFrom(c.packet); !slices.Equal(got, c.want) {
+			t.Errorf("%q, want %q", got, c.want)
+		}
+	}
+}

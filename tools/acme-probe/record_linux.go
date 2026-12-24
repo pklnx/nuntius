@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -15,54 +16,116 @@ import (
 
 const dummy = "recorder0"
 
-// The markers go to an address that nothing else uses.
-var marker = netip.MustParseAddrPort("198.51.100.99:9")
+// The markers go to addresses that nothing else uses, one of each family: a
+// recorder that loses one family must not look complete.
+var markers = []netip.AddrPort{netip.MustParseAddrPort("198.51.100.99:9"), netip.MustParseAddrPort("[2001:db8:98::99]:9")}
 
-// record adds a dummy interface with the default routes, so that a packet to any
-// address leaves the process instead of failing for want of a route, and prints
-// each different destination and DNS name once, from every interface. It sends a
-// marker packet at the start and at the end. Both must come back through the
-// same recording, else it fails.
-func record(ctx context.Context, w io.Writer) error {
-	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, int(htons(unix.ETH_P_ALL)))
+// recorder is a packet socket that prints each different line once.
+type recorder struct {
+	fd   int
+	w    io.Writer
+	seen map[string]bool
+	buf  []byte
+}
+
+// newRecorder listens to every interface with ETH_P_ALL, and to none with 0 until
+// it is bound.
+func newRecorder(w io.Writer, protocol uint16) (*recorder, error) {
+	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, int(htons(protocol)))
 	if err != nil {
-		return fmt.Errorf("packet socket: %w", err)
+		return nil, fmt.Errorf("packet socket: %w", err)
 	}
-	defer func() { _ = unix.Close(fd) }()
 	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Usec: 100000}); err != nil {
+		return nil, errors.Join(err, unix.Close(fd))
+	}
+	return &recorder{fd: fd, w: w, seen: map[string]bool{}, buf: make([]byte, 65536)}, nil
+}
+
+func (r *recorder) close() { _ = unix.Close(r.fd) }
+
+// packet waits a moment for the next IP packet, one that leaves this namespace
+// or one that comes in; nil if there was none.
+func (r *recorder) packet(leaving bool) ([]byte, error) {
+	n, from, err := unix.Recvfrom(r.fd, r.buf, 0)
+	if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ll, ok := from.(*unix.SockaddrLinklayer)
+	if !ok || (ll.Pkttype == unix.PACKET_OUTGOING) != leaving || ll.Protocol != htons(unix.ETH_P_IP) && ll.Protocol != htons(unix.ETH_P_IPV6) {
+		return nil, nil
+	}
+	return r.buf[:n], nil
+}
+
+func (r *recorder) print(line string) {
+	if !r.seen[line] {
+		r.seen[line] = true
+		_, _ = fmt.Fprintln(r.w, line)
+	}
+}
+
+// complete fails if the kernel had to drop packets.
+func (r *recorder) complete() error {
+	stats, err := unix.GetsockoptTpacketStats(r.fd, unix.SOL_PACKET, unix.PACKET_STATISTICS)
+	if err != nil {
 		return err
 	}
-	if err := addDummy(); err != nil {
-		return fmt.Errorf("dummy interface: %w", err)
+	if stats.Drops != 0 {
+		return fmt.Errorf("%d packets are missing in the recording", stats.Drops)
 	}
-	seen := map[string]bool{}
-	buf := make([]byte, 65536)
-	// next records one packet and reports whether it was the marker text.
-	next := func(text string) (bool, error) {
-		n, from, err := unix.Recvfrom(fd, buf, 0)
-		if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) {
-			return false, nil
+	_, _ = fmt.Fprintln(r.w, "COMPLETE")
+	return nil
+}
+
+// markerOf is the marker that a described packet went to, and what it says.
+func markerOf(line string, p []byte) (to netip.AddrPort, text string) {
+	for _, m := range markers {
+		if strings.HasSuffix(line, fmt.Sprintf(" udp %s %d", m.Addr(), m.Port())) {
+			headers := 28
+			if m.Addr().Is6() {
+				headers = 48
+			}
+			return m, string(p[min(headers, len(p)):])
 		}
-		if err != nil {
+	}
+	return to, ""
+}
+
+// record prints each different destination and DNS name once, from every
+// interface of its network namespace. With routes it first adds a dummy interface
+// with the default routes, so that a packet to any address leaves the process
+// instead of failing for want of a route. It sends marker packets at the start and
+// at the end, over IPv4 and IPv6. All must come back through the same recording, else it fails.
+func record(ctx context.Context, w io.Writer, routes bool) error {
+	r, err := newRecorder(w, unix.ETH_P_ALL)
+	if err != nil {
+		return err
+	}
+	defer r.close()
+	if routes {
+		if err := addDummy(); err != nil {
+			return fmt.Errorf("dummy interface: %w", err)
+		}
+	}
+	// next records one packet and reports whether it was this marker with this text.
+	next := func(want netip.AddrPort, text string) (bool, error) {
+		p, err := r.packet(true)
+		if p == nil {
 			return false, err
 		}
-		ll, ok := from.(*unix.SockaddrLinklayer)
-		if !ok || ll.Pkttype != unix.PACKET_OUTGOING || ll.Protocol != htons(unix.ETH_P_IP) && ll.Protocol != htons(unix.ETH_P_IPV6) {
-			return false, nil
-		}
-		for _, line := range describe(buf[:n]) {
-			if line == fmt.Sprintf("OUT udp %s %d", marker.Addr(), marker.Port()) {
-				return n > 28 && string(buf[28:n]) == text, nil
+		for _, line := range describe(p) {
+			if to, got := markerOf(line, p); to.IsValid() {
+				return to == want && got == text, nil
 			}
-			if !seen[line] {
-				seen[line] = true
-				_, _ = fmt.Fprintln(w, line)
-			}
+			r.print(line)
 		}
 		return false, nil
 	}
-	mark := func(text string) error {
-		c, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(marker))
+	markOne := func(marker netip.AddrPort, text string) error {
+		c, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(marker))
 		if err != nil {
 			return err
 		}
@@ -71,35 +134,74 @@ func record(ctx context.Context, w io.Writer) error {
 			return err
 		}
 		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
-			if ok, err := next(text); err != nil {
+			if ok, err := next(marker, text); err != nil {
 				return err
 			} else if ok {
-				_, _ = fmt.Fprintln(w, "MARK", text)
 				return nil
 			}
 		}
-		return errors.New("the marker " + text + " is not in the recording")
+		return fmt.Errorf("the marker %s to %s is not in the recording", text, marker)
+	}
+	mark := func(text string) error {
+		for _, m := range markers {
+			if err := markOne(m, text); err != nil {
+				return err
+			}
+		}
+		_, _ = fmt.Fprintln(w, "MARK", text)
+		return nil
 	}
 	if err := mark("start"); err != nil {
 		return err
 	}
 	for ctx.Err() == nil {
-		if _, err := next(""); err != nil {
+		if _, err := next(netip.AddrPort{}, ""); err != nil {
 			return err
 		}
 	}
 	if err := mark("end"); err != nil {
 		return err
 	}
-	stats, err := unix.GetsockoptTpacketStats(fd, unix.SOL_PACKET, unix.PACKET_STATISTICS)
+	return r.complete()
+}
+
+// recordBridge records on the host's side of a Docker bridge what its members
+// send, to anywhere: also to each other, because the bridge is promiscuous. Each
+// line begins with the member's address. The markers come from the members, and it
+// prints them as MARK <text> <address>.
+func recordBridge(ctx context.Context, w io.Writer, bridge string) error {
+	ifi, err := net.InterfaceByName(bridge)
 	if err != nil {
 		return err
 	}
-	if stats.Drops != 0 {
-		return fmt.Errorf("%d packets are missing in the recording", stats.Drops)
+	r, err := newRecorder(w, 0)
+	if err != nil {
+		return err
 	}
-	_, _ = fmt.Fprintln(w, "COMPLETE")
-	return nil
+	defer r.close()
+	if err := unix.Bind(r.fd, &unix.SockaddrLinklayer{Protocol: htons(unix.ETH_P_ALL), Ifindex: ifi.Index}); err != nil {
+		return fmt.Errorf("bind to %s: %w", bridge, err)
+	}
+	if err := unix.SetsockoptPacketMreq(r.fd, unix.SOL_PACKET, unix.PACKET_ADD_MEMBERSHIP, &unix.PacketMreq{Ifindex: int32(ifi.Index), Type: unix.PACKET_MR_PROMISC}); err != nil { //nolint:gosec // an interface index
+		return fmt.Errorf("listen to all of %s: %w", bridge, err)
+	}
+	_, _ = fmt.Fprintln(w, "READY")
+	for ctx.Err() == nil {
+		p, err := r.packet(false)
+		if err != nil {
+			return err
+		}
+		if p == nil {
+			continue
+		}
+		for _, line := range describeFrom(p) {
+			if to, text := markerOf(line, p); to.IsValid() && (text == "start" || text == "end") {
+				line = "MARK " + text + " " + strings.Fields(line)[0]
+			}
+			r.print(line)
+		}
+	}
+	return r.complete()
 }
 
 func htons(v uint16) uint16 { return v<<8 | v>>8 }
