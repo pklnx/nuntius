@@ -193,6 +193,9 @@ func (f *fakeIssuer) Finalize(ctx context.Context, _ acmeclient.Account, r *acme
 func (f *fakeIssuer) Certificate(ctx context.Context, _ acmeclient.Account, r *acmeclient.Order) (out []byte, err error) {
 	err = f.call(ctx, "certificate", func() error {
 		return f.order(r.URL, func(o *fakeOrder) error {
+			if o.status != "valid" {
+				return errDown
+			}
 			out = slices.Clone(o.chain)
 			if f.mangle != nil {
 				out = f.mangle(out)
