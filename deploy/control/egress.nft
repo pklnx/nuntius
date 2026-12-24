@@ -54,7 +54,6 @@ table inet nuntius_egress {
 		iifname $egress_bridge counter jump out
 	}
 	chain out {
-		ct state established,related counter accept
 		ip daddr @blocked4 counter drop
 		ip6 daddr != 2000::/3 counter drop
 		ip6 daddr @blocked6 counter drop

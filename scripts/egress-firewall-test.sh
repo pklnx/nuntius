@@ -16,8 +16,8 @@
 #     addresses, and nothing else: no other port, private address, metadata
 #     service, other container, published port or address of the host, and
 #     nothing with another source address;
-#   - mail in and out, the operator's access and connections that are already
-#     open go on;
+#   - mail in and out, the operator's access and their open connections go on; an
+#     open connection that the file forbids ends;
 #   - a second load gives the same rules and leaves the other tables alone;
 #     loaded before the bridge exists, and after Docker made its bridge and rules
 #     again, it works too;
@@ -283,11 +283,27 @@ held() {
 }
 read -r -t 30 line <&"${HELD[0]}" && [ "$line" = open ] || fail "no connections to hold"
 
+# A connection of nuntius that the file will forbid.
+mkfifo /run/old
+ip netns exec nuntius python3 /run/probe.py hold $public4/25 </run/old >/run/old.log 2>&1 &
+old=$!
+exec 7>/run/old
+echo >&7
+for ((i = 0; i < 300; i++)); do
+	! grep -q alive /run/old.log || break
+	sleep 0.1
+done
+grep -q alive /run/old.log || fail "no forbidden connection to hold: $(cat /run/old.log)"
+
 docker_rules=$(nft list table inet docker)
 when="loaded once"
 nft -c -f "$file"
 nft -f "$file"
 held
+echo >&7
+! wait "$old" || fail "$when: a forbidden connection from before the load goes on"
+exec 7>&-
+[ "$(grep -c alive /run/old.log)" = 1 ] || fail "$when: a forbidden connection from before the load goes on"
 all closed
 rules=$(nft -s list ruleset)
 when="loaded twice"
