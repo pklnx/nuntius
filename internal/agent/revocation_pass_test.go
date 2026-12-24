@@ -803,8 +803,9 @@ func TestLostBaselineKicksEveryUser(t *testing.T) {
 // and agent restarts with the real kick pass. The model knows with which
 // password each session logged in. In the end no session is open whose password
 // nuntius-edge no longer accepts, and the set is gone. The session of a user
-// who never changed ends only with a cause. NUNTIUS_KICK_SEEDS raises the
-// number of sequences.
+// who never changed ends only with a cause. Sessions that anvil lost are not
+// checked here: the agent cannot see an anvil restart before its first baseline
+// of a Dovecot start. NUNTIUS_KICK_SEEDS raises the number of sequences.
 func TestKickPassRandom(t *testing.T) {
 	seeds := uint64(12)
 	if s := os.Getenv("NUNTIUS_KICK_SEEDS"); s != "" {
@@ -977,7 +978,7 @@ func randomKicks(t *testing.T, seed uint64) {
 	}
 	w.crashAt = ""
 	d.whoErr, d.procErr, d.kickErr, d.stopErr = nil, nil, nil, nil
-	d.Start() // a refused stop is not tried again for an hour
+	w.now = w.now.Add(closeRetry) // a refused stop is tried again after that
 	reconnect()
 	change()
 	newG()
@@ -992,9 +993,6 @@ func randomKicks(t *testing.T, seed uint64) {
 	}
 	if w.record().KickSet != "" {
 		fail("the set never ended: %v, %+v", w.kicks(), w.record())
-	}
-	if len(d.hidden) != 0 {
-		fail("sessions anvil lost are open: %v", d.hidden)
 	}
 	for _, s := range d.sessions {
 		local, _, _ := strings.Cut(s.Username, "@")

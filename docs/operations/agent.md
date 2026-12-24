@@ -255,7 +255,8 @@ changes, or the mailbox is renamed or deleted, the agent on the edge ends that
 user's open mail sessions (pklnx/nuntius#42): once `nuntius-edge` has the change,
 and again after 65 s for a login that was still on its way. The second time can
 also end a session with the new password; the client reconnects. Other users'
-sessions stay open.
+sessions stay open. This is about IMAP and POP3: an SMTP submission session that
+is already open is not ended.
 
 - INFO `revocation: kicked the sessions of users whose access changed` (with
   `users`, `calls` and `kicked`): the normal case. Nothing to do.
