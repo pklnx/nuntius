@@ -610,6 +610,44 @@ func TestTLSImportBeatsTheWorker(t *testing.T) {
 	}
 }
 
+// A new order that replaces the open one during any request stays as it is: the
+// answer for the old one changes nothing.
+func TestTLSNewOrderDuringARequest(t *testing.T) {
+	x := newTLSWorld(t)
+	x.until(time.Hour, func() bool { return x.active() == 1 })
+	n := 1
+	for ; ; n++ {
+		tlsMust(t, RenewTLS(t.Context(), x.st, x.c, true))
+		x.restart()
+		fresh := ""
+		x.ca.calls = 0
+		x.ca.crash = func(call int, after bool) {
+			if call == n && after {
+				tlsMust(t, RenewTLS(t.Context(), x.st, x.c, true))
+				fresh = string(x.state().Order)
+			}
+		}
+		had := x.active()
+		for range 200 {
+			x.answer()
+			tlsMust(t, x.step(t.Context()))
+			if fresh != "" || x.active() != had {
+				break
+			}
+		}
+		x.ca.crash = nil
+		if fresh == "" {
+			break
+		}
+		if s := x.state(); string(s.Order) != fresh || s.Profile.Failures != 0 || x.active() != had {
+			t.Errorf("call %d: the answer for the old order changed the new one:\n%s\nwant\n%s", n, s.Order, fresh)
+		}
+	}
+	if n < 10 {
+		t.Errorf("only %d requests", n-1)
+	}
+}
+
 // C1: a new name is ordered at once, whatever the worker waits for. A
 // configuration that changes neither names nor mode keeps the order.
 func TestTLSConfigurationAndTheOrder(t *testing.T) {
