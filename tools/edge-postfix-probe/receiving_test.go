@@ -29,6 +29,7 @@ type receiving struct {
 	nuntius, postfix                string
 	mainCF, masterCF, tls           string
 	edge, post, dove, client, other string
+	ca                              string // the certificates so far, without keys
 }
 
 func (r *receiving) must(args ...string) string {
@@ -82,7 +83,7 @@ func (r *receiving) talk(client, address string, sessions ...[]string) [][]strin
 	r.t.Helper()
 	in, _ := json.Marshal(sessions)
 	var out [][]string
-	raw := r.must("exec", client, "/probe", "-mode", "talk", "-addr", address, string(in))
+	raw := r.must("exec", client, "/probe", "-mode", "talk", "-addr", address, "-ca", r.ca, string(in))
 	if err := json.Unmarshal([]byte(raw), &out); err != nil || len(out) != len(sessions) {
 		r.t.Fatalf("talk: %v %s", err, raw)
 	}
@@ -466,7 +467,7 @@ func (r *receiving) burst() {
 // holder keeps n connections of one container open; the returned function ends them.
 func (r *receiving) holder(client, address string, n int, more ...string) (greetings []string, release func()) {
 	r.t.Helper()
-	cmd := exec.Command("docker", append([]string{"exec", "-i", client, "/probe", "-mode", "hold", "-addr", address, "-n", strconv.Itoa(n)}, more...)...) // #nosec G204 -- the test's own arguments
+	cmd := exec.Command("docker", append([]string{"exec", "-i", client, "/probe", "-mode", "hold", "-addr", address, "-ca", r.ca, "-n", strconv.Itoa(n)}, more...)...) // #nosec G204 -- the test's own arguments
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		r.t.Fatal(err)

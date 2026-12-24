@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"math/big"
 	"os"
@@ -22,6 +23,11 @@ import (
 func (r *receiving) certificate(serial int64) {
 	r.t.Helper()
 	bundle := publictlsfixture.BundleWithLeaf(r.t, publictlsfixture.Key(r.t), []string{"mail.example.test"}, 0, time.Now(), func(c *x509.Certificate) { c.SerialNumber = big.NewInt(serial) })
+	for block, rest := pem.Decode(bundle); block != nil; block, rest = pem.Decode(rest) {
+		if block.Type == "CERTIFICATE" {
+			r.ca += string(pem.EncodeToMemory(block))
+		}
+	}
 	name := filepath.Join(r.tls, "tls.pem")
 	if err := os.WriteFile(name+".new", bundle, 0o600); err != nil {
 		r.t.Fatal(err)
@@ -252,6 +258,7 @@ func (r *receiving) newCertificate(addresses []string) {
 	r.until("no smtpd waits without a client", func() bool { return r.smtpds() == 0 })
 	outside, submission := r.net4+".3.10:25", addresses[2]
 	waiting := make(chan []string, 2)
+	ca := r.ca
 	for _, session := range [][]string{login(submission, "PLAIN", "one@example.test", "short"), {"EHLO client.example.test", "STARTTLS", "EHLO client.example.test"}} {
 		address := submission
 		if len(session) == 3 {
@@ -259,7 +266,7 @@ func (r *receiving) newCertificate(addresses []string) {
 		}
 		in, _ := json.Marshal([][]string{slices.Insert(session, 1, "?/tmp/renewed")})
 		go func() {
-			out, _ := exec.Command("docker", "exec", r.client, "/probe", "-mode", "talk", "-addr", address, string(in)).Output()
+			out, _ := exec.Command("docker", "exec", r.client, "/probe", "-mode", "talk", "-addr", address, "-ca", ca, string(in)).Output()
 			var got [][]string
 			_ = json.Unmarshal(out, &got)
 			waiting <- slices.Concat(got...)

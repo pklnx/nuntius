@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,14 +20,22 @@ import (
 // The modes of the tests with the production main.cf and master.cf
 // (receiving_test.go, submission_test.go). They use only the test's networks.
 
+// trust accepts only the test's certificates in ca, for the name they carry.
+func trust(ca string) *tls.Config {
+	roots := x509.NewCertPool() // never nil: that would mean the system's roots
+	roots.AppendCertsFromPEM([]byte(ca))
+	return &tls.Config{RootCAs: roots, ServerName: "mail.example.test"}
+}
+
 // talk runs SMTP sessions one after another: sessions is a JSON list of lists of
 // commands. It prints a JSON list with the replies of each session, the greeting
 // first; a reply is "code text", lines joined by "|". A command "=<n>" writes n
 // bytes of text without reading a reply, and "?<file>" waits until the file is
 // there. A closed connection ends a session with
 // the reply "closed". After STARTTLS, and before the greeting of port 465, there
-// is one more reply, "tls <serial number>" of the server's certificate.
-func talk(ctx context.Context, address, sessions string) error {
+// is one more reply, "tls <serial number>" of the server's certificate, or
+// "untrusted" if ca does not hold it.
+func talk(ctx context.Context, address, ca, sessions string) error {
 	var in [][]string
 	if err := json.Unmarshal([]byte(sessions), &in); err != nil {
 		return err
@@ -42,9 +51,13 @@ func talk(ctx context.Context, address, sessions string) error {
 		}
 		r := textproto.NewReader(bufio.NewReader(io.LimitReader(c, 64<<10)))
 		secure := func() bool {
-			t := tls.Client(c, &tls.Config{InsecureSkipVerify: true}) // #nosec G402 -- the test compares the serial number
-			if t.HandshakeContext(ctx) != nil {
-				out[i] = append(out[i], "closed")
+			t := tls.Client(c, trust(ca))
+			if err := t.HandshakeContext(ctx); err != nil {
+				reply := "closed"
+				if _, wrong := errors.AsType[*tls.CertificateVerificationError](err); wrong {
+					reply = "untrusted"
+				}
+				out[i] = append(out[i], reply)
 				return false
 			}
 			c, r = t, textproto.NewReader(bufio.NewReader(io.LimitReader(t, 64<<10)))
@@ -95,7 +108,7 @@ func talk(ctx context.Context, address, sessions string) error {
 
 // hold opens n connections, prints one line per greeting ("-" without one after
 // the wait) and keeps them open until its input ends. With secure each has TLS.
-func hold(address string, n int, wait time.Duration, secure bool) error {
+func hold(address, ca string, n int, wait time.Duration, secure bool) error {
 	for range n {
 		c, err := net.DialTimeout("tcp", address, 5*time.Second)
 		if err != nil {
@@ -103,7 +116,7 @@ func hold(address string, n int, wait time.Duration, secure bool) error {
 		}
 		defer func() { _ = c.Close() }()
 		_ = c.SetReadDeadline(time.Now().Add(wait))
-		peer := tls.Client(c, &tls.Config{InsecureSkipVerify: true}) // #nosec G402 -- only holds a connection
+		peer := tls.Client(c, trust(ca))
 		if strings.HasSuffix(address, ":465") {
 			c = peer
 		}
