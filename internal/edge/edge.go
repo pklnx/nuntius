@@ -123,6 +123,7 @@ type service struct {
 	passwords *passwordAdmission
 	requests  chan struct{}
 	sasl      chan struct{}
+	places    loginPlaces
 	verify    func(string, []byte) (bool, error)
 }
 

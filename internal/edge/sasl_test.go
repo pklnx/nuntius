@@ -15,8 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pklnx/nuntius/internal/testwait"
 	"golang.org/x/sys/unix"
+
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // saslSocket serves the SASL socket of s beside a map socket, as run does.

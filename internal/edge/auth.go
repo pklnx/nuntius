@@ -189,6 +189,9 @@ func (s *service) authenticate(ctx context.Context, req authRequest, pw []byte) 
 	} else if !validRoute(req.Protocol, s.gateIP, r.Route) {
 		return response
 	}
+	if !s.places.take(req.Protocol, r.User, s.clock.Now()) {
+		return response
+	}
 	response.Verdict, response.User = verdictOK, r.User
 	if r.Route != nil {
 		response.Proxy = &proxyResponse{r.Route.Host, r.Route.HostIP, r.Route.Port, r.Route.MasterUser, r.Route.MasterPassword}

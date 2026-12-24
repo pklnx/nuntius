@@ -149,7 +149,7 @@ func serveConnections(ctx context.Context, listener net.Listener, handle func(ne
 			if ctx.Err() != nil {
 				return nil
 			}
-			return fmt.Errorf("Postfix listener unavailable: %w", err)
+			return fmt.Errorf("a listener for Postfix is unavailable: %w", err)
 		}
 		mu.Lock()
 		connections[c] = true
