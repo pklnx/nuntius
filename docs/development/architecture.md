@@ -1731,7 +1731,8 @@ CI 43961197689:
 Every session transfers more than 64 KiB; four transfers are at least 1 MiB. Store
 uses real Dovecot IMAP. Edge independently exercises its entire 512-session cap
 against a test-only mesh echo backend, including stalled readers; it is not
-limited by the store's 192-session cap. No OOM or unexpected restart occurred and an
+limited by the store's cap, which was 192 sessions then and is 256 connections
+since pklnx/nuntius#5. No OOM or unexpected restart occurred and an
 extra connection above each cap was refused. The largest later observed edge peak was
 25186304 bytes in the same stalled-reader workload on arm64
 (CI43973039267); every peak observed here remains below 33554432 bytes. The edge gate has 64 MiB since pklnx/nuntius#44, because of the larger fetches named above.

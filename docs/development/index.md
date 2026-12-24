@@ -439,6 +439,12 @@ pklnx/nuntius#5) and 512 edge connections;
 architecture section 9 records exact cgroup peaks, CPU work and measurement
 limits. A configuration check alone is not a mail-flow result.
 
+Compose test 25 (`scripts/compose-store-test.sh`, pklnx/nuntius#5) checks the
+store's Dovecot: its session limits against the gate's cap and `pids_limit`,
+a full mailbox (452, never a bounce), POP3 over the master user, compressed
+mail from another writer, another mail key, and the memory held while test 19
+opens every session.
+
 ## Operator CLI
 
 `nuntius` manages the data model (#95 part 2): customer groups,
