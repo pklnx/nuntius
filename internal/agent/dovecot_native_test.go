@@ -253,7 +253,9 @@ func TestDovecotApplyNative(t *testing.T) {
 		}
 		n.reloads(0)
 	default:
-		n.needPhase(phase)
+		if !n.revokePhase(phase) {
+			n.needPhase(phase)
+		}
 	}
 }
 
@@ -306,12 +308,19 @@ func (n *native) restart() {
 		must(n.t, j.Update(s))
 	}
 	n.j = j
-	cfg := Config{Volumes: map[Volume]string{EdgeDovecot: n.dir(EdgeDovecot), StoreDovecot: n.dir(StoreDovecot)}, DovecotIMAP: n.ips,
-		Status:     map[Volume]string{EdgeGate: "/status/edge", StoreGate: "/status/store"},
+	sdir := filepath.Join(n.state, "staging")
+	if err := os.Mkdir(sdir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		n.t.Fatal(err)
+	}
+	staging, err := privatefile.Open(sdir)
+	must(n.t, err)
+	cfg := Config{Volumes: map[Volume]string{EdgeDovecot: n.dir(EdgeDovecot), StoreDovecot: n.dir(StoreDovecot), EdgeReplica: n.dir(EdgeReplica)}, DovecotIMAP: n.ips,
+		EdgeGateIP: os.Getenv("NUNTIUS_EDGE_GATE"),
+		Status:     map[Volume]string{EdgeGate: "/status/edge", StoreGate: "/status/store", EdgeReplica: "/run/nuntius-edge-status"},
 		DovecotAPI: map[Volume]string{EdgeDovecot: "/run/nuntius/edge-dovecot-api/doveadm.sock", StoreDovecot: "/run/nuntius/store-dovecot-api/doveadm.sock"}}
 	// The clock runs ahead by skew: a phase with two reloads skips the
 	// 60 s spacing (TestApplyReloadSpacing proves it) without waiting.
-	n.a = &Agent{cfg: cfg, journal: j, now: func() time.Time { return time.Now().Add(time.Duration(n.skew.Load())) }, opt: Options{Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}}
+	n.a = &Agent{cfg: cfg, journal: j, staging: staging, id: &identity{state: identityState{DeploymentID: strings.Repeat("ab", 16), ServerID: 1}}, now: func() time.Time { return time.Now().Add(time.Duration(n.skew.Load())) }, opt: Options{Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}}
 	n.a.opt.DovecotAPI = func(v Volume, key string) (DovecotAPI, error) {
 		role := dovecotapi.Edge
 		if v == StoreDovecot {
@@ -323,7 +332,7 @@ func (n *native) restart() {
 		}
 		return countingAPI{c, n}, nil
 	}
-	n.t.Cleanup(func() { _ = j.Close() })
+	n.t.Cleanup(func() { _, _ = j.Close(), staging.Close() })
 }
 
 // countingAPI records every call to the real API and runs the phase's hooks
@@ -573,6 +582,13 @@ func parsePair(t testing.TB, raw []byte) *testPair {
 func (n *native) step(v Volume, name string) error {
 	// Each step is over a minute after the last one, also across phases, so
 	// neither the reload spacing nor that of the forced closes holds it back.
+	n.advance(reloadSpacing + time.Second)
+	m, tr := n.material(v, name)
+	return n.a.dovecotStep(context.Background(), v, m, tr, n.needs, n.a.journal.State().HighestGeneration, func() error { n.done++; return nil })
+}
+
+// advance moves the agent's clock ahead, for this phase and the later ones.
+func (n *native) advance(d time.Duration) {
 	path := filepath.Join(n.state, "skew")
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -580,11 +596,9 @@ func (n *native) step(v Volume, name string) error {
 	}
 	skew, err := strconv.ParseInt(string(raw), 10, 64)
 	must(n.t, err)
-	skew += int64(reloadSpacing + time.Second)
+	skew += int64(d)
 	n.skew.Store(skew)
 	must(n.t, os.WriteFile(path, strconv.AppendInt(nil, skew, 10), 0o600))
-	m, tr := n.material(v, name)
-	return n.a.dovecotStep(context.Background(), v, m, tr, n.needs, n.a.journal.State().HighestGeneration, func() error { n.done++; return nil })
 }
 
 // flat writes main's flat files into both volumes (N9).
