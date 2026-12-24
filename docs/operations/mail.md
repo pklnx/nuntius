@@ -9,7 +9,8 @@ and [section 8](../development/architecture.md#8-dovecot-24-constraints).
 
 Mail arrives on port 25 of `EDGE_IPV4` and `EDGE_IPV6`, for the domains and names that
 Nuntius knows. Everything else is refused. Mail to other servers comes with 0.3.0.
-Receiving needs no certificate.
+Receiving needs no certificate, but get the [certificate](tls.md) first all the same: until
+then some senders may try STARTTLS, get `454` and come later.
 
 | What arrives | Answer to the other server |
 |---|---|
@@ -105,7 +106,8 @@ One address may try 30 SMTP logins a minute. There are no bans yet; they come wi
 - Nuntius checks the sender address that the servers use, not the `From` line that
   people see. One user of the installation can still write another name there.
 - An SMTP connection that is already open is not ended when you change a password or
-  disable a mailbox.
+  disable a mailbox ([#136](https://github.com/pklnx/nuntius/issues/136), planned for 0.3.0).
+  `docker compose restart edge-postfix` ends all of them and loses no mail.
 
 ## Stored mail
 
