@@ -69,7 +69,7 @@ func TestTLSWriteRaisesT(t *testing.T) {
 		{"schedule only", `UPDATE public_tls_profile SET next_due=now(),failures=1,last_error='expired',revision=revision+1`, false},
 		{"names", `UPDATE public_tls_profile SET names='{new.example.org}'`, true},
 		{"mode", `UPDATE public_tls_profile SET mode='acme',terms_url='https://terms.example.org/',agreed_at=now()`, true},
-		{"edge dropped", `UPDATE public_tls_edge SET dropped_at=now() WHERE server_id=12`, true},
+		{"edge dropped", `UPDATE public_tls_edge SET dropped_at=now(),dropped_sequence=1 WHERE server_id=12`, true},
 		{"dropped edge forgotten", `DELETE FROM public_tls_edge WHERE server_id=12`, true},
 		{"certificate", `INSERT INTO control_secrets(name,version,public,kek_id,sealed) VALUES('tls/edge',2,'\x01',decode(repeat('00',16),'hex'),decode(repeat('00',29),'hex'));` +
 			strings.Replace(tlsSchemaCertificate, "VALUES(1,", "VALUES(2,", 1) + `UPDATE public_tls_profile SET active_version=2`, true},
@@ -142,7 +142,7 @@ func TestServerRemovedRaisesT(t *testing.T) {
 		t.Fatalf("removal of an assigned edge: T %d -> %d, ID changed=%t", start.t, got.t, got.id != start.id)
 	}
 	// A dropped edge is part of the content too.
-	exec(t, d.conn, `UPDATE public_tls_edge SET dropped_at=now() WHERE server_id=11`)
+	exec(t, d.conn, `UPDATE public_tls_edge SET dropped_at=now(),dropped_sequence=1 WHERE server_id=11`)
 	before := readTLSMark(t, d, ss)
 	remove(11, nil)
 	if got := readTLSMark(t, d, ss); got.t != before.t+1 || got.id == before.id {
@@ -190,6 +190,27 @@ func TestAlignTLSContentRaisesOnce(t *testing.T) {
 func TestAlignTLSContentWithoutProfile(t *testing.T) {
 	d := newTestDB(t)
 	must(t, d.st.AlignTLSContent(context.Background()))
+}
+
+// A drop from before 00009 gets the profile's T; down gives 00008 back.
+func TestPublicTLSDropMigration(t *testing.T) {
+	d := newTestDB(t)
+	ctx := context.Background()
+	must(t, d.st.MigrateDownTo(ctx, 8))
+	exec(t, d.conn, tlsSchemaProfile+tlsSchemaEdge+`UPDATE public_tls_profile SET tls_sequence=7; UPDATE public_tls_edge SET dropped_at=now() WHERE server_id=11`)
+	_, err := d.st.Migrate(ctx)
+	must(t, err)
+	var sequence int64
+	must(t, d.conn.QueryRow(ctx, `SELECT dropped_sequence FROM public_tls_edge WHERE server_id=11`).Scan(&sequence))
+	if sequence != 7 {
+		t.Fatalf("the older drop has T %d, want 7", sequence)
+	}
+	must(t, d.st.MigrateDownTo(ctx, 8))
+	var columns, dropped int
+	must(t, d.conn.QueryRow(ctx, `SELECT (SELECT count(*) FROM information_schema.columns WHERE table_name='public_tls_edge' AND column_name='dropped_sequence'),(SELECT count(*) FROM public_tls_edge WHERE dropped_at IS NOT NULL)`).Scan(&columns, &dropped))
+	if columns != 0 || dropped != 1 {
+		t.Fatalf("down left %d columns and %d drops, want 0 and 1", columns, dropped)
+	}
 }
 
 // A profile from migration 00007 survives 00008 and gets a new T at the first
@@ -251,9 +272,9 @@ func TestTLSDeliveryReadsOneSnapshot(t *testing.T) {
 					return err
 				}
 				// The edges are read last, the profile first.
-				sql := `UPDATE public_tls_edge SET dropped_at=now() WHERE server_id=12`
+				sql := `UPDATE public_tls_edge SET dropped_at=now(),dropped_sequence=1 WHERE server_id=12`
 				if i%2 == 1 {
-					sql = `UPDATE public_tls_edge SET dropped_at=NULL WHERE server_id=12`
+					sql = `UPDATE public_tls_edge SET dropped_at=NULL,dropped_sequence=NULL WHERE server_id=12`
 				}
 				if err := ss.TLSWrite(ctx, state, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, sql); return err }); err != nil {
 					return err

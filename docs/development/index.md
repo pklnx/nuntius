@@ -149,8 +149,9 @@ tokens (#96 part 2), with foreign keys to `servers`.
 [Public mail TLS state](public-tls.md) describes the state, the ACME worker and what
 control answers each edge; [the operator page](../operations/tls.md) describes the
 `tls` commands. The [ACME responder](public-tls.md#the-acme-responder) (`edge-acme`)
-is in the template and waits for challenges. The template does not switch the worker
-on yet, and there is no asking agent and no public mail listener.
+is in the template and waits for challenges, which
+[the agent](agent.md#public-tls-pklnxnuntius100) fetches from control. The template
+does not switch the worker on yet, and there is no public mail listener.
 
 ## Control secrets
 
@@ -974,7 +975,8 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   socket, marker and per-start token across reload and restart) and the
   agent's Dovecot apply (`scripts/dovecot-apply-test.sh`, pklnx/nuntius#40:
   migration, first apply, data-only G, mail_crypt, deferral, refused set,
-  API key, anvil restart, need reload, SIGKILLs of the agent, forced close; [agent](agent.md#native-dovecot-apply-fixture)) and the agent's
+  API key, anvil restart, need reload, SIGKILLs of the agent, forced close, and pklnx/nuntius#42: the
+  kicks of revoked users with a real `nuntius-edge`; [agent](agent.md#native-dovecot-apply-fixture)) and the agent's
   Postfix writer and edge report (`scripts/agent-postfix-test.sh`,
   pklnx/nuntius#41: one reload per new value of the real watcher, crash,
   read-only and wiped volume; the report against a real `nuntius-edge` and

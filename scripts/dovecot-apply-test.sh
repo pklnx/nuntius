@@ -44,12 +44,20 @@
 #          session ends, no reload; the same when anvil restarts right
 #          after the kicks or right before the reload is sent (there the
 #          reload has run already); the same with SIGKILLs of the agent; and
-#          with an allowlist without stop: refused, loud, nothing changed.
+#          with an allowlist without stop: refused, loud, nothing changed;
+#   revoke (pklnx/nuntius#42) the kick pass, with the production passdb
+#          (deploy/edge/dovecot/nuntius.lua), a real nuntius-edge and signed
+#          replicas: every change that takes access away ends that user's
+#          sessions and no other; a login that was accepted before the change
+#          and reaches its store after pass 1 ends in pass 2; SIGKILLs of the
+#          agent in the publication and after pass 1; an anvil restart ends
+#          in one forced close; a lost baseline ends every session once.
 #
 # Signals: the script kills only anvil (kill_anvil), inside the edge container
 # of this run, by the pid processStatus listed and after checking that this
 # pid is anvil. Edge Dovecot ends itself through doveadm stop. The agent
-# container is not signalled from outside.
+# container is not signalled from outside. The late login pauses and unpauses
+# this run's own store gate container (docker pause).
 #
 # check_deltas enumerates every difference from production: the edge
 # dovecot.conf differs from deploy/edge/dovecot/dovecot.conf exactly by
@@ -176,6 +184,7 @@ agent_create() {
 		-v "$p-edge-api:/run/nuntius/edge-dovecot-api:ro" -v "$p-store-api:/run/nuntius/store-dovecot-api:ro" \
 		-v "$p-edge-gate-pki:/gate/edge" -v "$p-store-gate-pki:/gate/store" \
 		-v "$p-edge-gate-status:/status/edge:ro" -v "$p-store-gate-status:/status/store:ro" \
+		-v "$p-edge-replica:/var/lib/nuntius/edge-replica" -v "$p-edge-status:/run/nuntius-edge-status:ro" \
 		-e NUNTIUS_DOVECOT_APPLY_PHASE="$2" -e NUNTIUS_APPLY_POINT="$point" -e NUNTIUS_APPLY_STATE=/state -e NUNTIUS_EDGE_IMAP="$edge_ip" \
 		-e NUNTIUS_STORE_IMAP="$store_ip" -e NUNTIUS_APPLY_PASSWORD="$password" -e NUNTIUS_APPLY_MASTER="$master" \
 		-e NUNTIUS_EDGE_GATE="$edge_gate" -e NUNTIUS_MESH="$mesh_subnet" -e NUNTIUS_STORE_GATE_MESH="$store_gate_mesh" \
@@ -243,6 +252,8 @@ serve() {
 		"anvil "*) answer=$(kill_anvil "${req#anvil }" 2>&1) && answer="ok killed" || answer="failed $answer" ;;
 		restarts) answer="ok $(docker inspect -f '{{.RestartCount}}' "$p-edge")" ;;
 		store-conns) answer="ok $(store_conns)" ;;
+		pause-store-gate) answer=$(docker pause "$p-store-gate" 2>&1) && answer="ok paused" || answer="failed $answer" ;;
+		unpause-store-gate) answer=$(docker unpause "$p-store-gate" 2>&1) && answer="ok unpaused" || answer="failed $answer" ;;
 		hold) answer=$(hold 2>&1) && answer="ok held" || answer="failed $answer" ;;
 		*) answer="unknown request $req" ;;
 		esac
@@ -271,8 +282,8 @@ store_create() {
 edge_keys='["build","cap_add","cap_drop","command","configs","depends_on","dns","entrypoint","environment","healthcheck","image","logging","mem_limit","networks","pids_limit","profiles","read_only","restart","security_opt","tmpfs","user","volumes"]'
 
 # edge_create: edge Dovecot on the template's runtime. Deltas (listed in
-# docs/development/agent.md): the fixture dovecot.conf (edge.delta) and no
-# nuntius.lua (fallback passdb); pklnx/nuntius#44's agent volume read-only and
+# docs/development/agent.md): the fixture dovecot.conf (edge.delta), which uses
+# nuntius.lua only in the revocation phases; pklnx/nuntius#44's agent volume read-only and
 # doveadm socket directory (a tmpfs volume 0:2528 0750, nosuid, nodev,
 # noexec); NUNTIUS_START from the container's environment, one token per
 # container (pklnx/nuntius#44 moves it into nuntius-dovecot-start).
@@ -292,6 +303,7 @@ edge_create() {
 	docker create --name "$p-edge" --pull never --network "$p-edge" --ip "$edge_ip" "${args[@]}" \
 		-e NUNTIUS_DOVECOT_LISTEN="$edge_ip" -e NUNTIUS_START="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" \
 		--mount "type=volume,src=$p-edge-conf,dst=/etc/dovecot/dovecot.conf,volume-subpath=dovecot.conf,readonly" \
+		--mount "type=volume,src=$p-edge-conf,dst=/etc/dovecot/nuntius.lua,volume-subpath=nuntius.lua,readonly" \
 		-v "$p-edge-vmail:/srv/vmail:ro" -v "$p-edge-auth:/run/nuntius-edge-auth:ro" \
 		-v "$p-edge-dovecot:/var/lib/nuntius/edge-dovecot:ro" -v "$p-edge-api:/run/nuntius/dovecot-api" \
 		"$dimg" "${cmd[@]}" >/dev/null
@@ -304,6 +316,30 @@ edge_create() {
 edge_conf() {
 	sed -e "s/@PASSWORD@/$password/" -e "s/@MASTER@/$master/" -e "s/@EDGE_GATE@/$edge_gate/" -e "${1:-}" "$fixture/edge.conf" |
 		put "$p-edge-conf" dovecot.conf 0:0 0444
+}
+
+# lua_conf: the fixture's dovecot.conf with the production passdb instead of
+# the static one.
+lua_conf() {
+	awk '/^# Fixture delta \(fallback passdb/ { skip = 1; print "passdb lua {\n  lua_file = /etc/dovecot/nuntius.lua\n}" }
+		!skip { print }
+		skip && /^}$/ { skip = 0 }' "$fixture/edge.conf"
+}
+# edge_conf_lua [filter]: that file, through a sed filter.
+edge_conf_lua() {
+	lua_conf | sed -e "${1:-}" | put "$p-edge-conf" dovecot.conf 0:0 0444
+}
+
+# edge_service: nuntius-edge as in the template: no network, the replica
+# read-only, groups 2525 and 2526.
+edge_service() {
+	docker create --name "$p-nuntius-edge" --pull never --network none --user 65532:65532 --group-add 2525 --group-add 2526 \
+		--cap-drop ALL --security-opt no-new-privileges:true --read-only --memory 384m --pids-limit 128 \
+		-e GOMAXPROCS=2 -e GOMEMLIMIT=256MiB -v "$p-edge-replica:/var/lib/nuntius-edge:ro" \
+		-v "$p-edge-auth:/run/nuntius-edge-auth" -v "$p-edge-maps:/run/nuntius-edge-maps" \
+		-v "$p-edge-status:/run/nuntius-edge-status" "$gimg" edge --edge-gate-ip "$edge_gate" >/dev/null
+	containers+=("$p-nuntius-edge")
+	docker start "$p-nuntius-edge" >/dev/null
 }
 
 # edge_new: a new edge container, so a new S (before pklnx/nuntius#44 a
@@ -337,6 +373,11 @@ check_deltas() {
 	if [ "$got" != "$(cat "$fixture/edge.delta")" ]; then
 		fail "deltas: the edge dovecot.conf differs from production by more than edge.delta"
 		diff <(printf '%s\n' "$got") "$fixture/edge.delta" | head -n 40
+	fi
+	# The revocation phases use the production passdb: against production that
+	# file only adds lines.
+	if diff deploy/edge/dovecot/dovecot.conf <(lua_conf) | grep '^<' || ! lua_conf | grep -Fxq 'passdb lua {' || lua_conf | grep -Fq 'passdb static'; then
+		fail "deltas: the revocation phases' dovecot.conf does not have the production passdb"
 	fi
 	# Edge runtime: the template's service has exactly the keys edge_create
 	# mirrors or leaves out, and exactly the mounts it mirrors.
@@ -389,7 +430,7 @@ edge_gate_mesh=$prefix.20 store_gate_mesh=$prefix.40 control_mesh=$prefix.250
 mesh_subnet=$prefix.0/24
 new_network store
 store_ip=$prefix.10 store_gate=$prefix.20 agent_store=$prefix.30
-for v in bin state edge-conf edge-vmail edge-auth store-static edge-dovecot store-dovecot store-api; do new_volume "$v"; done
+for v in bin state edge-conf edge-vmail edge-auth edge-replica edge-maps edge-status store-static edge-dovecot store-dovecot store-api; do new_volume "$v"; done
 # pklnx/nuntius#44's doveadm socket directory: a tmpfs volume, nosuid, nodev,
 # noexec, 0:2528 0750 (nuntius-dovecot-start checks it).
 docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
@@ -409,6 +450,9 @@ own state 65532:65532 0700
 own edge-conf 0:0 0755
 own edge-vmail 1000:1000 0750
 own edge-auth 65532:2526 0750
+own edge-replica 65532:65532 0700
+own edge-maps 65532:2525 0750
+own edge-status 65532:65532 0700
 own store-static 0:0 0755
 own store-api 1000:1000 0750
 for r in edge store; do own "$r-dovecot" 65532:1000 0750; done
@@ -421,6 +465,7 @@ unlink "$tmp/agent.test"
 password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 master=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 edge_conf
+put "$p-edge-conf" nuntius.lua 0:0 0444 <deploy/edge/dovecot/nuntius.lua
 put "$p-store-static" dovecot.conf 0:0 0444 <"$fixture/store.conf"
 put "$p-store-static" nuntius-dovecot-start 0:0 0555 <scripts/testdata/dovecot-reload/nuntius-dovecot-start
 
@@ -517,5 +562,25 @@ point=
 edge_conf 's/^\(doveadm_allowed_commands = .*\) stop$/\1/'
 edge_new
 phase close-refused "an allowlist without stop: loud, no reload, the pointer unchanged"
+
+echo '---- revoke: the kick pass'
+revoke_start=$SECONDS
+edge_service
+edge_conf_lua
+edge_new
+phase revoke "password, status, flag, domain, route, rename and delete end those users' sessions; the neighbour's stays"
+phase revoke-lost "a lost baseline: every session ends once, no restart"
+for point in kicks-journaled kicks-written renamed kicks-passed; do
+	phase revoke-setup "$point: no kick is pending"
+	hold || fail "$point: the holder has no session"
+	killed revoke-kill
+	phase revoke-resume "$point: a new agent ends the held session and finishes both passes"
+done
+point=
+phase revoke-anvil "anvil restarts: one container restart, the store sees no old connection"
+edge_conf_lua 's/^login_proxy_timeout = .*/login_proxy_timeout = 10 mins/'
+edge_new
+phase revoke-late "a login accepted before the change ends in pass 2"
+echo "RECORD revoke: $((SECONDS - revoke_start)) s"
 
 echo "---- $failures failure(s)"

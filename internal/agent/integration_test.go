@@ -88,6 +88,7 @@ type producerFixture struct {
 	a       *Agent
 	st      *store.Store
 	kr      *secrets.Keyring
+	sec     secrets.Config
 	p       *desiredstate.Publisher
 	writer  *controlgate.Writer
 	clock   *fixtureClock
@@ -121,7 +122,8 @@ func newProducerFixture(t testing.TB, streams ...*nativeStreams) *producerFixtur
 		anchorNow = func() time.Time { return f.clock.Now().Add(-20 * 24 * time.Hour) }
 		joinNow = joinNow.Add(-11 * 24 * time.Hour)
 	}
-	boot, e := secrets.Bootstrap(ctx, f.st, secrets.Config{KEKFile: filepath.Join(ownDir(t), "kek"), Now: anchorNow})
+	f.sec = secrets.Config{KEKFile: filepath.Join(ownDir(t), "kek"), Now: anchorNow}
+	boot, e := secrets.Bootstrap(ctx, f.st, f.sec)
 	must(t, e)
 	f.kr = boot.Keyring
 	token, e := join.AddServer(ctx, f.st, f.kr.Anchor(pki.AnchorService).Cert, f.cfg.Name, f.cfg.Roles, join.DefaultTTL, joinNow)

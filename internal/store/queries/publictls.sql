@@ -14,7 +14,7 @@ WHERE e.dropped_at IS NULL AND s.removed_at IS NULL ORDER BY e.server_id LIMIT 6
 
 -- The edges whose certificate an operator took away.
 -- name: PublicTLSDroppedEdges :many
-SELECT e.server_id FROM public_tls_edge e JOIN servers s ON s.id = e.server_id
+SELECT e.server_id, e.dropped_sequence::bigint AS dropped_sequence FROM public_tls_edge e JOIN servers s ON s.id = e.server_id
 WHERE e.dropped_at IS NOT NULL AND s.removed_at IS NULL ORDER BY e.server_id LIMIT 65;
 
 -- `server remove` changes the two lists above outside tlsWrite, so it raises T

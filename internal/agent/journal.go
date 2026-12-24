@@ -35,10 +35,11 @@ const (
 	EdgeDovecot  Volume = "edge-dovecot"
 	StoreDovecot Volume = "store-dovecot"
 	Postfix      Volume = "postfix"
+	EdgeACME     Volume = "edge-acme"
 	Unbound      Volume = "unbound"
 )
 
-var volumes = []Volume{StoreGate, EdgeGate, EdgeReplica, EdgeDovecot, StoreDovecot, Postfix, Unbound}
+var volumes = []Volume{StoreGate, EdgeGate, EdgeReplica, EdgeDovecot, StoreDovecot, Postfix, EdgeACME, Unbound}
 
 // Receipt contains identity/digests only, never response bodies or secret bytes.
 type Receipt struct {
@@ -205,12 +206,13 @@ type stateV1 struct {
 }
 
 // journalNames is the closed name set of the journal directory: the journal,
-// its initialization marker and the kick set, each with its temporary name. Anything else refuses recovery. The session snapshot names
+// its initialization marker, the kick set and the last public TLS answer, each
+// with its temporary name. Anything else refuses recovery. The session snapshot names
 // of pklnx/nuntius#39 are gone: the login pids live in the apply record
 // (pklnx/nuntius#40, design 14).
 var journalNames = []string{
 	"journal.json", "journal.json.tmp", "initialized", "initialized.tmp",
-	kickSetFile, kickSetFile + ".tmp",
+	kickSetFile, kickSetFile + ".tmp", publicTLSFile, publicTLSFile + ".tmp",
 }
 
 // Journal owns one locked identity directory and a durable state snapshot.

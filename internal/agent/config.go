@@ -73,13 +73,14 @@ func ParseFlags(args []string, release string) (Config, error) {
 	f.StringVar(&c.TokenFile, "token-file", "", "private token file; never a token value")
 	paths := map[Volume]*string{}
 	status := map[Volume]*string{}
-	for _, v := range []Volume{StoreGate, EdgeGate, EdgeReplica, EdgeDovecot, Postfix, StoreDovecot} {
+	for _, v := range []Volume{StoreGate, EdgeGate, EdgeReplica, EdgeDovecot, Postfix, EdgeACME, StoreDovecot} {
 		paths[v] = f.String(string(v)+"-dir", "/var/lib/nuntius/"+string(v), "fixed role output directory")
 	}
 	for _, v := range []Volume{StoreGate, EdgeGate} {
 		status[v] = f.String(string(v)+"-status-dir", "/var/lib/nuntius/"+string(v)+"-status", "private gate status directory")
 	}
 	status[EdgeReplica] = f.String("edge-replica-status-dir", "/run/nuntius-edge-status", "private nuntius-edge status directory")
+	status[EdgeACME] = f.String("edge-acme-status-dir", "/run/nuntius-acme-status", "private ACME responder status directory")
 	smtp := f.String("edge-postfix-smtp", "", "private IP literal of the edge Postfix's SMTP listener (port 25)")
 	api := map[Volume]*string{}
 	imap := map[Volume]*string{}
@@ -198,6 +199,15 @@ func (c Config) Check() error {
 		}
 		if p, ok := c.Status[v]; ok && v == EdgeReplica {
 			paths = append(paths, p)
+		}
+	}
+	if slices.Contains(c.Roles, "edge") {
+		// Not among the required volumes: without them only the ACME challenges
+		// fail, and the agent says so.
+		for _, dirs := range []map[Volume]string{c.Volumes, c.Status} {
+			if p, ok := dirs[EdgeACME]; ok {
+				paths = append(paths, p)
+			}
 		}
 	}
 	for i, p := range paths {

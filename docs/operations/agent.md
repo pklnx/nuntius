@@ -31,12 +31,14 @@ nuntius agent --name mail-one --roles control,edge,store \
 Use the installation's actual private addresses. The agent connects through its
 local gate, never directly to mesh or public endpoints. The default output roots
 are `/var/lib/nuntius/{store-gate,edge-gate,edge-replica,store-dovecot,edge-dovecot,postfix}`
-(an edge needs `postfix`, owned by 65532:65532 with mode 0700);
+(an edge needs `postfix`, owned by 65532:65532 with mode 0700; for certificates
+from Let's Encrypt also `edge-acme`, with the same owner and mode);
 identity, journal and staging use `agent-identity`, `agent-journal` and
 `agent-staging`. Each root has a corresponding `--<name>-dir` flag. Gate status
 roots use `--store-gate-status-dir` and `--edge-gate-status-dir`; the status
 directory of `nuntius-edge` is `--edge-replica-status-dir` (default
-`/run/nuntius-edge-status`). Give the agent the private addresses it asks for a
+`/run/nuntius-edge-status`), and that of the ACME responder is
+`--edge-acme-status-dir` (default `/run/nuntius-acme-status`). Give the agent the private addresses it asks for a
 greeting: `--edge-dovecot-imap` and `--store-dovecot-imap` (IMAP on port 143 and
 LMTP on port 24) and `--edge-postfix-smtp` (port 25). Without an address that
 component is never healthy.
@@ -66,7 +68,9 @@ control and agent disk rollback is not claimed.
 version 2 (pklnx/nuntius#39) upgrades a version 1 journal once when the agent
 starts. An older agent image refuses the upgraded journal with `agent journal
 recovery required`; going back to it is not supported. Keep the journal volume
-and start the newer image again.
+and start the newer image again. The same is true on an edge from the first answer
+about public TLS (pklnx/nuntius#100): an older image does not know the file
+`public-tls.json` in the journal volume.
 
 `control_rollback: agent journal recovery required` identifies a lower control G,
 conflicting content at an accepted G, or a signed list that regresses or conflicts
@@ -248,22 +252,71 @@ The agent writes the Postfix volume on an edge and logs these on stderr with
   does not know, or a link, a wrong owner or a wrong mode: the agent overwrites
   nothing. Preserve the volume and the journal as for every recovery error.
 
+## Public TLS messages
+
+On an edge, the agent fetches the certificate for mail TLS and the challenges
+from control (pklnx/nuntius#100). No service uses the certificate yet. INFO `public
+TLS: a new answer is accepted` shows each change. The WARN lines start with
+`public TLS:` and come once, not on every pass. None of them stops mail.
+`./nuntius tls status` on control shows what each edge reports.
+
+| Message | What to do |
+| --- | --- |
+| `control gives no answer; the last one stays` | Normal while control is down. If it stays, look at control's log |
+| `control's answer is refused; the last one stays` | Control and agent have different releases, or the answer was changed on the way. Update both |
+| `control's answer is older than the accepted one or contradicts it (control_rollback); the last one stays` | Control's database was restored: see [Public mail TLS state](../development/public-tls.md#what-control-answers-an-edge) |
+| `the accepted answer cannot be stored; the last one stays` | The journal volume is full or read-only |
+| `the challenge has expired by this server's clock` | If it comes right after a new challenge, correct the clock |
+| `the challenge is refused` | The responder could not use it. Control makes a new one; if it recurs, report it |
+| `the responder's volume is missing or unsafe`, `the responder's volume cannot be written; every pass tries again` | Check that the agent mounts `edge-acme` read-write, that it belongs to 65532:65532 with mode 0700, and that only the agent writes to it |
+| `a challenge waits, and no responder answers` | Start `edge-acme` (the Compose profile `acme`), and mount its status volume for the agent |
+| `the responder's status cannot be true` | Restart `edge-acme`. If it recurs, treat the container as compromised |
+
 ## Revocation messages
 
-The agent records which users' sessions must end after a change
-(pklnx/nuntius#42). It does not end them yet: that is the next part. Until then a
-session that is open when a password changes or a mailbox is disabled stays open.
-These lines are ERROR on stderr:
+When a password, the state, a protocol, the domain or the store of a mailbox
+changes, or the mailbox is renamed or deleted, the agent on the edge ends that
+user's open mail sessions (pklnx/nuntius#42): once `nuntius-edge` has the change,
+and again after 65 s for a login that was still on its way. The second time can
+also end a session with the new password; the client reconnects. Other users'
+sessions stay open. This is about IMAP and POP3: an SMTP submission session that
+is already open is not ended.
 
-- `revocation baseline lost: a kick of every proxied session is recorded`: the replica
+- INFO `revocation: kicked the sessions of users whose access changed` (with
+  `users`, `calls` and `kicked`): the normal case. Nothing to do.
+- ERROR `revocation: the kicks could not be confirmed` (with a `cause`): sessions
+  of these users may still be open. The edge is unhealthy until a later pass
+  succeeds; the agent goes on trying.
+
+| `cause` | What to do |
+| --- | --- |
+| `the doveadm API refuses the agent's key: revoked sessions stay open` | Restart edge Dovecot: it loads the agent's current key |
+| `forced close refused: stop not allowed` | Put `stop` into edge Dovecot's `doveadm_allowed_commands` and restart it |
+| `the forced close for revoked sessions is not proven` | See the messages on the forced close under "Dovecot apply messages" |
+| anything else | The agent is about to close edge Dovecot, or waits for an open change of its set. If it stays, restart edge Dovecot: that ends every session |
+
+The role `edge` also gets the cause `revoked sessions could not be ended for 5
+minutes` when edge Dovecot or its API gives no answer that long. Restart edge
+Dovecot; no old session survives that.
+
+If the agent cannot tell whether the kicks worked, it stops edge Dovecot and
+Docker starts it again: ERROR `forced close: every session of the edge ends and
+its Dovecot restarts`. Every client reconnects after about 1–2 s. The agent can
+list at most 1024 sessions, which is also what edge Dovecot accepts. Only while
+it reloads can there be more for a moment; the next such change then closes them
+all once.
+
+These lines are ERROR too. Every session ends once after them:
+
+- `revocation baseline lost: ending every proxied session once`: the replica
   volume was wiped, changed or restored from a copy, or its file cannot be read.
-  The agent cannot tell whose access changed, so it records every user.
-- `revocation kick set lost: a kick of every proxied session is recorded`:
+  The agent cannot tell whose access changed.
+- `revocation kick set lost: ending every proxied session once`:
   `revocation-kicks.set` in the journal volume is missing or was changed.
-- `too many revoked users at once: a kick of every proxied session is recorded instead` (with
+- `too many revoked users at once: ending every proxied session instead` (with
   `group` and `limit`): more than 20,000 users wait to be disconnected.
 
-There is nothing to repair, and no session ends yet. If you did not
+There is nothing to repair. If you did not
 restore or replace a volume, find out what did: only the agent may have the
 replica and journal volumes writable. Restore a journal volume only as a whole.
 
@@ -301,8 +354,8 @@ waits.
   end. Restart edge Dovecot to end them now. If the cause of the second one
   names the refused `stop`, a forced close was due: fix the allowlist too.
 - ERROR `forced close: every session of the edge ends and its Dovecot
-  restarts` (with a cause): such a reload was needed, but the agent could not
-  tell or kick the old sessions. It stops edge Dovecot; Docker starts it again
+  restarts` (with a cause): such a reload was needed, or users lost their access
+  ("Revocation messages"), but the agent could not tell or kick the sessions. It stops edge Dovecot; Docker starts it again
   with the new set. Clients reconnect after about 1–2 s, and Postfix retries
   deliveries. WARN `the forced close is done` follows. If it recurs, look at
   the cause: it points at an anvil crash, a wrong allowlist or a compromised

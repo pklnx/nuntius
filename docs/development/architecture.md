@@ -635,9 +635,10 @@ These risks are accepted by the maintainer: M1 (comment
   included, which empties `who`. So a kick is best effort. The forced
   close (doveadm `stop`: the container ends and its restart policy starts
   it again; section 5, "Dovecot reload and apply") does not depend on
-  login processes. Today only a need reload of edge Dovecot's own
-  certificate set can use it; mailbox revocations that must hold are
-  planned to use it unconditionally and do not yet. Lateral paths stay from the login chroot to vmail
+  login processes. The agent uses it when it cannot confirm a kick, for a
+  need reload of edge Dovecot's own certificate set and for a mailbox
+  revocation (pklnx/nuntius#42). A kick that a compromised login process
+  only claims to have done looks confirmed. Lateral paths stay from the login chroot to vmail
   processes: `login/stats-writer` (stats), `login/dns-client`
   (dns-client) and `login/login` (the auth process, which takes the
   login processes' authentication requests); a defect in one of them
@@ -939,9 +940,10 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   per-pid admin sockets), which needs the high-performance login mode
   (`client_limit > 1`, `mail_max_userip_connections > 0`); after a kick
   the agent checks for an anvil restart (N18) before it relies on it.
-  Login processes report kicks themselves (N18), so a mailbox revocation
-  that must hold (a disabled mailbox, a changed password) is planned to
-  use the forced close (doveadm `stop`) unconditionally; it does not yet.
+  Login processes report kicks themselves (N18). A mailbox revocation (a
+  disabled mailbox, a changed password) still ends only that user's
+  sessions; the forced close (doveadm `stop`) follows only when the agent
+  cannot confirm the kick (maintainer, 2026-12-23, pklnx/nuntius#42).
   On
   the edge `nuntius.conf` is as privileged as `dovecot.conf`: from the
   first reload on the master takes its settings from the `config`
@@ -961,8 +963,10 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   never kick (Q1 (c)).
 - **Revocation kicks:** users whose password hash, status, protocol flags,
   domain state or route changed, and removed or renamed users, lose their
-  proxied sessions after `nuntius-edge` applies the new replica (the kick
-  itself is not built yet). The agent compares the replica on the volume with
+  proxied sessions after `nuntius-edge` applies the new replica: they are
+  kicked then and again 65 s later, for logins that were still on their way
+  to the store. If the agent cannot confirm the kicks, it closes edge Dovecot
+  ("Forced close" below). The agent compares the replica on the volume with
   the new one before it replaces it, and keeps the set of users still to
   kick in its journal directory (pklnx/nuntius#42); a lost baseline or set ends every proxied session
   once and is logged, never skipped (plan revision 2, design 9).
@@ -1056,10 +1060,13 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
 - **What `stop` gives away:** the API key and the socket's group together
   can restart edge Dovecot. Only the agent holds both; the store's allowlist
   has no `stop`; the agent closes at most once per 60 s and only for a need
-  reload whose old generation it cannot identify or kick; it logs every close
+  reload whose old generation it cannot identify or kick, or for a revocation
+  whose kicks it cannot confirm; it logs every close
   at ERROR. A compromised login process that forges `who` rows or kills anvil
-  can turn a pending need reload into one such restart, but cannot block it
-  that way. Through the greeting it can do more ("The greeting path" above).
+  can turn a pending need reload or revocation into such a restart, but cannot
+  block it that way. Through the greeting it can do more ("The greeting path" above).
+  Revoked users' sessions take the same way out when their kicks cannot be
+  confirmed; the loaded set then gets a new marker as the proof.
 - **`stop` refused:** the pointer goes back byte for byte, nothing reloads,
   the role is unhealthy, and the agent tries again under a new S or hourly.
   Until the allowlist is fixed, a revoked or expiring leaf stays loaded.
@@ -1926,7 +1933,7 @@ per-edge counter (section 6).
 Local public mail TLS state is described in [Public mail TLS state](public-tls.md).
 Optional account/challenge/mail keys are sealed separately from the six-name
 internal PKI, with exact immutable version references and independent T/epoch.
-Control answers each edge over the agent API, but no agent asks yet. `serve` has
+Control answers each edge over the agent API, and the agent asks on every pass. `serve` has
 an ACME worker that gets and renews the certificate (pklnx/nuntius#98), but the
 template does not switch it on: there is no DNS/issuer egress and no change of
 the public listeners.

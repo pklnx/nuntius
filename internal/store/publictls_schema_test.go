@@ -85,7 +85,9 @@ func TestPublicTLSSchemaConstraints(t *testing.T) {
 		{"status FK", "server_id=%s", []string{"11"}, []string{"99"}, "23503"},
 	})
 	desiredSchemaFields(t, d, "public_tls_edge", tlsSchemaProfile+tlsSchemaEdge, []desiredSchemaField{
-		{"edge drop", "dropped_at=%s", []string{"NULL", "now()"}, nil, ""},
+		{"edge drop", "dropped_sequence=1,dropped_at=%s", []string{"now()"}, []string{"NULL"}, ""},
+		{"edge drop T", "dropped_at=now(),dropped_sequence=%s", []string{"1"}, []string{"NULL", "0"}, ""},
+		{"no edge drop", "dropped_at=NULL,dropped_sequence=%s", []string{"NULL"}, []string{"1"}, ""},
 		{"edge server FK", "server_id=%s", []string{"11"}, []string{"99"}, "23503"},
 		{"edge profile FK", "profile_id=%s", []string{"true"}, []string{"false"}, "23503"},
 	})
