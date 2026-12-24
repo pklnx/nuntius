@@ -21,6 +21,7 @@ import (
 // nuntius-dovecot-start edge as the command.
 var edgeRuntime = []string{"--user", "0:0", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "KILL", "--cap-add", "SETGID", "--cap-add", "SETUID", "--cap-add", "SYS_CHROOT",
 	"--security-opt", "no-new-privileges", "--read-only", "--no-healthcheck",
+	"--sysctl", "net.ipv4.tcp_rmem=4096 131072 524288", "--sysctl", "net.ipv4.tcp_wmem=4096 16384 1048576",
 	"--tmpfs", "/run/dovecot:rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0755", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777"}
 
 // edgeDovecot describes one edge Dovecot under the production runtime.

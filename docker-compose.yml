@@ -71,6 +71,16 @@ x-service: &service
   logging:
     driver: ${NUNTIUS_LOG_DRIVER:-journald}
 
+# The two services that mail programs and other servers connect to
+# (pklnx/nuntius#146). Linux charges the socket buffers of every connection to
+# mem_limit and lets each grow to several MiB: without these maxima one user with
+# slow connections nearly fills edge-dovecot. The third number is the maximum in
+# bytes, the others are Linux's defaults; they hold for IPv4 and IPv6. They also
+# bound the speed of one connection (docs/operations/mail.md, "Known limits").
+x-client-sockets: &client-sockets
+  net.ipv4.tcp_rmem: 4096 131072 524288
+  net.ipv4.tcp_wmem: 4096 16384 1048576
+
 # The internal networks' bridge gets no address on the host (Docker 28+;
 # the mode needs internal: true). Host processes cannot reach their
 # containers, and the containers cannot reach the host (#61).
@@ -371,6 +381,7 @@ services:
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
     # Measured with every connection of master.cf taken (architecture section 9).
     mem_limit: 256m
+    sysctls: *client-sockets
     # The master and its services, each up to its limit in master.cf.
     pids_limit: 512
     # The image's entrypoint and command, with the edge address check as
@@ -554,6 +565,7 @@ services:
     # Measured with the login limits of dovecot.conf (architecture section 5,
     # "Edge Dovecot limits").
     mem_limit: 384m
+    sysctls: *client-sockets
     pids_limit: 200
     # file: only: a read-only service refuses configs: content.
     configs:

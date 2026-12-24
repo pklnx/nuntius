@@ -356,10 +356,14 @@ dovecot_static() {
 # (plan, step 1): cpus 2, no capabilities but SYS_CHROOT, uid 1000,
 # read-only root, no swap; started through nuntius-dovecot-start.
 dovecot_create() {
-	local role=$1 dir=store-dovecot
+	local role=$1 dir=store-dovecot x
 	[ "$role" != edge ] || dir=edge-dovecot
 	local mail=(-v "$p-$role-mail:/srv/vmail" -v "$p-$role-index:/var/lib/dovecot")
-	[ "$role" != edge ] || mail=(-v "$p-edge-vmail:/srv/vmail")
+	if [ "$role" = edge ]; then
+		mail=(-v "$p-edge-vmail:/srv/vmail")
+		# The template's socket buffers (x-client-sockets).
+		while IFS= read -r x; do mail+=(--sysctl "$x"); done < <(sed -nE 's/^  (net\.ipv4\.tcp_[rw]mem): (.*)$/\1=\2/p' docker-compose.yml)
+	fi
 	docker create --name "$p-$role" --pull never --network "$p-$role" --ip "$3" --user 1000:1000 \
 		--cap-drop ALL --cap-add SYS_CHROOT --security-opt no-new-privileges:true --read-only \
 		--memory "$4" --memory-swap "$4" --pids-limit "$5" --cpus 2 \
