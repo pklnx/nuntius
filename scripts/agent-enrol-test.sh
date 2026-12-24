@@ -237,6 +237,9 @@ new_certificate two
 id=$(./nuntius server list 2>/dev/null | awk '$1 == "mail-one" { print $NF }')
 ./nuntius tls configure --mode imported --dns-name mail.example.org --edge "$id" || die "tls configure"
 cat "$tmp/one.pem" "$tmp/one.key" | import || die "tls import: $(tail -n 3 "$tmp/import")"
+grep -q '^imported: names mail.example.org, expires .*, certificates 2, certificate_version 1$' "$tmp/import" ||
+	fail "the import does not say what it imported: $(tail -n 3 "$tmp/import")"
+grep '^warning: ' "$tmp/import" && fail "a warning about a good certificate" || true
 [ "$(version)" = 1 ] && pass "the certificate is imported" || fail "tls status: $(./nuntius tls status 2>&1)"
 refused "a pipe without the key" 'no private key' <"$tmp/two.pem"
 refused "a pipe without the chain" 'no certificate' <"$tmp/two.key"

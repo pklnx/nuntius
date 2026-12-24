@@ -93,8 +93,18 @@ You can use a certificate of your own instead. nuntius does **not** renew it.
    The key goes only into the memory of `nuntius`, which stores it encrypted. It
    does not become a file in a container, an argument or a variable. Do not type
    the key on a command line.
-3. Look at `./nuntius tls status`: `certificate_version` and `expires` belong to the
-   new certificate.
+3. Read the line that the import prints: the names, `expires`, the number of
+   certificates and `certificate_version`. `./nuntius tls status` shows them later.
+
+An import with a warning is done all the same:
+
+- **`intermediate certificate missing`**: the file had only your own certificate, like
+  `cert.pem` from certbot. Import `fullchain.pem` instead. If your clients trust the
+  issuer of the certificate directly, ignore it.
+- **`expires before the one it replaces`**: probably you took an old file. Import
+  the newest one.
+- **`was active already`**: the file has not changed since the last import. If you
+  wanted to renew, get the new certificate first.
 
 **Import again before it runs out**, with the command of step 2. Run
 `./nuntius tls status --check` once a day: it exits 1 when less than a quarter of the
@@ -102,8 +112,8 @@ lifetime is left. Step 1 is needed again only when the names or the edges change
 
 If an import is refused, nothing changes, and the message says what is wrong. The
 order in step 2 helps: with the key last, a pipe that ends too early is always
-refused. With the key first it can lose an intermediate certificate at the end
-without a message, and then some mail programs do not trust the server.
+refused. With the key first it can lose an intermediate certificate at the end:
+compare the number of certificates.
 
 nuntius cannot see where a pipe comes from, so it does **not** check the owner and
 the permissions of your files. Keep the key readable only for you or root
