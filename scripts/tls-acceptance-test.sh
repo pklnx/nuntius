@@ -31,15 +31,18 @@
 #      validation comes over both.
 #   3. A logged-in IMAP and a logged-in SMTP session live through the renewal.
 #   4. nuntius and control-unbound contact nothing outside of a closed list (proof 4). A
-#      recording counts only if it holds a marker packet to a foreign address from its
-#      start and its end, and lost no packet.
+#      recording counts only if it holds marker packets to foreign addresses from its
+#      start and its end, over IPv4 and IPv6, and lost no packet.
 #
 # Not shown: the date of the automatic renewal. `tls renew --new-key` orders at once.
 #
 # Usage: scripts/tls-acceptance-test.sh, with the images, the database password and the
 # edge addresses in the environment (compose.yml, job tls). It needs root or sudo, nft
 # and iproute2. It adds the edge addresses to lo if they are missing, a veth pair with
-# routes and two nftables tables, and removes them at its end.
+# routes and two nftables tables, and removes them at its end. While it runs, the block
+# stops the forwarding of ALL containers and virtual machines of this host, not only of
+# its own: think of that on a developer's machine. If the template cannot be removed,
+# the block stays, and the script says how to remove both.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -51,7 +54,7 @@ bridge=${NUNTIUS_EGRESS_BRIDGE:-nuntius-egress}
 veth=nuntius-inet
 block=nuntius_tls_test
 front4=203.0.113.10 front6=2001:db8:48::10 dns=203.0.113.53
-marker=198.51.100.99
+marker4=198.51.100.99 marker6=2001:db8:98::99
 foreign4=198.51.100.7 foreign6=2001:db8:98::7
 issuer=acme-v02.api.letsencrypt.org
 terms=https://terms.example.test/v1
@@ -72,8 +75,9 @@ for v in NUNTIUS_IMAGE NUNTIUS_POSTFIX_IMAGE NUNTIUS_UNBOUND_IMAGE NUNTIUS_DOVEC
 	[[ ${!v:-} =~ ^sha256:[0-9a-f]{64}$ ]] || fail "$v is '${!v:-}', want a verified image ID"
 done
 # Never on a host where Nuntius runs: the clean-up would remove its firewall.
-if [ -e "/sys/class/net/$bridge" ] || [ -e "/sys/class/net/$veth" ] || $sudo nft list table inet nuntius_egress >/dev/null 2>&1; then
-	fail "this host has $bridge, $veth or the table nuntius_egress already"
+if [ -e "/sys/class/net/$bridge" ] || [ -e "/sys/class/net/$veth" ] ||
+	$sudo nft list table inet nuntius_egress >/dev/null 2>&1 || $sudo nft list table inet $block >/dev/null 2>&1; then
+	fail "this host has $bridge, $veth or the table nuntius_egress or $block already"
 fi
 
 tmp=$(mktemp -d)
@@ -81,8 +85,14 @@ chmod 755 "$tmp"
 export NUNTIUS_ACCEPTANCE_CA=$tmp/w/ca.pem
 helpers=(internet authority pebble front record-bridge record-nuntius record-unbound hold run)
 added=()
+# leftover: what Docker still has of the template; no answer counts as something.
+leftover() {
+	local filter=(--filter "label=com.docker.compose.project=$p")
+	docker ps -a "${filter[@]}" --format '{{.Names}}' && docker network ls "${filter[@]}" --format '{{.Name}}' &&
+		docker volume ls "${filter[@]}" --format '{{.Name}}' || echo "Docker does not answer"
+}
 cleanup() {
-	local rc=$? c
+	local rc=$? c left
 	set +e
 	if [ "$rc" != 0 ]; then
 		docker compose ps -a >&2
@@ -93,14 +103,29 @@ cleanup() {
 		done
 		$sudo nft list table inet $block >&2
 	fi
-	docker compose down --volumes --timeout 10 >/dev/null 2>&1 || rc=1
-	for c in "${helpers[@]}"; do docker rm -f -v "$p-$c" >/dev/null 2>&1; done
+	# The helpers first, because a network in use stays, but the test's Internet last.
+	for c in "${helpers[@]}"; do [ "$c" = internet ] || docker rm -f -v "$p-$c" >/dev/null 2>&1; done
+	docker compose down --volumes --timeout 10 >"$tmp/down" 2>&1 || { rc=1 && tail -n 5 "$tmp/down" >&2; }
+	docker rm -f -v "$p-internet" >/dev/null 2>&1
+	left=$(leftover)
 	# The veth pair takes its routes along. It may be gone with the container already.
 	$sudo ip link del $veth 2>/dev/null
 	[ ! -e "/sys/class/net/$veth" ] || rc=1
 	for c in "${added[@]}"; do $sudo ip addr del "$c" dev lo || rc=1; done
-	# The block goes last.
-	for c in nuntius_egress $block; do $sudo nft "add table inet $c; delete table inet $c" || rc=1; done
+	if [ -z "$left" ]; then
+		for c in nuntius_egress $block; do $sudo nft "add table inet $c; delete table inet $c" || rc=1; done
+	else
+		rc=1 left=${left//$'\n'/ }
+		cat >&2 <<-EOF
+			FAIL the clean-up: something of the test is left, so the block stays: $left
+			No container or virtual machine of this host reaches another network until you run:
+			  docker rm -f -v \$(docker ps -aq --filter label=com.docker.compose.project=$p)
+			  docker network rm \$(docker network ls -q --filter label=com.docker.compose.project=$p)
+			  docker volume rm \$(docker volume ls -q --filter label=com.docker.compose.project=$p)
+			  $sudo nft delete table inet nuntius_egress
+			  $sudo nft delete table inet $block
+		EOF
+	fi
 	rm -r "$tmp" || rc=1
 	exit "$rc"
 }
@@ -111,7 +136,7 @@ helper_image=$(jq -r '.services["groupware-memcached"].image' <<<"$config")
 pebble=$(sed -n 's/^ *image: *//p' tools/acme-probe/docker-compose.yml)
 address() { jq -r --arg s "$1" --arg n "$2" --arg k "ipv${3:-4}_address" '.services[$s].networks[$n][$k]' <<<"$config"; }
 nuntius4=$(address nuntius control-egress) nuntius6=$(address nuntius control-egress 6)
-unbound4=$(address control-unbound control-egress)
+unbound4=$(address control-unbound control-egress) unbound6=$(address control-unbound control-egress 6)
 locked=(--pull never --no-healthcheck --cap-drop ALL --security-opt "no-new-privileges:true" --read-only)
 
 # until_ok <seconds> <what> <command...>: repeats the command until it is true.
@@ -163,7 +188,7 @@ inside ip route add default via 203.0.113.1
 inside ip -6 route add default via 2001:db8:48::1
 # Two foreign addresses, for the test of the block and for the markers. They end in
 # the same container, so that not even this test sends a packet to a real network.
-for a in $foreign4/32 $foreign6/128 $marker/32; do inside ip addr add "$a" dev lo; done
+for a in $foreign4/32 $foreign6/128 $marker4/32 $marker6/128; do inside ip addr add "$a" dev lo; done
 $sudo ip route add 198.51.100.0/24 via $front4
 $sudo ip route add 2001:db8:98::/64 via $front6
 
@@ -194,9 +219,9 @@ table inet $block {
 	chain forward {
 		type filter hook forward priority -20; policy drop;
 		ct state established,related accept
-		iifname "$bridge" ip daddr $dns meta l4proto { tcp, udp } th dport 53 accept
-		iifname "$bridge" ip daddr $front4 tcp dport 443 accept
-		iifname "$bridge" ip6 daddr $front6 tcp dport 443 accept
+		iifname "$bridge" oifname "$veth" ip daddr $dns meta l4proto { tcp, udp } th dport 53 accept
+		iifname "$bridge" oifname "$veth" ip daddr $front4 tcp dport 443 accept
+		iifname "$bridge" oifname "$veth" ip6 daddr $front6 tcp dport 443 accept
 		iifname "$veth" ct status dnat accept
 		ip saddr ${NUNTIUS_SUBNET4:-172.29}.0.0/16 ip daddr ${NUNTIUS_SUBNET4:-172.29}.0.0/16 accept
 		ip6 saddr ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}::/48 ip6 daddr ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}::/48 accept
@@ -212,9 +237,14 @@ pass "the block works: foreign addresses answer without it and not with it"
 recorder=("${locked[@]}" --cap-add NET_RAW --user 0:0 "${probe[@]}")
 docker run -d --name "$p-record-bridge" "${recorder[@]}" --network host "$NUNTIUS_IMAGE" -mode record -bridge "$bridge" >/dev/null
 until_ok 20 "the recorder on the bridge" said record-bridge READY
-docker run --rm --name "$p-run" "${locked[@]}" --network "${p}_control-egress" --entrypoint bash "$helper_image" -c "printf start >/dev/udp/$marker/9"
-marked() { grep -q "^MARK $1 ${2:-}" <<<"$(docker logs "$p-record-bridge" 2>&1)"; }
-until_ok 20 "the first marker in the record of the bridge" marked start
+docker run --rm --name "$p-run" "${locked[@]}" --network "${p}_control-egress" --entrypoint bash "$helper_image" -c "printf start >/dev/udp/$marker4/9; printf start >/dev/udp/$marker6/9"
+# marked <start|end> <the beginning of an address>...: these markers are in the record.
+marked() {
+	local log a
+	log=$(docker logs "$p-record-bridge" 2>&1)
+	for a in "${@:2}"; do grep -q "^MARK $1 $a" <<<"$log" || return 1; done
+}
+until_ok 20 "the first markers, over IPv4 and IPv6, in the record of the bridge" marked start "${NUNTIUS_SUBNET4:-172.29}." "${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:"
 
 cat >"$tmp/w/authority.conf" <<EOF
 include: "/z/authority.conf"
@@ -317,8 +347,8 @@ pass "the IMAP and the SMTP session from before the renewal live on"
 for c in nuntius unbound; do
 	docker stop -t 30 "$p-record-$c" >/dev/null
 	for line in 'MARK end' COMPLETE; do said "record-$c" "$line" || fail "the record of $c has no $line: $(docker logs "$p-record-$c" 2>&1)"; done
-	until_ok 10 "the last marker of $c on the bridge" marked end "$([ $c = nuntius ] && echo "$nuntius4" || echo "$unbound4")"
 done
+until_ok 10 "the last markers of both, over IPv4 and IPv6, on the bridge" marked end "$nuntius4" "$nuntius6" "$unbound4" "$unbound6"
 docker stop -t 30 "$p-record-bridge" >/dev/null
 said record-bridge COMPLETE || fail "the record of the bridge is not complete: $(docker logs "$p-record-bridge" 2>&1)"
 
