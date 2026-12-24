@@ -1,0 +1,144 @@
+// Package limits has no code. Its test keeps the table "Every limit" in
+// docs/development/architecture.md the same as the files that set the limits.
+package limits
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+)
+
+const (
+	compose   = "docker-compose.yml"
+	edgeConf  = "deploy/edge/dovecot/dovecot.conf"
+	storeConf = "deploy/store/dovecot/dovecot.conf"
+	replica   = "internal/edgereplica/format.go"
+	admission = "internal/edge/admission.go"
+	gate      = "internal/gate/config.go"
+)
+
+// constant is a Go constant or a setting at the start of a line.
+func constant(name string) string { return `(?m)^\s*` + name + `\s*=\s*(\d+)` }
+
+// processes is a service's process_limit in a dovecot.conf. It stands before
+// the first inner block.
+func processes(service string) string {
+	return `(?m)^service ` + service + ` \{[^{}]*?^  process_limit = (\d+)$`
+}
+
+// sources says where each row's value is. The expression must match exactly
+// once. The rows of the containers come from docker-compose.yml itself.
+var sources = map[string]struct{ file, expr string }{
+	"Mailboxes in one installation":                     {replica, constant("MaxMailboxes")},
+	"Aliases in one installation":                       {replica, constant("MaxAliases")},
+	"Active stores":                                     {replica, constant("MaxStores")},
+	"Password checks at once":                           {admission, constant("cryptoWorkers")},
+	"Password checks that wait":                         {admission, constant("maxQueuedPasswords")},
+	"Memory of one Argon2id check":                      {"internal/password/password.go", `(?m)^\s*argonMemory\s*=\s*(\d+) \* 1024 `},
+	"Edge Dovecot: auth workers":                        {edgeConf, processes("auth-worker")},
+	"`nuntius-edge`: login connections":                 {admission, constant("maxAuthConnections")},
+	"`nuntius-edge`: login requests at once":            {admission, constant("maxAuthRequests")},
+	"`nuntius-edge`: map connections":                   {"internal/edge/socketmap.go", constant("maxMapConnections")},
+	"Edge Dovecot: IMAP login processes":                {edgeConf, processes("imap-login")},
+	"Edge Dovecot: POP3 login processes":                {edgeConf, processes("pop3-login")},
+	"Edge Dovecot: deliveries":                          {edgeConf, processes("lmtp")},
+	"Edge gate: connections":                            {gate, `DefaultMaxConns = .*RoleEdge: (\d+)`},
+	"Store gate: connections":                           {gate, `DefaultMaxConns = .*RoleStore: (\d+)`},
+	"Control gate: connections":                         {gate, `DefaultMaxConns = .*RoleControl: (\d+)`},
+	"Control: agent connections":                        {"internal/agentapi/service.go", `agentSlots: make\(chan struct\{\}, (\d+)\)`},
+	"ACME responder: connections":                       {"internal/acmeresponder/responder.go", constant("maxConns")},
+	"Store: IMAP sessions":                              {storeConf, processes("imap")},
+	"Store: POP3 sessions":                              {storeConf, processes("pop3")},
+	"Store: deliveries":                                 {storeConf, processes("lmtp")},
+	"Store: IMAP sessions of one user from one address": {storeConf, `(?m)^mail_max_userip_connections = (\d+)$`},
+	"Store: POP3 sessions of one user from one address": {storeConf, `(?m)^protocol pop3 \{\n  mail_max_userip_connections = (\d+)$`},
+	"Attachment that ClamAV scans":                      {"deploy/filter/rspamd/local.d/antivirus.conf", constant("max_size")},
+	"Attachment that olefy scans":                       {"deploy/filter/rspamd/local.d/external_services.conf", constant("max_size")},
+}
+
+func read(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(name)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestTableOfLimits(t *testing.T) {
+	want := map[string]string{"Mail size": "not set"}
+	for row, source := range sources {
+		found := regexp.MustCompile(source.expr).FindAllStringSubmatch(read(t, source.file), -1)
+		if len(found) != 1 {
+			t.Errorf("%s: %d matches in %s, want one", row, len(found), source.file)
+			continue
+		}
+		want[row] = found[0][1]
+	}
+	want["Memory of one Argon2id check"] += " MiB"
+
+	var template struct {
+		Services map[string]struct {
+			Memory string `yaml:"mem_limit"`
+			PIDs   int    `yaml:"pids_limit"`
+		} `yaml:"services"`
+	}
+	text := read(t, compose)
+	if err := yaml.Unmarshal([]byte(text), &template); err != nil {
+		t.Fatal(err)
+	}
+	if found := regexp.MustCompile(`(?m)^\s*message_size_limit\s*=\s*(\d+)`).FindStringSubmatch(text); found != nil {
+		want["Mail size"] = found[1]
+	}
+	total := 0
+	for name, service := range template.Services {
+		number, unit := strings.TrimRight(service.Memory, "mg"), strings.TrimLeft(service.Memory, "0123456789")
+		mib, err := strconv.Atoi(number)
+		if err != nil || unit != "m" && unit != "g" {
+			t.Fatalf("%s: mem_limit %q", name, service.Memory)
+		}
+		if unit == "g" {
+			mib *= 1024
+		}
+		if name != "edge-addresses" { // runs only for a moment
+			total += mib
+		}
+		want["Memory / processes of `"+name+"`"] = fmt.Sprintf("%d MiB / %d", mib, service.PIDs)
+	}
+
+	doc := read(t, "docs/development/architecture.md")
+	if sum := fmt.Sprintf("template totals **%d MiB**", total); !strings.Contains(strings.Join(strings.Fields(doc), " "), sum) {
+		t.Errorf("section 9 does not have the template's total, %d MiB", total)
+	}
+	_, table, ok := strings.Cut(doc, "\n### Every limit\n")
+	if !ok {
+		t.Fatal("architecture.md has no table of limits")
+	}
+	table, _, _ = strings.Cut(table, "\n## ")
+	got := map[string]string{}
+	for _, line := range strings.Split(table, "\n") {
+		cells := strings.Split(line, " | ")
+		if len(cells) != 4 || cells[0] == "| Limit" {
+			continue
+		}
+		row := strings.TrimPrefix(cells[0], "| ")
+		if _, twice := got[row]; twice {
+			t.Errorf("%s: two rows", row)
+		}
+		got[row] = cells[1]
+		if want[row] != cells[1] {
+			t.Errorf("%s: the table says %q, the files %q", row, cells[1], want[row])
+		}
+	}
+	for row, value := range want {
+		if _, ok := got[row]; !ok {
+			t.Errorf("%s: %s in the files, no row in the table", row, value)
+		}
+	}
+}
