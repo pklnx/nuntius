@@ -55,6 +55,9 @@ func (s *Store) CreateServer(ctx context.Context, name string, roles []string) (
 		if err != nil {
 			return audit{}, err
 		}
+		if err := checkLimits(ctx, q, growsRows); err != nil {
+			return audit{}, err
+		}
 		sv = server(row)
 		return audit{object: name, details: map[string]any{"roles": roles}}, nil
 	})
@@ -120,6 +123,9 @@ func (s *Store) CreateStore(ctx context.Context, n NewStore) (MailStore, error) 
 			return audit{}, notFound("server", n.Server)
 		}
 		if err != nil {
+			return audit{}, err
+		}
+		if err := checkLimits(ctx, q, growsRows); err != nil {
 			return audit{}, err
 		}
 		ms = mailStore(row.ID, n.Server, row.GateName, row.GateIpv4, row.GateIpv6, row.EgressPort, row.State, row.CreatedAt)

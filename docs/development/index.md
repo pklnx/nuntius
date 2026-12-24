@@ -492,8 +492,20 @@ write), and the hash never appears in an audit row, an output or an error.
   A `set` needs at least one change flag. A disabled mailbox has no login
   and its mail is refused as for an unknown address (maintainer decision on
   #95 Q1; #99 implements it).
+- **Limits.** One installation has at most 20,000 mailboxes and 20,000
+  aliases, disabled ones included, an alias at most 100 targets, and all
+  records together at most 95,904 (fewer if they are large,
+  [Larger server](../operations/larger-server.md#stay-below-these-numbers)): every
+  group, domain, alias domain, mailbox, alias, alias target, send-as grant, server and store is one. A
+  command that would exceed a limit changes nothing, names the limit and
+  exits 1. For more people than one alias takes, use several aliases. A
+  change that adds no record always works, also above a limit. Targets can be
+  removed (`alias set --remove-target`); there is no command that deletes a
+  mailbox, an alias or another record, so stop before the limit. The numbers
+  are in `internal/store/limits.go`: the edges take 100,000 records, and
+  4,096 of them are kept for revoked certificates.
 - **Exit codes.** 0 success; 1 refused or failed (not found, a rule of the
-  schema, no eligible store, a lock timeout, the database); 3 already
+  schema, a limit, no eligible store, a lock timeout, the database); 3 already
   exists (so an import can be re-run); 64 (`EX_USAGE`) a usage error: an
   unknown command or flag (`mailbox delete`, `mailbox set --store`,
   `--password`), a wrong number of arguments, or an invalid value. Usage

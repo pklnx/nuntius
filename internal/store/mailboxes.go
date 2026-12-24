@@ -89,6 +89,9 @@ func insertMailbox(ctx context.Context, q *db.Queries, n NewMailbox) (Mailbox, a
 	if err != nil {
 		return Mailbox{}, audit{}, err
 	}
+	if err := checkLimits(ctx, q, growsMailboxes); err != nil {
+		return Mailbox{}, audit{}, err
+	}
 	m := Mailbox{
 		ID: row.ID, Address: n.Address, Store: row.GateName, StoreID: n.StoreID, QuotaBytes: n.QuotaBytes,
 		IMAP: n.IMAP, POP3: n.POP3, SMTP: n.SMTP, State: MailboxActive, Scheme: hashScheme(n.PasswordHash),
