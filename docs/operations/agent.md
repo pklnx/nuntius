@@ -31,12 +31,14 @@ nuntius agent --name mail-one --roles control,edge,store \
 Use the installation's actual private addresses. The agent connects through its
 local gate, never directly to mesh or public endpoints. The default output roots
 are `/var/lib/nuntius/{store-gate,edge-gate,edge-replica,store-dovecot,edge-dovecot,postfix}`
-(an edge needs `postfix`, owned by 65532:65532 with mode 0700);
+(an edge needs `postfix`, owned by 65532:65532 with mode 0700; for certificates
+from Let's Encrypt also `edge-acme`, with the same owner and mode);
 identity, journal and staging use `agent-identity`, `agent-journal` and
 `agent-staging`. Each root has a corresponding `--<name>-dir` flag. Gate status
 roots use `--store-gate-status-dir` and `--edge-gate-status-dir`; the status
 directory of `nuntius-edge` is `--edge-replica-status-dir` (default
-`/run/nuntius-edge-status`). Give the agent the private addresses it asks for a
+`/run/nuntius-edge-status`), and that of the ACME responder is
+`--edge-acme-status-dir` (default `/run/nuntius-acme-status`). Give the agent the private addresses it asks for a
 greeting: `--edge-dovecot-imap` and `--store-dovecot-imap` (IMAP on port 143 and
 LMTP on port 24) and `--edge-postfix-smtp` (port 25). Without an address that
 component is never healthy.
@@ -66,7 +68,9 @@ control and agent disk rollback is not claimed.
 version 2 (pklnx/nuntius#39) upgrades a version 1 journal once when the agent
 starts. An older agent image refuses the upgraded journal with `agent journal
 recovery required`; going back to it is not supported. Keep the journal volume
-and start the newer image again.
+and start the newer image again. The same is true on an edge from the first answer
+about public TLS (pklnx/nuntius#100): an older image does not know the file
+`public-tls.json` in the journal volume.
 
 `control_rollback: agent journal recovery required` identifies a lower control G,
 conflicting content at an accepted G, or a signed list that regresses or conflicts
@@ -247,6 +251,26 @@ The agent writes the Postfix volume on an edge and logs these on stderr with
 - `agent journal recovery required` with a file in the volume that the agent
   does not know, or a link, a wrong owner or a wrong mode: the agent overwrites
   nothing. Preserve the volume and the journal as for every recovery error.
+
+## Public TLS messages
+
+On an edge, the agent fetches the certificate for mail TLS and the challenges
+from control (pklnx/nuntius#100). No service uses the certificate yet. INFO `public
+TLS: a new answer is accepted` shows each change. The WARN lines start with
+`public TLS:` and come once, not on every pass. None of them stops mail.
+`./nuntius tls status` on control shows what each edge reports.
+
+| Message | What to do |
+| --- | --- |
+| `control gives no answer; the last one stays` | Normal while control is down. If it stays, look at control's log |
+| `control's answer is refused; the last one stays` | Control and agent have different releases, or the answer was changed on the way. Update both |
+| `control's answer is older than the accepted one or contradicts it (control_rollback); the last one stays` | Control's database was restored: see [Public mail TLS state](../development/public-tls.md#what-control-answers-an-edge) |
+| `the accepted answer cannot be stored; the last one stays` | The journal volume is full or read-only |
+| `the challenge has expired by this server's clock` | If it comes right after a new challenge, correct the clock |
+| `the challenge is refused` | The responder could not use it. Control makes a new one; if it recurs, report it |
+| `the responder's volume is missing or unsafe`, `the responder's volume cannot be written; every pass tries again` | Check that the agent mounts `edge-acme` read-write, that it belongs to 65532:65532 with mode 0700, and that only the agent writes to it |
+| `a challenge waits, and no responder answers` | Start `edge-acme` (the Compose profile `acme`), and mount its status volume for the agent |
+| `the responder's status cannot be true` | Restart `edge-acme`. If it recurs, treat the container as compromised |
 
 ## Revocation messages
 

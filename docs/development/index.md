@@ -144,8 +144,8 @@ tokens (#96 part 2), with foreign keys to `servers`.
 Local `tls configure`, `tls import` and `tls status` commands are documented in
 [Public mail TLS state](public-tls.md), with what control answers each edge.
 The [ACME responder](public-tls.md#the-acme-responder) (`edge-acme`) is in the
-template and waits for challenges. There is no ACME worker, no asking agent and
-no public mail listener yet.
+template and waits for challenges, which [the agent](agent.md#public-tls-pklnxnuntius100)
+fetches from control. There is no ACME worker and no public mail listener yet.
 
 ## Control secrets
 

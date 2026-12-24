@@ -2,10 +2,10 @@
 
 Control keeps the certificate for mail TLS, takes imports from the operator and
 answers each edge what to do (pklnx/nuntius#6, part 1: pklnx/nuntius#97). There
-is no ACME worker yet, no part of the agent that asks, and no listener that uses
-the certificate; those are later parts of pklnx/nuntius#6. The responder for the
-CA's validations (part 3: pklnx/nuntius#99) is there and has no challenge until
-then.
+is no ACME worker yet and no listener that uses the certificate; those are later
+parts of pklnx/nuntius#6. The responder for the CA's validations (part 3:
+pklnx/nuntius#99) and the part of the agent that asks (part 4:
+pklnx/nuntius#100) are there.
 
 ## Operator commands
 
@@ -21,8 +21,8 @@ nuntius tls status
 An edge that is assigned now and still exists must be in `--edge` or in
 `--drop-edge`; otherwise `tls configure` refuses and names it. `--drop-edge` takes
 the certificate away from that edge, which then offers no login over TLS. The
-drop is stored, and it stays until the edge is assigned again. A server that was
-removed needs neither. `tls import` refuses while no edge is assigned.
+drop is stored, and it stays until the edge is assigned again. Naming a dropped
+edge again is a new drop with a new T. A server that was removed needs neither. `tls import` refuses while no edge is assigned.
 
 The file must be a regular, owned, private file (no group/other access, symlink,
 FIFO, device or multiple hard links), at most 64 KiB. It contains exactly one
@@ -60,7 +60,7 @@ answer at all, an error included, is a fifth case, "unknown".
 | `certificate` | With chain, key and the certificate's own names | Installed |
 | `none` | No profile yet (T is 0), or a profile without a certificate | Kept |
 | `not_assigned` | The profile does not name this edge | Kept, and reported as a conflict |
-| `dropped` | An operator named the edge with `--drop-edge` | Taken away |
+| `dropped` | An operator named the edge with `--drop-edge` | Taken away, if the drop is newer than the certificate; otherwise kept, and reported as a conflict |
 | unknown | No answer | Kept |
 
 Only `dropped` takes a certificate away, and only a stored drop gives it. A
@@ -70,6 +70,14 @@ Such an edge gets `not_assigned`, keeps its certificate and shows in `tls status
 until an operator assigns it or drops it. An edge that is not assigned gets no
 names, key or challenge.
 
+The restored database can also hold a drop that the operator had taken back. So a
+drop is stored with its own T, and `dropped` carries it as `dropped_sequence`. The
+edge obeys only if that T is higher than the T of the last answer that gave it a
+certificate. After a restore, an edge first refuses every answer until T has
+passed the last T it saw. Each change raises T, for example a `tls import`; `tls
+status` shows T and what the edges report. Then assign the edge, or name it with
+`--drop-edge` again: a drop from before that point stays without effect.
+
 Delivery has no clock. An expired certificate, or one with the names from before
 a configuration, is still delivered: the challenge that replaces it travels in
 the same answer. Only an import checks dates. A challenge carries its deadline
@@ -78,8 +86,8 @@ and the edge judges it by its own clock.
 ## T and the content ID
 
 T (`tls_sequence`) numbers what the edges are told. The content ID is a SHA-256
-over the facts of it, each with its length: mode, names, assigned and dropped
-edges, version and whole chain of the certificate, and the ID of the challenge
+over the facts of it, each with its length: mode, names, assigned edges, dropped
+edges with the T of each drop, version and whole chain of the certificate, and the ID of the challenge
 (epoch, deadline, names and digests). It holds no key and does not depend on how
 the answer is encoded. An edge refuses a lower T, and the same T with another
 content ID, as `control_rollback`. So the content must never change without T:
@@ -109,6 +117,7 @@ state, normalized edge assignments and immutable public certificate records.
 Migration `00008_public_tls_delivery.sql` adds the formula version, the stored
 drop, what the ACME worker must remember, and one bounded report per server; the
 report hangs on the server, because an edge that is not assigned reports too.
+Migration `00009_public_tls_drop.sql` adds the T of a drop.
 Optional `acme/account`,
 `acme/challenge` and `tls/edge` keys use the existing AES-GCM sealer. Its AAD binds
 name, exact version, KEK ID and public SPKI. Account/challenge keys are P-256.
@@ -159,9 +168,9 @@ limit. This deliberately makes bypassing producer validation detectable as a
 forbidden committed promotion, even while the intact consumer still refuses it.
 
 Which files an edge writes is the agent's own decision and no part of this
-contract. Challenge field admission, reserve sizing and delivery are present;
-RFC 8737 challenge production and verification, the agent's journal and files,
-reload and native observation remain later work.
+contract ([agent](agent.md#public-tls-pklnxnuntius100)). Challenge field
+admission, reserve sizing and delivery are present; challenge production, reload
+and native observation remain later work.
 
 ## Export, restore and resources
 

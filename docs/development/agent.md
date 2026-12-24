@@ -132,6 +132,8 @@ Cleanup replaces only known owned derived temporary files, never mailbox data.
 | Edge Dovecot | `client.pem` combines its local key and certificate; `trust.pem`, `nuntius.conf`; directory0750/group1000, files0440; only agent RW and edge Dovecot RO |
 | Store Dovecot | `users`, `master`, `mail-crypt-private.pem`, `mail-crypt-public.pem`, `trust.pem`, `nuntius.conf`; directory0750/group1000, files0440; only agent RW and store Dovecot RO |
 | Postfix | `generation`0444, later `tls.pem`0400 (pklnx/nuntius#6), directory0700, all 65532:65532; agent RW, only Postfix RO |
+| Edge ACME | `challenge.json`0400 and `generation`0444, directory0700, all 65532:65532, at `/var/lib/nuntius/edge-acme` (`--edge-acme-dir`); agent RW, only the ACME responder RO |
+| ACME status | The responder's `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-acme-status` (`--edge-acme-status-dir`); agent RO (both mounted with pklnx/nuntius#44) |
 | Gate status | Gate-owned socket0600 in separate0700 volume; agent RO |
 | Edge status | `nuntius-edge`'s `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-edge-status` (`--edge-replica-status-dir`); agent RO (mounted with pklnx/nuntius#44) |
 
@@ -186,7 +188,7 @@ Architecture, section 5, "Dovecot reload and apply", has the design.
   Floors never go down, an equal counter keeps its digest (`Floor.next`, below),
   and none of these
   records is dropped once written. The journal directory's closed name set adds
-  the kick set file with its temporary name (#40 dropped the Dovecot
+  the kick set file and `public-tls.json` with their temporary names (#40 dropped the Dovecot
   session snapshot names; the apply record holds the login pids instead). A
   version 1 journal is upgraded once on open, durably, before anything else
   runs; unknown fields, versions and names still refuse recovery.
@@ -670,6 +672,59 @@ files, with a model of both passes, and checks that every change that reached th
 volume is followed by both. Fixed cases: `TestKickSetCrashWithPendingSet`,
 `TestBaselineAcrossReplicaRename`, `TestBaselineTable`, `TestKickSetLost`,
 `TestLostBaselineAtServedGeneration`, `TestBoundKicks`, `TestUserIndexRevoked`.
+
+## Public TLS (pklnx/nuntius#100)
+
+On an edge, every pass also asks control for [public TLS](public-tls.md), keeps
+the accepted answer, brings the responder's volume in line with it and reports.
+This part only fetches: **no service loads the certificate yet** (that is
+pklnx/nuntius#101), so the report names no version for Postfix or Dovecot, which
+means "waiting". `internal/agent/publictls.go`.
+
+It runs right after the bootstrap, before everything that needs a publication: it
+does not depend on G, a dirty publication or a gate, and none of its failures
+keeps the rest of the pass from running. Only a damaged file or journal stops the
+agent. Each of its two requests has five seconds.
+
+**The file.** `public-tls.json` (0600) in the journal directory holds the last
+accepted answer (T, content ID, state), the certificate with its key, and the T
+of the last answer that gave it. It is written before any volume changes. It is
+bound to the deployment and the server: a file that is damaged or belongs to
+another edge gives `agent journal recovery required`, because "nothing accepted
+yet" would let an older answer in. It has no dates to check, so a wrong clock
+does not damage it. If a write fails, the answer counts as not accepted, and the
+next pass asks again.
+
+**The rules.** A lower T, or the same T with another content ID, is refused and
+reported as `control_rollback`. `certificate` replaces the held one. `none` and
+`not_assigned` never touch it, and neither does a `dropped` whose own T is not
+higher than the T of the last answer with a certificate; then the report says
+`certificate_kept`. Without an answer, the edge goes on with what it has.
+
+**The challenge** is not in the file, so the file cannot hide one. The ETag lives
+only in memory: after a start the agent asks for the whole answer, also when it
+has accepted the same T before. Until control answers, it goes on with the
+challenge that is on the volume.
+
+**The volume `edge-acme`.** The responder looks at `challenge.json` only when
+`generation` changes. So every change raises `generation`, the removal too: the
+number is reserved in the journal, then the file is written or removed, then
+`generation` is written. The volume is in order only if `generation` is the
+reserved number and the file is the expected one. Otherwise the pass does all
+three steps again with a new number; this also repairs a wiped volume, and after
+a crash the port still closes. No number is used twice. When the challenge's
+deadline has passed by the edge's clock, the agent removes it, also without
+control. A challenge with a name that is not configured is refused with its whole
+answer, and one that the responder would refuse is not published. A volume that
+is missing, unsafe or not writable costs only the challenge.
+
+**The report** goes out when something changed, otherwise every 30 seconds. The
+responder's status is untrusted: at most 4 KiB, a closed list of codes, and
+`ready` only if epoch, ID and deadline are those of the challenge. Nothing of it
+is stored or logged. A false `ready` can only make a validation of this edge fail.
+
+**What remains possible:** if only the journal volume is restored from a copy,
+the edge accepts the answers since then again. Restore it only as a whole.
 
 ## Resource and verification evidence
 
