@@ -2,40 +2,18 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"testing"
-
-	"go.yaml.in/yaml/v3"
 )
 
-// Since pklnx/nuntius#38 production Dovecot is nuntius-dovecot: the compose job
-// verifies the loaded artifact first and then gives every Dovecot user its
+// Since pklnx/nuntius#38 production Dovecot is nuntius-dovecot: each compose job
+// that uses it (compose.yml) verifies the loaded artifact first and then gives every Dovecot user its
 // verified ID (the password interoperability, the edge Dovecot matrix and
 // soak, the Postfix SASL checks and every step that starts Compose), so
 // nothing runs a vendor image or goes by tag.
 func TestDovecotCIInventory(t *testing.T) {
-	b, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var wf struct {
-		Jobs map[string]struct {
-			Strategy struct {
-				Matrix struct{ Image, Arch []string }
-			}
-			Env   map[string]string
-			Steps []struct {
-				ID, Run string
-				Env     map[string]string
-			}
-		}
-	}
-	if err := yaml.Unmarshal(b, &wf); err != nil {
-		t.Fatal(err)
-	}
-	build := wf.Jobs["docker-build"]
+	build := readCIWorkflow(t, "ci.yml").Jobs["docker-build"]
 	if !slices.Equal(build.Strategy.Matrix.Image, []string{"nuntius", "postfix", "unbound", "olefy", "sogo", "dovecot"}) ||
 		!slices.Equal(build.Strategy.Matrix.Arch, []string{"amd64", "arm64"}) {
 		t.Fatal("CI must build all six images on both native architectures")
@@ -44,41 +22,44 @@ func TestDovecotCIInventory(t *testing.T) {
 		t.Fatal("native source builds must use mode=min")
 	}
 	const verified = "${{ steps.dovecot.outputs.image }}"
-	load, verify, bundle := -1, -1, -1
-	users := map[string]int{}
-	for i, step := range wf.Jobs["compose"].Steps {
-		if strings.Contains(step.Run, "for name in nuntius postfix unbound olefy sogo dovecot; do") &&
-			strings.Contains(step.Run, `docker load -i "$RUNNER_TEMP/images/image-$name-${{ matrix.arch }}/image.tar"`) {
-			load = i
-		}
-		if step.ID == "dovecot" && step.Run == `BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-dovecot-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built` {
-			verify = i
-		}
-		if strings.Contains(step.Run, "sh scripts/release-bundle.sh 99.0.0") &&
-			strings.Contains(step.Run, "for n in nuntius nuntius-postfix nuntius-unbound nuntius-olefy nuntius-sogo nuntius-dovecot; do") {
-			bundle = i
-		}
-		for _, script := range []string{"scripts/edge-password-test.sh", "scripts/edge-postfix-test.sh", "scripts/edge-test.sh", "scripts/dovecot-reload-test.sh", "scripts/dovecot-primitives-test.sh", "scripts/dovecot-apply-test.sh"} {
-			if strings.Contains(step.Run, script) {
-				if step.Env["NUNTIUS_DOVECOT_TEST_IMAGE"] != verified {
-					t.Errorf("%s runs without the verified nuntius-dovecot ID", script)
-				}
-				users[script] = i
+	users, bundles := map[string]bool{}, 0
+	for name, job := range readCIWorkflow(t, "compose.yml").Jobs {
+		load, verify := -1, -1
+		uses := func(i int, what string) {
+			if load < 0 || verify <= load || i <= verify {
+				t.Errorf("job %s: %s at step %d, want it after the load (%d) and the verification (%d) of nuntius-dovecot", name, what, i, load, verify)
 			}
 		}
-		// Every step that hands Compose the verified own images (it has
-		// NUNTIUS_SOGO_IMAGE) hands it nuntius-dovecot's too.
-		if _, ok := step.Env["NUNTIUS_SOGO_IMAGE"]; ok && step.Env["NUNTIUS_DOVECOT_IMAGE"] != verified {
-			t.Errorf("compose step %d starts Compose without NUNTIUS_DOVECOT_IMAGE = %s", i, verified)
+		for i, step := range job.Steps {
+			if loadedImages(step.Run)["dovecot"] {
+				load = i
+			}
+			if step.ID == "dovecot" && step.Run == verifyStep("dovecot") {
+				verify = i
+			}
+			if strings.Contains(step.Run, "sh scripts/release-bundle.sh 99.0.0") &&
+				strings.Contains(step.Run, "for n in nuntius nuntius-postfix nuntius-unbound nuntius-olefy nuntius-sogo nuntius-dovecot; do") {
+				bundles++
+				uses(i, "the release bundle")
+			}
+			for _, script := range []string{"scripts/edge-password-test.sh", "scripts/edge-postfix-test.sh", "scripts/edge-test.sh", "scripts/dovecot-reload-test.sh", "scripts/dovecot-primitives-test.sh", "scripts/dovecot-apply-test.sh"} {
+				if strings.Contains(step.Run, script) {
+					if step.Env["NUNTIUS_DOVECOT_TEST_IMAGE"] != verified {
+						t.Errorf("%s runs without the verified nuntius-dovecot ID", script)
+					}
+					users[script] = true
+					uses(i, script)
+				}
+			}
+			// Every step that hands Compose the verified own images (it has
+			// NUNTIUS_SOGO_IMAGE) hands it nuntius-dovecot's too.
+			if _, ok := step.Env["NUNTIUS_SOGO_IMAGE"]; ok && step.Env["NUNTIUS_DOVECOT_IMAGE"] != verified {
+				t.Errorf("job %s step %d starts Compose without NUNTIUS_DOVECOT_IMAGE = %s", name, i, verified)
+			}
 		}
 	}
-	if load < 0 || verify <= load || bundle <= verify || len(users) != 6 {
-		t.Fatalf("load, verify, then the Dovecot users: load=%d verify=%d bundle=%d users=%v", load, verify, bundle, users)
-	}
-	for script, i := range users {
-		if i <= verify {
-			t.Errorf("%s runs before nuntius-dovecot is verified", script)
-		}
+	if bundles != 1 || len(users) != 6 {
+		t.Fatalf("the Dovecot users: bundles=%d users=%v", bundles, users)
 	}
 }
 

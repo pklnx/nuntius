@@ -55,7 +55,7 @@ NUNTIUS_GATE_TEST_IMAGE=<verified Nuntius image ID> \
   bash scripts/dovecot-reload-test.sh
 ```
 
-CI runs it natively in both compose jobs (`compose`, `compose (arm64)`) with
+CI runs it natively on both architectures (`compose.yml`, job `reload`) with
 the images built, loaded and verified earlier in the job
 (`check-image-pins -verify-built`). The script needs Docker with cgroup v2,
 Go and `jq`. Every container, network and volume it creates carries a random
