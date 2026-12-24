@@ -18,6 +18,8 @@ import (
 // Material is an immutable candidate by convention; callers must revalidate
 // exact bytes at commit. SQL stores Chain and sealed KeyDER separately.
 type Material struct {
+	// Names are the leaf's canonical DNS names.
+	Names       []string
 	Chain       []byte
 	KeyPEM      []byte
 	KeyDER      []byte
@@ -50,7 +52,21 @@ func SupportedKey(k any) (crypto.Signer, error) {
 // ParseBundle validates structure, names, signatures and time before producing
 // canonical PEM. An omitted terminal root is allowed; import asserts no public
 // trust path. Deliverability is a separate producer precommit check (Validate).
+// Every supplied certificate must be valid at now: only import and issuance
+// call it. Delivery never refuses a certificate because of its dates.
 func ParseBundle(bundle []byte, names []string, now time.Time) (*Material, error) {
+	m, err := parseBundle(bundle, names)
+	if err != nil {
+		return nil, err
+	}
+	if now.Before(m.ValidFrom) || !now.Before(m.ValidUntil) {
+		return nil, ErrInvalid
+	}
+	return m, nil
+}
+
+// parseBundle is ParseBundle without the clock.
+func parseBundle(bundle []byte, names []string) (*Material, error) {
 	if len(bundle) > MaxBundle {
 		return nil, ErrSize
 	}
@@ -126,7 +142,7 @@ func ParseBundle(bundle []byte, names []string, now time.Time) (*Material, error
 	seen := map[[32]byte]bool{}
 	for i, c := range certs {
 		digest := sha256.Sum256(c.Raw)
-		if seen[digest] || now.Before(c.NotBefore) || !now.Before(c.NotAfter) || len(c.UnhandledCriticalExtensions) > 0 {
+		if seen[digest] || len(c.UnhandledCriticalExtensions) > 0 {
 			return nil, ErrInvalid
 		}
 		seen[digest] = true
@@ -146,7 +162,7 @@ func ParseBundle(bundle []byte, names []string, now time.Time) (*Material, error
 	if e != nil {
 		return nil, ErrInvalid
 	}
-	m := &Material{KeyDER: der, KeyPEM: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), PublicDER: pub, Leaf: leaf}
+	m := &Material{Names: got, KeyDER: der, KeyPEM: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), PublicDER: pub, Leaf: leaf}
 	m.ValidFrom, m.ValidUntil = leaf.NotBefore, leaf.NotAfter
 	for _, c := range certs {
 		m.Chain = append(m.Chain, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})...)

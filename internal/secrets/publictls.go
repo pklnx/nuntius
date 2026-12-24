@@ -3,7 +3,6 @@ package secrets
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -24,18 +23,24 @@ var ErrTermsUnavailable = errors.New("current issuer terms metadata unavailable;
 // production source; the CLI cannot manufacture agreement or fetch a document.
 // The URL is displayed metadata, not an authorized network destination.
 type TLSTerms struct {
-	URL, SHA256 string
-	AgreedAt    time.Time
+	URL      string
+	AgreedAt time.Time
 }
 
 // TLSConfiguration is the single local profile request.
 type TLSConfiguration struct {
-	Mode       string
-	Names      []string
-	Edges      []int64
+	Mode  string
+	Names []string
+	Edges []int64
+	// DropEdges lose their certificate. An assigned edge that is in neither list
+	// refuses the request.
+	DropEdges  []int64
 	AgreeTerms bool
 	Terms      *TLSTerms
 }
+
+// ErrNoTLSEdge refuses an import that no edge would receive.
+var ErrNoTLSEdge = errors.New("no edge is assigned; run tls configure with --edge first")
 
 func (c TLSConfiguration) validate() (store.TLSProfile, []int64, error) {
 	var p store.TLSProfile
@@ -65,11 +70,10 @@ func (c TLSConfiguration) validate() (store.TLSProfile, []int64, error) {
 	}
 	t := c.Terms
 	u, e := url.Parse(t.URL)
-	d, de := hex.DecodeString(t.SHA256)
-	if e != nil || len(t.URL) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || de != nil || len(d) != 32 || hex.EncodeToString(d) != t.SHA256 || t.AgreedAt.IsZero() {
+	if e != nil || len(t.URL) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || t.AgreedAt.IsZero() {
 		return p, nil, publictls.ErrInvalid
 	}
-	p.TermsURL, p.TermsHash, p.AgreedAt = &t.URL, &t.SHA256, &t.AgreedAt
+	p.TermsURL, p.AgreedAt = &t.URL, &t.AgreedAt
 	return p, edges, nil
 }
 func tlsSession(ctx context.Context, st *store.Store, c Config) (*store.SecretsSession, *sealer, error) {
@@ -121,28 +125,27 @@ func ConfigureTLS(ctx context.Context, st *store.Store, c Config, cfg TLSConfigu
 		return publictls.ErrInvalid
 	}
 	// Preflight every exact recipient, reserving maximum future challenges. An
-	// old active certificate remains intact; a changed name set is pending and
-	// is not falsely asserted to cover the replacement names.
+	// old active certificate remains intact and carries its own names, also when
+	// it has expired; a changed name set is pending.
+	drop := slices.Clone(cfg.DropEdges)
+	slices.Sort(drop)
 	check := before
 	check.Profile = &p
-	check.Edges = edges
+	check.Edges, check.Dropped, check.Order = edges, nil, nil
 	p.Revision, p.Sequence, p.Epoch = 1, 1, 1
 	if before.Profile != nil {
 		p.Revision = before.Profile.Revision + 1
 		p.Sequence = before.Profile.Sequence + 1
 		p.Epoch = before.Profile.Epoch + 1
 	}
-	var active *publictls.Active
-	if before.Certificate != nil && slices.Equal(before.Certificate.Names, p.Names) {
-		active, err = selectedActive(ctx, ss, sl, before)
-		if err != nil {
-			return err
-		}
-	}
-	if err := preflightTLS(check, active, c.now()); err != nil {
+	active, err := selectedActive(ctx, ss, sl, before)
+	if err != nil {
 		return err
 	}
-	return ss.ConfigureTLS(ctx, before, p, edges)
+	if err := preflightTLS(check, active); err != nil {
+		return err
+	}
+	return ss.ConfigureTLS(ctx, before, p, edges, drop)
 }
 func selectedActive(ctx context.Context, ss *store.SecretsSession, sl *sealer, s store.TLSState) (*publictls.Active, error) {
 	if s.Certificate == nil {
@@ -152,20 +155,75 @@ func selectedActive(ctx context.Context, ss *store.SecretsSession, sl *sealer, s
 	if err != nil {
 		return nil, err
 	}
-	der, err := openOptional(sl, r)
+	return openActive(sl, s.Certificate, r)
+}
+func openActive(sl *sealer, a *store.TLSCertificate, r store.SecretRow) (*publictls.Active, error) {
+	key, err := openPEM(sl, r)
 	if err != nil {
 		return nil, err
 	}
-	a := s.Certificate
-	return &publictls.Active{CertificateVersion: a.Version, Chain: string(a.Chain), Key: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), Fingerprint: a.Fingerprint, NotBefore: a.NotBefore.UTC().Format(time.RFC3339), NotAfter: a.NotAfter.UTC().Format(time.RFC3339)}, nil
+	return &publictls.Active{CertificateVersion: a.Version, Names: a.Names, Chain: string(a.Chain), Key: key, Fingerprint: a.Fingerprint, NotBefore: a.NotBefore.UTC().Format(time.RFC3339), NotAfter: a.NotAfter.UTC().Format(time.RFC3339)}, nil
 }
-func preflightTLS(s store.TLSState, a *publictls.Active, now time.Time) error {
-	return preflightTLSChallenge(s, a, nil, now)
+func openPEM(sl *sealer, r store.SecretRow) (string, error) {
+	der, err := openOptional(sl, r)
+	if err != nil {
+		return "", err
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), nil
 }
-func preflightTLSChallenge(s store.TLSState, a *publictls.Active, challenge *publictls.Challenge, now time.Time) error {
+
+// tlsEnvelope is the answer for the edge id. An edge that the profile does not
+// serve gets the state alone: no names, no key, no challenge.
+func tlsEnvelope(s store.TLSState, id int64, a *publictls.Active, challenge *publictls.Challenge) (publictls.Envelope, error) {
+	content, err := s.ContentID()
+	if err != nil {
+		return publictls.Envelope{}, err
+	}
+	e := publictls.Envelope{Version: 1, DeploymentID: hex.EncodeToString(s.DeploymentID), ServerID: id, ContentID: content, State: s.Answer(id), Names: []string{}}
+	if s.Profile == nil {
+		return e, nil
+	}
+	e.Sequence = s.Profile.Sequence
+	if slices.Contains(s.Edges, id) {
+		e.Mode, e.Names, e.Active, e.Challenge = s.Profile.Mode, s.Profile.Names, a, challenge
+	}
+	return e, nil
+}
+
+// TLSEnvelope encodes the answer for the authorized server id. It refuses
+// state that does not verify; the edge then goes on with its last answer.
+func (k *Keyring) TLSEnvelope(d store.TLSDelivery, id int64) ([]byte, error) {
+	var active *publictls.Active
+	var challenge *publictls.Challenge
+	if d.CertificateKey != nil {
+		var err error
+		if active, err = openActive(k.sealer, d.State.Certificate, *d.CertificateKey); err != nil {
+			return nil, err
+		}
+	}
+	if d.Challenge != nil {
+		c, err := d.State.Challenge()
+		if err != nil || c == nil {
+			return nil, publictls.ErrInvalid
+		}
+		challenge = &c.Challenge
+		if challenge.Key, err = openPEM(k.sealer, *d.Challenge); err != nil {
+			return nil, err
+		}
+	}
+	e, err := tlsEnvelope(d.State, id, active, challenge)
+	if err != nil {
+		return nil, err
+	}
+	return publictls.Validate(e)
+}
+func preflightTLS(s store.TLSState, a *publictls.Active) error {
 	for _, id := range s.Edges {
-		e := publictls.Envelope{Version: 1, DeploymentID: hex.EncodeToString(s.DeploymentID), ServerID: id, Sequence: s.Profile.Sequence, Revision: s.Profile.Revision, Mode: s.Profile.Mode, Names: s.Profile.Names, Active: a, Challenge: challenge}
-		if _, err := publictls.Preflight(e, now); err != nil {
+		e, err := tlsEnvelope(s, id, a, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := publictls.Preflight(e); err != nil {
 			return err
 		}
 	}
@@ -188,45 +246,27 @@ func ImportTLS(ctx context.Context, st *store.Store, c Config, bundle []byte) er
 	if before.Profile == nil || before.NextVersion > math.MaxInt32 || before.Profile.Sequence == math.MaxInt64 || before.Profile.Epoch == math.MaxInt64 {
 		return publictls.ErrInvalid
 	}
+	if len(before.Edges) == 0 {
+		return ErrNoTLSEdge
+	}
 	m, err := publictls.ParseBundle(bundle, before.Profile.Names, c.now())
 	if err != nil {
 		return err
 	}
+	v := before.NextVersion
+	prepared := store.TLSImport{Certificate: store.TLSCertificate{Version: v, Chain: m.Chain, Names: m.Names, Fingerprint: m.Fingerprint, Serial: m.Leaf.SerialNumber.Text(16), NotBefore: m.Leaf.NotBefore, NotAfter: m.Leaf.NotAfter}, Secret: store.SecretRow{Name: string(NameEdgeTLS), Version: v, Public: m.PublicDER, KEKID: sl.id[:], Sealed: sl.seal(string(NameEdgeTLS), v, m.PublicDER, m.KeyDER)}}
+	// The import drops the open order, and the preflight reserves a complete
+	// challenge anyway, so none is part of the candidate.
 	candidate := before
 	p := *before.Profile
-	candidate.Profile = &p
+	candidate.Profile, candidate.Certificate, candidate.Order = &p, &prepared.Certificate, nil
 	p.Mode = "imported"
 	p.Sequence++
-	var challenge *publictls.Challenge
-	if len(before.Order) > 0 {
-		var order struct {
-			Epoch            int64                            `json:"epoch"`
-			ChallengeVersion int                              `json:"challenge_version"`
-			Deadline         time.Time                        `json:"deadline"`
-			Challenges       []publictls.ChallengeCertificate `json:"challenges"`
-		}
-		if err := json.Unmarshal(before.Order, &order); err != nil {
-			return publictls.ErrInvalid
-		}
-		if len(order.Challenges) > 0 {
-			r, err := ss.OptionalSecret(ctx, string(NameACMEChallenge), order.ChallengeVersion)
-			if err != nil {
-				return err
-			}
-			der, err := openOptional(sl, r)
-			if err != nil {
-				return err
-			}
-			challenge = &publictls.Challenge{Epoch: order.Epoch, Expires: order.Deadline.UTC().Format(time.RFC3339), Key: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), Certificates: order.Challenges}
-		}
-	}
 	// Producer precommit deliverability check. Removing this must allow the
 	// oversized-but-structurally-valid regression to detect forbidden selection.
-	if err := preflightTLSChallenge(candidate, publictls.NewActive(m, before.NextVersion), challenge, c.now()); err != nil {
+	if err := preflightTLS(candidate, publictls.NewActive(m, v)); err != nil {
 		return err
 	}
-	v := before.NextVersion
-	prepared := store.TLSImport{Certificate: store.TLSCertificate{Version: v, Chain: m.Chain, Names: slices.Clone(p.Names), Fingerprint: m.Fingerprint, Serial: m.Leaf.SerialNumber.Text(16), NotBefore: m.Leaf.NotBefore, NotAfter: m.Leaf.NotAfter}, Secret: store.SecretRow{Name: string(NameEdgeTLS), Version: v, Public: m.PublicDER, KEKID: sl.id[:], Sealed: sl.seal(string(NameEdgeTLS), v, m.PublicDER, m.KeyDER)}}
 	prepared.ValidFrom, prepared.ValidUntil = m.ValidFrom, m.ValidUntil
 	digest := prepared.Fingerprint()
 	if c.beforeTLSCommit != nil {
@@ -247,14 +287,22 @@ func TLSStatus(ctx context.Context, st *store.Store, c Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	observations, err := ss.TLSObservations(ctx)
+	if err != nil {
+		return "", err
+	}
 	if s.Profile == nil {
-		return "public TLS unconfigured\n", nil
+		return "public TLS unconfigured\n" + observations, nil
 	}
 	p := s.Profile
 	var b strings.Builder
-	fmt.Fprintf(&b, "mode %s\nrevision %d\nepoch %d\ntls_sequence %d\nnames %s\nedges %v\n", p.Mode, p.Revision, p.Epoch, p.Sequence, strings.Join(p.Names, ","), s.Edges)
+	content, err := s.ContentID()
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(&b, "mode %s\nrevision %d\nepoch %d\ntls_sequence %d\ncontent_id %s\nnames %s\nedges %v\ndropped_edges %v\n", p.Mode, p.Revision, p.Epoch, p.Sequence, content, strings.Join(p.Names, ","), s.Edges, s.Dropped)
 	if p.TermsURL != nil {
-		fmt.Fprintf(&b, "terms_url %s\nterms_sha256 %s\nagreed_at %s\n", *p.TermsURL, *p.TermsHash, p.AgreedAt.UTC().Format(time.RFC3339))
+		fmt.Fprintf(&b, "terms_url %s\nagreed_at %s\n", *p.TermsURL, p.AgreedAt.UTC().Format(time.RFC3339))
 	}
 	if a := s.Certificate; a != nil {
 		fmt.Fprintf(&b, "certificate_version %d\nserial %s\nsha256 %s\nexpires %s\nreplacement_pending %t\n", a.Version, a.Serial, a.Fingerprint, a.NotAfter.UTC().Format(time.RFC3339), !slices.Equal(a.Names, p.Names))
@@ -276,10 +324,6 @@ func TLSStatus(ctx context.Context, st *store.Store, c Config) (string, error) {
 	}
 	if p.LastError != nil {
 		fmt.Fprintf(&b, "last_error %s\n", *p.LastError)
-	}
-	observations, err := ss.TLSObservations(ctx)
-	if err != nil {
-		return "", err
 	}
 	b.WriteString(observations)
 	return b.String(), nil

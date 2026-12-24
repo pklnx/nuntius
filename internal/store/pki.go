@@ -119,8 +119,13 @@ func (t *PKITx) CountServerMailboxes(ctx context.Context, serverID int64) (int64
 	return t.q.CountServerMailboxes(ctx, serverID)
 }
 
-// SetServerRemoved sets the server's removed_at.
+// SetServerRemoved sets the server's removed_at. The server also leaves the
+// edges of public TLS, which is a change of that content: T rises in the same
+// transaction, or every other edge would see its T with another content ID.
 func (t *PKITx) SetServerRemoved(ctx context.Context, serverID int64, at time.Time) error {
+	if err := t.q.RaisePublicTLSForRemovedServer(ctx, serverID); err != nil {
+		return err
+	}
 	return t.q.SetServerRemoved(ctx, db.SetServerRemovedParams{RemovedAt: tstz(at), ID: serverID})
 }
 

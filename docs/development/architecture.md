@@ -1820,7 +1820,7 @@ mailbox of an inactive domain (R-DISABLED-AS-UNKNOWN).
 | `dkim_keys` | Domain, selector, private key encrypted under the key-encryption key. |
 | `servers`, `stores` | Server: name, roles, certificate fingerprint, last seen, applied generation, joined and removed times. Store: server, gate name (`stores.gate_name`, certificate DNS SAN), gate addresses, egress port (R-ROUTE-VALID), state. |
 | `secret_keyring`, `control_secrets`, `certificates`, `anchor_crls`, `join_tokens` | The KEK id and the sealed secrets (section 5), the issued certificates, the newest revocation list per anchor, and join tokens, which are stored only as hashes (#96). |
-| `public_tls_profile`, `public_tls_edge`, `public_tls_certificate`, `public_tls_status`, `acme_account`, `acme_order` | Single local public-mail-TLS profile, assigned edges, immutable public certificate/selected sealed-key references, bounded observations and local account/order state. Independent T/epoch; no runtime ACME or delivery activation in part 1. |
+| `public_tls_profile`, `public_tls_edge`, `public_tls_certificate`, `public_tls_status`, `acme_account`, `acme_order` | Single local public-mail-TLS profile, assigned edges, immutable public certificate/selected sealed-key references, stored drops, one bounded report per edge and local account/order state. Independent T/epoch; no ACME worker yet. |
 | `admins`, `admin_totp`, `admin_passkeys` | Operator admins with TOTP and WebAuthn credentials (no domain admins in 1.0). |
 | `quarantine` | Quarantined message: recipient mailbox, rspamd result, body encrypted at rest, expiry. |
 | `audit_log` | As in pklnx/archivum, kept at most 30 days. |
@@ -1917,8 +1917,8 @@ per-edge counter (section 6).
 Local public mail TLS state is described in [Public mail TLS state](public-tls.md).
 Optional account/challenge/mail keys are sealed separately from the six-name
 internal PKI, with exact immutable version references and independent T/epoch.
-Part 1 adds local configure/import/status only; it does not grant DNS/issuer
-egress, activate renewal, deliver keys to agents or change public listeners.
+Control answers each edge over the agent API, but no agent asks yet: there is no
+DNS/issuer egress, no renewal and no change of the public listeners.
 The existing resource limits and all-role arithmetic are unchanged.
 
 ## 14. External services the architecture implies

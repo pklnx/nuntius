@@ -248,7 +248,9 @@ func schemaObjects(t *testing.T, dbURL string) []string {
 		UNION ALL
 		SELECT 'trigger ' || tg.tgrelid::regclass::text || ' ' || tg.tgname
 		FROM pg_trigger tg JOIN pg_class c ON c.oid = tg.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'public'
+		-- A foreign key's own triggers have its OID in their names; the constraint
+		-- below stands for them.
+		WHERE n.nspname = 'public' AND NOT tg.tgisinternal
 		UNION ALL
 		SELECT 'constraint ' || co.conname
 		FROM pg_constraint co JOIN pg_namespace n ON n.oid = co.connamespace WHERE n.nspname = 'public'

@@ -55,6 +55,18 @@ codes and never quote a decoder error, CSR, token, database URL or supplied text
 | 8081 | GET `/agent/v1/bundles/{kind}?generation=G` | Current immutable G only; positive canonical signed-int64 decimal; 409 if replaced and 503 if dirty/not-ready. Complete-byte ETag never bypasses authorization. |
 | 8081 | POST `/agent/v1/certificates` | `{version,purpose,role,csr_der_b64}`; locally generated public CSR only. |
 | 8081 | POST `/agent/v1/status` | `{version,generation,role_digest,components,healthy,error_code}`; bounded observation only. |
+| 8081 | GET `/agent/v1/tls` | Edges only. The envelope of [public TLS](public-tls.md) with one of its four states, at most 128 KiB. ETag is `"<tls_sequence>-<content_id>"`; it never bypasses authorization. State that does not verify gives 503, never `none`. |
+| 8081 | POST `/agent/v1/tls-status` | Edges only. `{version,tls_sequence,content_id,state,conflict,challenge,challenge_epoch,challenge_id,postfix_version,dovecot_version}`; observation only. Response `{version}`. |
+
+The two public TLS routes are independent of G: they answer while the core
+publication is dirty. The answer uses a small-operation lane and the per-server
+lane. T, content and sealed keys come from one snapshot, and the keys are read
+only for an assigned edge. In a report, `tls_sequence` and `content_id` are those
+of the last accepted answer (0 and null without one), and `state` is an answer's
+state or `unknown`. `conflict` is empty, `control_rollback` (only with `unknown`)
+or `certificate_kept` (only with `none` or `not_assigned`). `challenge` is `none`,
+`waiting`, `ready`, `no_responder` or `expired`; epoch and ID are null exactly for
+`none`. A version is null for a service that has loaded no such certificate.
 
 The manifest's exact fields are `version`, `deployment_id`, `server_id`,
 `generation`, `release`, `compatible_releases` and `bundles`; each descriptor is
