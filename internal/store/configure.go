@@ -109,7 +109,7 @@ func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfi
 			noAddress := !c.StoreIPv4.IsValid() && !c.StoreIPv6.IsValid()
 			if len(rows) == 1 {
 				family, option, addr := leftOutAddress(rows[0], c)
-				if addr != nil && rows[0].State == StoreActive {
+				if addr != nil && rows[0].State == StoreActive && !noAddress {
 					return a, fmt.Errorf("the active store of %s has the %s gate address %s, which this call leaves out: repeat it with --store-gate-%s, or remove it with --remove-store-gate-%s: %w",
 						name, family, addr, option, option, ErrRefused)
 				}

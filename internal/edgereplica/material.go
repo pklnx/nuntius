@@ -41,7 +41,9 @@ func materialEntries(m Material) (int, error) {
 	return len(list.RevokedCertificateEntries), nil
 }
 
-func verifyMaterial(m Material, id Identity, generation uint64, now time.Time) (signedMaterial, int, error) {
+// verifyMaterial checks the signed bytes at the time now; nil is a baseline
+// (Baseline), whose dates do not matter.
+func verifyMaterial(m Material, id Identity, generation uint64, now *time.Time) (signedMaterial, int, error) {
 	bad := func() (signedMaterial, int, error) { return signedMaterial{}, 0, errInvalid }
 	if m.Generation != generation {
 		return bad()
@@ -61,7 +63,7 @@ func verifyMaterial(m Material, id Identity, generation uint64, now time.Time) (
 		a.SerialNumber.Sign() <= 0 || a.SerialNumber.BitLen() != 128 || a.NotAfter.Sub(a.NotBefore) != pki.AnchorLifetime ||
 		len(a.DNSNames) != 0 || len(a.EmailAddresses) != 0 || len(a.IPAddresses) != 0 || len(a.URIs) != 0 ||
 		a.Subject.CommonName != "Nuntius store-client anchor" || len(a.Subject.Organization) != 1 || a.Subject.Organization[0] != id.DeploymentID ||
-		!bytes.Equal(a.RawSubject, a.RawIssuer) || a.CheckSignatureFrom(a) != nil || now.Before(a.NotBefore) || !now.Before(a.NotAfter) {
+		!bytes.Equal(a.RawSubject, a.RawIssuer) || a.CheckSignatureFrom(a) != nil || now != nil && (now.Before(a.NotBefore) || !now.Before(a.NotAfter)) {
 		return bad()
 	}
 	pubDER, err := x509.MarshalPKIXPublicKey(a.PublicKey)
@@ -92,7 +94,11 @@ func verifyMaterial(m Material, id Identity, generation uint64, now time.Time) (
 	if err != nil || parsed.SignatureAlgorithm != x509.ECDSAWithSHA256 || !bytes.Equal(parsed.AuthorityKeyId, a.SubjectKeyId) || len(parsed.RevokedCertificateEntries) > MaxCRLEntries || parsed.NextUpdate.Sub(parsed.ThisUpdate) != pki.CRLLifetime {
 		return bad()
 	}
-	list, err := pki.VerifyCRL(crlDER, a, nil, now)
+	at := parsed.ThisUpdate
+	if now != nil {
+		at = *now
+	}
+	list, err := pki.VerifyCRL(crlDER, a, nil, at)
 	if err != nil {
 		return bad()
 	}

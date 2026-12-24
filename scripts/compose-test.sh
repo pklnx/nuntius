@@ -19,9 +19,9 @@
 # 14b stop (at the very end): edge-postfix runs, and a stop of it must
 #     exit 0 and not be OOM-killed: its check must exec Postfix's
 #     launcher, so the stop signal reaches it (#66).
-#  6  containers and health: the project's containers are exactly the 18
+#  6  containers and health: the project's containers are exactly the 19
 #     expected services, one each, plus the one-shot guard edge-addresses,
-#     which exited 0; every one of the 18 has a healthcheck and is
+#     which exited 0; every one of the 19 has a healthcheck and is
 #     healthy (nuntius-edge after the test-only provisioning, test 12).
 #     olefy also scans with its read-only root (its /tmp is a tmpfs;
 #     without it every scan fails while the probe stays green).
@@ -39,8 +39,8 @@
 #     reach rspamd, clamd, olefy or memcached, which a container on the
 #     same network can (#61); every container is on exactly its networks,
 #     with exactly its fixed addresses (nuntius-edge: network_mode none,
-#     no address); only edge-postfix publishes, port 25 on EDGE_IPV4 and
-#     EDGE_IPV6. The line in architecture section 7
+#     no address); only edge-postfix publishes port 25 and edge-acme
+#     port 443, on EDGE_IPV4 and EDGE_IPV6. The line in architecture section 7
 #     that lists the internal subnets, read from the document (one fixed
 #     form, checked before it runs) and run with no active profile, lists
 #     exactly the subnets this test checks (#66).
@@ -82,12 +82,13 @@
 #     first bundle (generation 1).
 # 18–21 the gates (scripts/compose-gate-test.sh).
 # 22  nuntius-edge's boundary (scripts/compose-edge-test.sh).
+# 23  the ACME responder (scripts/compose-acme-test.sh).
 #
 # Every test runs, also after a failure, and names what failed; the exit
 # status is 1 if any failed. Every wait is `--wait` or bounded by a timeout.
 #
 # Environment: the Compose variables (.env, or the job's env), with
-# COMPOSE_PROFILES naming all five roles. In GitHub Actions the own images
+# COMPOSE_PROFILES naming all five roles and acme. In GitHub Actions the own images
 # must be given as verified image IDs (NUNTIUS_IMAGE, NUNTIUS_POSTFIX_IMAGE,
 # NUNTIUS_UNBOUND_IMAGE, NUNTIUS_OLEFY_IMAGE, NUNTIUS_SOGO_IMAGE,
 # NUNTIUS_DOVECOT_IMAGE), and the
@@ -114,10 +115,10 @@ die() {
 	exit 1
 }
 
-# The planned services: the 18 containers of the five roles, including three 0.2.0 gates.
+# The planned services: the 19 containers of the five roles, including three 0.2.0 gates.
 expected_services=(
 	nuntius control-gate postgres valkey control-unbound
-	nuntius-edge edge-postfix edge-dovecot edge-unbound edge-gate
+	nuntius-edge edge-postfix edge-dovecot edge-unbound edge-gate edge-acme
 	store-dovecot store-gate
 	filter-rspamd filter-clamd filter-olefy filter-unbound
 	groupware-sogo groupware-memcached
@@ -140,6 +141,7 @@ declare -A want_networks=(
 	[control-unbound]="control-private"
 	[nuntius-edge]="none"
 	[edge-postfix]="edge-private edge-public"
+	[edge-acme]="edge-public"
 	[edge-dovecot]="edge-private"
 	[edge-unbound]="edge-private"
 	[store-dovecot]="store-private"
@@ -159,6 +161,7 @@ declare -A want_networks=(
 # an Unbound that lost TCP 53 fails.
 declare -A want_listen=(
 	[nuntius-edge]=""
+	[edge-acme]="" # nothing without a challenge; test 23 has one
 	[edge-gate]="tcp:edge-private:7400 tcp:edge-private/6:7400 tcp:edge-private:7401 tcp:edge-private/6:7401 tcp:edge-private:20000 tcp:edge-private/6:20000 tcp:edge-private:20001 tcp:edge-private/6:20001 tcp:edge-private:20002 tcp:edge-private/6:20002 tcp:edge-private:20004 tcp:edge-private/6:20004"
 	[store-gate]="tcp:mesh:7143 tcp:mesh/6:7143 tcp:mesh:7110 tcp:mesh/6:7110 tcp:mesh:7024 tcp:mesh/6:7024 tcp:store-private:7400 tcp:store-private/6:7400 tcp:store-private:7401 tcp:store-private/6:7401"
 	[control-gate]="tcp:control-private:7400 tcp:control-private/6:7400 tcp:control-private:7401 tcp:control-private/6:7401 tcp:mesh:7400 tcp:mesh/6:7400 tcp:mesh:7401 tcp:mesh/6:7401"
@@ -278,6 +281,9 @@ for wildcard in EDGE_IPV4=0.0.0.0 EDGE_IPV6=::; do
 	fi
 	timeout 120 docker compose down --volumes --timeout 10 2>&1 | tail -n 3 || true
 done
+
+. scripts/compose-acme-test.sh
+acme_refusals
 
 # smtp_talk <host> <port> <line>...: an SMTP/LMTP client in bash. It reads
 # the greeting, then sends each line and prints the server's reply to it
@@ -550,7 +556,8 @@ check_listeners() {
 			bad=$((bad + 1))
 		fi
 	done
-	if [ "$n" = 0 ]; then
+	# Without a challenge edge-acme has at most the socket of Docker's DNS.
+	if [ "$n" = 0 ] && [ "$s" != edge-acme ]; then
 		fail "$t: $s has no listening socket"
 	elif [ "$bad" = 0 ]; then
 		pass "$t: $s: $n listening sockets: exactly [${planned[*]}], and $lo on loopback"
@@ -708,18 +715,20 @@ for s in "${expected_services[@]}"; do
 	$ok && pass "test 9: $s on [$got] with its fixed addresses"
 	ports=$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$c" |
 		jq -r 'to_entries[]? | .key as $k | .value[] | "\(.HostIp) \(.HostPort) \($k)"' | sort | xargs)
-	if [ "$s" = edge-postfix ]; then
-		want_ports="$EDGE_IPV4 25 25/tcp"
+	if [ "$s" = edge-postfix ] || [ "$s" = edge-acme ]; then
+		port=25
+		[ "$s" = edge-postfix ] || port=443
+		want_ports="$EDGE_IPV4 $port $port/tcp"
 		if [ "$public_v6" = true ]; then
-			want_ports=$(printf '%s\n' "$want_ports" "$EDGE_IPV6 25 25/tcp" | sort | xargs)
+			want_ports=$(printf '%s\n' "$want_ports" "$EDGE_IPV6 $port $port/tcp" | sort | xargs)
 		fi
 		if [ "$ports" = "$want_ports" ]; then
-			pass "test 9: edge-postfix publishes only $ports"
+			pass "test 9: $s publishes only $ports"
 		else
-			fail "test 9: edge-postfix publishes [$ports], want [$want_ports]"
+			fail "test 9: $s publishes [$ports], want [$want_ports]"
 		fi
 	elif [ -n "$ports" ]; then
-		fail "test 9: $s publishes [$ports]; only edge-postfix may publish"
+		fail "test 9: $s publishes [$ports]; only edge-postfix and edge-acme may publish"
 	fi
 done
 
@@ -1105,6 +1114,7 @@ else
 fi
 
 edge_checks
+acme_checks
 
 gate_checks
 
@@ -1193,4 +1203,4 @@ if [ "$failed" != 0 ]; then
 	echo "FAIL compose-test: $failed failure(s)" >&2
 	exit 1
 fi
-echo "ok   compose-test: tests 6, 8-13, 14, 14b, 15–22 passed"
+echo "ok   compose-test: tests 6, 8-13, 14, 14b, 15–23 passed"

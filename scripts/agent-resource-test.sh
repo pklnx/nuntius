@@ -41,7 +41,7 @@ cleanup_agent_resource() {
   fi
  fi
  for item in "${agent_volumes[@]}"; do timeout 20 docker volume rm "$item" >/dev/null 2>&1 || result=1; done
- for item in agent-test agent-native-supervisor agent-resource-probe refusal.log cancel.log restored.log refusal-state.json cancel-state.json restored-state.json; do [ ! -f "$agent_tmp/$item" ] || unlink "$agent_tmp/$item"; done
+ for item in agent-test agent-native-supervisor agent-resource-probe refusal.log cancel.log upgrade.log restored.log refusal-state.json cancel-state.json upgrade-state.json restored-state.json; do [ ! -f "$agent_tmp/$item" ] || unlink "$agent_tmp/$item"; done
  rmdir "$agent_tmp" || result=1
  [ "$original_result" = 0 ] || result=$original_result
  exit "$result"
@@ -116,7 +116,7 @@ docker create --name "$agent" --pull never --network "${AGENT_PROJECT}_control-p
  --user 65532:65532 --group-add 1000 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
  --entrypoint /agent-native-supervisor --env NUNTIUS_AGENT_NATIVE=1 --env AGENT_NATIVE_PHASE="$phase" \
  --env AGENT_EDGE_PRIVATE="$edge_ip" --env AGENT_CONTROL_PREFIX="$control_net" --env AGENT_EDGE_PREFIX="$edge_net" --env AGENT_STORE_PREFIX="$store_net" --env AGENT_MESH_PREFIX="$mesh_net" \
- --memory 64m --memory-swap 64m --cpus 1 --pids-limit 64 --env GOMEMLIMIT=24MiB --env GOMAXPROCS=1 \
+ --memory 96m --memory-swap 96m --cpus 1 --pids-limit 64 --env GOMEMLIMIT=24MiB --env GOMAXPROCS=1 \
  -v "$agent_tmp/agent-native-supervisor:/agent-native-supervisor:ro" -v "$agent_tmp/agent-resource-probe:/agent-resource-probe:ro" \
  -v "$agent_prefix-identity:/var/lib/nuntius/agent-identity" -v "$agent_prefix-journal:/var/lib/nuntius/agent-journal" \
  -v "$agent_prefix-staging:/var/lib/nuntius/agent-staging" -v "$agent_prefix-token:/var/lib/nuntius/agent-token:ro" \
@@ -130,7 +130,7 @@ agent_containers+=("$agent")
 docker network connect --ip "$agent_edge" "${AGENT_PROJECT}_edge-private" "$agent"
 docker network connect --ip "$agent_store" "${AGENT_PROJECT}_store-private" "$agent"
 # Assert the actual agent has only its three private networks and no widened privilege.
-docker inspect "$agent" | jq -e --arg p "$AGENT_PROJECT" '.[0] | (.NetworkSettings.Networks|keys|sort)==([$p+"_control-private",$p+"_edge-private",$p+"_store-private"]|sort) and .HostConfig.Memory==67108864 and .HostConfig.MemorySwap==67108864 and .HostConfig.PidsLimit==64 and .HostConfig.NanoCpus==1000000000 and .HostConfig.Privileged==false and .HostConfig.ReadonlyRootfs==true and (.HostConfig.CapAdd==null) and .HostConfig.CapDrop==["ALL"] and .Config.User=="65532:65532"' >/dev/null
+docker inspect "$agent" | jq -e --arg p "$AGENT_PROJECT" '.[0] | (.NetworkSettings.Networks|keys|sort)==([$p+"_control-private",$p+"_edge-private",$p+"_store-private"]|sort) and .HostConfig.Memory==100663296 and .HostConfig.MemorySwap==100663296 and .HostConfig.PidsLimit==64 and .HostConfig.NanoCpus==1000000000 and .HostConfig.Privileged==false and .HostConfig.ReadonlyRootfs==true and (.HostConfig.CapAdd==null) and .HostConfig.CapDrop==["ALL"] and .Config.User=="65532:65532"' >/dev/null
 }
 # Every gate sees only its own material read-only and its status volume.
 for role in edge store; do
@@ -148,6 +148,21 @@ docker create --name "$consumer" --pull never --network none --user 65532:65532 
 agent_containers+=("$consumer")
 timeout 40 docker start -a "$consumer"
 [ "$(docker inspect -f '{{.State.ExitCode}} {{.State.OOMKilled}}' "$consumer")" = '0 false' ]
+}
+
+# Between two agents: check the kick set the last one left, then prepare the
+# journal for the next one (BenchmarkAgentNativeRevocation).
+run_revocation() {
+ step="$agent_prefix-revocation-$1"
+docker create --name "$step" --pull never --network none --user 65532:65532 \
+ --cap-drop ALL --security-opt no-new-privileges:true --read-only --memory 128m --pids-limit 32 \
+ --env NUNTIUS_AGENT_NATIVE=1 --env AGENT_NATIVE_REVOCATION="$1" --env GOMEMLIMIT=80MiB --env GOMAXPROCS=1 \
+ --entrypoint /agent-test -v "$agent_tmp/agent-test:/agent-test:ro" \
+ -v "$agent_prefix-journal:/var/lib/nuntius/agent-journal" \
+ "$AGENT_IMAGE" -test.run '^$' -test.bench '^BenchmarkAgentNativeRevocation$' -test.benchtime=1x -test.timeout=30s -test.v >/dev/null
+agent_containers+=("$step")
+timeout 40 docker start -a "$step"
+[ "$(docker inspect -f '{{.State.ExitCode}} {{.State.OOMKilled}}' "$step")" = '0 false' ]
 }
 
 # Wait for an actual controller event. Terminate only this log follower after
@@ -208,6 +223,20 @@ capture_agent cancel 0
 wait_marker 'native-agent-stream-end mode=2 client_closed=true'
 # The interrupted newer role must leave the preceding exact G/bytes consumable.
 run_consumer cancelled
+# The next agent finds a published replica and a journal without a revocation
+# record. G changes every user, so its kick set has 20,000 entries. The agent is
+# then stopped inside the next G, like the one before.
+run_revocation strip
+create_agent upgrade
+docker start "$agent" >/dev/null
+wait_marker native-agent-upgrade-ready
+docker kill --signal=USR1 "$agent" >/dev/null
+wait_marker native-agent-partial-staged "$agent"
+timeout 20 docker stop -t 10 "$agent" >/dev/null
+capture_agent upgrade 0
+wait_marker 'native-agent-stream-end mode=3 client_closed=true'
+# The last agent reads and writes a kick set at its bound.
+run_revocation bound
 create_agent restored
 docker start "$agent" >/dev/null
 controller_exit=$(timeout 120 docker wait "$controller") || controller_exit=timeout
@@ -220,5 +249,6 @@ fi
 run_consumer restored
 timeout 20 docker stop -t 10 "$agent" >/dev/null
 capture_agent restored 0
-jq -s -e 'length==3 and .[0].pending==.[0].g and .[1].pending==0 and .[2].pending==0 and .[1].g>=.[0].g and .[2].g>.[1].g and .[1].store_counter>=.[0].store_counter and .[1].edge_counter>=.[0].edge_counter and .[2].store_counter>.[1].store_counter and .[2].edge_counter>.[1].edge_counter and .[1].replica_sha256!=.[2].replica_sha256' "$agent_tmp/refusal-state.json" "$agent_tmp/cancel-state.json" "$agent_tmp/restored-state.json" >/dev/null
-echo 'ok native agent: maximum roles, real fsync, RO refusal/retry, due TLS renewal, slow timeout/retry, partial cancellation/restart, exact shared consumer,64MiB/1CPU/pids64 per process'
+run_revocation check
+jq -s -e 'length==4 and .[0].pending==.[0].g and .[1].g>=.[0].g and .[1].store_counter>=.[0].store_counter and .[1].edge_counter>=.[0].edge_counter and all(range(1;4) as $i | .[$i].pending==0; .) and all(range(2;4) as $i | .[$i].g>.[$i-1].g and .[$i].store_counter>.[$i-1].store_counter and .[$i].edge_counter>.[$i-1].edge_counter and .[$i].replica_sha256!=.[$i-1].replica_sha256; .)' "$agent_tmp/refusal-state.json" "$agent_tmp/cancel-state.json" "$agent_tmp/upgrade-state.json" "$agent_tmp/restored-state.json" >/dev/null
+echo 'ok native agent: maximum roles, real fsync, RO refusal/retry, due TLS renewal, slow timeout/retry, partial cancellation/restart, every user revoked per G, journal without a revocation record, full kick set, exact shared consumer,96MiB/1CPU/pids64 per process'

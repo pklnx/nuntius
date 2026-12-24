@@ -125,6 +125,24 @@ func checkState(e Envelope) error {
 	return nil
 }
 
+// checkChallenge admits the fields of a challenge by size and form. What its
+// certificates say is the agent's and the responder's check (Challenge.Certs).
+func checkChallenge(c *Challenge) error {
+	if c.Epoch < 1 || !validTime(c.Expires) || len(c.Key) > MaxKey || len(c.Certificates) < 1 || len(c.Certificates) > MaxNames {
+		return ErrInvalid
+	}
+	for i, v := range c.Certificates {
+		if i > 0 && c.Certificates[i-1].Name >= v.Name || len(v.DER) > base64.StdEncoding.EncodedLen(MaxChallengeDER) || !validHash(v.Digest) {
+			return ErrInvalid
+		}
+		b, err := base64.StdEncoding.Strict().DecodeString(v.DER)
+		if err != nil || len(b) > MaxChallengeDER || base64.StdEncoding.EncodeToString(b) != v.DER || hash(b) != v.Digest {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
 // encode checks field admission before JSON allocation. Its schema has no
 // unbounded fields; the final encoded byte check is still authoritative.
 func encode(e Envelope) ([]byte, error) {
@@ -148,15 +166,11 @@ func encode(e Envelope) ([]byte, error) {
 		}
 	}
 	if c := e.Challenge; c != nil {
-		if c.Epoch < 1 || !validTime(c.Expires) || len(c.Key) > MaxKey || len(c.Certificates) < 1 || len(c.Certificates) > MaxNames {
-			return nil, ErrInvalid
+		if err := checkChallenge(c); err != nil {
+			return nil, err
 		}
-		for i, v := range c.Certificates {
-			if !slices.Contains(e.Names, v.Name) || i > 0 && c.Certificates[i-1].Name >= v.Name || len(v.DER) > base64.StdEncoding.EncodedLen(MaxChallengeDER) || !validHash(v.Digest) {
-				return nil, ErrInvalid
-			}
-			b, err := base64.StdEncoding.Strict().DecodeString(v.DER)
-			if err != nil || len(b) > MaxChallengeDER || base64.StdEncoding.EncodeToString(b) != v.DER || hash(b) != v.Digest {
+		for _, v := range c.Certificates {
+			if !slices.Contains(e.Names, v.Name) {
 				return nil, ErrInvalid
 			}
 		}

@@ -183,7 +183,7 @@ func newServerRemoveCmd(o options) *cobra.Command {
 func newServerListCmd(o options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "List the servers: roles, joined, removed and the agent certificate's expiry",
+		Short: "List the servers: roles, store state, joined, removed and the agent certificate's expiry",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -205,14 +205,25 @@ func newServerListCmd(o options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			stores, err := e.st.ListStores(ctx)
+			if err != nil {
+				return err
+			}
+			states := map[string]string{}
+			for _, s := range stores {
+				states[s.Server] = s.State
+			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tROLES\tJOINED\tREMOVED\tAGENT CERTIFICATE EXPIRES")
+			fmt.Fprintln(w, "NAME\tROLES\tSTORE\tJOINED\tREMOVED\tAGENT CERTIFICATE EXPIRES")
 			for _, s := range servers {
-				agent := "-"
+				agent, state := "-", "-"
+				if v, ok := states[s.Name]; ok && s.RemovedAt == nil {
+					state = v
+				}
 				if t, ok := expiry[s.ID]; ok && s.RemovedAt == nil {
 					agent = timeText(&t)
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", s.Name, strings.Join(s.Roles, ","), timeText(s.JoinedAt), timeText(s.RemovedAt), agent)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, strings.Join(s.Roles, ","), state, timeText(s.JoinedAt), timeText(s.RemovedAt), agent)
 			}
 			return w.Flush()
 		},

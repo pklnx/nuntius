@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/pklnx/nuntius/internal/config"
 	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/join"
+	"github.com/pklnx/nuntius/internal/store"
 	"github.com/pklnx/nuntius/internal/store/storetest"
 )
 
@@ -83,6 +86,55 @@ func TestServerAddPrintsOneToken(t *testing.T) {
 	}
 	if _, err := join.ParseToken(strings.TrimSpace(tokOut)); err != nil || strings.TrimSpace(tokOut) == lines[0] {
 		t.Errorf("server token: %q, %v", tokOut, err)
+	}
+}
+
+// The column STORE shows the state of a server's store: "-" without a store and
+// for a removed server.
+func TestServerListShowsStoreState(t *testing.T) {
+	deployment(t)
+	ctx := t.Context()
+	st, err := store.Open(ctx, os.Getenv(config.EnvDatabaseURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	mesh := []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")}
+	for i, name := range []string{"bare", "edge", "joins", "runs", "gone"} {
+		role := "store"
+		if name == "edge" {
+			role = "edge"
+		}
+		if _, err := st.CreateServer(ctx, name, []string{role}); err != nil {
+			t.Fatal(err)
+		}
+		if i < 2 {
+			continue
+		}
+		if err := st.ConfigureServer(ctx, name, store.DesiredConfig{StoreIPv4: netip.AddrFrom4([4]byte{10, 20, 0, byte(i)}), Mesh: mesh}); err != nil {
+			t.Fatal(err)
+		}
+		if name == "joins" {
+			continue
+		}
+		if err := st.SetStoreState(ctx, name+".store.nuntius.internal", store.StoreActive); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := execute(ctx, options{}, "server", "remove", "gone"); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := execute(ctx, options{}, "server", "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		fields := strings.Fields(line)
+		got[fields[0]] = fields[2]
+	}
+	if want := map[string]string{"NAME": "STORE", "bare": "-", "edge": "-", "joins": "joining", "runs": "active", "gone": "-"}; !maps.Equal(got, want) {
+		t.Errorf("store states %v, want %v in\n%s", got, want, out)
 	}
 }
 
@@ -205,8 +257,11 @@ func TestSecretsCommands(t *testing.T) {
 // listens again.
 func TestServeWritesTheGateBundleBeforeReady(t *testing.T) {
 	gate := deployment(t)
-	if g, err := gatebundle.ReadGeneration(gate); err != nil || g != 1 {
-		t.Fatalf("after the first start: generation %d, %v", g, err)
+	// The writer may write once more after ready, when the publisher issued new
+	// lists. So the numbers are compared, not fixed.
+	first, err := gatebundle.ReadGeneration(gate)
+	if err != nil || first == 0 {
+		t.Fatalf("after the first start: generation %d, %v", first, err)
 	}
 	if _, err := gatebundle.Read(gate); err != nil {
 		t.Fatal(err)
@@ -223,7 +278,7 @@ func TestServeWritesTheGateBundleBeforeReady(t *testing.T) {
 	if seen != nil {
 		t.Errorf("the bundle when serve was ready: %v", seen)
 	}
-	if g, err := gatebundle.ReadGeneration(gate); err != nil || g != 2 {
-		t.Errorf("generation %d, %v, want 2", g, err)
+	if g, err := gatebundle.ReadGeneration(gate); err != nil || g <= first {
+		t.Errorf("generation %d, %v, want above %d", g, err, first)
 	}
 }

@@ -150,6 +150,32 @@ func desiredWriterCounts(t *testing.T, d *testDB) [2]int64 {
 	return n
 }
 
+// reportHealthy makes the source clean at the next G and stores the healthy
+// report of the server's store at that G, as control would.
+func reportHealthy(t *testing.T, d *testDB, server string) {
+	t.Helper()
+	exec(t, d.conn, `UPDATE desired_state_head SET generation=generation+1,published_revision=data_revision,published_at=now()`)
+	exec(t, d.conn, `INSERT INTO agent_status(server_id,role,received_at,generation,successful_generation,healthy,error_code,digest)
+ SELECT s.id,'store',now(),h.generation,h.generation,true,'',decode(repeat('00',32),'hex') FROM servers s,desired_state_head h WHERE s.name=$1`, server)
+	exec(t, d.conn, `INSERT INTO agent_component_status(server_id,role,component,written_generation,applied_generation,local_counter,digest,healthy)
+ SELECT s.id,'store',c,h.generation,h.generation,1,decode(repeat('00',32),'hex'),true FROM servers s,desired_state_head h,unnest(ARRAY['store-gate','dovecot']) c WHERE s.name=$1`, server)
+}
+
+// activateStore is the agent API's activation without its certificate check.
+func activateStore(ctx context.Context, d *testDB, server string) error {
+	return d.st.PKIWriteChanged(ctx, "store.activate", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, bool, error) {
+		sv, err := tx.LockServer(ctx, server, true)
+		if err != nil {
+			return "", nil, false, err
+		}
+		_, cause, err := tx.ActivateStore(ctx, sv.ID, 64)
+		if err == nil && cause != "" {
+			err = errors.New(cause)
+		}
+		return server, nil, true, err
+	})
+}
+
 func TestDesiredWriterCategoryAtomicity(t *testing.T) {
 	addr := func(local string) store.Address { return store.Address{LocalPart: local, Domain: "example.org"} }
 	configured := store.DesiredConfig{StoreIPv4: netip.MustParseAddr("10.20.0.2"), Mesh: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")}}
@@ -224,6 +250,7 @@ func TestDesiredWriterCategoryAtomicity(t *testing.T) {
 		{"active-store-address", func(ctx context.Context, d *testDB, _ fixture) error {
 			return d.st.ConfigureServer(ctx, "srv4", store.DesiredConfig{StoreIPv4: netip.MustParseAddr("10.20.0.3"), Mesh: configured.Mesh})
 		}},
+		{"store-activation", func(ctx context.Context, d *testDB, _ fixture) error { return activateStore(ctx, d, "srv4") }},
 		{"pki-audited", func(ctx context.Context, d *testDB, f fixture) error {
 			return d.st.PKIWrite(ctx, "fixture.join", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, error) {
 				return "srv2", nil, tx.SetServerJoined(ctx, f.srv2, time.Now())
@@ -237,6 +264,10 @@ func TestDesiredWriterCategoryAtomicity(t *testing.T) {
 			if tc.name == "active-store-address" {
 				must(t, d.st.ConfigureServer(context.Background(), "srv4", configured))
 				must(t, d.st.SetStoreState(context.Background(), "srv4.store.nuntius.internal", store.StoreActive))
+			}
+			if tc.name == "store-activation" {
+				must(t, d.st.ConfigureServer(context.Background(), "srv4", configured))
+				reportHealthy(t, d, "srv4")
 			}
 			before, counts := desiredWriterSnapshot(t, d), desiredWriterCounts(t, d)
 			notifications := connect(t, d.url)
@@ -359,7 +390,7 @@ func TestDesiredUnauditedWriterRollbackAndExclusions(t *testing.T) {
 }
 
 func TestDesiredWritersLockBeforeBusinessRowsAndCRL(t *testing.T) {
-	for _, kind := range []string{"ordinary", "active-store-address", "pki-audited", "pki-transaction", "bootstrap"} {
+	for _, kind := range []string{"ordinary", "active-store-address", "store-activation", "pki-audited", "pki-transaction", "bootstrap"} {
 		t.Run(kind, func(t *testing.T) {
 			d := newTestDB(t)
 			ctx, cancel := context.WithTimeout(context.Background(), testwait.Limit(t))
@@ -367,10 +398,15 @@ func TestDesiredWritersLockBeforeBusinessRowsAndCRL(t *testing.T) {
 			_, err := d.st.CreateServer(ctx, "edge-one", []string{"edge"})
 			must(t, err)
 			configured := store.DesiredConfig{StoreIPv4: netip.MustParseAddr("10.20.0.2"), Mesh: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")}}
-			if kind == "active-store-address" {
+			if kind == "active-store-address" || kind == "store-activation" {
 				_, err := d.st.CreateServer(ctx, "store-one", []string{"store"})
 				must(t, err)
 				must(t, d.st.ConfigureServer(ctx, "store-one", configured))
+			}
+			if kind == "store-activation" {
+				reportHealthy(t, d, "store-one")
+			}
+			if kind == "active-store-address" {
 				must(t, d.st.SetStoreState(ctx, activeGate, store.StoreActive))
 			}
 			ss, err := d.st.LockSecrets(ctx, true, shortTimeout)
@@ -386,6 +422,8 @@ func TestDesiredWritersLockBeforeBusinessRowsAndCRL(t *testing.T) {
 				case "active-store-address":
 					configured.StoreIPv4 = netip.MustParseAddr("10.20.0.3")
 					done <- d.st.ConfigureServer(ctx, "store-one", configured)
+				case "store-activation":
+					done <- activateStore(ctx, d, "store-one")
 				case "pki-audited":
 					done <- d.st.PKIWrite(ctx, "fixture.join", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, error) {
 						sv, err := tx.LockServer(ctx, "edge-one", true)

@@ -2,10 +2,11 @@
 
 `nuntius agent` joins a server and publishes its validated role files. It needs
 neither a database URL nor a KEK. It reloads edge and store Dovecot through their
-doveadm API sockets (pklnx/nuntius#40, "Dovecot apply messages" below) but does not
-activate a store. It reports to control what each component has applied and
-whether it is healthy ("Health messages" below). See the [agent contract](../development/agent.md) for the exact files,
-permissions and resource limits.
+doveadm API sockets (pklnx/nuntius#40, "Dovecot apply messages" below). It reports
+to control what each component has applied and whether it is healthy ("Health
+messages" below). Control makes a store active after its first healthy report
+("Store activation" below). See the [agent contract](../development/agent.md) for
+the exact files, permissions and resource limits.
 
 Prepare separate private identity, journal and staging volumes owned by uid65532,
 mode0700. Give the agent only the role output volumes it manages. Dovecot output
@@ -95,21 +96,24 @@ time. Control checks an address only against its own `NUNTIUS_MESH_PREFIXES`, no
 against the edges.
 
 - If the agent's `--mesh-net` does not contain the address of an active store, the
-  agent refuses the whole publication (`agent publication refused`). That edge then
-  takes no updates **for any store**: new mailboxes are unknown there and their mail
-  is rejected, and changed passwords and disabled mailboxes do not arrive.
+  agent refuses the whole publication. It logs WARN `store gate address outside
+  --mesh-net: this edge takes no update` with `store` and `address`, once until the
+  cause changes. That edge then takes no updates **for any store**: new mailboxes are
+  unknown there and their mail is rejected, and changed passwords and disabled
+  mailboxes do not arrive.
 - If only the gate's `--mesh-net` does not contain it, the gate refuses the new
-  route file, for every store. While it runs, it keeps its old routes. After a
-  restart it has none, and that edge reaches **no store**. The agent waits for the
-  gate (`agent not ready`), so this edge takes no other updates either: no new
-  mailboxes, changed passwords or disabled mailboxes.
+  route file, for every store. The gate logs WARN `generation N refused:
+  egress.json: listener I: the remote is outside the mesh subnet`. While it runs,
+  it keeps its old routes. After a restart it has none, and that edge reaches **no
+  store**. The agent waits for the gate, so this edge takes no other updates either:
+  no new mailboxes, changed passwords or disabled mailboxes.
 
 Correct the address, or the edge's `--mesh-net`, to end this. The gate and the
 agent read `--mesh-net` only at start.
 
 **Correct a wrong address** with the same command. This also works for an active
-store with mailboxes. Always give every address the store has, also those that do
-not change:
+store with mailboxes. Give every address the store has, for every store, also those
+that do not change:
 
 ```sh
 nuntius server configure mail-one --store-gate-ipv4 172.29.8.31 --store-gate-ipv6 fd00:8::30
@@ -153,6 +157,41 @@ step 2 until the edges have applied step 3; mail waits on the edges.
 to only one store: move the first store to a free third address, then the second
 store to the first one's old address, then the first store to the second one's old
 address. Both stores are unreachable for part of that time.
+
+## Store activation
+
+A new store is `joining`: it has no route, and `mailbox add` does not choose it. It
+becomes `active` by itself when its agent reports that the store gate and Dovecot
+are healthy and run the current publication. There is no command for it. Check the
+column `STORE` of `./nuntius server list`.
+
+Control then logs INFO `store activated` with `server`, `gate` and `generation`. The
+next publication carries the store's route to every edge.
+
+If a healthy report does not activate the store, control logs `store not activated`
+with a `cause`. The agent repeats its report every 30 seconds, and control tries
+again each time. An INFO line clears by itself; if it repeats for some minutes, look
+at the cause:
+
+| `cause` | What to do |
+| --- | --- |
+| `not_current`, `not_healthy` | Normal after a change: a new publication is on its way. If it stays, look for `desired state not ready` in control's log and at the agent's health messages |
+| `busy`, `lock_timeout`, `timeout` | Control or its database is slow or busy |
+| `already_active`, `canceled` | Nothing |
+| `component_missing` (WARN) | The store gate or Dovecot is missing from the report, not healthy or behind: see "Health messages" |
+| `store_limit` (WARN) | 64 stores are active, and a publication cannot carry more. The store stays `joining` until you remove a server with an active store (`server remove`; its mailboxes must be gone first) |
+| `no_route` (WARN) | Run `server configure` with the store's address |
+| `forbidden` (WARN) | The server was removed |
+| `store_rows`, `failed` (WARN) | Read control's and PostgreSQL's log around that time |
+
+No line at all means that no healthy report of the store arrived: read the agent's
+log.
+
+**An active store stays active**, also when it fails. There is no way back to
+`joining`. While it is down, its users cannot log in, and its mail waits on the edges
+for up to 7 days, then it bounces. `mailbox add` may still choose it; name another
+store with `--store` until it works again. To take a store away for good, use
+`server remove`; it refuses while the store has mailboxes.
 
 ## Health messages
 
@@ -208,6 +247,25 @@ The agent writes the Postfix volume on an edge and logs these on stderr with
 - `agent journal recovery required` with a file in the volume that the agent
   does not know, or a link, a wrong owner or a wrong mode: the agent overwrites
   nothing. Preserve the volume and the journal as for every recovery error.
+
+## Revocation messages
+
+The agent records which users' sessions must end after a change
+(pklnx/nuntius#42). It does not end them yet: that is the next part. Until then a
+session that is open when a password changes or a mailbox is disabled stays open.
+These lines are ERROR on stderr:
+
+- `revocation baseline lost: a kick of every proxied session is recorded`: the replica
+  volume was wiped, changed or restored from a copy, or its file cannot be read.
+  The agent cannot tell whose access changed, so it records every user.
+- `revocation kick set lost: a kick of every proxied session is recorded`:
+  `revocation-kicks.set` in the journal volume is missing or was changed.
+- `too many revoked users at once: a kick of every proxied session is recorded instead` (with
+  `group` and `limit`): more than 20,000 users wait to be disconnected.
+
+There is nothing to repair, and no session ends yet. If you did not
+restore or replace a volume, find out what did: only the agent may have the
+replica and journal volumes writable. Restore a journal volume only as a whole.
 
 ## Dovecot apply messages
 

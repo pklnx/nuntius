@@ -1,7 +1,8 @@
 # Agent publication primitives
 
 The [agent command](agent.md) consumes these primitives, applies the Dovecot sets
-and reports what it observed; store activation is pklnx/nuntius#43.
+and reports what it observed; control activates a store after a healthy report
+([Store activation](agent-api.md#store-activation)).
 
 This is #98 part 3 (#135). It supplies local observation and durable file
 primitives. The desired-state API, agent command, publisher, role renderers,
@@ -132,7 +133,7 @@ floors and refuse conflicting state. Existing control publication recovery and
 watcher contracts remain required. Native image/Compose tests check actual
 socket ownership, intended-only mounts, RO consumers and status polling with
 accepted/stalled forwarding sessions. Existing gate 32 MiB/GOMEMLIMIT 24 MiB/GOMAXPROCS 2/pids64
-limits stay unchanged; future agent 64 MiB/GOMEMLIMIT 40 MiB/GOMAXPROCS 1/pids64 remains planned.
+limits stay unchanged; future agent 96 MiB/GOMEMLIMIT 24 MiB/GOMAXPROCS 1/pids64 remains planned.
 
 All five architecture security properties remain binding: no relay/nopassword
 change; no mailbox/group projection change; forwarding failures still defer

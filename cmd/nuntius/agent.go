@@ -38,7 +38,7 @@ func newAgentCmd() *cobra.Command {
 }
 
 // Bound managed heap/runtime slack to leave room for staged/replacement file
-// pages and the charged native observer inside the 64 MiB budget. This soft target
+// pages and the charged native observer inside the 96 MiB budget. This soft target
 // is not a cgroup guarantee; the full native workload remains the acceptance gate.
 // Respect a lower operator memory budget; exactly one Go worker is supported.
 func configureAgentRuntime() {

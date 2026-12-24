@@ -7,7 +7,7 @@ The [agent publication primitives](agent-primitives.md) document the private gat
 status socket, durable counter reservations and journal/file recovery contract.
 
 The [agent command](agent.md) and [operator provisioning guide](../operations/agent.md)
-describe private bootstrap, role publication and the remaining activation boundary.
+describe private bootstrap, role publication and how a store becomes active.
 
 The [stock Dovecot reload measurement](dovecot-reload.md) records how a
 `doveadm reload` behaves within the container limits (#37).
@@ -144,8 +144,9 @@ tokens (#96 part 2), with foreign keys to `servers`.
 
 [Public mail TLS state](public-tls.md) describes the state, the ACME worker and what
 control answers each edge; [the operator page](../operations/tls.md) describes the
-`tls` commands. The template does not switch the worker on yet, and there is no
-asking agent and no public mail listener.
+`tls` commands. The [ACME responder](public-tls.md#the-acme-responder) (`edge-acme`)
+is in the template and waits for challenges. The template does not switch the worker
+on yet, and there is no asking agent and no public mail listener.
 
 ## Control secrets
 
@@ -309,8 +310,9 @@ locked state above.
   stores hold mailboxes (moves come in 1.1.0). A mailbox insert reads the
   server row `FOR SHARE` (T7), so it either commits first and is counted,
   or waits and is then refused. The row is kept, for the lists.
-- **`./nuntius server list`** shows name, roles, joined, removed and the expiry
-  of the agent certificate, and no secret.
+- **`./nuntius server list`** shows name, roles, the state of the store
+  (`joining`, `active`, or `-` without a store and for a removed server), joined,
+  removed and the expiry of the agent certificate, and no secret.
 
 ### Certificates and revocation lists
 
@@ -519,7 +521,8 @@ write), and the hash never appears in an audit row, an output or an error.
   whose server is removed between the choice and the insert makes it exit
   1 ("the store's server was removed; try again") without adding the
   mailbox. A mailbox never moves in 0.2.0; servers and stores are added by
-  `server add` and the store activation of later tickets.
+  `server add` and `server configure`; a store becomes active after its first
+  healthy report ([Store activation](agent-api.md#store-activation)).
 
 
 ## Wrapper
@@ -753,9 +756,10 @@ make image-scripts-test           # check-source, source-listing.sh, nuntius-sog
 ### The Compose template
 
 [`docker-compose.yml`](../../docker-compose.yml) holds every role, one
-profile each (architecture section 7); with
-`COMPOSE_PROFILES=control,edge,store,filter,groupware` it is the template
-"all roles on one server": 14 containers, plus the one-shot
+profile each (architecture section 7), and `edge-acme` a profile of its own,
+`acme`, for a server that gets its certificates from Let's Encrypt; with
+`COMPOSE_PROFILES=control,edge,acme,store,filter,groupware` it is the template
+"all roles on one server": 19 containers, plus the one-shot
 `edge-addresses`, which exits once it has checked the edge addresses. It
 needs Docker Engine 28 or later (the gateway mode `isolated`): Engine 27
 refuses to create the networks, and 26 or older creates them without the
@@ -785,17 +789,20 @@ replica with `scripts/edge-bootstrap-test.sh`
 | Role | Containers | Network (internal) |
 |---|---|---|
 | control | `nuntius`, `postgres`, `valkey`, `control-unbound` | `control-private` |
-| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge` | `edge-private`; `edge-postfix` also on `edge-public`, the only network with a way out; `nuntius-edge` on none (Unix sockets only) |
+| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-acme` | `edge-private`; `edge-postfix` also on `edge-public`, the only network with a way out; `edge-acme` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
 | store | `store-dovecot` | `store-private` |
 | filter | `filter-rspamd`, `filter-clamd`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy |
 | groupware | `groupware-sogo`, `groupware-memcached` | `groupware-private` |
+| control, edge, store | `control-gate`, `edge-gate`, `store-gate` | the role's private network and `mesh` |
 
-- **Only port 25 is published**, to `EDGE_IPV4` and `EDGE_IPV6`; outbound
+- **Only ports 25 and 443 are published**, to `EDGE_IPV4` and `EDGE_IPV6`:
+  25 by `edge-postfix`, 443 by `edge-acme`, which listens there only while an
+  ACME challenge is open. Without the profile `acme`, only 25. Outbound
   mail is SNATed to them. A wildcard there (`0.0.0.0`, `::` or another
   spelling of them) is refused by
   [`deploy/edge/check-edge-addresses.sh`](../../deploy/edge/check-edge-addresses.sh),
   in two places. On `up`, the one-shot `edge-addresses` runs it, and
-  `edge-postfix` starts only after it exited 0, so a refused `up`
+  `edge-postfix` and `edge-acme` start only after it exited 0, so a refused `up`
   publishes nothing; it leaves `edge-postfix` Created with the wildcard
   in its port bindings. A start that skips that dependency (`docker
   compose restart`, `docker start`, `up --no-deps`) reaches the second
@@ -804,7 +811,9 @@ replica with `scripts/edge-bootstrap-test.sh`
   attempt): docker-proxy can briefly accept a TCP handshake, but nothing
   in the container listens and no data is handled (measured: 8 of 6468
   probes accepted, no `220` banner). After a refusal, fix `.env`, then
-  run `docker compose rm -f edge-postfix` and `up` again. The check is in
+  run `docker compose rm -f edge-postfix edge-acme` and `up` again.
+  `edge-acme`'s image has no shell; its command makes the same check on the
+  addresses in `--published` and exits 64. The check is in
   Compose and not in `./nuntius`, because `./nuntius` never starts the edge role.
 - **The host cannot reach the internal networks:** their bridges use the
   gateway mode `isolated` and have no host address, so host processes
@@ -862,14 +871,14 @@ start with `EDGE_IPV4=0.0.0.0` and then `EDGE_IPV6=::` must fail in
 `edge-addresses` without `edge-postfix` ever running, and a `docker
 start` of the `edge-postfix` that the refusal left behind must exit 1 on
 its own check, before Postfix (test 14). Then:
-exactly the 18 planned containers, each with a healthcheck and healthy, the guard
+exactly the 19 planned containers, each with a healthcheck and healthy, the guard
 exited 0, and an olefy scan (test 6); every listening socket either on
 loopback or exactly one of the container's planned listeners (protocol,
 address and port), each planned one present, none on 8080/9090 in Dovecot, read by a
 helper container in the container's network namespace (test 8); the
 networks, their gateway mode `isolated`, no host address in them, no host
 reach to rspamd, clamd, olefy or memcached while a container on the
-network reaches them, the fixed addresses and the only published port,
+network reaches them, the fixed addresses and the only published ports,
 and the subnet line of
 [architecture section 7](architecture.md#7-docker), read from there
 (accepted only in its one fixed form, otherwise a failure without running
@@ -882,7 +891,10 @@ volume (test 11); the edge's `451 4.3.0` and `NO [UNAVAILABLE]` (test
 12, before `nuntius-edge` is provisioned); the edge SNAT and DNAT rules
 (test 13); and `nuntius-edge`'s boundary: who mounts its four volumes and
 how, its runtime, and its sockets as seen from inside each edge container
-(test 22, [edge service](edge-service.md), "Compose service"). At its end it stops the
+(test 22, [edge service](edge-service.md), "Compose service"); and the ACME
+responder: closed without a challenge and after its deadline, the CA's
+handshake answered and every other one refused (test 23,
+[`scripts/compose-acme-test.sh`](../../scripts/compose-acme-test.sh)). At its end it stops the
 running `edge-postfix`, which must exit 0 and not be OOM-killed (test
 14b); the other services keep running for test 7. It runs every test and
 names each failure; every helper run is bounded by a timeout. It still

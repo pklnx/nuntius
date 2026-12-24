@@ -84,6 +84,9 @@ type candidate struct {
 	// storeFiles are the digests of G's users and master, in renderedFiles'
 	// order; the report compares the volume with them.
 	storeFiles [][32]byte
+	// users is the user index of G's replica; publishReplica compares it with
+	// the replica it replaces.
+	users *edgereplica.UserIndex
 	// observed holds the gates observed in this pass.
 	observed map[Volume]bool
 }
@@ -258,7 +261,7 @@ func (a *Agent) validateRole(c *candidate, b agentprotocol.Bundle, raw []byte) e
 		if e != nil || info.Generation != uint64(g) { // #nosec G115 -- manifest validates positive signed G.
 			return ErrPublication
 		}
-		c.nonempty = info.Mailboxes > 0
+		c.nonempty, c.users = info.Mailboxes > 0, info.Users
 		if a.journal.State().NonemptyHistory && !c.nonempty {
 			return ErrRecovery
 		}
@@ -266,6 +269,7 @@ func (a *Agent) validateRole(c *candidate, b agentprotocol.Bundle, raw []byte) e
 		if e = a.acceptTrust(c, []desiredstate.Trust{tr}); e != nil {
 			return e
 		}
+		a.warnRoutes(info.Stores)
 		c.routes, e = renderRoutes(info.Stores, a.cfg.Mesh)
 		if e != nil {
 			return e

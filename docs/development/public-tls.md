@@ -2,10 +2,11 @@
 
 Control keeps the certificate for mail TLS, gets it from the ACME issuer or takes
 imports from the operator, and answers each edge what to do (pklnx/nuntius#6,
-part 1: pklnx/nuntius#97, part 2: pklnx/nuntius#98). The template does not switch
-the ACME worker on yet, no part of the agent asks, and no listener uses the
-certificate; those are later parts of pklnx/nuntius#6. How to operate it:
-[Public mail certificate](../operations/tls.md).
+part 1: pklnx/nuntius#97, part 2: pklnx/nuntius#98). The responder for the CA's
+validations (part 3: pklnx/nuntius#99) is there and has no challenge yet. The
+template does not switch the ACME worker on yet, no part of the agent asks, and no
+listener uses the certificate; those are later parts of pklnx/nuntius#6. How to
+operate it: [Public mail certificate](../operations/tls.md).
 
 ## Operator commands
 
@@ -259,3 +260,73 @@ It observes the import's real SQL lock contention, selected T/version, operator
 latencies, CPU and peak memory/OOM state. Local functional results do not certify
 native cgroup capacity. Native amd64/arm64 acceptance, infrastructure negative
 proofs, two independent implementation reviews and exact-head CI remain gates.
+
+## The ACME responder
+
+Let's Encrypt validates a name with TLS-ALPN-01 (RFC 8737): it connects to port
+443 of the name's address, and the edge must answer with a certificate that
+control made for this one validation. `nuntius acme-responder` does that in the
+container `edge-acme`, behind the Compose profile `acme`. A server that only
+imports certificates leaves the profile out and publishes no port 443.
+
+The agent (pklnx/nuntius#100) puts the challenge into the volume `edge-acme`,
+which the responder mounts read-only: `challenge.json` (0400) first, then
+`generation` (0444). Both are in a directory of uid 65532 with mode 0700. To end
+a challenge, the agent removes `challenge.json` and raises `generation`. The
+responder looks once a second.
+
+**Port 443 is closed unless a valid challenge is there.** The process then has no
+listening socket at all. It opens the port on its two fixed addresses, both or
+neither, and closes it when the challenge is removed or replaced by something it
+refuses, at the challenge's deadline, and at the latest one hour after it read
+it, so a host clock that is behind does not keep it open. Closing the port also
+closes the open connections.
+
+It accepts a challenge only if all of this is true; otherwise the port stays
+closed and the status says `challenge_refused`:
+
+- one P-256 key, and one to ten certificates of at most 4096 bytes for it;
+- each certificate has exactly one name, its own, and is no CA;
+- each has the critical `acmeIdentifier` extension with 32 bytes, and no other
+  critical extension that Go does not know.
+
+The responder does not know the configured names. Control and the agent compare
+the challenge's names with them.
+
+**What the port answers:** a handshake goes on only if the client offers exactly
+one protocol, `acme-tls/1`, and a name that has a challenge. This is checked
+before a certificate is chosen, so every other client gets a TLS alert and no
+certificate. After the handshake the connection is closed; no application data is
+read. There are at most 64 connections at once, each for at most five seconds.
+Connections are counted in the status and never logged.
+
+**Status:** `GET /status` on `/run/nuntius-acme-status/status.sock` (0600 in a
+0700 volume, `edge-acme-status`) gives one JSON object with exactly these fields:
+
+| Field | Content |
+|---|---|
+| `schema` | 1 |
+| `listening` | whether port 443 is open |
+| `order_epoch`, `challenge_id`, `expires_at` | the challenge it holds, 0 and empty without one; `challenge_id` is the digest that the agent reports to control |
+| `refusal_code` | why it does not listen: `waiting` (no challenge), `challenge_refused`, `expired`, `not_listening` (the port cannot be opened; tried again every second), `stopped`; empty while it listens |
+| `counters` | `answered` and `refused` connections since the start |
+
+**Health:** `nuntius healthcheck --acme-status-dir /run/nuntius-acme-status` is
+green when the status socket answers, also with port 443 closed, which is the
+normal state. It is red when there is no answer, and on `not_listening`.
+
+**Addresses:** `--listen` takes the container's own addresses and `--published`
+the host addresses that Docker publishes the port to. The command refuses a
+wildcard in either (exit 64), because Docker would then publish 443 on every
+interface.
+
+**What remains possible:**
+
+- `edge-acme` is on `edge-public`, like Postfix. Someone who takes over the
+  process could open connections to the outside, and could answer a validation
+  that they started themselves for a name that points to this edge. It holds no
+  mail key, no password and no path to another role.
+- Anyone can fill the 64 connections during a challenge, and the validation then
+  fails. The next try has a new challenge.
+- From 0.4.0 the HTTPS front needs port 443 of the same addresses. It then has to
+  pass `acme-tls/1` handshakes on to this responder.
