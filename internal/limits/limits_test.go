@@ -19,6 +19,7 @@ const (
 	edgeConf        = "deploy/edge/dovecot/dovecot.conf"
 	storeConf       = "deploy/store/dovecot/dovecot.conf"
 	replica         = "internal/edgereplica/format.go"
+	counts          = "internal/store/limits.go"
 	admission       = "internal/edge/admission.go"
 	gate            = "internal/gate/config.go"
 	postfixServices = "deploy/edge/postfix/master.cf"
@@ -42,10 +43,10 @@ func login(service string) string {
 // sources says where each row's value is. The expression must match exactly
 // once. The rows of the containers come from docker-compose.yml itself.
 var sources = map[string]struct{ file, expr string }{
-	"Mailboxes in one installation":                     {replica, constant("MaxMailboxes")},
-	"Aliases in one installation":                       {replica, constant("MaxAliases")},
-	"Targets of one alias":                              {replica, constant("MaxTargets")},
-	"Records in one installation":                       {replica, constant("MaxRecords")},
+	"Mailboxes in one installation":                     {counts, constant("MaxMailboxes")},
+	"Aliases in one installation":                       {counts, constant("MaxAliases")},
+	"Targets of one alias":                              {counts, constant("MaxTargets")},
+	"Records in one installation":                       {counts, constant("MaxRecords")},
 	"Active stores":                                     {replica, constant("MaxStores")},
 	"Password checks at once":                           {admission, constant("cryptoWorkers")},
 	"Password checks that wait":                         {admission, constant("maxQueuedPasswords")},

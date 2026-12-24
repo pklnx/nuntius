@@ -42,6 +42,9 @@ func (s *Store) CreateDomain(ctx context.Context, name, group string) (Domain, e
 		if err != nil {
 			return audit{}, err
 		}
+		if err := checkLimits(ctx, q, growsRows); err != nil {
+			return audit{}, err
+		}
 		d = Domain{ID: row.ID, Name: row.Name, Group: group, Active: row.Active, CreatedAt: row.CreatedAt.Time}
 		return audit{object: name, details: map[string]any{"group": group}}, nil
 	})
@@ -86,6 +89,9 @@ func (s *Store) CreateAliasDomain(ctx context.Context, name, domain string) (Ali
 			return audit{}, notFound("domain", domain)
 		}
 		if err != nil {
+			return audit{}, err
+		}
+		if err := checkLimits(ctx, q, growsRows); err != nil {
 			return audit{}, err
 		}
 		a = AliasDomain{ID: row.ID, Name: row.Name, Domain: domain, Active: row.Active, CreatedAt: row.CreatedAt.Time}

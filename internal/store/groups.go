@@ -23,6 +23,9 @@ func (s *Store) CreateGroup(ctx context.Context, name string) (Group, error) {
 		if err != nil {
 			return audit{}, err
 		}
+		if err := checkLimits(ctx, q, growsRows); err != nil {
+			return audit{}, err
+		}
 		g = Group{ID: row.ID, Name: row.Name, CreatedAt: row.CreatedAt.Time}
 		return audit{object: name}, nil
 	})

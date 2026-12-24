@@ -8,7 +8,46 @@ package db
 import (
 	"context"
 	"net/netip"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const aliasesAboveTargets = `-- name: AliasesAboveTargets :many
+SELECT a.local_part, d.name AS domain_name, count(*) AS targets
+FROM alias_targets t
+JOIN aliases a ON a.id = t.alias_id
+JOIN domains d ON d.id = a.domain_id
+GROUP BY a.id, a.local_part, d.name
+HAVING count(*) > $1::bigint
+ORDER BY d.name COLLATE "C", a.local_part COLLATE "C" NULLS FIRST
+LIMIT 10
+`
+
+type AliasesAboveTargetsRow struct {
+	LocalPart  *string
+	DomainName string
+	Targets    int64
+}
+
+func (q *Queries) AliasesAboveTargets(ctx context.Context, maxTargets int64) ([]AliasesAboveTargetsRow, error) {
+	rows, err := q.db.Query(ctx, aliasesAboveTargets, maxTargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AliasesAboveTargetsRow
+	for rows.Next() {
+		var i AliasesAboveTargetsRow
+		if err := rows.Scan(&i.LocalPart, &i.DomainName, &i.Targets); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const allocateEgressPort = `-- name: AllocateEgressPort :one
 SELECT min(p)::integer AS port FROM generate_series(20000,29996,4) p WHERE NOT EXISTS (SELECT 1 FROM stores WHERE egress_port=p)
@@ -36,6 +75,40 @@ func (q *Queries) ConflictingStoreAddress(ctx context.Context, arg ConflictingSt
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const countAliasTargets = `-- name: CountAliasTargets :one
+SELECT count(*) FROM alias_targets WHERE alias_id = $1
+`
+
+func (q *Queries) CountAliasTargets(ctx context.Context, aliasID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countAliasTargets, aliasID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPublishedRows = `-- name: CountPublishedRows :one
+SELECT (SELECT count(*) FROM mailboxes)::bigint AS mailboxes,
+	(SELECT count(*) FROM aliases)::bigint AS aliases,
+	((SELECT count(*) FROM customer_groups) + (SELECT count(*) FROM domains) + (SELECT count(*) FROM alias_domains)
+		+ (SELECT count(*) FROM alias_targets) + (SELECT count(*) FROM send_as)
+		+ (SELECT count(*) FROM servers) + (SELECT count(*) FROM stores))::bigint AS others
+`
+
+type CountPublishedRowsRow struct {
+	Mailboxes int64
+	Aliases   int64
+	Others    int64
+}
+
+// The rows that a publication carries (internal/desiredstate, recordCount),
+// without the entries of the revocation lists.
+func (q *Queries) CountPublishedRows(ctx context.Context) (CountPublishedRowsRow, error) {
+	row := q.db.QueryRow(ctx, countPublishedRows)
+	var i CountPublishedRowsRow
+	err := row.Scan(&i.Mailboxes, &i.Aliases, &i.Others)
+	return i, err
 }
 
 const desiredServerConfig = `-- name: DesiredServerConfig :one
@@ -101,6 +174,23 @@ NOTIFY nuntius_desired_state
 func (q *Queries) NotifyDesiredState(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, notifyDesiredState)
 	return err
+}
+
+const publicationHead = `-- name: PublicationHead :one
+SELECT published_at, (generation > 0 AND data_revision = published_revision)::boolean AS current
+FROM desired_state_head WHERE id
+`
+
+type PublicationHeadRow struct {
+	PublishedAt pgtype.Timestamptz
+	Current     bool
+}
+
+func (q *Queries) PublicationHead(ctx context.Context) (PublicationHeadRow, error) {
+	row := q.db.QueryRow(ctx, publicationHead)
+	var i PublicationHeadRow
+	err := row.Scan(&i.PublishedAt, &i.Current)
+	return i, err
 }
 
 const setDesiredServerConfig = `-- name: SetDesiredServerConfig :exec

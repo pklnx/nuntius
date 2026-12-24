@@ -104,6 +104,9 @@ func (t *PKITx) InsertServer(ctx context.Context, name string, roles []string) (
 	if err != nil {
 		return Server{}, err
 	}
+	if err := checkLimits(ctx, t.q, growsRows); err != nil {
+		return Server{}, err
+	}
 	return server(row), nil
 }
 
