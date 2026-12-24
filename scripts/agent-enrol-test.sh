@@ -312,17 +312,18 @@ tls_to() {
 	local starttls=()
 	[ "$1" != 587 ] || starttls=(-starttls smtp)
 	timeout 60 openssl s_client -quiet -connect "${EDGE_IPV4:?}:$1" "${starttls[@]}" \
-		-servername mail.example.org -verify_hostname mail.example.org -verify_return_error -CAfile "$tmp/ca.pem" 2>&1 || true
+		-servername mail.example.org -verify_hostname mail.example.org -verify_return_error -CAfile "$tmp/ca.pem" || true
 }
 # program <port> <line...>: IMAP or POP3. All lines go out at once; the last one
 # must end the session.
-program() { printf '%s\r\n' "${@:2}" | tls_to "$1"; }
+program() { printf '%s\r\n' "${@:2}" | tls_to "$1" 2>&1; }
 # submit <port> <line...>: SMTP. Each line waits for the reply to the one before,
-# because Postfix refuses a client that does not (554).
+# because Postfix refuses a client that does not (554) and logs what it sent. So the
+# messages of openssl must stay apart: one looks like a reply.
 submit() {
 	local port=$1 c l
 	shift
-	coproc TLS { tls_to "$port"; }
+	coproc TLS { tls_to "$port" 2>"$tmp/openssl.log"; }
 	# openssl reads the greeting of 587 itself.
 	[ "$port" = 587 ] || set -- "" "$@"
 	for c in "$@"; do
@@ -364,7 +365,7 @@ until_ok 180 "alice reads mail on 993, with the imported certificate" imap_reads
 until_ok 60 "alice logs in on 995" pop3_login || fail "995: $(program 995 QUIT)"
 for port in 465 587; do
 	until_ok 60 "alice sends on $port" sends "$port" "by$port" && until_ok 60 "the mail from $port arrives" imap_reads "by$port" ||
-		fail "$port: $(submit "$port" "EHLO probe.example.test" QUIT)"
+		fail "$port: $(submit "$port" "EHLO probe.example.test" QUIT) $(tail -n 3 "$tmp/openssl.log")"
 done
 got=$(submit 465 "EHLO probe.example.test" "AUTH PLAIN $(plain wrong)" QUIT)
 grep -q '^535 ' <<<"$got" && pass "a wrong password on 465: $(grep -m1 '^535' <<<"$got")" || fail "a wrong password on 465: $got"
