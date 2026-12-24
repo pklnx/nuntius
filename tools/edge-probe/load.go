@@ -287,7 +287,9 @@ func authClientLoop(client int, user, secret string, until time.Time, count func
 	resp := base64.StdEncoding.EncodeToString([]byte("\x00" + user + "\x00" + secret))
 	wrong := strings.HasPrefix(secret, "wrong-")
 	for id := 1; time.Now().Before(until); id++ {
-		if _, err = fmt.Fprintf(c, "AUTH\t%d\tPLAIN\tservice=imap\trip=10.81.%d.%d\tresp=%s\n", id, client, id%250+1, resp); err != nil {
+		// SMTP has no places per user (internal/edge/places.go), so every right
+		// password counts.
+		if _, err = fmt.Fprintf(c, "AUTH\t%d\tPLAIN\tservice=smtp\trip=10.81.%d.%d\tresp=%s\n", id, client, id%250+1, resp); err != nil {
 			return err
 		}
 		prefix := "\t" + strconv.Itoa(id)
