@@ -67,9 +67,20 @@ func (g *Gate) startStatus() (func(), error) {
 	if g.cfg.StatusDir == "" {
 		return func() {}, nil
 	} // explicit library/test opt-out
-	d, err := privatefile.Open(g.cfg.StatusDir)
+	stop, err := ListenStatus(g.cfg.StatusDir, g.StatusHandler(), &g.wg)
 	if err != nil {
-		return nil, errors.New("gate: status directory refused")
+		return nil, fmt.Errorf("gate: %w", err)
+	}
+	return stop, nil
+}
+
+// ListenStatus serves h on the socket status.sock (0600) in dir, a private
+// directory of this process (0700) that holds nothing else. The server's
+// goroutine ends after stop and is counted in wg.
+func ListenStatus(dir string, h http.Handler, wg *sync.WaitGroup) (stop func(), err error) {
+	d, err := privatefile.Open(dir)
+	if err != nil {
+		return nil, errors.New("status directory refused")
 	}
 	ok := false
 	defer func() {
@@ -78,38 +89,38 @@ func (g *Gate) startStatus() (func(), error) {
 		}
 	}()
 	if d.CheckNames([]string{"status.sock"}) != nil {
-		return nil, errors.New("gate: status directory refused")
+		return nil, errors.New("status directory refused")
 	}
 	if d.Lock() != nil {
-		return nil, errors.New("gate: status directory busy")
+		return nil, errors.New("status directory busy")
 	}
 	var st unix.Stat_t
 	err = unix.Fstatat(d.FD(), "status.sock", &st, unix.AT_SYMLINK_NOFOLLOW)
 	if err == nil {
 		if st.Mode&unix.S_IFMT != unix.S_IFSOCK || int(st.Uid) != os.Geteuid() || st.Mode&0o7777 != 0o600 {
-			return nil, errors.New("gate: status socket refused")
+			return nil, errors.New("status socket refused")
 		}
 		if unix.Unlinkat(d.FD(), "status.sock", 0) != nil {
-			return nil, errors.New("gate: status socket refused")
+			return nil, errors.New("status socket refused")
 		}
 	} else if !errors.Is(err, unix.ENOENT) {
-		return nil, errors.New("gate: status socket refused")
+		return nil, errors.New("status socket refused")
 	}
 	// Linux /proc anchors bind/chmod/unlink to the verified directory descriptor,
 	// including if an ancestor pathname is renamed during startup.
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: fmt.Sprintf("/proc/self/fd/%d/status.sock", d.FD()), Net: "unix"})
 	if err != nil {
-		return nil, errors.New("gate: status bind refused")
+		return nil, errors.New("status bind refused")
 	}
 	if unix.Fchmodat(d.FD(), "status.sock", 0o600, 0) != nil {
 		_ = ln.Close()
-		return nil, errors.New("gate: status permissions refused")
+		return nil, errors.New("status permissions refused")
 	}
-	srv := &http.Server{Handler: g.StatusHandler(), ReadHeaderTimeout: time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second, MaxHeaderBytes: 4096, ErrorLog: log.New(io.Discard, "", 0)}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second, MaxHeaderBytes: 4096, ErrorLog: log.New(io.Discard, "", 0)}
 	srv.SetKeepAlivesEnabled(false)
 	l := newStatusListener(ln)
-	g.wg.Add(1)
-	go func() { defer g.wg.Done(); _ = srv.Serve(l) }()
+	wg.Add(1)
+	go func() { defer wg.Done(); _ = srv.Serve(l) }()
 	ok = true
 	return func() { _ = srv.Close(); _ = ln.Close(); _ = d.Close() }, nil
 }
