@@ -28,8 +28,19 @@ func parseMatrix(raw []byte) ([]endpoint, error) {
 	}
 	return rows, nil
 }
-func reachable(ctx context.Context, r endpoint) bool {
-	d := net.Dialer{Timeout: time.Second}
+
+// matrixTimeout bounds one check. The kernel repeats a lost ARP request or SYN
+// after 1 s, so an endpoint that must answer gets the time for a second and a
+// third packet. One that must not answer has the 1 s of every other check.
+func matrixTimeout(want bool) time.Duration {
+	if want {
+		return 5 * time.Second
+	}
+	return time.Second
+}
+
+func reachable(ctx context.Context, r endpoint, timeout time.Duration) bool {
+	d := net.Dialer{Timeout: timeout}
 	c, e := d.DialContext(ctx, r.Protocol, r.Address)
 	if e != nil {
 		return false
@@ -38,7 +49,7 @@ func reachable(ctx context.Context, r endpoint) bool {
 	if r.Protocol == "tcp" {
 		return true
 	}
-	_ = c.SetDeadline(time.Now().Add(time.Second))
+	_ = c.SetDeadline(time.Now().Add(timeout))
 	// A real DNS reply, not UDP's connectionless Dial success.
 	query := []byte{0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 6, 'h', 'e', 'a', 'l', 't', 'h', 7, 'n', 'u', 'n', 't', 'i', 'u', 's', 7, 'i', 'n', 'v', 'a', 'l', 'i', 'd', 0, 0, 1, 0, 1}
 	if _, e = c.Write(query); e != nil {
@@ -64,8 +75,8 @@ func networkMatrix(ctx context.Context, s settings) error {
 		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			got := reachable(ctx, r)
 			want := r.Network == s.network
+			got := reachable(ctx, r, matrixTimeout(want))
 			fmt.Printf("network=%s listener=%s/%s owner=%s reachable=%t want=%t\n", s.network, r.Protocol, r.Address, r.Network, got, want)
 			if got != want {
 				results <- fmt.Errorf("%s reaches %s/%s: %t, want %t", s.network, r.Protocol, r.Address, got, want)
