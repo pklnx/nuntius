@@ -177,6 +177,8 @@ func storeAddresses(t *testing.T, d *testDB, gate string) [2]string {
 func TestConfigureActiveStoreKeepsOrRemovesAddresses(t *testing.T) {
 	const v4, v6, new4, new6 = "10.20.0.2", "fd00:20::2", "10.20.0.9", "fd00:20::9"
 	const leftOut4 = "has the IPv4 gate address " + v4 + ", which this call leaves out: repeat it with --store-gate-ipv4, or remove it with --remove-store-gate-ipv4"
+	const gives4 = "this call gives no gate address for the store of store-one: repeat the IPv4 address " + v4 + " that stays with --store-gate-ipv4: "
+	const gives6 = "this call gives no gate address for the store of store-one: repeat the IPv6 address " + v6 + " that stays with --store-gate-ipv6: "
 	const leftOut6 = "has the IPv6 gate address " + v6 + ", which this call leaves out: repeat it with --store-gate-ipv6, or remove it with --remove-store-gate-ipv6"
 	const last = "the last one cannot be removed"
 	for _, tc := range []struct {
@@ -191,8 +193,8 @@ func TestConfigureActiveStoreKeepsOrRemovesAddresses(t *testing.T) {
 		{"only a new IPv4 leaves out IPv6", [2]string{v4, v6}, [2]string{new4, ""}, false, false, [2]string{}, leftOut6},
 		{"the same IPv4 leaves out IPv6", [2]string{v4, v6}, [2]string{v4, ""}, false, false, [2]string{}, leftOut6},
 		{"another family leaves out the only address", [2]string{v4, ""}, [2]string{"", new6}, false, false, [2]string{}, leftOut4},
-		{"removing IPv6 leaves out IPv4", [2]string{v4, v6}, [2]string{}, false, true, [2]string{}, leftOut4},
-		{"removing IPv4 leaves out IPv6", [2]string{v4, v6}, [2]string{}, true, false, [2]string{}, leftOut6},
+		{"removing IPv6 without the IPv4 that stays", [2]string{v4, v6}, [2]string{}, false, true, [2]string{}, gives4},
+		{"removing IPv4 without the IPv6 that stays", [2]string{v4, v6}, [2]string{}, true, false, [2]string{}, gives6},
 		{"both removed", [2]string{v4, v6}, [2]string{}, true, true, [2]string{}, last},
 		{"the only IPv4 removed", [2]string{v4, ""}, [2]string{}, true, false, [2]string{}, last},
 		{"the only IPv6 removed", [2]string{"", v6}, [2]string{}, false, true, [2]string{}, last},

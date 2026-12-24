@@ -2,7 +2,8 @@
 
 This implements the control-side API of #134,
 part 2 of the approved #98 plan (comment 6932447448).
-It does not install an agent, activate a store or transfer credentials for rehashing.
+It does not install an agent or transfer credentials for rehashing. A healthy report
+makes a joining store active ([Store activation](#store-activation)).
 Full native resource and boundary acceptance remains required.
 
 `serve` reads `NUNTIUS_CONTROL_PRIVATE_IPS` and `NUNTIUS_CONTROL_GATE_IPS` as
@@ -104,7 +105,8 @@ from 1 through 9999999999999999999. At most eight distinct known components are
 accepted. Errors are the existing bounded schema enum. No health value defaults
 to true. Reports overwrite bounded per-server/per-role observations, with no
 heartbeat audit log or source revision change. The response names
-`accepted_generation` and `desired_generation`; it makes no activation claim.
+`accepted_generation` and `desired_generation`; it says nothing about the activation
+of a store.
 Once observed, a component must remain in subsequent reports for that server and
 role. Omitting it refuses the entire report with HTTP 409 without changing stored
 observations. Report an unavailable component as `healthy:false`, retaining its
@@ -112,6 +114,69 @@ last known generations, counter and digest; omission cannot reset that history.
 What each row is evidence of is in
 [agent](agent.md#reports-pklnxnuntius41); `configuration_incomplete` stays in the
 schema, but the agent no longer reports it.
+
+## Store activation
+
+pklnx/nuntius#43 (`internal/agentapi/activate.go`, `Store.ActivateStore` in
+`internal/store/activation.go`). A store becomes `active` by itself after a
+truthful healthy report. No command does it.
+
+The status transaction commits the observation first. If the report is healthy, is
+for the role `store` and the server's store is `joining`, the same request then
+runs one activation, in a transaction of its own:
+
+1. the desired-state lock `(9801, 0)`, as every source writer;
+2. the servers row `FOR UPDATE`, and the certificate, the current list, the join,
+   the removal and the role again;
+3. the stores row `FOR UPDATE`: exactly one store, `joining`, with an egress port
+   and an address;
+4. one query for the evidence, so all of it is from one snapshot;
+5. the state, the audit row `store.activate` (actor `agent-api`, the gate name, the
+   server and G), the source revision and the notification.
+
+The evidence is:
+
+- the source is clean: the published G carries the last change of the source;
+- the stored report of the role `store` is healthy, without an error code, at that G;
+- `store-gate` **and** `dovecot` are healthy, and have written and applied that G.
+  `applied_generation` or `successful_generation` alone proves nothing: both keep
+  their value while a component is unhealthy;
+- fewer than 64 stores on servers that are not removed are active, because a
+  publication cannot carry more.
+
+There is no age limit for the report: the attempt follows it at once. The activation
+does not render the publication and does not compare the role digest again; the
+status request did that for this G.
+
+The activation cannot run inside the status transaction: that one holds the servers
+row, and `server remove` takes 9801 before that row, so the two would deadlock.
+
+**Bounds.** Each lock wait ends after two seconds, the whole activation after three.
+It needs a free database slot at once, and never holds two connections. The agent
+always gets its 200: the report is stored, whatever becomes of the activation. The
+agent repeats an unchanged report every 30 seconds, and that is the next attempt.
+A store that is active is not tried again and its reports write no source data.
+
+**Log.** Each attempt logs one line with `server`, `gate` and `generation`: INFO
+`store activated`, or `store not activated` with a fixed `cause` and no error text.
+
+| `cause` | Level | Meaning |
+| --- | --- | --- |
+| `not_current` | INFO | The source changed after the last publication |
+| `not_healthy` | INFO | The stored report is not healthy at the published G, for example because a newer G was published |
+| `already_active` | INFO | Another request activated the store first |
+| `busy` | INFO | No free database slot |
+| `lock_timeout`, `timeout` | INFO | A lock wait, or the activation, took too long |
+| `canceled` | INFO | The agent closed the connection, or control stops |
+| `component_missing` | WARN | The store gate or Dovecot is missing, not healthy or behind |
+| `store_limit` | WARN | 64 stores are active |
+| `store_rows` | WARN | The server does not have exactly one store |
+| `no_route` | WARN | The store has no egress port or no address |
+| `forbidden` | WARN | The server was removed or lost the role after its report |
+| `failed` | WARN | Anything else, such as a lost database connection |
+
+If the connection is lost during the commit, the store may be active although the
+line says `failed`; the next report then finds it active.
 
 ## Admission and ownership
 

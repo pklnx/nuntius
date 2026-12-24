@@ -130,7 +130,9 @@ func (s *Store) CreateStore(ctx context.Context, n NewStore) (MailStore, error) 
 
 // SetStoreState sets the state of the store with the gate name gateName
 // (StoreJoining or StoreActive). An active store needs its routing
-// (SetStoreRouting) first. For N4 and tests.
+// (SetStoreRouting) first. For tests: control itself only sets a store active
+// (ActivateStore), and a store set back to joining becomes active again with
+// its next healthy report.
 func (s *Store) SetStoreState(ctx context.Context, gateName, state string) error {
 	return s.write(ctx, "store.set", func(ctx context.Context, q *db.Queries) (audit, error) {
 		n, err := q.SetStoreState(ctx, db.SetStoreStateParams{GateName: gateName, State: state})

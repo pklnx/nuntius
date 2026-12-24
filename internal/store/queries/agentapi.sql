@@ -12,3 +12,23 @@ WHERE server_id = sqlc.arg(server_id) AND purpose = sqlc.arg(purpose)
  AND spki_sha256 = sqlc.arg(spki_sha256) AND revoked_at IS NULL
  AND not_before <= sqlc.arg(at_time) AND not_after > sqlc.arg(at_time)
 ORDER BY not_before DESC, serial DESC LIMIT 1;
+
+-- name: ServerStoreJoining :one
+SELECT EXISTS (SELECT 1 FROM stores WHERE server_id = sqlc.arg(server_id) AND state = 'joining');
+
+-- StoreActivationEvidence reads everything an activation relies on in one
+-- statement, so in one snapshot. applied_generation counts only in a component
+-- row that is healthy itself. Active stores are counted as the publication
+-- counts them: those of removed servers do not matter.
+-- name: StoreActivationEvidence :one
+SELECT h.generation,
+ (h.generation > 0 AND h.data_revision = h.published_revision)::boolean AS current,
+ EXISTS (SELECT 1 FROM agent_status a
+  WHERE a.server_id = sqlc.arg(server_id) AND a.role = 'store'
+   AND a.healthy AND a.error_code = '' AND a.generation = h.generation) AS healthy,
+ (SELECT count(*) FROM agent_component_status c
+  WHERE c.server_id = sqlc.arg(server_id) AND c.role = 'store' AND c.component IN ('store-gate', 'dovecot')
+   AND c.healthy AND c.written_generation = h.generation AND c.applied_generation = h.generation) AS components,
+ (SELECT count(*) FROM stores s JOIN servers sv ON sv.id = s.server_id
+  WHERE s.state = 'active' AND sv.removed_at IS NULL) AS active_stores
+FROM desired_state_head h WHERE h.id;

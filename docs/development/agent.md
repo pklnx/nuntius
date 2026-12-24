@@ -5,9 +5,10 @@ part 4 of #98 (plan comment 6932447448).
 It uses the accepted [agent API](agent-api.md), [publication primitives](agent-primitives.md)
 and [shared replica](edge-contracts.md). It has no database or KEK configuration.
 Every report says what the agent observed, per component
-([Reports](#reports-pklnxnuntius41)). Store activation is pklnx/nuntius#43;
-complete mail policy and flow remain
-#100 and #101. No rehash or ACME operation is added.
+([Reports](#reports-pklnxnuntius41)). A healthy report of the role
+`store` makes a joining store active
+([Store activation](agent-api.md#store-activation)). Complete mail policy and flow
+remain #100 and #101. No rehash or ACME operation is added.
 
 ## Bootstrap and local identity
 

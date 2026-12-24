@@ -7,7 +7,7 @@ The [agent publication primitives](agent-primitives.md) document the private gat
 status socket, durable counter reservations and journal/file recovery contract.
 
 The [agent command](agent.md) and [operator provisioning guide](../operations/agent.md)
-describe private bootstrap, role publication and the remaining activation boundary.
+describe private bootstrap, role publication and how a store becomes active.
 
 The [stock Dovecot reload measurement](dovecot-reload.md) records how a
 `doveadm reload` behaves within the container limits (#37).
@@ -309,8 +309,9 @@ locked state above.
   stores hold mailboxes (moves come in 1.1.0). A mailbox insert reads the
   server row `FOR SHARE` (T7), so it either commits first and is counted,
   or waits and is then refused. The row is kept, for the lists.
-- **`./nuntius server list`** shows name, roles, joined, removed and the expiry
-  of the agent certificate, and no secret.
+- **`./nuntius server list`** shows name, roles, the state of the store
+  (`joining`, `active`, or `-` without a store and for a removed server), joined,
+  removed and the expiry of the agent certificate, and no secret.
 
 ### Certificates and revocation lists
 
@@ -519,7 +520,8 @@ write), and the hash never appears in an audit row, an output or an error.
   whose server is removed between the choice and the insert makes it exit
   1 ("the store's server was removed; try again") without adding the
   mailbox. A mailbox never moves in 0.2.0; servers and stores are added by
-  `server add` and the store activation of later tickets.
+  `server add` and `server configure`; a store becomes active after its first
+  healthy report ([Store activation](agent-api.md#store-activation)).
 
 
 ## Wrapper

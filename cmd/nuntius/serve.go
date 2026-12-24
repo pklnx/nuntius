@@ -150,6 +150,7 @@ func runServe(ctx context.Context, cfg config.Config, logw io.Writer, o options)
 		if err != nil {
 			return err
 		}
+		api.Log = log
 		done, err := api.Start(ctx, bind, peers)
 		if err != nil {
 			return err
