@@ -265,26 +265,51 @@ func (p *apply) kickRefused(err error, start string) {
 // error: after any other failure, or at the deadline, the caller goes on and
 // the remnant check catches what is left.
 func (p *apply) kick(ctx context.Context, old []dovecotapi.Session, deadline time.Time) error {
-	ctx, cancel := context.WithTimeout(ctx, max(0, deadline.Sub(p.a.now())))
-	defer cancel()
 	calls := kickCalls(old)
 	kicked := 0
+	for _, r := range p.sendKicks(ctx, calls, deadline) {
+		if refusal(r.err) {
+			return r.err
+		}
+		kicked += r.kicked
+	}
+	p.a.log().Info("dovecot: kicked old sessions", "volume", p.v, "sessions", len(old), "calls", len(calls), "kicked", kicked)
+	return nil
+}
+
+// kickAnswer is the answer of one proxyKick.
+type kickAnswer struct {
+	kicked int
+	err    error
+}
+
+// errNotSent stands for a kick the deadline or an earlier refusal held back.
+var errNotSent = errors.New("the kick was not sent")
+
+// sendKicks sends the calls until the deadline or the first refusal, and
+// returns the answer of every call.
+func (p *apply) sendKicks(ctx context.Context, calls []kickCall, deadline time.Time) []kickAnswer {
+	ctx, cancel := context.WithTimeout(ctx, max(0, deadline.Sub(p.a.now())))
+	defer cancel()
+	out := make([]kickAnswer, len(calls))
+	for i := range out {
+		out[i].err = errNotSent
+	}
 	for i, c := range calls {
 		if !p.a.now().Before(deadline) {
 			p.a.log().Warn("dovecot: the kicks did not finish in time", "volume", p.v, "calls", len(calls), "left", len(calls)-i)
 			break
 		}
 		n, err := p.api.ProxyKick(ctx, c.users, c.ip)
+		out[i] = kickAnswer{n, err}
 		if refusal(err) {
-			return err
+			break
 		}
 		if err != nil {
 			p.a.log().Warn("dovecot: a kick failed", "volume", p.v, "error", err)
 		}
-		kicked += n
 	}
-	p.a.log().Info("dovecot: kicked old sessions", "volume", p.v, "sessions", len(old), "calls", len(calls), "kicked", kicked)
-	return nil
+	return out
 }
 
 // kickCall is one proxyKick: users from ip, all of ip, or users from anywhere.
