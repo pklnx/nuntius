@@ -109,6 +109,10 @@ One address may try 30 SMTP logins a minute. There are no bans yet; they come wi
 - An SMTP connection that is already open is not ended when you change a password or
   disable a mailbox ([#136](https://github.com/pklnx/nuntius/issues/136), planned for 0.3.0).
   `docker compose restart edge-postfix` ends all of them and loses no mail.
+- A broken program that sends its login without waiting for the answer to `EHLO` is
+  refused with `554`, and the log of `edge-postfix` then holds the start of what it sent,
+  the password included. Usual mail programs wait. If you find such a line
+  (`improper command pipelining`), change that password.
 
 ## Stored mail
 
