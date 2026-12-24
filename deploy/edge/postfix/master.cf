@@ -9,8 +9,13 @@
 # service  type        private unpriv chroot wakeup maxproc command
 
 # Port 25, on the addresses of inet_interfaces. 40 connections at once; the
-# next ones wait in the kernel's queue. While all 40 are taken, Postfix shortens
-# its timeouts by itself (stress).
+# next ones wait in the kernel's queue. When all 40 are taken, Postfix gives the
+# connections that start after that much shorter timeouts (stress, 10 s instead
+# of 300 s); those already open keep theirs.
+#
+# smtpd_min_data_rate: a mail must arrive with 5000 bytes per second, with up to
+# 300 s in arrears. With Postfix's 500, four clients could hold all 40
+# connections for days (docs/development/architecture.md, section 3).
 #
 # max_use=1: an smtpd remembers which domains are ours for as long as it lives.
 # A new process for each connection knows a new domain at once, instead of
@@ -21,6 +26,7 @@
 # No ETRN: nobody outside needs to start a delivery.
 smtp       inet        n       -       n      -      40      smtpd
   -o max_use=1
+  -o smtpd_min_data_rate=5000
   -o smtpd_discard_ehlo_keywords=dsn,etrn
 
 # The only way out: LMTP to edge Dovecot. At most 8 at once, because edge

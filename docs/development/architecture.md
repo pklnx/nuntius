@@ -562,8 +562,18 @@ the settings.
   also reads a new certificate without a reload, so the template never reloads
   Postfix. A reload can keep port 25 silent for minutes ([agent](agent.md),
   "Postfix writer").
-- **40 connections, 10 for one client** (IPv6: one /64). While all 40 are taken,
-  Postfix waits only 10 s for a silent client instead of 300 s.
+- **40 connections, 10 for one client** (IPv6: one /64). Postfix waits 300 s for a
+  silent client. When all 40 are taken, it waits only 10 s in the connections that
+  start after that; those already open keep their 300 s.
+- **A mail must arrive with 5000 bytes per second** (`smtpd_min_data_rate`), with up
+  to 300 s in arrears, or 10 s in those later connections. Measured with four
+  clients that hold all 40 connections at 700 bytes per second: with Postfix's 500
+  another client got no greeting for 325 s, the whole test; with 5000 it was always
+  greeted within 8 s. While places are free, 1 MB still arrives from an honest
+  sender with 3 kB per second.
+- **Four clients can still hold the port** if they send faster, or a valid command
+  every few seconds. Mail is then late, not lost. Shared protection against this
+  comes with 0.3.0 (pklnx/nuntius#8).
 - **Free space.** Below 5 GiB (`queue_minfree`) new mail is put off with `452`. This
   covers 40 mails being received and 8 being delivered, 100 MiB each.
 - **Edge Dovecot's temporary files are on disk**, not in memory: with `/tmp` (8 MiB)

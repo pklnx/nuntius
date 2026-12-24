@@ -1114,8 +1114,8 @@ configs:
       # /64, the least that a customer gets.
       smtpd_client_connection_count_limit = 10
       smtpd_client_ipv6_prefix_length = 64
-      # A command, or 500 bytes of a mail per second, must arrive in time, not
-      # only one byte: a slow sender cannot hold a connection for hours.
+      # The time limit is for a whole command, not for each byte of it. For the
+      # text of a mail smtpd_min_data_rate counts (master.cf).
       smtpd_per_request_deadline = yes
       # TLS comes with the login ports (pklnx/nuntius#5, part 3).
       smtpd_tls_security_level = none

@@ -79,6 +79,8 @@ func TestReceivingSettings(t *testing.T) {
 		// No reload, because a new smtpd for each connection reads all files.
 		{"edge-postfix", postfix, `      NUNTIUS_RELOAD_COMMAND: "true"`},
 		{"smtp inet", smtp, "  -o max_use=1"},
+		// Works only together with smtpd_per_request_deadline below.
+		{"smtp inet", smtp, "  -o smtpd_min_data_rate=5000"},
 		{"main.cf", main, "      smtpd_client_ipv6_prefix_length = 64"},
 		{"main.cf", main, "      smtpd_per_request_deadline = yes"},
 		{"main.cf", main, "      smtpd_peername_lookup = no"},
