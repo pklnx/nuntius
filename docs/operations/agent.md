@@ -276,8 +276,10 @@ Dovecot; no old session survives that.
 
 If the agent cannot tell whether the kicks worked, it stops edge Dovecot and
 Docker starts it again: ERROR `forced close: every session of the edge ends and
-its Dovecot restarts`. Every client reconnects after about 1–2 s. With more than
-1024 sessions on the edge, every such change does that.
+its Dovecot restarts`. Every client reconnects after about 1–2 s. The agent can
+list at most 1024 sessions, which is also what edge Dovecot accepts. Only while
+it reloads can there be more for a moment; the next such change then closes them
+all once.
 
 These lines are ERROR too. Every session ends once after them:
 

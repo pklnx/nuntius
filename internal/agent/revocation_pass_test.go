@@ -162,14 +162,19 @@ func TestSteadyGenerations(t *testing.T) {
 				}
 				w.now = w.now.Add(5 * time.Second)
 			}
+			late, revoked := *w.edge, make([]time.Time, gs)
 			for i := range gs {
-				if c.behind {
-					w.edge.load() // the G of the last pass
+				revoked[i] = w.now
+				if c.behind && i > 0 && int64(w.edge.applied) != w.record().TargetGeneration-1 { //nolint:gosec // a small counter
+					t.Fatalf("nuntius-edge serves G%d, the volume has G%d", w.edge.applied, w.record().TargetGeneration)
 				}
 				w.revoke(4 + i)
 				w.newG()
 				pass()
-				if !c.behind {
+				if c.behind {
+					*w.edge = late // the G of the pass before
+					late.load()
+				} else {
 					w.edge.load()
 				}
 				if c.restart > 0 && i%c.restart == c.restart-1 {
@@ -185,6 +190,10 @@ func TestSteadyGenerations(t *testing.T) {
 				k := kicked[at(fmt.Sprintf("u%03d", i))]
 				if len(k) != 2 || k[1].Sub(k[0]) < kickSpacing || k[1].Sub(k[0]) > c.limit {
 					t.Fatalf("user %d was kicked at %v", i, k)
+				}
+				// The first kick comes with the pass after nuntius-edge serves the change.
+				if first := k[0].Sub(revoked[i]); first > 10*time.Second {
+					t.Fatalf("user %d was first kicked after %v", i, first)
 				}
 			}
 			if d.stops != 0 || w.logs.count("level=ERROR") != 0 {
@@ -1021,5 +1030,76 @@ func TestDueUsers(t *testing.T) {
 	users, _ = a.dueUsers(sessions, set, due)
 	if got := slices.Sorted(maps.Keys(users)); !slices.Equal(got, []string{at("a"), at("c")}) {
 		t.Fatalf("%v", got)
+	}
+}
+
+// TestPassOneEndsOnlyServed: a confirmed pass 1 counts only for the G that
+// nuntius-edge serves. b's change is on the volume but not served, so b can
+// still log in with the old password: it waits for its own pass 1, however late
+// nuntius-edge takes the new G.
+func TestPassOneEndsOnlyServed(t *testing.T) {
+	w := kickWorld(t)
+	d := w.dc[EdgeDovecot]
+	w.revoke(0)
+	w.serve() // a's change is served
+	d.kickErr = dovecotapi.ErrUnavailable
+	w.revoke(1)
+	w.next() // b's change is on the volume; the kick of a got no answer
+	d.kickErr = nil
+	w.pass0(ErrNotReady)
+	w.wantOpen("a's change is served, b's is not", "b")
+	if r := w.record(); r.Pass1Through != w.g-1 {
+		t.Fatalf("pass 1 counts for G%d, nuntius-edge serves G%d", r.Pass1Through, w.g-1)
+	}
+	for range 3 {
+		w.now = w.now.Add(kickSpacing)
+		_ = w.pass()
+	}
+	d.Open(at("b"), "192.0.2.2") // nuntius-edge still accepts the old password
+	w.edge.load()
+	_ = w.pass()
+	w.wantOpen("b's change is served")
+	w.now = w.now.Add(kickSpacing)
+	_ = w.pass()
+	w.wantDone("both passes of b")
+	if d.stops != 0 {
+		t.Fatalf("%d stops", d.stops)
+	}
+}
+
+// TestResumedCloseEndsOnlyServed: the agent stops during a forced close. The
+// next one proves the close, but b's change is not served yet: b can still log
+// in with the old password and waits for its own passes.
+func TestResumedCloseEndsOnlyServed(t *testing.T) {
+	for _, step := range []string{"edge-dovecot/close_sent", "edge-dovecot/close-pointer", "edge-dovecot/stop-sent"} {
+		t.Run(step, func(t *testing.T) {
+			w := kickWorld(t)
+			d := w.dc[EdgeDovecot]
+			w.revoke(0)
+			w.serve()
+			d.whoErr = dovecotapi.ErrUnavailable
+			w.revoke(1)
+			w.next() // on the volume; nuntius-edge still serves a's change
+			d.whoErr = nil
+			d.RestartAnvil()
+			w.crash(step)
+			w.crashed = ""
+			for range 3 {
+				w.now = w.now.Add(closeSpacing)
+				_ = w.pass()
+			}
+			if d.stops == 0 || w.a.journal.State().Dovecot[EdgeDovecot].Phase != PhaseObserved || len(d.hidden) != 0 {
+				t.Fatalf("the close is not done: %d stops, hidden %v", d.stops, d.hidden)
+			}
+			d.Open(at("b"), "192.0.2.2") // the old password is still accepted
+			w.edge.load()
+			_ = w.pass()
+			w.wantOpen("b's change is served")
+			w.now = w.now.Add(kickSpacing)
+			_ = w.pass()
+			w.now = w.now.Add(kickSpacing)
+			_ = w.pass()
+			w.wantDone("both passes of b")
+		})
 	}
 }

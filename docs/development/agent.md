@@ -738,9 +738,11 @@ pass 2 not 5 minutes after its time. Both times are in the journal, so neither a
 newer G nor an agent restart starts them again. Logs have counts and causes, never
 an address.
 
-**Limits.** `who` is bounded (1024 sessions, 512 KiB): above it every revocation is
-a forced close, also one of a user without a session, and a `who` that stays
-refused means one close per revocation. pklnx/nuntius#44 will bound repeated
+**Limits.** `who` is bounded (1024 sessions, 512 KiB). The login services of the
+edge's `dovecot.conf` accept at most as many (`client_limit` × `process_limit`, IMAP
+and POP3 together), so only two generations of login processes during a reload can
+pass the bound. Above it a revocation is a forced close, also one of a user without
+a session, and a `who` that stays refused means one close per revocation. pklnx/nuntius#44 will bound repeated
 closes. A compromised login process can hide its sessions from `who` or answer a
 kick without closing the session; the agent cannot see that. POP3 sessions take
 the same path but are tested only with fakes.
