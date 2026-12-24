@@ -34,15 +34,18 @@
 #   and is read-only (pklnx/nuntius#49).
 #
 # Networks: one internal network per role (<role>-private), plus
-# filter-olefy, an internal network for rspamd and olefy only, and
-# edge-public, the only network with a way out: Postfix on port 25 and the
-# ACME responder on port 443, the only published ports. The internal networks use the gateway mode
+# filter-olefy, an internal network for rspamd and olefy only, and the two
+# networks with a way out: edge-public, with Postfix on port 25 and the ACME
+# responder on port 443, the only published ports; and control-egress, where
+# nuntius gets the mail certificate, with nothing published and no listener
+# (docs/operations/tls.md). The internal networks use the gateway mode
 # isolated: their bridge has no address on the host, so host processes
 # cannot reach memcached, olefy, clamd or rspamd, which have no
 # authentication, and no container reaches a host service through the
 # bridge (#61). Network 8 (mesh) is internal, isolated and gates-only;
 # the gates carry authenticated inter-role traffic. Every unbound refuses everything but its health
-# zone, so nothing resolves names outside the host. nuntius-edge has no
+# zone, so nothing resolves names outside the host; control's knows one more
+# name, the ACME issuer's. nuntius-edge has no
 # network at all (network_mode: none): it is reached only over its private
 # sockets in the volumes edge-auth-http, edge-socketmaps and edge-status.
 #
@@ -111,6 +114,9 @@ services:
       # Where `server configure` accepts a store gate and an edge gate.
       NUNTIUS_MESH_PREFIXES: ${NUNTIUS_SUBNET4:-172.29}.8.0/24,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::/64
       NUNTIUS_EDGE_PRIVATE_PREFIXES: ${NUNTIUS_SUBNET4:-172.29}.2.0/24,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:2::/64
+      # Makes `tls configure` possible for Let's Encrypt. nuntius still asks
+      # nobody before an operator runs it (docs/operations/tls.md).
+      NUNTIUS_ACME_RESOLVER: ${NUNTIUS_SUBNET4:-172.29}.1.53
       # The password must be URL-safe (letters, digits, - . _ ~).
       NUNTIUS_DATABASE_URL: postgres://nuntius:${NUNTIUS_POSTGRES_PASSWORD:-}@${NUNTIUS_SUBNET4:-172.29}.1.11:5432/nuntius?sslmode=disable
     volumes:
@@ -130,6 +136,10 @@ services:
       control-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.10
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::10
+      # The way to the ACME issuer; nuntius listens on control-private only.
+      control-egress:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.9.10
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:9::10
 
   postgres:
     <<: *service
@@ -204,15 +214,25 @@ services:
     user: "10053:10053"
     mem_limit: 128m
     pids_limit: 64
-    # The image's configuration plus this container's address (configs).
+    # The image's configuration, the issuer's name with DNSSEC, and this
+    # container's address (configs).
     command: ["unbound", "-d", "-p", "-c", "/etc/nuntius/unbound.conf"]
     configs:
       - source: control-unbound
         target: /etc/nuntius/unbound.conf
+      - source: control-unbound-issuer
+        target: /etc/nuntius/control.conf
+    # Itself: without this line Docker's resolver in the container would ask the
+    # host's, also past deploy/control/egress.nft.
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.1.53"]
     networks:
       control-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.53
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::53
+      # The way to the name servers; it answers on control-private only.
+      control-egress:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.9.53
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:9::53
 
   # ---- the agent (one per server, for every role on it) ----
 
@@ -913,7 +933,18 @@ networks:
       config:
         - subnet: ${NUNTIUS_SUBNET4:-172.29}.2.0/24
         - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:2::/64
-  # The only network with a way out. Outbound mail leaves from the edge
+  # Control's way out, for nuntius and control-unbound only. Docker keeps other
+  # networks away from it, but cannot limit where it leads: the fixed bridge
+  # name is for deploy/control/egress.nft, which does.
+  control-egress:
+    enable_ipv6: true
+    driver_opts:
+      com.docker.network.bridge.name: ${NUNTIUS_EGRESS_BRIDGE:-nuntius-egress}
+    ipam:
+      config:
+        - subnet: ${NUNTIUS_SUBNET4:-172.29}.9.0/24
+        - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:9::/64
+  # The edge's way out. Outbound mail leaves from the edge
   # addresses (SNAT to EDGE_IPV4/EDGE_IPV6, which PTR and SPF name), and
   # IPv6 clients are DNATed, so Postfix sees their address (architecture
   # section 7).
@@ -1022,9 +1053,12 @@ configs:
   control-unbound:
     content: |
       include: "/etc/unbound/unbound.conf"
+      include: "/etc/nuntius/control.conf"
       server:
         interface: ${NUNTIUS_SUBNET4:-172.29}.1.53
         access-control: ${NUNTIUS_SUBNET4:-172.29}.1.0/24 allow
+  control-unbound-issuer:
+    file: ./deploy/control/unbound.conf
   edge-unbound:
     content: |
       include: "/etc/unbound/unbound.conf"
