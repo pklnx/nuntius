@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
@@ -87,8 +89,18 @@ func newTLSCmd(o options) *cobra.Command {
 		}}
 	renew.Flags().BoolVar(&newKey, "new-key", false, "order with a new key at once and discard a waiting certificate")
 	var file string
-	imp := &cobra.Command{Use: "import", Args: cobra.NoArgs, Short: "Import a private regular PEM bundle file", RunE: func(cmd *cobra.Command, _ []string) error {
-		bundle, err := readTLSBundle(file)
+	var stdin bool
+	imp := &cobra.Command{Use: "import", Args: cobra.NoArgs, Short: "Import a certificate chain and its private key as one PEM bundle", RunE: func(cmd *cobra.Command, _ []string) error {
+		var bundle []byte
+		var err error
+		switch {
+		case stdin == (file != ""):
+			return usagef("give exactly one of --bundle-file and --bundle-stdin")
+		case stdin:
+			bundle, err = readTLSBundleStdin(o)
+		default:
+			bundle, err = readTLSBundle(file)
+		}
 		if err != nil {
 			return err
 		}
@@ -97,9 +109,17 @@ func newTLSCmd(o options) *cobra.Command {
 			return err
 		}
 		defer e.st.Close()
-		return secrets.RetryTLSConflict(func() error { return secrets.ImportTLS(cmd.Context(), e.st, e.secretsConfig(), bundle) })
+		var r secrets.TLSImported
+		if err := secrets.RetryTLSConflict(func() (err error) {
+			r, err = secrets.ImportTLSReport(cmd.Context(), e.st, e.secretsConfig(), bundle)
+			return err
+		}); err != nil {
+			return err
+		}
+		return printTLSImported(cmd, r)
 	}}
 	imp.Flags().StringVar(&file, "bundle-file", "", "private regular file containing one key and a leaf-first chain (at most 64 KiB)")
+	imp.Flags().BoolVar(&stdin, "bundle-stdin", false, "read the same bundle from a pipe on stdin")
 	var check bool
 	status := &cobra.Command{Use: "status", Args: cobra.NoArgs, Short: "Show public TLS state and observations without secret values", RunE: func(cmd *cobra.Command, _ []string) error {
 		e, err := openCLI(cmd.Context(), o)
@@ -122,6 +142,41 @@ func newTLSCmd(o options) *cobra.Command {
 }
 
 var errTLSFile = errors.New("TLS bundle file refused: require an owned private regular file of at most 64 KiB")
+
+// printTLSImported says what was imported, and warns about what is allowed but
+// often a mistake.
+func printTLSImported(cmd *cobra.Command, r secrets.TLSImported) error {
+	warn := cmd.ErrOrStderr()
+	// A single certificate is never self-signed here: ParseBundle refuses that.
+	if r.Certificates == 1 {
+		fmt.Fprintln(warn, "warning: intermediate certificate missing: mail programs may not trust this server; use fullchain.pem")
+	}
+	if r.Sooner {
+		fmt.Fprintln(warn, "warning: this certificate expires before the one it replaces")
+	}
+	if r.Same {
+		fmt.Fprintln(warn, "warning: this certificate was active already: nothing is new")
+	}
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), "imported: names %s, expires %s, certificates %d, certificate_version %d\n",
+		strings.Join(r.Names, ","), r.NotAfter.UTC().Format(time.RFC3339), r.Certificates, r.Version)
+	return err
+}
+
+// readTLSBundleStdin reads the bundle from a pipe to its end, so that the key
+// touches no file system of the container. Its errors never quote the input.
+func readTLSBundleStdin(o options) ([]byte, error) {
+	if o.tty().IsTerminal() {
+		return nil, usagef("--bundle-stdin reads a pipe, not a terminal")
+	}
+	b, err := io.ReadAll(io.LimitReader(o.input(), publictls.MaxBundle+1))
+	if err != nil {
+		return nil, fmt.Errorf("read the TLS bundle from stdin: %w", err)
+	}
+	if len(b) > publictls.MaxBundle {
+		return nil, usagef("the TLS bundle on stdin is larger than 64 KiB")
+	}
+	return b, nil
+}
 
 func readTLSBundle(path string) ([]byte, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)

@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/pem"
@@ -235,36 +236,64 @@ func preflightTLS(s store.TLSState, a *publictls.Active) error {
 // the exact candidate whose encoded delivery passed. Fencing covers the entire
 // public profile/order/scheduler/recipient snapshot and selected key version.
 func ImportTLS(ctx context.Context, st *store.Store, c Config, bundle []byte) error {
+	_, err := ImportTLSReport(ctx, st, c, bundle)
+	return err
+}
+
+// TLSImported is what an operator should know about a certificate just imported.
+type TLSImported struct {
+	Version      int
+	Names        []string
+	NotAfter     time.Time
+	Certificates int
+	// Same: this chain was active already. Sooner: it expires before the one it
+	// replaces.
+	Same, Sooner bool
+}
+
+// ImportTLSReport is ImportTLS that also says what it imported.
+func ImportTLSReport(ctx context.Context, st *store.Store, c Config, bundle []byte) (TLSImported, error) {
+	var none TLSImported
 	ss, sl, err := tlsSession(ctx, st, c)
 	if err != nil {
-		return err
+		return none, err
 	}
 	defer ss.Close(ctx)
 	before, err := ss.TLSState(ctx)
 	if err != nil {
-		return err
+		return none, err
 	}
-	if before.Profile == nil || before.NextVersion > math.MaxInt32 || before.Profile.Sequence == math.MaxInt64 || before.Profile.Epoch == math.MaxInt64 {
-		return publictls.ErrInvalid
+	if before.Profile == nil {
+		return none, fmt.Errorf("%w: run tls configure first", publictls.ErrInvalid)
+	}
+	if before.NextVersion > math.MaxInt32 || before.Profile.Sequence == math.MaxInt64 || before.Profile.Epoch == math.MaxInt64 {
+		return none, publictls.ErrInvalid
 	}
 	if len(before.Edges) == 0 {
-		return ErrNoTLSEdge
+		return none, ErrNoTLSEdge
 	}
 	m, err := publictls.ParseBundle(bundle, before.Profile.Names, c.now())
 	if err != nil {
-		return err
+		return none, err
 	}
 	v := before.NextVersion
 	prepared, err := candidateTLS(before, "imported", m, v)
 	if err != nil {
-		return err
+		return none, err
 	}
 	prepared.Secret = sl.row(NameEdgeTLS, v, m.PublicDER, m.KeyDER)
 	digest := prepared.Fingerprint()
 	if c.beforeTLSCommit != nil {
 		c.beforeTLSCommit()
 	}
-	return ss.ImportTLS(ctx, before, prepared, digest, c.now)
+	if err := ss.ImportTLS(ctx, before, prepared, digest, c.now); err != nil {
+		return none, err
+	}
+	r := TLSImported{Version: v, Names: m.Names, NotAfter: m.Leaf.NotAfter, Certificates: bytes.Count(m.Chain, []byte("-----BEGIN "))}
+	if old := before.Certificate; old != nil {
+		r.Same, r.Sooner = bytes.Equal(old.Chain, m.Chain), m.Leaf.NotAfter.Before(old.NotAfter)
+	}
+	return r, nil
 }
 
 // candidateTLS prepares m as the active certificate of version v, after it has
