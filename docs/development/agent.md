@@ -980,6 +980,9 @@ The script's90-second initial refusal and10-second stop guards are unchanged.
 The child queries/enforces24MiB and GOMAXPROCS1. The observer and read-only
 cgroup probe are both included in peak/CPU/OOM measurements before teardown.
 No production process-spawning interface or test flags are added.
+Since pklnx/nuntius#119 the run that must pass has 500 mailboxes and 500 aliases;
+the one with 20,000 mailboxes is reported only, on `main` only (`agent-api.md`,
+"Resource acceptance fixture").
 The observer also samples fixed anonymous/file/shared/dirty/writeback counters and
 child/observer RSS every100ms, retaining only the highest-current sample. Those
 samples help attribute pressure; the final kernel `memory.peak` remains the
@@ -1004,20 +1007,21 @@ leaf is synthetically issued eleven days ago by the fixture's bootstrap API; the
 ordinary agent renews it through the current real certificate API. The fixture
 asserts exactly one due key and one fresh replacement, including across restart.
 
-A controlled successful authenticated edge response sends at least256KiB of the
-maximum payload, then withholds the rest. Real connection closure ends the stall;
+A controlled successful authenticated edge response sends at least 64 KiB of the
+payload, then withholds the rest. Real connection closure ends the stall;
 the unchanged API/client deadlines bound the timeout and the agent retries. A
 second partial response is cancelled by SIGTERM only after an observer has seen
 private staging-file progress. A separate RO shared Loader must still load the
 preceding exact producer G/bytes/signed CRL. The third process resumes, advances G
 and both gate counters, and the shared consumer verifies the final maximum object.
 
-From the second G on, every G revokes all20,000 users: each password hash changes,
+From the second G on, every G revokes all users: each password hash changes,
 and every second mailbox is replaced by one with a new address. The third process
 (`upgrade`) starts with a journal without a revocation record, so it compares a
-maximum baseline with a maximum candidate, and is cancelled like the second one.
+complete baseline with a complete candidate, and is cancelled like the second one.
 The fourth (`restored`) starts with a kick set at its bound,80,000 entries and
-1,920,017 bytes, and must merge20,000 more; half of them are new names, so the
+1,920,017 bytes, at both sizes, and must merge an entry for every mailbox; half of
+them are new names, so the
 waiting group becomes "every user". Between the processes
 `BenchmarkAgentNativeRevocation` checks the set the last one left and prepares the
 journal, with no agent running and outside the measured cgroups.

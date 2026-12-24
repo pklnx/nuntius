@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,12 +33,56 @@ type Fixture struct {
 	Mesh, EdgePrivate []netip.Prefix
 }
 
+// Mailboxes is the number of mailboxes, and of aliases with three targets each,
+// that NUNTIUS_RESOURCE_SIZE names (scripts/resource-sizes.sh, pklnx/nuntius#119):
+//
+//	target   500 and 500: the target size of 50 active mailboxes, ten times
+//	         over; its runs must pass
+//	maximum  20,000 and 19,960: the bound of a replica; reported only. Also
+//	         the size when the variable is unset
+func Mailboxes(tb testing.TB) (mailboxes, aliases int) {
+	tb.Helper()
+	switch size := os.Getenv("NUNTIUS_RESOURCE_SIZE"); size {
+	case "target":
+		return 500, 500
+	case "", "maximum":
+		return 20000, 19960
+	default:
+		tb.Fatalf("NUNTIUS_RESOURCE_SIZE must be target or maximum, not %q", size)
+		return 0, 0
+	}
+}
+
+// HoldPublication keeps the next publication of the fixture open, with its
+// source lock and its candidate, at its first write until release is called. At
+// the target size it would otherwise end before the operations that a test
+// needs beside it. The trigger waits without PostgreSQL's lock timeout; the
+// publication's own deadline stays.
+func (f Fixture) HoldPublication(ctx context.Context, tb testing.TB) (release func()) {
+	tb.Helper()
+	conn, err := pgx.Connect(ctx, f.URL)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(func() { _ = conn.Close(context.Background()) })
+	if _, err := conn.Exec(ctx, `CREATE FUNCTION fixture_hold() RETURNS trigger LANGUAGE plpgsql SET lock_timeout=0 AS $$ BEGIN PERFORM pg_advisory_xact_lock(119,0); RETURN NEW; END $$;
+		CREATE TRIGGER fixture_hold BEFORE INSERT ON desired_state_publication FOR EACH ROW EXECUTE FUNCTION fixture_hold();
+		SELECT pg_advisory_lock(119,0)`); err != nil {
+		tb.Fatal(err)
+	}
+	return func() {
+		if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock_all()`); err != nil {
+			tb.Fatal(err)
+		}
+	}
+}
+
 // Maximum owns the bounded database and generated keys. It creates the exact
-// maximum-shape source shared by publication and real HTTP resource fixtures.
+// source, sized by Mailboxes, shared by publication and real HTTP resource fixtures.
 func Maximum(tb testing.TB, edges int) Fixture { return maximum(tb, edges, false, "", time.Time{}) }
 
-// MaximumLong preserves the maximum row counts while using long canonical names
-// to exercise agent wire/staging memory near the edge and store byte bounds.
+// MaximumLong preserves the row counts while using long canonical names
+// to exercise agent wire/staging memory, at the maximum near the byte bounds.
 func MaximumLong(tb testing.TB, edges int) Fixture { return maximum(tb, edges, true, "", time.Time{}) }
 
 // MaximumLongInDatabase seeds a caller-owned empty disposable database. The
@@ -121,26 +166,27 @@ func maximum(tb testing.TB, edges int, longNames bool, databaseURL string, issue
 		tb.Fatal(err)
 	}
 	tb.Cleanup(func() { _ = conn.Close(ctx) })
+	mailboxes, aliases := Mailboxes(tb)
 	hash := "{SSHA256}" + base64.StdEncoding.EncodeToString(make([]byte, 36))
 	// Direct SQL seeds only this disposable fixture, before its first G.
 	// Schema triggers take per-address advisory locks. Bound fixture-only
 	// seed transactions rather than changing PostgreSQL's shared limits.
-	for first := 1; first <= 20000; first += 250 {
-		if _, err := conn.Exec(ctx, `INSERT INTO mailboxes(domain_id,local_part,password_hash,quota_bytes,store_id) SELECT d.id,CASE WHEN $4::boolean THEN 'u'||repeat('x',55)||lpad(n::text,5,'0') ELSE 'user'||n END,$1,1024,s.id FROM domains d CROSS JOIN stores s CROSS JOIN generate_series($2::integer,$3::integer) n`, hash, first, min(first+249, 20000), longNames); err != nil {
+	for first := 1; first <= mailboxes; first += 250 {
+		if _, err := conn.Exec(ctx, `INSERT INTO mailboxes(domain_id,local_part,password_hash,quota_bytes,store_id) SELECT d.id,CASE WHEN $4::boolean THEN 'u'||repeat('x',55)||lpad(n::text,5,'0') ELSE 'user'||n END,$1,1024,s.id FROM domains d CROSS JOIN stores s CROSS JOIN generate_series($2::integer,$3::integer) n`, hash, first, min(first+249, mailboxes), longNames); err != nil {
 			tb.Fatal(err)
 		}
 	}
-	for first := 1; first <= 19960; first += 250 {
+	for first := 1; first <= aliases; first += 250 {
 		err := func() error {
 			tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 			if err != nil {
 				return err
 			}
 			defer func() { _ = tx.Rollback(ctx) }()
-			if _, err := tx.Exec(ctx, `INSERT INTO aliases(domain_id,local_part) SELECT d.id,CASE WHEN $3::boolean THEN 'a'||repeat('x',55)||lpad(n::text,5,'0') ELSE 'alias'||n END FROM domains d CROSS JOIN generate_series($1::integer,$2::integer) n`, first, min(first+249, 19960), longNames); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO aliases(domain_id,local_part) SELECT d.id,CASE WHEN $3::boolean THEN 'a'||repeat('x',55)||lpad(n::text,5,'0') ELSE 'alias'||n END FROM domains d CROSS JOIN generate_series($1::integer,$2::integer) n`, first, min(first+249, aliases), longNames); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO alias_targets(alias_id,mailbox_id) SELECT a.id,m.id FROM aliases a CROSS JOIN (SELECT id FROM mailboxes ORDER BY id LIMIT 3) m WHERE a.id BETWEEN $1 AND $2`, first, min(first+249, 19960)); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO alias_targets(alias_id,mailbox_id) SELECT a.id,m.id FROM aliases a CROSS JOIN (SELECT id FROM mailboxes ORDER BY id LIMIT 3) m WHERE a.id BETWEEN $1 AND $2`, first, min(first+249, aliases)); err != nil {
 				return err
 			}
 			return tx.Commit(ctx)

@@ -5,20 +5,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/pklnx/nuntius/internal/secrets"
 	"github.com/pklnx/nuntius/internal/testfixtures/publicationfixture"
 )
 
 // This is a local preflight, not native cgroup acceptance. Run with -benchtime=1x.
-// Each subcase owns its database and creates fewer than 100,000 small synthetic rows.
+// Each subcase owns its database and creates fewer than 100,000 small synthetic rows
+// (publicationfixture.Mailboxes).
 func BenchmarkPublicationMaximum(b *testing.B) {
 	for _, edges := range []int{1, 64} {
 		b.Run(fmt.Sprintf("edges-%d", edges), func(b *testing.B) {
@@ -29,13 +33,31 @@ func BenchmarkPublicationMaximum(b *testing.B) {
 				b.Fatal("bounded fixture requires -benchtime=1x")
 			}
 			b.StopTimer()
-			p, _, size, now := publicationMaximumFixture(b, edges)
+			p, f := publicationMaximumFixture(b, edges)
+			size, now := f.DBBytes, f.Now
 			ctx := context.Background()
 			var renderedEdges atomic.Int64
+			// A publication renders at most two objects at a time and keeps none.
+			// With 500 mailboxes the memory limit does not see 64 kept ones.
+			var mu sync.Mutex
+			var objects []weak.Pointer[byte]
+			live := 0
 			p.project = func(pub *Publication, kind string, server int64, kr *secrets.Keyring, at time.Time) ([]byte, error) {
 				out, err := pub.Bundle(kind, server, kr, at)
 				if kind == "edge" && err == nil {
-					renderedEdges.Add(1)
+					mu.Lock()
+					objects = append(objects, weak.Make(&out[0]))
+					mu.Unlock()
+					if renderedEdges.Add(1) == int64(edges) {
+						runtime.GC()
+						mu.Lock()
+						for _, o := range objects {
+							if o.Value() != nil {
+								live++
+							}
+						}
+						mu.Unlock()
+					}
 				}
 				return out, err
 			}
@@ -57,7 +79,7 @@ func BenchmarkPublicationMaximum(b *testing.B) {
 			b.ReportMetric(float64(renderedEdges.Load()), "edges-rendered")
 			cpu := usage.Utime.Nano() + usage.Stime.Nano() - usageBefore.Utime.Nano() - usageBefore.Stime.Nano()
 			b.ReportMetric(float64(cpu)/1e6, "publish-cpu-ms")
-			b.Logf("edges=%d rendered=%d db_bytes=%d elapsed=%s process_peak_RSS_bytes=%d wrote=%v err=%v", edges, renderedEdges.Load(), size, elapsed, usage.Maxrss*1024, wrote, err)
+			b.Logf("edges=%d rendered=%d live=%d db_bytes=%d elapsed=%s process_peak_RSS_bytes=%d wrote=%v err=%v", edges, renderedEdges.Load(), live, size, elapsed, usage.Maxrss*1024, wrote, err)
 			if os.Getenv("NUNTIUS_PUBLICATION_RESOURCE_NATIVE") == "1" {
 				reportPublicationCgroup(b, edges)
 			}
@@ -66,6 +88,9 @@ func BenchmarkPublicationMaximum(b *testing.B) {
 			}
 			if renderedEdges.Load() != int64(edges) {
 				b.Fatalf("publication omitted edge projections: got=%d want=%d", renderedEdges.Load(), edges)
+			}
+			if live > 2 {
+				b.Fatalf("publication keeps rendered objects: %d live at the last one", live)
 			}
 		})
 	}
@@ -102,10 +127,8 @@ func reportPublicationCgroup(b *testing.B, edges int) {
 	b.Logf("native publication edges=%d cgroup_peak_bytes=%d memory_limit=%d go_memory_limit=%d pids_limit=128 oom=0", edges, peak, memoryLimit, debug.SetMemoryLimit(-1))
 }
 
-// publicationMaximumFixture preserves the original benchmark interface and workload.
-func publicationMaximumFixture(tb testing.TB, edges int) (*Publisher, string, int64, time.Time) {
+func publicationMaximumFixture(tb testing.TB, edges int) (*Publisher, publicationfixture.Fixture) {
 	tb.Helper()
 	f := publicationfixture.Maximum(tb, edges)
-	p := &Publisher{Store: f.Store, Keyring: f.Keyring, Now: func() time.Time { return f.Now }, Mesh: f.Mesh, EdgePrivate: f.EdgePrivate}
-	return p, f.URL, f.DBBytes, f.Now
+	return &Publisher{Store: f.Store, Keyring: f.Keyring, Now: func() time.Time { return f.Now }, Mesh: f.Mesh, EdgePrivate: f.EdgePrivate}, f
 }

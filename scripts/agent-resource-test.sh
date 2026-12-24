@@ -1,7 +1,9 @@
 #!/bin/bash
-# Maximum publication, durable retry, due renewal and slow/cancelled pulls.
+# Publication (sizes: resource-sizes.sh), durable retry, due renewal and slow/cancelled pulls.
 # Separate containers/cgroups, private-only agent networks, verified image IDs.
 set -euo pipefail
+# shellcheck source=scripts/resource-sizes.sh
+. "$(dirname "$0")/resource-sizes.sh"
 : "${AGENT_IMAGE:?verified Nuntius image ID required}"
 : "${AGENT_PROJECT:?existing full Compose namespace required}"
 : "${TEST_DATABASE_URL:?synthetic database URL required}"
@@ -82,7 +84,7 @@ docker create --name "$controller" --pull never --network "${AGENT_PROJECT}_cont
  --memory 256m --memory-swap 256m --cpus 2 --pids-limit 128 \
  --tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777 \
  --env TEST_DATABASE_URL --env AGENT_TEST_DATABASE --env CI=true --env GOMEMLIMIT="$CONTROL_GOMEMLIMIT" --env GOMAXPROCS=2 \
- --env NUNTIUS_AGENT_NATIVE=1 --env AGENT_CONTROL_PRIVATE="$control_ip" --env AGENT_CONTROL_MESH="$control_mesh" \
+ --env NUNTIUS_AGENT_NATIVE=1 --env NUNTIUS_RESOURCE_SIZE --env AGENT_CONTROL_PRIVATE="$control_ip" --env AGENT_CONTROL_MESH="$control_mesh" \
  --env AGENT_EDGE_PRIVATE="$edge_ip" --env AGENT_STORE_MESH="$store_mesh" \
  --env AGENT_MESH_PREFIX="$mesh_net" --env AGENT_EDGE_PREFIX="$edge_net" \
  --entrypoint /agent-test -v "$agent_tmp/agent-test:/agent-test:ro" \
@@ -156,7 +158,7 @@ run_revocation() {
  step="$agent_prefix-revocation-$1"
 docker create --name "$step" --pull never --network none --user 65532:65532 \
  --cap-drop ALL --security-opt no-new-privileges:true --read-only --memory 128m --pids-limit 32 \
- --env NUNTIUS_AGENT_NATIVE=1 --env AGENT_NATIVE_REVOCATION="$1" --env GOMEMLIMIT=80MiB --env GOMAXPROCS=1 \
+ --env NUNTIUS_AGENT_NATIVE=1 --env NUNTIUS_RESOURCE_SIZE --env AGENT_NATIVE_REVOCATION="$1" --env GOMEMLIMIT=80MiB --env GOMAXPROCS=1 \
  --entrypoint /agent-test -v "$agent_tmp/agent-test:/agent-test:ro" \
  -v "$agent_prefix-journal:/var/lib/nuntius/agent-journal" \
  "$AGENT_IMAGE" -test.run '^$' -test.bench '^BenchmarkAgentNativeRevocation$' -test.benchtime=1x -test.timeout=30s -test.v >/dev/null
@@ -217,15 +219,15 @@ wait_marker native-agent-cancel-ready
 # The observer proves actual private-file progress before forwarding SIGTERM.
 docker kill --signal=USR1 "$agent" >/dev/null
 wait_marker native-agent-partial-staged "$agent"
-# The controller has already sent part of an authenticated maximum edge role.
+# The controller has already sent part of an authenticated edge role.
 timeout 20 docker stop -t 10 "$agent" >/dev/null
 capture_agent cancel 0
 wait_marker 'native-agent-stream-end mode=2 client_closed=true'
 # The interrupted newer role must leave the preceding exact G/bytes consumable.
 run_consumer cancelled
 # The next agent finds a published replica and a journal without a revocation
-# record. G changes every user, so its kick set has 20,000 entries. The agent is
-# then stopped inside the next G, like the one before.
+# record. G changes every user, so its kick set has an entry per mailbox. The
+# agent is then stopped inside the next G, like the one before.
 run_revocation strip
 create_agent upgrade
 docker start "$agent" >/dev/null
@@ -251,4 +253,4 @@ timeout 20 docker stop -t 10 "$agent" >/dev/null
 capture_agent restored 0
 run_revocation check
 jq -s -e 'length==4 and .[0].pending==.[0].g and .[1].g>=.[0].g and .[1].store_counter>=.[0].store_counter and .[1].edge_counter>=.[0].edge_counter and all(range(1;4) as $i | .[$i].pending==0; .) and all(range(2;4) as $i | .[$i].g>.[$i-1].g and .[$i].store_counter>.[$i-1].store_counter and .[$i].edge_counter>.[$i-1].edge_counter and .[$i].replica_sha256!=.[$i-1].replica_sha256; .)' "$agent_tmp/refusal-state.json" "$agent_tmp/cancel-state.json" "$agent_tmp/upgrade-state.json" "$agent_tmp/restored-state.json" >/dev/null
-echo 'ok native agent: maximum roles, real fsync, RO refusal/retry, due TLS renewal, slow timeout/retry, partial cancellation/restart, every user revoked per G, journal without a revocation record, full kick set, exact shared consumer,96MiB/1CPU/pids64 per process'
+echo "ok native agent: size=$NUNTIUS_RESOURCE_SIZE, real fsync, RO refusal/retry, due TLS renewal, slow timeout/retry, partial cancellation/restart, every user revoked per G, journal without a revocation record, full kick set, exact shared consumer,96MiB/1CPU/pids64 per process"

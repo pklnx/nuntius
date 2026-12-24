@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -66,14 +68,23 @@ type resourcePeer struct {
 
 func openResourcePeer(tb testing.TB, addr net.Addr, leaf []byte, slow bool) *resourcePeer {
 	tb.Helper()
-	c, err := net.DialTimeout("tcp", addr.String(), testwait.Limit(tb))
+	d := net.Dialer{Timeout: testwait.Limit(tb)}
+	if slow {
+		// Before the handshake: the window offered there cannot shrink later.
+		d.Control = func(_, _ string, raw syscall.RawConn) (err error) {
+			if e := raw.Control(func(fd uintptr) {
+				err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 1024)
+			}); e != nil {
+				return e
+			}
+			return err
+		}
+	}
+	c, err := d.Dial("tcp", addr.String())
 	must(tb, err)
 	tcp := c.(*net.TCPConn)
 	tb.Cleanup(func() { _ = tcp.Close() })
 	must(tb, tcp.SetDeadline(time.Now().Add(testwait.Limit(tb))))
-	if slow {
-		must(tb, tcp.SetReadBuffer(1024))
-	}
 	if leaf != nil {
 		h, e := proxyproto.Encode(proxyproto.Header{Source: netip.MustParseAddrPort("203.0.113.1:1234"), Destination: netip.MustParseAddrPort("192.0.2.1:7400"), LeafDER: leaf})
 		must(tb, e)
@@ -98,13 +109,25 @@ func (p *resourcePeer) get(tb testing.TB, path string, want int, drain bool) *ht
 	}
 	return r
 }
+
+// smallWrites limits what the kernel takes from a response writer, so that a
+// response of the target size (about 140 KB) also blocks at a slow reader.
+type smallWrites struct{ net.Listener }
+
+func (l smallWrites) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return c, c.(*net.TCPConn).SetWriteBuffer(4096)
+}
 func resourceServe(tb testing.TB, s *Service, agent bool) net.Addr {
 	tb.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	must(tb, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- s.Serve(ctx, ln, []netip.Addr{netip.MustParseAddr("127.0.0.1")}, agent) }()
+	go func() { done <- s.Serve(ctx, smallWrites{ln}, []netip.Addr{netip.MustParseAddr("127.0.0.1")}, agent) }()
 	tb.Cleanup(func() {
 		cancel()
 		select {
@@ -118,12 +141,14 @@ func resourceServe(tb testing.TB, s *Service, agent bool) net.Addr {
 }
 
 // BenchmarkAgentAPIOverlap holds two real TCP response writers, with a bounded
-// receive window, while a maximum publication, real hash/export and twenty
+// receive window, while a publication, real hash/export and twenty
 // independent operator Store pools overlap. No synthetic response ownership or
-// delayed production callback substitutes for a blocked socket write.
+// delayed production callback substitutes for a blocked socket write. The
+// publication stays open until these operations overlap it
+// (publicationfixture.HoldPublication).
 func BenchmarkAgentAPIOverlap(b *testing.B) { benchmarkControlOverlap(b, false) }
 
-// BenchmarkPublicTLSOverlap preserves the real maximum API/publication workload
+// BenchmarkPublicTLSOverlap preserves the real API/publication workload
 // and additionally runs the actual registered CLI in three child processes.
 func BenchmarkPublicTLSOverlap(b *testing.B) { benchmarkControlOverlap(b, true) }
 
@@ -215,8 +240,8 @@ func benchmarkControlOverlap(b *testing.B, tlsOverlap bool) {
 			for _, leaf := range leaves {
 				c := openResourcePeer(b, addr, leaf, true)
 				r := c.get(b, "/agent/v1/bundles/edge?generation=1", 200, false)
-				if r.ContentLength <= 4<<20 || r.ContentLength > 8<<20 {
-					b.Fatalf("maximum response size=%d", r.ContentLength)
+				if mailboxes, _ := publicationfixture.Mailboxes(b); r.ContentLength <= int64(mailboxes)*200 || r.ContentLength > 8<<20 {
+					b.Fatalf("response size=%d", r.ContentLength)
 				}
 				readers = append(readers, c)
 				responses = append(responses, r)
@@ -228,6 +253,7 @@ func benchmarkControlOverlap(b *testing.B, tlsOverlap bool) {
 			resourceFairness(b, s, addr, boot, leaves[0])
 			_, err = f.Store.CreateGroup(ctx, "api-overlap-trigger")
 			must(b, err)
+			release := f.HoldPublication(ctx, b)
 			var beforeRevision, beforeG int64
 			must(b, obs.QueryRow(ctx, `SELECT data_revision,generation FROM desired_state_head WHERE id`).Scan(&beforeRevision, &beforeG))
 			b.StartTimer()
@@ -270,6 +296,7 @@ func benchmarkControlOverlap(b *testing.B, tlsOverlap bool) {
 				operationCount += 3
 			}
 			operations := make(chan resourceOperation, operationCount)
+			var hashDone atomic.Bool
 			launch := func(name string, fn func(*store.Store) (int, error)) {
 				wg.Go(func() {
 					op := resourceOperation{name: name, start: time.Now()}
@@ -288,6 +315,9 @@ func benchmarkControlOverlap(b *testing.B, tlsOverlap bool) {
 					op.err = e
 					op.end = time.Now()
 					operations <- op
+					if name == "hash" {
+						hashDone.Store(true)
+					}
 				})
 			}
 			launch("hash", func(st *store.Store) (int, error) {
@@ -323,13 +353,19 @@ func benchmarkControlOverlap(b *testing.B, tlsOverlap bool) {
 				launch(fmt.Sprintf("operator-%02d", i), func(st *store.Store) (int, error) { return 0, st.SetDomainActive(ctx, "example.test", false) })
 			}
 			resourceMemorySnapshot(b, native, "operators-launched")
-			var seenHash, seenExport, seenCLIImportWait bool
-			var release time.Time
+			var seenHash, seenExport, seenCLIImportWait, seenOperators, released bool
+			var releasedAt time.Time
 			var connections int
 			for {
+				// The held publication may write once the hash is done, the export's
+				// hash was seen, and the operators and the CLI import wait for it.
+				if !released && hashDone.Load() && seenExport && seenOperators && (seenCLIImportWait || !tlsOverlap) {
+					release()
+					released = true
+				}
 				var held, hash, export bool
-				var count int
-				e := obs.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE pid=$1 AND a.xact_start=$2 AND locktype='advisory' AND classid=9801 AND objid=0 AND objsubid=2 AND granted), EXISTS(SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE locktype='advisory' AND classid=$3 AND objid=0 AND objsubid=2 AND granted AND a.datname=current_database() AND a.application_name='api-resource-hash'), EXISTS(SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE locktype='advisory' AND classid=$3 AND objid=0 AND objsubid=2 AND granted AND a.datname=current_database() AND a.application_name='api-resource-export'), (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database())`, pid, txstart, store.LockClassHash).Scan(&held, &hash, &export, &count)
+				var count, queued int
+				e := obs.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE pid=$1 AND a.xact_start=$2 AND locktype='advisory' AND classid=9801 AND objid=0 AND objsubid=2 AND granted), EXISTS(SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE locktype='advisory' AND classid=$3 AND objid=0 AND objsubid=2 AND granted AND a.datname=current_database() AND a.application_name='api-resource-hash'), EXISTS(SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE locktype='advisory' AND classid=$3 AND objid=0 AND objsubid=2 AND granted AND a.datname=current_database() AND a.application_name='api-resource-export'), (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()), (SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE locktype='advisory' AND classid=9801 AND objid=0 AND objsubid=2 AND NOT granted AND a.datname=current_database() AND a.application_name LIKE 'api-resource-operator-%')`, pid, txstart, store.LockClassHash).Scan(&held, &hash, &export, &count, &queued)
 				must(b, e)
 				connections = max(connections, count)
 				if tlsOverlap && held {
@@ -338,11 +374,12 @@ func benchmarkControlOverlap(b *testing.B, tlsOverlap bool) {
 					seenCLIImportWait = seenCLIImportWait || waiting
 				}
 				if !held {
-					release = time.Now()
+					releasedAt = time.Now()
 					break
 				}
 				seenHash = seenHash || hash
 				seenExport = seenExport || export
+				seenOperators = seenOperators || queued == 20
 			}
 			var pub resourceOperation
 			select {
@@ -359,7 +396,7 @@ func benchmarkControlOverlap(b *testing.B, tlsOverlap bool) {
 				case op := <-operations:
 					must(b, op.err)
 					if strings.HasPrefix(op.name, "operator-") {
-						if !op.start.Before(release) {
+						if !op.start.Before(releasedAt) {
 							b.Fatal("operator did not contend during publication")
 						}
 						latencies = append(latencies, op.end.Sub(op.start))
@@ -369,7 +406,7 @@ func benchmarkControlOverlap(b *testing.B, tlsOverlap bool) {
 							b.Fatal("hash/export produced no output")
 						}
 						if op.name == "hash" {
-							hashInside = op.end.Before(release)
+							hashInside = op.end.Before(releasedAt)
 						}
 					}
 				case <-ctx.Done():
@@ -424,7 +461,7 @@ func benchmarkControlOverlap(b *testing.B, tlsOverlap bool) {
 			slices.Sort(latencies)
 			p95 := latencies[(95*len(latencies)+99)/100-1]
 			b.ReportMetric(float64(p95.Nanoseconds())/1e6, "operator-p95-ms")
-			b.Logf("api_overlap edges=%d db_bytes=%d response_sizes=%d,%d publication=%s lock_observed=%s operators=20 success=20 p95=%s max_db_backends=%d hash_observed=%v export_hash_observed=%v retired_lanes=%d", edges, f.DBBytes, responses[0].ContentLength, responses[1].ContentLength, pub.end.Sub(started), release.Sub(grant), p95, connections, seenHash, seenExport, len(s.large))
+			b.Logf("api_overlap edges=%d db_bytes=%d response_sizes=%d,%d publication=%s lock_observed=%s operators=20 success=20 p95=%s max_db_backends=%d hash_observed=%v export_hash_observed=%v retired_lanes=%d", edges, f.DBBytes, responses[0].ContentLength, responses[1].ContentLength, pub.end.Sub(started), releasedAt.Sub(grant), p95, connections, seenHash, seenExport, len(s.large))
 			if native {
 				resourceCgroup(b)
 				workload := "agent_api"
