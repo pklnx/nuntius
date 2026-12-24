@@ -89,7 +89,10 @@ func hold(address string, n int, wait time.Duration) error {
 }
 
 // lmtp stands in for edge Dovecot. It prints "peak <n>" for each new highest
-// number of connections and "mail <recipient> <bytes>" for each mail taken.
+// number of deliveries at once and "mail <recipient> <bytes>" for each mail taken.
+// A delivery counts from just before the answer to DATA until just before the
+// answer to the mail, so the number is never above that of Postfix. Connections
+// would not do: Postfix does not wait until the other side sees them closed.
 // /tmp/answer, when it is there, is the answer to every RCPT; while /tmp/hold is
 // there, the answer to a mail waits; with /tmp/slow it takes 100 ms.
 func lmtp(ctx context.Context, address string) error {
@@ -98,26 +101,29 @@ func lmtp(ctx context.Context, address string) error {
 		return err
 	}
 	var mu sync.Mutex
-	open, peak := 0, 0
+	running, peak := 0, 0
+	begin := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if running++; running > peak {
+			peak = running
+			fmt.Println("peak", peak)
+		}
+	}
+	end := func() { mu.Lock(); running--; mu.Unlock() }
 	for {
 		c, err := l.Accept()
 		if err != nil {
 			return err
 		}
-		mu.Lock()
-		if open++; open > peak {
-			peak = open
-			fmt.Println("peak", peak)
-		}
-		mu.Unlock()
 		go func() {
-			defer func() { _ = c.Close(); mu.Lock(); open--; mu.Unlock() }()
-			lmtpSession(c)
+			defer func() { _ = c.Close() }()
+			lmtpSession(c, begin, end)
 		}()
 	}
 }
 
-func lmtpSession(c net.Conn) {
+func lmtpSession(c net.Conn, begin, end func()) {
 	r := textproto.NewReader(bufio.NewReader(c))
 	say := func(s string) { _, _ = io.WriteString(c, s+"\r\n") }
 	say("220 fixture LMTP")
@@ -145,9 +151,11 @@ func lmtpSession(c net.Conn) {
 				say("503 5.5.1 no recipient")
 				continue
 			}
+			begin()
 			say("354 go on")
 			n, err := io.Copy(io.Discard, r.DotReader())
 			if err != nil {
+				end()
 				return
 			}
 			for {
@@ -159,6 +167,7 @@ func lmtpSession(c net.Conn) {
 			if _, err := os.Stat("/tmp/slow"); err == nil {
 				time.Sleep(100 * time.Millisecond)
 			}
+			end()
 			for _, address := range to {
 				fmt.Println("mail", address, n)
 				say("250 2.0.0 taken")

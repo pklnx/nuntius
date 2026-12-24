@@ -75,12 +75,15 @@ func TestReceivingSettings(t *testing.T) {
 	_, main, _ := strings.Cut(compose, "\n  edge-postfix-main:\n")
 	main, _, _ = strings.Cut(main, "\n  edge-postfix-master:\n")
 	smtp := regexp.MustCompile(`(?m)^smtp +inet .*\n(?:  -o .*\n)+`).FindString(master)
+	lmtp := regexp.MustCompile(`(?m)^lmtp +unix .*\n(?:  -o .*\n)+`).FindString(master)
 	for _, c := range []struct{ in, text, line string }{
 		// No reload, because a new smtpd for each connection reads all files.
 		{"edge-postfix", postfix, `      NUNTIUS_RELOAD_COMMAND: "true"`},
 		{"smtp inet", smtp, "  -o max_use=1"},
 		// Works only together with smtpd_per_request_deadline below.
 		{"smtp inet", smtp, "  -o smtpd_min_data_rate=5000"},
+		// An idle connection would hold one of edge Dovecot's places.
+		{"lmtp unix", lmtp, "  -o lmtp_connection_cache_on_demand=no"},
 		{"main.cf", main, "      smtpd_client_ipv6_prefix_length = 64"},
 		{"main.cf", main, "      smtpd_per_request_deadline = yes"},
 		{"main.cf", main, "      smtpd_peername_lookup = no"},

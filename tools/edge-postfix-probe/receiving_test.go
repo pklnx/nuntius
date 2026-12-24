@@ -414,9 +414,8 @@ func (r *receiving) burst() {
 	r.must("exec", r.dove, "mv", "/tmp/hold", "/tmp/slow")
 	r.delivered(before + 80)
 	r.must("exec", r.dove, "rm", "/tmp/slow")
-	// 8, and for a moment one or two that are about to close.
-	if n := peak(); n > 10 {
-		r.t.Errorf("%d connections at once, want 8 and at most 10", n)
+	if n := peak(); n != 8 {
+		r.t.Errorf("%d deliveries at once, want 8", n)
 	}
 }
 
