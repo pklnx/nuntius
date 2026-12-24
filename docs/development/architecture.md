@@ -290,17 +290,26 @@ their source and the milestone test that proves them.
   user file, then a final userdb that returns an internal failure. **Test:**
   0.2.0.
 - **R-QUOTA-4XX** (#93): a delivery to a mailbox over its quota gets a
-  4xx from the store's LMTP (predicted `452 4.2.2`). The edge passes it on
+  4xx from the store's LMTP (measured: `452 4.2.2`). The edge passes it on
   and Postfix defers. The mail waits until space is freed or the queue
   lifetime ends (section 13, property 3).
-  - The mechanism is Dovecot's quota tempfail setting on the store. Its name
-    on 2.4.5 is predicted, and #100 configures and names it.
+  - The mechanism on the store (pklnx/nuntius#5): `quota_full_tempfail = yes`,
+    and `lmtp_rcpt_check_quota = yes`, so that a full mailbox answers at RCPT
+    and a retry does not send the whole mail again. The driver is `count`, and
+    the limit is `userdb_quota_storage_size` in the agent's `users` (0:
+    unlimited).
+  - The usual trash folders have 100 MB of room above the limit
+    (`quota_storage_extra`), together and not each, so that a mail program can
+    delete by a move. Delivery stays refused.
+  - The mail that crosses the limit is accepted if it ends at most 10 MB above
+    it (`quota_storage_grace`). A mail larger than the quota plus 10 MB can
+    never arrive: it is refused after DATA until the queue lifetime ends.
   - **Rejected:** Dovecot's default 5xx (`552 5.2.2`, upstream), which
     bounces mail that would arrive once the user frees space.
   - The edge does not check quota at RCPT, because the replica holds no
     usage.
 
-  **Test:** 0.2.0 (#101, assertion 14).
+  **Test:** `compose-test.sh`, test 25.
 - **R-MOVE-ORDER** (#3 F2): a move adds the user to the target store
   before the route changes, waits until every edge reports the new route
   (section 5, generations), then runs `doveadm proxy kick <user>` on every
@@ -1284,7 +1293,8 @@ names. Control also binds its two ingress ports on control-private.
 | store, edge | own private network | 7400 / 7401 | keyless passthrough to control mesh:7400 / :7401 |
 | edge | edge-private | P / P+1 / P+2 | keyless passthrough to store mesh:7143 / :7110 / :7024 |
 
-POP3 reaches a closed backend until role configuration enables it in #100.
+Store Dovecot answers POP3 since part 1 of pklnx/nuntius#5; the edge gets its
+POP3 listener with part 3.
 The edge's routes are `egress.json`, published before `generation`; its
 material contains no leaf or private key. Gate volumes are read-only in
 readers, with mode 0700 roots owned by 65532. Only nuntius writes
@@ -1614,6 +1624,36 @@ From #3 and #4.
 - **mail_crypt covers the message files, not the indexes** (measured,
   pklnx/nuntius#118): `dovecot.index.cache` in the volume `store-index` holds
   header fields of stored mail, such as `From` and `Subject`, in plain text.
+  **Decision (maintainer, 2026-12-24): it stays so**, because folder views need
+  them fast. The operator docs say it and advise to encrypt the server's disk
+  ([Stored mail](../operations/mail.md)).
+- **The text of a mail stays out of the index:** `mail_never_cache_fields =
+  imap.envelope body.snippet`. By default Dovecot keeps the start of a mail's
+  text, about 200 characters, in `dovecot.index.cache` once a client asked for
+  `PREVIEW` (measured, pklnx/nuntius#5). `imap.envelope` is the default of the
+  setting; the header fields are still cached one by one. Every preview is now
+  made from the mail: about 1.0 to 1.5 s for 1,000 mails (once 4 s on a busy
+  machine) and about 0.1 s for 50, against 0.01 s for 1,000 from the cache.
+  Lists without a preview are as fast as before. Names of attachments stay in
+  the index, with the structure of the mail. Previews in an older index do not
+  reliably go away by themselves; the operator docs have the command.
+  `compose-test.sh`, test 25, searches the store's files.
+- **A large mail is in plain text for a moment** (measured, plan review of
+  pklnx/nuntius#5): during a delivery the store writes it to a file without a
+  name in the container's `/tmp`, which is on the host's disk. Such files also
+  appear while a large mail is read (measured; their content was not looked at).
+- **No core files:** every service has `ulimits: core: 0`. A crashed Dovecot
+  wrote its memory with the text of a mail into `store-mail` (measured, review
+  of pklnx/nuntius#123); Docker's default is often "unlimited".
+- **A copy of the private mail key** is in `/run/dovecot/dovecot.conf.binary`
+  (0600) in the container's own layer, until the container is made again.
+- **Another or a missing mail key loses nothing** (measured,
+  pklnx/nuntius#5): without a key a delivery gets 451 and nothing is written;
+  with a key file that is missing Dovecot does not start; with another key the
+  old mail cannot be read, no file changes, and the old key opens it again.
+  Mail that arrived meanwhile needs the other key, so both must be kept.
+  Mail that was stored in plain text or compressed stays readable.
+  `compose-test.sh`, test 25, checks the last two.
 - **Indexes are rebuildable** (#4 F2, measured): `mail_index_path` is
   on a separate volume that moves and backups may skip.
 - **Integrity is never inferred from Dovecot read errors** (#13
@@ -1677,7 +1717,7 @@ cached yet).
 | edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak; pklnx/nuntius#112 frees each array before its worker takes the next login ([Edge service](edge-service.md), "Throughput tuning"). | 384 MiB |
 | edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
 | edge | rspamd-proxy | predicted | 128 MiB |
-| store | dovecot | measured idle 7.4 MiB (#26), 9.8–10.3 MiB (#3 F7), peak 13–19 MiB for one session in another configuration (#4 F6); per session about 9.2 MiB (19 − 9.8, predicted until 0.2.0 measures it; an upper bound: the peak includes the fetch of a 2 MB message) | 128 MiB + about 9.2 MiB × concurrent sessions; 512 MiB covers about 41 (predicted) |
+| store | dovecot | measured idle 7.4 MiB (#26); 200 IMAP sessions hold 391 MiB after the login and up to 653 MiB under load (pklnx/nuntius#5, "The store limit scales with sessions" below) | 1 GiB for 200 IMAP, 20 POP3 and 20 LMTP sessions |
 | filter | rspamd | measured idle 104 MiB (#26) | 512 MiB |
 | filter | clamd + freshclam | measured 956 MiB for clamd with its signatures loaded (#26); upstream: 1.2 GiB for the engine, about 2.4 GiB during the daily concurrent reload; 3 GiB minimum, 4 GiB preferred | 3 GiB (clamd 2944 MiB, freshclam 128 MiB) |
 | filter | olefy | measured: one 20 MB attachment is OOM-killed at 128 MiB and handled at 256 MiB (#44); idle 13.5 MiB (#26) | 256 MiB |
@@ -1712,7 +1752,8 @@ CI 43961197689:
 Every session transfers more than 64 KiB; four transfers are at least 1 MiB. Store
 uses real Dovecot IMAP. Edge independently exercises its entire 512-session cap
 against a test-only mesh echo backend, including stalled readers; it is not
-limited by the store's 192-session cap. No OOM or unexpected restart occurred and an
+limited by the store's cap, which was 192 sessions then and is 256 connections
+since pklnx/nuntius#5. No OOM or unexpected restart occurred and an
 extra connection above each cap was refused. The largest later observed edge peak was
 25186304 bytes in the same stalled-reader workload on arm64
 (CI43973039267); every peak observed here remains below 33554432 bytes. The edge gate has 64 MiB since pklnx/nuntius#44, because of the larger fetches named above.
@@ -1726,22 +1767,23 @@ all roles on a two-vCPU host. Control's observed Docker memory snapshot was
 about 6.7 MiB during these probes; this is not a saturated control benchmark.
 
 Per role (sum of the limits above, without gate, agent and `unbound`):
-control 896 MiB, edge 1056 MiB, store 512 MiB, filter 3840 MiB, groupware
+control 896 MiB, edge 1056 MiB, store 1024 MiB, filter 3840 MiB, groupware
 640 MiB.
 
-- **All roles on one server:** the sum of the limits is **7616 MiB, about
-  7.4 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
+- **All roles on one server:** the sum of the limits is **8128 MiB, about
+  7.9 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
   of it.
 
-  Arithmetic: per role 896 + 1056 + 512 + 3840 + 640 = 6944, plus gates
-  4 × 32 + 64 = 192, the agent 96 and `unbound` 3 × 128 = 384, gives 7616.
+  Arithmetic: per role 896 + 1056 + 1024 + 3840 + 640 = 7456, plus gates
+  4 × 32 + 64 = 192, the agent 96 and `unbound` 3 × 128 = 384, gives 8128.
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
     plus 128 MiB since `nuntius` went to 256 MiB.
   - 0.2.0 adds three gates (128 MiB), the agent (96 MiB), `nuntius-edge`
-    (384 MiB), `edge-acme` (32 MiB) and 128 MiB for the edge's Dovecot, so the
-    0.2.0 template totals **7232 MiB**. Without the profile `acme` it is 7200 MiB.
+    (384 MiB), `edge-acme` (32 MiB), 128 MiB for the edge's Dovecot and
+    512 MiB for the store's (pklnx/nuntius#5), so the 0.2.0 template totals
+    **7744 MiB**. Without the profile `acme` it is 7712 MiB.
   - The filter and groupware gates (64 MiB), rspamd-proxy (128 MiB),
     groupware-web (64 MiB) and freshclam (128 MiB) add 384 MiB in later
     milestones.
@@ -1750,8 +1792,7 @@ control 896 MiB, edge 1056 MiB, store 512 MiB, filter 3840 MiB, groupware
   each start, before `edge-postfix`, and is not counted.
 
   **A store-only server** (#93's second server) has `store-dovecot`, its
-  gate and the agent: 512 + 32 + 96 = 640 MiB, plus the store's session
-  scaling below.
+  gate and the agent: 1024 + 32 + 96 = 1152 MiB.
 
   Measured idle, the 14 use about 1.2 GiB (1189 MiB), 956 MiB of it clamd
   (#26); CPU is 0.00–0.16 % per container. **Minimum server: 12 GiB
@@ -1759,9 +1800,8 @@ control 896 MiB, edge 1056 MiB, store 512 MiB, filter 3840 MiB, groupware
   from 8 GiB with the Argon2id limits), **with Docker Engine 28 or later**
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
-  7616 MiB. All limits follow from one target size, 50 active mailboxes on
-  such a server (maintainer, 2026-12-24). The rest is for the host, Docker, the page cache and store
-  sessions beyond about 41 (predicted). Disk: the images of the template,
+  8128 MiB. All limits follow from one target size, 50 active mailboxes on
+  such a server (maintainer, 2026-12-24). The rest is for the host, Docker and the page cache. Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204
   MB, Dovecot 182 MB, olefy 170 MB, Postfix 125 MB, Valkey 116 MB,
@@ -1774,15 +1814,38 @@ control 896 MiB, edge 1056 MiB, store 512 MiB, filter 3840 MiB, groupware
   the maintainer's own decision (#93). The answer was given in chat;
   no values of the installation go into this repository or onto GitHub.
 - **The store limit scales with sessions** (review 1, N8): IDLE clients
-  hold sessions, which an idle measurement does not show. Sessions are
-  bounded by `mail_max_userip_connections` and `process_limit`, and 0.2.0
-  measures the per-session cost. The all-roles minimum assumes about 41
-  concurrent sessions; each further 100 sessions add up to about 920 MiB
-  (predicted until 0.2.0; the per-session figure subtracts #3's idle value
-  from #4's peak, which ran in another configuration, second review of
-  PR #36, N4).
+  hold sessions, which an idle measurement does not show. Every session is one
+  process. The target of 50 active mailboxes gives four IMAP sessions each
+  (maintainer, 2026-12-24), and the numbers fit together (pklnx/nuntius#5):
+
+  | Limit | Value | Where |
+  |---|---:|---|
+  | IMAP / POP3 / LMTP sessions | 200 / 20 / 20 | `process_limit`, `deploy/store/dovecot/dovecot.conf` |
+  | Sessions per user and client address | 20 IMAP, 3 POP3; no limit per user until part 3 of pklnx/nuntius#5 | `mail_max_userip_connections`, same file |
+  | Connections of the store gate | 256: the 240 sessions and 16 logins in progress, so open sessions alone do not keep mail out. Logins that wait count too: with 200 IMAP sessions, 56 of them delay a delivery (451) | `DefaultMaxConns`, `internal/gate/config.go` |
+  | Processes | 512: one per connection of the gate, and Dovecot's own (measured peak 256 with 200 logins at once) | `pids_limit` |
+  | Memory | 1 GiB | `mem_limit` |
+
+  Measured on arm64 with 200 IMAP sessions, 196 of them on inboxes of 4,000
+  encrypted mails (median 4 KB, some of 1 MB) and four on an inbox of 50,000.
+  "Held" is memory that the kernel cannot take back (anonymous memory):
+
+  | State | Held |
+  |---|---:|
+  | logged in | 391 MiB |
+  | inbox open, idle | 579 MiB, 2.9 MiB per session |
+  | 200 clients list all headers at once | 653 MiB |
+  | 20 full-text searches at once | 647 MiB |
+  | 8 deliveries of 100 MB, then 20 of 25 MB, beside the 200 sessions | 645 MiB |
+
+  Nothing was killed. During the deliveries the page cache filled the container
+  up to its limit and was given back. This machine's kernel does not count
+  page tables and kernel stacks for a container; about 0.25 MiB per session
+  comes on top (estimated from the machine's totals). `compose-test.sh`
+  measures with it in CI: test 19 opens all 256 connections, and test 25 wants
+  a quarter of the limit left.
 - **Without ClamAV** (clamd and freshclam left out) the same server needs
-  about 4.4 GiB (4480 MiB, predicted from the limits). Option kept here:
+  about 4.9 GiB (4992 MiB, predicted from the limits). Option kept here:
   `ConcurrentDatabaseReload no` saves about 1.2 GiB (upstream) but blocks
   scans during the reload, which would defer mail; not chosen.
 - **CPU:** idle 0.00–0.02 % per Dovecot and Postfix container (measured,
