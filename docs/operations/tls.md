@@ -42,8 +42,9 @@ with a way out, `control-egress`. Docker keeps it apart from your other containe
 but it cannot limit where it leads. Someone who has taken over the control process
 could also reach **this host and its local network** through it. The firewall file
 `deploy/control/egress.nft` prevents that: only port 443 for `nuntius` and port 53
-for `control-unbound` stay open, and only to public addresses. It is recommended.
-`nuntius` cannot check whether it is loaded.
+for `control-unbound` stay open, and only to public addresses. It is recommended,
+also if you only import certificates: the network is there in any case. `nuntius`
+cannot check whether it is loaded.
 
 You need `nft` (package `nftables`), also when Docker itself uses iptables.
 
@@ -67,12 +68,14 @@ You need `nft` (package `nftables`), also when Docker itself uses iptables.
    Description=Limit the way out of Nuntius's control role
    After=nftables.service
    PartOf=nftables.service
+   ReloadPropagatedFrom=nftables.service
    Before=docker.service
 
    [Service]
    Type=oneshot
    RemainAfterExit=yes
    ExecStart=/usr/sbin/nft -f /etc/nuntius-egress.nft
+   ExecReload=/usr/sbin/nft -f /etc/nuntius-egress.nft
 
    [Install]
    WantedBy=multi-user.target
@@ -81,7 +84,12 @@ You need `nft` (package `nftables`), also when Docker itself uses iptables.
    ```sh
    sudo systemctl daemon-reload
    sudo systemctl enable --now nuntius-egress.service
+   systemctl status nuntius-egress.service
    ```
+
+   The status must say "active". If the unit fails, for example after a typing
+   mistake in the file, **Docker starts all the same and nothing is limited**. So look
+   at it after every edit.
 
 5. Load it before the containers start. If they run already, restart the two
    afterwards, because open connections to this host stay open:

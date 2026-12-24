@@ -150,8 +150,8 @@ tokens (#96 part 2), with foreign keys to `servers`.
 control answers each edge; [the operator page](../operations/tls.md) describes the
 `tls` commands. The [ACME responder](public-tls.md#the-acme-responder) (`edge-acme`)
 is in the template and waits for challenges, which
-[the agent](agent.md#public-tls-pklnxnuntius100) fetches from control. The template
-does not switch the worker on yet, and there is no public mail listener.
+[the agent](agent.md#public-tls-pklnxnuntius100) fetches from control. The worker
+waits until an operator configures ACME, and there is no public mail listener.
 
 ## Control secrets
 
@@ -793,8 +793,8 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
 
 | Role | Containers | Network (internal) |
 |---|---|---|
-| control | `nuntius`, `postgres`, `valkey`, `control-unbound` | `control-private` |
-| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-acme` | `edge-private`; `edge-postfix` also on `edge-public`, the only network with a way out; `edge-acme` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
+| control | `nuntius`, `postgres`, `valkey`, `control-unbound` | `control-private`; `nuntius` and `control-unbound` also on `control-egress`, which has a way out and is not internal |
+| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-acme` | `edge-private`; `edge-postfix` also on `edge-public`, which has a way out; `edge-acme` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
 | store | `store-dovecot` | `store-private` |
 | filter | `filter-rspamd`, `filter-clamd`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy |
 | groupware | `groupware-sogo`, `groupware-memcached` | `groupware-private` |
