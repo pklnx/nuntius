@@ -397,7 +397,7 @@ The Compose file supplies these flags; gates never resolve DNS.
 
 The three gates run as 65532 with no capabilities, a read-only root,
 32 MiB memory (the edge gate 64 MiB), 64 pids, `GOMEMLIMIT=24MiB` and `GOMAXPROCS=2`. Connection caps
-are control 128, store 192 and edge 512. Raising a cap requires remeasuring
+are control 128, store 256 and edge 512. Raising a cap requires remeasuring
 traffic and stalled-reader cgroup memory against the limit; Go heap
 or RSS is insufficient because kernel socket and splice-pipe memory counts.
 
@@ -434,7 +434,8 @@ CRL matrix in architecture section4 records corrected native measurements
 with atomic verified publication: all four cases accept with both store
 sessions. Earlier B–D results reused A and are invalid. The accepted-risk
 restrictions remain. Both
-native resource matrices passed under 32 MiB at 192 store and 512 edge sessions;
+native resource matrices passed under 32 MiB at 256 store (192 until
+pklnx/nuntius#5) and 512 edge connections;
 architecture section 9 records exact cgroup peaks, CPU work and measurement
 limits. A configuration check alone is not a mail-flow result.
 

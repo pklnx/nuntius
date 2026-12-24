@@ -46,7 +46,7 @@ func TestParseFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Role != RoleStore || len(c.Mesh) != 2 || c.Target != netip.MustParseAddr("10.20.4.10") || c.MaxConns != 192 {
+	if c.Role != RoleStore || len(c.Mesh) != 2 || c.Target != netip.MustParseAddr("10.20.4.10") || c.MaxConns != 256 {
 		t.Fatalf("parsed %+v", c)
 	}
 	if _, err := ParseFlags([]string{"--role", "control", "--mesh", "10.20.8.10", "--private", "10.20.1.20",

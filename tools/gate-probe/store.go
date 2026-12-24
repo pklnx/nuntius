@@ -1,0 +1,324 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The store's session limits through the gate (load, phase store) and the
+// protocol checks of compose-test.sh, test 25, directly against store Dovecot
+// (mode store).
+
+// storePort is the gate's address with another of its ingress ports.
+func storePort(s settings, port string) (string, error) {
+	host, _, e := net.SplitHostPort(s.address)
+	return net.JoinHostPort(host, port), e
+}
+
+// imapFull expects that one login more than the IMAP limit ends without an
+// answer: store Dovecot closes the connection after 10 s, which edge Dovecot
+// reports as NO [UNAVAILABLE], never as a wrong password. A delivery succeeds
+// meanwhile.
+func imapFull(ctx context.Context, s settings) error {
+	c, e := connectTLS(ctx, s, s.address, "good", storeTLS)
+	if e != nil {
+		return fmt.Errorf("login above the IMAP limit: %w", e)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(time.Minute))
+	start := time.Now()
+	r := bufio.NewReader(c)
+	if _, e = r.ReadString('\n'); e != nil {
+		return e
+	}
+	line, e := imapCommand(c, r, "a", fmt.Sprintf("LOGIN load%d@example.org compose-test", s.count))
+	if !errors.Is(e, io.EOF) || strings.HasPrefix(line, "a ") {
+		return fmt.Errorf("login above the IMAP limit: %q %w, want a closed connection", line, e)
+	}
+	fmt.Printf("IMAP limit: login %d closed without an answer after %.0f s\n", s.count+1, time.Since(start).Seconds())
+	l, e := lmtpSession(ctx, s, "probe@example.org")
+	if e != nil {
+		return fmt.Errorf("delivery with every IMAP session in use: %w", e)
+	}
+	defer l.Close()
+	reply, e := lmtpData(l, bufio.NewReader(l), "beside a full IMAP service", 100)
+	if e != nil || !strings.HasPrefix(reply, "250 ") {
+		return fmt.Errorf("delivery with every IMAP session in use: %q %w", reply, e)
+	}
+	fmt.Println("IMAP limit: a delivery meanwhile:", reply)
+	return nil
+}
+
+// fillStore opens the sessions of the other services, each with a process of
+// its own on the store, and the spare connections, which only read the greeting.
+func fillStore(ctx context.Context, s settings) ([]net.Conn, error) {
+	var conns []net.Conn
+	pop, e := storePort(s, "7110")
+	if e != nil {
+		return nil, e
+	}
+	for i := range s.pop3 {
+		c, e := connectTLS(ctx, s, pop, "good", storeTLS)
+		if e != nil {
+			return conns, fmt.Errorf("POP3 session %d: %w", i, e)
+		}
+		conns = append(conns, c)
+		p := &popClient{c: c, r: bufio.NewReader(c)}
+		if e = p.login(fmt.Sprintf("load%d@example.org", i), "compose-test", ""); e != nil {
+			return conns, fmt.Errorf("POP3 session %d: %w", i, e)
+		}
+		if n, e := p.retrieveOver(64 << 10); e != nil || n <= 64<<10 {
+			return conns, fmt.Errorf("POP3 session %d: %d bytes: %w", i, n, e)
+		}
+		_ = c.SetDeadline(time.Time{})
+	}
+	for i := range s.lmtp {
+		c, e := lmtpSession(ctx, s, fmt.Sprintf("load%d@example.org", i))
+		if e != nil {
+			return conns, fmt.Errorf("LMTP session %d: %w", i, e)
+		}
+		conns = append(conns, c)
+	}
+	for i := range s.spare {
+		c, e := connectTLS(ctx, s, s.address, "good", storeTLS)
+		if e != nil {
+			return conns, fmt.Errorf("spare connection %d: %w", i, e)
+		}
+		conns = append(conns, c)
+		if line, e := bufio.NewReader(c).ReadString('\n'); e != nil || !strings.HasPrefix(line, "* OK") {
+			return conns, fmt.Errorf("spare connection %d: %q %w", i, line, e)
+		}
+		_ = c.SetDeadline(time.Time{})
+	}
+	return conns, nil
+}
+
+// aboveCap expects the gate to close one connection more than its cap.
+func aboveCap(ctx context.Context, s settings) error {
+	c, e := connectTLS(ctx, s, s.address, "good", storeTLS)
+	if e != nil {
+		return nil //nolint:nilerr // a handshake that the gate ends is the refusal
+	}
+	defer c.Close()
+	var b [1]byte
+	n, e := c.Read(b[:])
+	if n > 0 || e == nil {
+		return errors.New("connection above cap served")
+	}
+	var ne net.Error
+	if errors.As(e, &ne) && ne.Timeout() {
+		return fmt.Errorf("over-cap session timed out instead of closing: %w", e)
+	}
+	return nil
+}
+
+// lmtpSession opens an LMTP session through the gate up to an accepted RCPT.
+func lmtpSession(ctx context.Context, s settings, rcpt string) (net.Conn, error) {
+	address, e := storePort(s, "7024")
+	if e != nil {
+		return nil, e
+	}
+	c, e := connectTLS(ctx, s, address, "good", storeTLS)
+	if e != nil {
+		return nil, e
+	}
+	if line, e := lmtpEnvelope(c, bufio.NewReader(c), rcpt); e != nil || !strings.HasPrefix(line, "250") {
+		_ = c.Close()
+		return nil, fmt.Errorf("RCPT: %q %w", line, e)
+	}
+	_ = c.SetDeadline(time.Time{})
+	return c, nil
+}
+
+// lmtpEnvelope reads the greeting and returns the reply to RCPT.
+func lmtpEnvelope(c net.Conn, r *bufio.Reader, rcpt string) (string, error) {
+	line, e := smtpReply(r)
+	for _, cmd := range []string{"LHLO probe.example.org", "MAIL FROM:<sender@example.org>", "RCPT TO:<" + rcpt + ">"} {
+		if e != nil {
+			return line, e
+		}
+		if _, e = fmt.Fprintf(c, "%s\r\n", cmd); e != nil {
+			return "", e
+		}
+		line, e = smtpReply(r)
+	}
+	return line, e
+}
+
+// lmtpData sends one mail of about size bytes and returns the final reply.
+func lmtpData(c net.Conn, r *bufio.Reader, subject string, size int) (string, error) {
+	if _, e := io.WriteString(c, "DATA\r\n"); e != nil {
+		return "", e
+	}
+	if line, e := smtpReply(r); e != nil || !strings.HasPrefix(line, "354") {
+		return line, e
+	}
+	w := bufio.NewWriter(c)
+	_, _ = fmt.Fprintf(w, "Subject: %s\r\n\r\n", subject)
+	for line := strings.Repeat("x", 1022) + "\r\n"; size > 0; size -= len(line) {
+		_, _ = w.WriteString(line)
+	}
+	_, _ = w.WriteString(".\r\n")
+	if e := w.Flush(); e != nil {
+		return "", e
+	}
+	return smtpReply(r)
+}
+
+type popClient struct {
+	c net.Conn
+	r *bufio.Reader
+}
+
+// command sends one line, or nothing before the greeting, and wants +OK.
+func (p *popClient) command(line string) error {
+	if line != "" {
+		if _, e := fmt.Fprintf(p.c, "%s\r\n", line); e != nil {
+			return e
+		}
+	}
+	reply, e := p.r.ReadString('\n')
+	if e == nil && !strings.HasPrefix(reply, "+OK") {
+		e = fmt.Errorf("POP3 reply %q", strings.TrimSpace(reply))
+	}
+	return e
+}
+
+// login authenticates as user, or as master on behalf of user.
+func (p *popClient) login(user, password, master string) error {
+	if e := p.command(""); e != nil {
+		return e
+	}
+	if master != "" {
+		return p.command("AUTH PLAIN " + saslPlain(user, master, password))
+	}
+	if e := p.command("USER " + user); e != nil {
+		return e
+	}
+	return p.command("PASS " + password)
+}
+
+func saslPlain(user, master, password string) string {
+	return base64.StdEncoding.EncodeToString([]byte(user + "\x00" + master + "\x00" + password))
+}
+
+// lines reads a multi-line reply up to its final dot.
+func (p *popClient) lines(command string) ([]string, error) {
+	if e := p.command(command); e != nil {
+		return nil, e
+	}
+	var out []string
+	for {
+		line, e := p.r.ReadString('\n')
+		if e != nil {
+			return nil, e
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line == "." {
+			return out, nil
+		}
+		out = append(out, strings.TrimPrefix(line, "."))
+	}
+}
+
+// retrieveOver fetches the first mail larger than size and returns its bytes.
+func (p *popClient) retrieveOver(size int) (int, error) {
+	list, e := p.lines("LIST")
+	if e != nil {
+		return 0, e
+	}
+	for _, row := range list {
+		number, octets, _ := strings.Cut(row, " ")
+		if n, e := strconv.Atoi(octets); e != nil || n <= size {
+			continue
+		}
+		mail, e := p.lines("RETR " + number)
+		total := 0
+		for _, line := range mail {
+			total += len(line) + 2
+		}
+		return total, e
+	}
+	return 0, errors.New("no such mail")
+}
+
+// storeProbe checks store Dovecot itself: phase quota (R-QUOTA-4XX) and
+// phase pop3 (a master login on behalf of a mailbox, its UIDL and a mail).
+func storeProbe(ctx context.Context, s settings) error {
+	dial := func(port string) (net.Conn, *bufio.Reader, error) {
+		d := net.Dialer{Timeout: 3 * time.Second}
+		c, e := d.DialContext(ctx, "tcp", net.JoinHostPort(s.address, port))
+		if e != nil {
+			return nil, nil, e
+		}
+		_ = c.SetDeadline(time.Now().Add(time.Minute))
+		return c, bufio.NewReader(c), nil
+	}
+	// deliver returns the step that decided and its reply.
+	deliver := func(rcpt string, size int) (string, error) {
+		c, r, e := dial("24")
+		if e != nil {
+			return "", e
+		}
+		defer c.Close()
+		line, e := lmtpEnvelope(c, r, rcpt)
+		if e != nil || !strings.HasPrefix(line, "250") {
+			return "RCPT " + line, e
+		}
+		line, e = lmtpData(c, r, "quota probe", size)
+		return "DATA " + line, e
+	}
+	switch s.phase {
+	case "quota":
+		// full@ may hold 1 MiB. The size of a mail is known only after DATA.
+		for _, step := range []struct {
+			name string
+			size int
+			want string
+		}{
+			{"a 12 MB mail to an empty mailbox of 1 MiB", 12 << 20, "DATA 452 4.2.2 "},
+			{"the mail that crosses the limit", 2 << 20, "DATA 250 "},
+			{"the next mail", 10, "RCPT 452 4.2.2 "},
+		} {
+			got, e := deliver("full@example.org", step.size)
+			if e != nil || !strings.HasPrefix(got, step.want) {
+				return fmt.Errorf("%s: %q %w, want %q", step.name, got, e, step.want)
+			}
+			fmt.Printf("quota: %s: %s\n", step.name, got)
+		}
+		return nil
+	case "pop3":
+		c, r, e := dial("110")
+		if e != nil {
+			return e
+		}
+		defer c.Close()
+		p := &popClient{c: c, r: r}
+		if e = p.login("probe@example.org", os.Getenv("STORE_MASTER_PASSWORD"), "nuntius-master"); e != nil {
+			return e
+		}
+		uidl, e := p.lines("UIDL")
+		if e != nil {
+			return e
+		}
+		mail, e := p.lines("RETR 1")
+		if e != nil || len(uidl) == 0 {
+			return fmt.Errorf("%d mails, RETR: %w", len(uidl), e)
+		}
+		if e = p.command("QUIT"); e != nil {
+			return e
+		}
+		fmt.Printf("pop3: mails=%d uidl=%q first=%q\n", len(uidl), uidl[0], strings.Join(mail, "|"))
+		return nil
+	}
+	return fmt.Errorf("unknown store phase %q", s.phase)
+}

@@ -595,8 +595,11 @@ services:
     # Makes the per-start token S and starts Dovecot; the command must stay
     # (pklnx/nuntius#44).
     command: ["/usr/local/bin/nuntius-dovecot-start", "store"]
-    mem_limit: 512m
-    pids_limit: 256
+    # Both follow from the session limits in dovecot.conf (200 IMAP, 20 POP3,
+    # 20 LMTP) and the store gate's cap of 256 connections: one process each.
+    # Raise them together (architecture section 9).
+    mem_limit: 1g
+    pids_limit: 512
     configs:
       - source: store-dovecot
         target: /etc/dovecot/dovecot.conf

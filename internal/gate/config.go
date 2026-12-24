@@ -39,12 +39,13 @@ type Config struct {
 // an ingress session holds about 59 KiB of live Go memory (48 KiB heap,
 // of which crypto/tls's record read buffer is about 26 KiB, and 11 KiB of
 // stacks), a passthrough about 14 KiB (BenchmarkSessionMemory). So the
-// store's cap is 192 rather than the plan's 256: about 11 MiB of sessions
-// under GOMEMLIMIT=24MiB instead of 15 MiB, with room for the kernel's
-// socket memory under the 32 MiB limit, and still well above §9's 41
-// sessions per store. The edge's 512 covers every store's proxied
-// sessions. Raising one goes with the 32 MiB limit.
-var DefaultMaxConns = map[Role]int{RoleControl: 128, RoleStore: 192, RoleEdge: 512}
+// store's cap of 256 is about 15 MiB of sessions under GOMEMLIMIT=24MiB. It
+// covers all of store Dovecot's sessions (200 IMAP, 20 POP3 and 20 LMTP,
+// deploy/store/dovecot/dovecot.conf) and 16 logins in progress, so that a
+// full IMAP service never keeps mail out (pklnx/nuntius#5). The edge's 512
+// covers every store's proxied sessions. Raising one goes with the 32 MiB
+// limit.
+var DefaultMaxConns = map[Role]int{RoleControl: 128, RoleStore: 256, RoleEdge: 512}
 
 // maxConnsLimit bounds --max-conns.
 const maxConnsLimit = 4096
