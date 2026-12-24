@@ -290,3 +290,59 @@ func TestOneRequestPerErrorAndRetryAfter(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestHasADeadline(t *testing.T) {
+	i := newIssuer(t, http.NotFoundHandler())
+	if got := i.client.http.Timeout; got != requestTimeout || got > 30*time.Second {
+		t.Errorf("a request may take %v", got)
+	}
+}
+
+// issuedOrder answers every order as valid, with 1000 authorizations and a
+// certificate that is not found.
+func issuedOrder(asked *int) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Replay-Nonce", "nonce")
+		switch r.URL.Path {
+		case "/directory":
+			_, _ = io.WriteString(w, directory)
+		case "/order/1", "/finalize":
+			w.Header().Set("Location", "https://"+issuerHost+"/order/1")
+			_, _ = io.WriteString(w, `{"status":"valid","finalize":"https://`+issuerHost+`/finalize","certificate":"https://`+issuerHost+`/cert","authorizations":["https://`+issuerHost+`/authz"`+strings.Repeat(`,"https://`+issuerHost+`/authz"`, 999)+`]}`)
+		case "/authz":
+			*asked++
+			_, _ = io.WriteString(w, `{"status":"valid"}`)
+		case "/cert":
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+}
+
+func TestAuthorizationsAreBounded(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	must(t, err)
+	a, asked := Account{URL: "https://" + issuerHost + "/account/1", Key: key}, 0
+	i := newIssuer(t, issuedOrder(&asked))
+	o, err := i.client.Order(t.Context(), a, "https://"+issuerHost+"/order/1")
+	must(t, err)
+	if _, err := i.client.Challenges(t.Context(), a, o, key); err != nil || asked != 10 {
+		t.Errorf("%d of 1000 authorizations read, %v", asked, err)
+	}
+}
+
+// Finalize downloads the certificate too, so a 404 can follow the issue.
+func TestNotFoundAfterIssue(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	must(t, err)
+	a := Account{URL: "https://" + issuerHost + "/account/1", Key: key}
+	i := newIssuer(t, issuedOrder(new(int)))
+	o, err := i.client.Order(t.Context(), a, "https://"+issuerHost+"/order/1")
+	must(t, err)
+	var e *Error
+	if err := i.client.Finalize(t.Context(), a, o, []byte{1}); !errors.As(err, &e) || !e.Gone {
+		t.Errorf("finalize: %v", err)
+	}
+	if _, err := i.client.Certificate(t.Context(), a, o); !errors.As(err, &e) || !e.Gone {
+		t.Errorf("certificate: %v", err)
+	}
+}

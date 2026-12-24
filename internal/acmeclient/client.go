@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/acme"
+
+	"github.com/pklnx/nuntius/internal/publictls"
 )
 
 // Codes of an Error, a part of the closed list of public_tls_profile.last_error.
@@ -178,6 +180,8 @@ func (c *Client) Order(ctx context.Context, a Account, url string) (*Order, erro
 	if err != nil {
 		return nil, c.fail(err, CodeIssuer)
 	}
+	// There is one authorization for each name; the issuer could send more.
+	o.AuthzURLs = o.AuthzURLs[:min(len(o.AuthzURLs), publictls.MaxNames)]
 	return &Order{URL: url, Status: o.Status, order: o}, nil
 }
 
