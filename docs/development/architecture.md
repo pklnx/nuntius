@@ -1962,20 +1962,20 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   All 200 wait in IDLE, then all read a mail of 1 MB at the same moment. The
   mailboxes hold only this mail, so a session needs less here than in the table above.
   "Held" is the memory of the container that the kernel cannot take back. The
-  figures come from a Mac with OrbStack. In CI `edge-gate` was killed by the same load
-  (pklnx/nuntius#143), so for the gates they are too low.
+  figures come from CI, with page tables, kernel stacks and socket buffers. This load
+  ended `edge-gate` before its connections had a bound (pklnx/nuntius#143).
 
   | Container | Sessions | Held before | All in IDLE | After the mail | One session in IDLE | Processes before, in IDLE |
   |---|---:|---:|---:|---:|---:|---:|
-  | `edge-dovecot` | 200 | 24 MiB | 66 MiB | 67 MiB | 0.21 MiB | 16, 18 |
-  | `edge-gate` | 200 | 4 MiB | 7 MiB | 7 MiB | 0.02 MiB | 7, 7 |
+  | `edge-dovecot` | 200 | 25 MiB | 63 MiB | 66 MiB | 0.19 MiB | 16, 18 |
+  | `edge-gate` | 200 | 4 MiB | 10 MiB | 10 MiB | 0.03 MiB | 8, 8 |
   | `store-gate`, each | 100 | 5 MiB | 10 MiB | 10 MiB | 0.06 MiB | 7, 7 |
-  | `store-dovecot`, each | 100 | 6 MiB | 209 MiB | 235 MiB | 2.0 MiB | 8, 108 |
+  | `store-dovecot`, each | 100 | 6 MiB | 223 MiB | 249 MiB | 2.2 MiB | 8, 108 |
 
   `nuntius-edge` checks the login and holds nothing for a session. Its highest value,
-  196 MiB of 384 MiB, comes from two password checks at once. On that Mac no limit
-  was reached and nothing was killed. Test 29 prints these figures in every CI run,
-  there with page tables and kernel stacks.
+  196 MiB of 384 MiB, comes from two password checks at once. No limit was
+  reached and nothing was killed. While all 200 read, `edge-gate` needed up to 34 MiB of
+  192. Test 29 prints these figures in every CI run.
 - **Without ClamAV** (clamd and freshclam left out) the same server needs
   about 4.9 GiB (4992 MiB, predicted from the limits). Option kept here:
   `ConcurrentDatabaseReload no` saves about 1.2 GiB (upstream) but blocks
