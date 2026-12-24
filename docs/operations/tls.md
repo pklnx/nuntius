@@ -95,7 +95,8 @@ You need `nft` (package `nftables`), also when Docker itself uses iptables.
    forbids end at once, also those that were open before.
 
 **Check that it works**, now and after every change of `.env` or of the file, with
-the containers running. This loads the file again, which sets its counters to 0, and
+the containers running. Apply a change of `.env` first (`docker compose up -d --no-build`):
+the check reads the new addresses from there. This loads the file again, which sets its counters to 0, and
 then tries to reach the host from the network:
 
 ```sh
