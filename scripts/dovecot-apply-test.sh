@@ -293,11 +293,13 @@ mail_conns() {
 	docker exec "$p-postfix" cat /proc/net/tcp | awk '$3 ~ /:0018$/ && $4 == "01" { n++ } END { print n + 0 }'
 }
 
-# mail_log <pattern>: waits (at most 60 s) for a line of Postfix's log.
+# mail_log <pattern>: waits (at most 60 s) for a line of Postfix's log. Never
+# `docker logs | grep -q`: grep ends the pipe at the first hit, and with pipefail
+# docker's SIGPIPE turns the hit into a miss.
 mail_log() {
 	local i
 	for i in $(seq 300); do
-		! docker logs "$p-postfix" 2>&1 | grep -q -- "$1" || return 0
+		! grep -q -- "$1" <<<"$(docker logs "$p-postfix" 2>&1)" || return 0
 		sleep 0.2
 	done
 	return 1
@@ -674,7 +676,7 @@ mail_log 'daemon started' || fail "mail: Postfix did not start"
 phase mail "the forced close runs while a delivery waits for the store"
 mail_log 'to=<neighbour@example.test>.*status=deferred' && pass "mail: deferred in the queue" || fail "mail: not deferred"
 docker exec "$p-postfix" postqueue -f
-if mail_log 'to=<neighbour@example.test>.*status=sent' && ! docker logs "$p-postfix" 2>&1 | grep -q 'status=bounced' &&
+if mail_log 'to=<neighbour@example.test>.*status=sent' && log=$(docker logs "$p-postfix" 2>&1) && ! grep -q 'status=bounced' <<<"$log" &&
 	[ "$(docker exec "$p-store" sh -c 'grep -rl CRYPTED /srv/vmail/example.test/neighbour/Maildir/new | wc -l')" = 1 ]; then
 	pass "mail: it arrived once, encrypted, and nothing bounced"
 else
