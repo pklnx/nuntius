@@ -175,6 +175,26 @@ passwords, disabled users) do not arrive meanwhile, and the edge stops accepting
 logins and mail for a store when its last configuration expires
 ([edge service](../development/edge-service.md)); mail is then deferred, not refused.
 
+The same happens while control cannot publish. `./nuntius server list` on control then
+warns:
+
+```text
+warning: the servers do not have the latest changes (last publication: …): a limit is exceeded: alias all@example.com has 101 targets, the limit is 100
+```
+
+- **A limit is exceeded** (only possible with data from before control checked the
+  limits): remove targets with `./nuntius alias set <alias> --remove-target <mailbox>`.
+  This also lowers the number of records. Nuntius cannot delete mailboxes or aliases
+  yet, so nothing else can be made smaller by command. The
+  [limits](../development/index.md#operator-cli) are 100 targets for one alias, and
+  20,000 mailboxes, 20,000 aliases and 95,904 records for the installation.
+- **`normal for some seconds after a change`**: run the command again after a minute. If
+  the warning stays, control's log has `desired state not ready`; compare the addresses
+  of the servers and the prefixes in `.env` ("Store addresses" below).
+
+Do not leave it for days: when the last configuration expires, every login fails and all
+mail is put off.
+
 Back up the four `agent-*` volumes only together, and never put back only some of
 them.
 
