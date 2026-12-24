@@ -77,6 +77,10 @@ func connectTLS(ctx context.Context, s settings, address, identity string, targe
 	if e != nil {
 		return nil, &probeError{"config", e}
 	}
+	return dialTLS(ctx, address, cfg)
+}
+
+func dialTLS(ctx context.Context, address string, cfg *tls.Config) (*tls.Conn, error) {
 	d := net.Dialer{Timeout: 3 * time.Second}
 	c, e := d.DialContext(ctx, "tcp", address)
 	if e != nil {
