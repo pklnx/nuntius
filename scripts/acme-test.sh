@@ -178,7 +178,7 @@ docker run -d --name "$p-resolver" "${locked[@]}" --network "$network" --ip $n4.
 	-v "$zones/resolver.conf:/etc/nuntius/unbound.conf:ro" -v "$PWD/deploy/control/unbound.conf:/etc/nuntius/control.conf:ro" \
 	-v "$zones/root.key:/usr/share/dns/root.key:ro" -v "$zones/root.hints:/usr/share/dns/root.hints:ro" \
 	"$uimg" unbound -d -p -c /etc/nuntius/unbound.conf >/dev/null
-docker run -d --name "$p-pebble" "${locked[@]}" --network "$network" --ip $n4.11 -e PEBBLE_VA_NOSLEEP=1 \
+docker run -d --name "$p-pebble" "${locked[@]}" --network "$network" --ip $n4.11 -e PEBBLE_VA_NOSLEEP=1 -e PEBBLE_AUTHZREUSE=0 \
 	-v "$zones:/z:ro" -v "$tmp/w:/w:ro" "$pebble" -config /z/pebble.json -strict -dnsserver $n4.53:53 >/dev/null
 front
 wait_log database 'listening on IPv4 address'
@@ -279,6 +279,7 @@ nuntius tls renew
 grep -q '^no_new_order_before ' <<<"$(nuntius tls status)" || fail "the status does not show the issuance budget"
 nuntius tls renew --new-key
 wait_log nuntius 'public certificate issued' 2
+wait_log edge 'validation answered' 2
 has "$(nuntius tls status --check)" 'certificate_version 2'
 [ "$(issued)" = 2 ] || fail "$(issued) certificates after --new-key"
 echo "PASS --new-key orders at once (${SECONDS}s)"

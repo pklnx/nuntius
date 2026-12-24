@@ -28,7 +28,7 @@
 #   2. After `tls configure` and again after a renewal, 25, 465, 587, 993 and 995 have
 #      Pebble's newest certificate over IPv4 and IPv6: chain, both names, serial. One
 #      name has only an IPv4 address and one only an IPv6 address, so that the
-#      validation comes over both.
+#      validation comes over both, each time again. The renewal has a new key.
 #   3. A logged-in IMAP and a logged-in SMTP session live through the renewal.
 #   4. nuntius and control-unbound contact nothing outside of a closed list (proof 4). A
 #      recording counts only if it holds marker packets to foreign addresses from its
@@ -256,7 +256,9 @@ EOF
 net=(--network "container:$p-internet")
 docker run -d --name "$p-authority" --pull never --no-healthcheck --cap-drop ALL --security-opt no-new-privileges:true "${net[@]}" \
 	-v "$zones:/z:ro" -v "$tmp/w/authority.conf:/authority.conf:ro" "$NUNTIUS_UNBOUND_IMAGE" unbound -d -p -c /authority.conf >/dev/null
-docker run -d --name "$p-pebble" "${locked[@]}" "${net[@]}" -e PEBBLE_VA_NOSLEEP=1 -v "$zones:/z:ro" -v "$tmp/w:/w:ro" \
+# Without the second variable Pebble takes half of the names from the order before, and
+# the renewal is validated only by chance.
+docker run -d --name "$p-pebble" "${locked[@]}" "${net[@]}" -e PEBBLE_VA_NOSLEEP=1 -e PEBBLE_AUTHZREUSE=0 -v "$zones:/z:ro" -v "$tmp/w:/w:ro" \
 	"$pebble" -config /z/pebble.json -strict -dnsserver $dns:53 >/dev/null
 docker run -d --name "$p-front" "${locked[@]}" "${net[@]}" "${probe[@]}" "$NUNTIUS_IMAGE" -mode front -pebble $front4:14000 >/dev/null
 until_ok 30 "the front" said front 'front ready'
@@ -302,8 +304,11 @@ closed() {
 
 # ---- 1. before the first certificate ----
 ports=("${net[@]}" "${probe[@]}" "$NUNTIUS_IMAGE" -addresses "$EDGE_IPV4,$EDGE_IPV6" -names $name4,$name6)
-ports_have() { # <serial or none>
-	docker run --rm --name "$p-run" "${locked[@]}" "${ports[@]}" -mode ports -serial "$1" || fail "the mail ports, serial $1"
+ports_have() { # <serial or none>; sets key
+	got=$(docker run --rm --name "$p-run" "${locked[@]}" "${ports[@]}" -mode ports -serial "$1") || fail "the mail ports, serial $1: $got"
+	echo "$got"
+	key=$(sed 's/.* key //' <<<"$got" | sort -u)
+	[ "$(wc -l <<<"$got") $(wc -l <<<"$key")" = "10 1" ] || fail "not ten ports with one key: $got"
 }
 ports_have none
 closed "before ACME is configured" "$(bridge_record)"
@@ -323,10 +328,14 @@ serial() { docker logs "$p-pebble" 2>&1 | sed -n 's/.*Issued certificate serial 
 certificate() {
 	until_ok 240 "certificate $1 on the edge" edge_has "$1"
 	[ "$(docker logs "$p-pebble" 2>&1 | grep -c 'Issued certificate serial')" = "$1" ] || fail "Pebble has not issued $1 certificates"
+	# The edge has answered for both names, for this certificate too.
+	[ "$(docker logs "$p-pebble" 2>&1 | grep -c 'set VALID by completed challenge')" = $((2 * $1)) ] ||
+		fail "Pebble has not validated both names for certificate $1"
 	ports_have "$(serial "$1")"
 	./nuntius tls status --check >/dev/null || fail "tls status --check: $status"
 }
 certificate 1
+key1=$key
 pass "the first certificate is on all five ports, over IPv4 and IPv6"
 
 # In the background, because the password goes in over stdin.
@@ -335,6 +344,7 @@ until_ok 30 "an IMAP and an SMTP session" said hold held
 ./nuntius tls renew --new-key || fail "tls renew"
 certificate 2
 [ "$(serial 1)" != "$(serial 2)" ] || fail "the renewal has the serial of the first certificate"
+[ "$key" != "$key1" ] || fail "--new-key has kept the key"
 pass "the renewed certificate is on all five ports, over IPv4 and IPv6"
 
 # ---- 3. the open sessions ----

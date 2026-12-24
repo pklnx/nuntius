@@ -196,7 +196,7 @@ end in the same container, answer without the table and not with it. The shipped
 
 **Shown:** no login before the first certificate; the first certificate and a renewal on 25,
 465, 587, 993 and 995 over IPv4 and IPv6, by chain, names and Pebble's serial; a validation over
-each family; a logged-in IMAP and SMTP session that live through the renewal; and who contacts
+each family for both certificates; a logged-in IMAP and SMTP session that live through the renewal; and who contacts
 whom, as a closed list. For that list one recorder stands on the host's side of the
 bridge `nuntius-egress`, from before the first container starts, and one in each network
 namespace of `nuntius` and `control-unbound`, for `lo` and `control-private`.
@@ -206,6 +206,8 @@ namespace of `nuntius` and `control-unbound`, for `lo` and `control-private`.
 - the first packets of the two containers on `lo` and `control-private`: Compose makes the
   namespace together with the container, so no recorder can be there before.
   `scripts/acme-test.sh` shows them for the same image in a namespace of its own;
+- the way from `nuntius` to the issuer over IPv6: it may take either family, and took IPv4 in
+  the runs so far;
 - the date of the automatic renewal: the test orders with `tls renew --new-key`. The date is
   covered by unit tests;
 - the real Let's Encrypt. That is a manual check by a person.
