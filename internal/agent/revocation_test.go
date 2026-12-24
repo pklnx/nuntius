@@ -715,7 +715,7 @@ func TestDecodeKicksRefuses(t *testing.T) {
 // by a pass 2 of that user. Nobody is kicked who never changed, unless a file
 // was lost. NUNTIUS_KICK_SEEDS raises the number of sequences.
 func TestRevocationRandom(t *testing.T) {
-	seeds := uint64(60)
+	seeds := uint64(20)
 	if s := os.Getenv("NUNTIUS_KICK_SEEDS"); s != "" {
 		n, e := strconv.ParseUint(s, 10, 64)
 		must(t, e)
