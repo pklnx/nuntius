@@ -14,7 +14,7 @@ contacts neither Let's Encrypt nor a name server.
    the profile `acme` in `COMPOSE_PROFILES`, port 443 open from the Internet, and
    an [enrolled agent](agent.md#enrol-a-server). Without the profile, or without
    the agent, no try is made that Let's Encrypt would count: the status shows
-   `challenge_not_ready`.
+   `challenge_not_ready`, or an old `observed_at` when the agents have stopped.
 2. Best before the first contact: [limit control's way out](#limit-controls-way-out).
    Then print the URL of the terms, and read them:
 
