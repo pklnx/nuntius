@@ -61,7 +61,7 @@ func TestSubmission(t *testing.T) {
 		f    func([]string)
 	}{
 		{"not enrolled", r.notEnrolled}, {"no certificate", r.withoutCertificate}, {"senders and recipients", r.senders}, {"only with TLS and a login", r.guarded},
-		{"wrong passwords", r.wrongPasswords}, {"login rate", r.loginRate}, {"new certificate", r.newCertificate}, {"outage", r.outage}, {"all connections", r.allConnections},
+		{"wrong passwords", r.wrongPasswords}, {"failed login", r.failedLogin}, {"login rate", r.loginRate}, {"new certificate", r.newCertificate}, {"outage", r.outage}, {"all connections", r.allConnections},
 	} {
 		if !t.Run(s.name, func(t *testing.T) { old := r.t; r.t = t; defer func() { r.t = old }(); s.f(addresses) }) {
 			t.FailNow()
@@ -186,6 +186,39 @@ func (r *receiving) wrongPasswords(addresses []string) {
 		if took := time.Since(start); took < time.Duration(len(sessions))*2*time.Second {
 			r.t.Errorf("%d wrong logins took %v, want 2 s each", len(sessions), took)
 		}
+	}
+}
+
+// failedLogin: Postfix's log names the account of a failed login, and no text of
+// the client can add a line or a word to it. The name gives no rights: neither
+// alone nor after a login as somebody else.
+func (r *receiving) failedLogin(addresses []string) {
+	auth := func(user, password string) string {
+		return "AUTH PLAIN " + base64.StdEncoding.EncodeToString([]byte("\x00"+user+"\x00"+password))
+	}
+	own := from("one@example.test", "one@example.test")
+	for _, address := range addresses[1:3] {
+		got := r.talk(r.other, address, login(address, "PLAIN", "one@example.test", "wrong", own...))[0]
+		if !strings.HasPrefix(got[len(got)-3], "535 ") || !strings.HasPrefix(last(got), "55") {
+			r.t.Errorf("%s: mail after a failed login: %q", address, got)
+		}
+		got = r.talk(r.other, address, login(address, "PLAIN", "one@example.test", "wrong", append([]string{auth("other@other.test", "short")}, own...)...))[0]
+		if !strings.HasPrefix(got[len(got)-3], "235 ") || !strings.HasPrefix(last(got), "553 5.7.1 ") {
+			r.t.Errorf("%s: mail as the one whose login failed: %q", address, got)
+		}
+	}
+	const evil = "x@example.test\tuser=forged@example.test\nforged line"
+	r.talk(r.other, addresses[1], login(addresses[1], "PLAIN", evil, "wrong")) // loginRate counts on addresses[0]
+	var names []string
+	logs := r.must("logs", r.post)
+	for line := range strings.Lines(logs) {
+		if _, name, ok := strings.Cut(line, "authentication failed"); ok {
+			_, name, _ = strings.Cut(name, "sasl_username=")
+			names = append(names, strings.TrimSpace(name))
+		}
+	}
+	if !slices.Contains(names, "one@example.test") || last(names) != "not-an-address" || strings.Contains(logs, "forged") {
+		r.t.Errorf("failed logins in the log: %q", names)
 	}
 }
 

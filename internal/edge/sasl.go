@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pklnx/nuntius/internal/edgereplica"
 	"github.com/pklnx/nuntius/internal/password"
 )
 
@@ -117,13 +118,13 @@ func (s *service) saslConnection(ctx context.Context, c net.Conn) {
 			answer, user = s.saslLogin(ctx, x.user, x.password)
 		}
 		clear(x.password)
-		id := x.id
+		id, name := x.id, loggedName(x.user)
 		x = saslExchange{}
 		switch answer {
 		case saslAccepted:
 			ok = send("OK\t" + id + "\tuser=" + user)
 		case saslRefused:
-			ok = s.pause(ctx, saslFailureDelay) && send("FAIL\t"+id)
+			ok = s.pause(ctx, saslFailureDelay) && send("FAIL\t"+id+"\tuser="+name)
 		default:
 			ok = false
 		}
@@ -131,6 +132,24 @@ func (s *service) saslConnection(ctx context.Context, c net.Conn) {
 			return
 		}
 	}
+}
+
+// loggedName is the name of a refused login for Postfix's log. The client chose
+// it, so only a plain mailbox address passes: at most 254 bytes of a-z, 0-9, ".",
+// "_" and "-" around one "@", nothing that could start a new field or line. The rest
+// is one fixed word, because somebody may have typed a password there.
+func loggedName(user string) string {
+	// Not strings.ToLower: it makes ASCII letters of a few others.
+	name := strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			r += 'a' - 'A'
+		}
+		return r
+	}, user)
+	if edgereplica.ValidMailboxAddress(name) {
+		return name
+	}
+	return "not-an-address"
 }
 
 func saslID(s string) bool {

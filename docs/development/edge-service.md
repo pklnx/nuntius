@@ -416,8 +416,14 @@ It is not Dovecot, because Postfix 3.10 answers `535` to every `FAIL`, also with
 | Verdict | Answer | What the mail program gets |
 |---|---|---|
 | `ok` | `OK` with the canonical user, nothing else | `235` |
-| `auth_failed` | `FAIL`, after 2 s | `535 5.7.8` |
+| `auth_failed` | `FAIL` with a name for the log, after 2 s | `535 5.7.8` |
 | `tempfail`, or no answer within 4 s | the connection is closed | `454 4.7.0` |
+
+Postfix writes the name of a refused login into its log (`sasl_username=`), next to the
+client's address. The service sends it only if it is a plain mailbox address, in lower case
+and at most 254 bytes; everything else is `not-an-address`. So a client cannot forge a line
+or a field, and a password typed into the user field is logged only if it looks like an
+address.
 
 At most 64 connections, 4 verifications at once and 4096 bytes per line. If the
 service is not running at all, `smtpd` cannot start: the connection closes, and Postfix

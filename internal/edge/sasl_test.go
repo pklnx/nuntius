@@ -98,8 +98,9 @@ func (c *saslClient) auth(mechanism, response string) {
 func b64(s string) string          { return base64.StdEncoding.EncodeToString([]byte(s)) }
 func plain(user, pw string) string { return "\tresp=" + b64("\x00"+user+"\x00"+pw) }
 
-// refused waits for the delay to start, ends it and reads the refusal.
-func (c *saslClient) refused(clock *testClock, timers int) {
+// refused waits for the delay to start, ends it and reads the refusal, which
+// names the account for Postfix's log.
+func (c *saslClient) refused(clock *testClock, timers int, name string) {
 	c.t.Helper()
 	testwait.Until(c.t, &clock.signal, "the delay after a refusal", func() bool {
 		clock.mu.Lock()
@@ -107,7 +108,7 @@ func (c *saslClient) refused(clock *testClock, timers int) {
 		return len(clock.timers) > timers
 	})
 	clock.set(clock.Now().Add(saslFailureDelay))
-	if got, want := c.read(), fmt.Sprintf("FAIL\t%d", c.n); got != want {
+	if got, want := c.read(), fmt.Sprintf("FAIL\t%d\tuser=%s", c.n, name); got != want {
 		c.t.Fatalf("answer %q, want %q", got, want)
 	}
 }
@@ -149,27 +150,35 @@ func TestSASLLogins(t *testing.T) {
 	accepted()
 
 	// Everything that is wrong for good is FAIL, on the same connection.
+	const other = "not-an-address"
 	n := f.clock.count()
 	login("one@example.test", "wrong")
-	c.refused(f.clock, n)
-	for _, bad := range []string{
-		plain("one@example.test", "wrong"), plain("one@alias.test", "päss"), plain("list@example.test", "päss"), plain("disabled@example.test", "päss"),
-		plain("nobody@example.test", "päss"), plain("one@example.test", ""), plain("", "päss"), plain("one@example.test", strings.Repeat("a", 1025)),
-		plain(strings.Repeat("a", 255), "päss"), "\tresp=" + b64("other@other.test\x00one@example.test\x00päss"), "\tresp=" + b64("one@example.test"),
-		"\tresp=" + b64("\x00one@example.test\x00päss\x00"), "\tresp=!", "\tresp=",
+	c.refused(f.clock, n, "one@example.test")
+	for _, bad := range []struct{ response, name string }{
+		{plain("ONE@example.test", "wrong"), "one@example.test"}, {plain("one@alias.test", "päss"), "one@alias.test"}, {plain("list@example.test", "päss"), "list@example.test"},
+		{plain("disabled@example.test", "päss"), "disabled@example.test"}, {plain("nobody@example.test", "päss"), "nobody@example.test"},
+		{plain("one@example.test", ""), "one@example.test"}, {plain("one@example.test", strings.Repeat("a", 1025)), "one@example.test"},
+		{plain("", "päss"), other}, {"\tresp=" + b64("other@other.test\x00one@example.test\x00päss"), other}, {"\tresp=" + b64("one@example.test"), other},
+		{"\tresp=" + b64("\x00one@example.test\x00päss\x00"), other}, {"\tresp=!", other}, {"\tresp=", other},
+		// What the client typed never makes a field, a line or a long text.
+		{plain("a@example.test\tuser=one@example.test", "x"), other}, {plain("a@example.test\nOK\t1\tuser=one@example.test", "x"), other},
+		{plain("a@example.test\r", "x"), other}, {plain("a@example.test ", "x"), other}, {plain("a b@example.test", "x"), other}, {plain("\x1b[2Ja@example.test", "x"), other},
+		{plain("<a@example.test>", "x"), other}, {plain("a@example.test,", "x"), other}, {plain("ä@example.test", "x"), other}, {plain("\u212a@example.test", "x"), other},
+		{plain("My-Secret-Password1", "x"), other}, {plain("P@ssw0rd!", "x"), other},
+		{plain(strings.Repeat("a", 255), "päss"), other}, {plain("a@"+strings.Repeat("a.", 130)+"test", "x"), other},
 	} {
 		n = f.clock.count()
-		c.auth("PLAIN", bad)
-		c.refused(f.clock, n)
+		c.auth("PLAIN", bad.response)
+		c.refused(f.clock, n, bad.name)
 	}
 	n = f.clock.count()
 	c.auth("CRAM-MD5", "")
-	c.refused(f.clock, n)
+	c.refused(f.clock, n, other)
 	f.p.Mailboxes[0].SMTP = false
 	f.publish(t, 2, f.clock.Now())
 	n = f.clock.count()
 	c.auth("PLAIN", plain("one@example.test", "päss"))
-	c.refused(f.clock, n)
+	c.refused(f.clock, n, "one@example.test")
 	if got := f.s.status().Counters; got.AuthOK != 4 || got.AuthTempfail != 0 || got.AuthRequests != got.AuthOK+got.AuthFailed {
 		t.Fatalf("counters %+v", got)
 	}

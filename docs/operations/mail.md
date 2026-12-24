@@ -94,6 +94,10 @@ mail and shows an error. Nothing is lost, and nothing waits on the server.
 | Wrong password (`535`, `AUTHENTICATIONFAILED`) | The password, the address or the protocol is really not allowed. The answer comes after 2 seconds |
 | Temporary error (`454`, `450`, `UNAVAILABLE`, `SYS/TEMP`), or the connection closes | A part of the server is away, or a limit is reached. The password is not the reason; the program tries again |
 
+The log of `edge-postfix` (`authentication failed`) and of `edge-dovecot` names the address
+and the account of a failed login. `not-an-address` means that the user name was no plain
+mail address.
+
 One address may try 30 SMTP logins a minute. There are no bans yet; they come with 0.3.0.
 
 ### Known limits
