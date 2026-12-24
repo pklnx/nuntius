@@ -11,10 +11,11 @@
 #  4. nuntius-edge is away: accepted mail waits, new mail gets 451, never 550 [8].
 #  5. The addresses of the two stores are exchanged: mail waits and nobody can log
 #     in, because the edge checks the name of the store. Put right, all arrives.
-#  6. At the end: exactly the expected names were refused for good, no mail was
+#  6. The login ports: scripts/two-stores-login.sh.
+#  7. At the end: exactly the expected names were refused for good, no mail was
 #     returned to its sender, and the queue is empty.
 #
-# Every mail is from dave@example.test, so a returned mail would lie in his mailbox,
+# Every mail through port 25 is from dave@example.test, so a returned mail would lie in his mailbox,
 # and the list of all mail files (lies) would show it.
 
 both=("mail-one alice" "store-two bob")
@@ -255,13 +256,15 @@ if accept exchanged team@example.test; then
 	until_ok 60 "right addresses: the edge speaks to both stores" visits_both "$since" '[1-9][0-9]*' || true
 fi
 
+. scripts/two-stores-login.sh
+
 echo "---- 29: nothing refused by mistake, nothing returned"
 want=$(printf '%s\n' "${refusals[@]}" | sort)
 refused_ones() {
 	got=$(postfix_log | sed -nE 's/.* reject: [A-Z-]+ from [^ ]+: (5[0-9]{2}) .* to=<([^>]*)>.*/\1 \2/p' | sort)
 	[ "$got" = "$want" ]
 }
-until_ok 60 "port 25 refused for good only: ${want//$'\n'/, }" refused_ones || fail "port 25 refused for good [${got//$'\n'/, }], want [${want//$'\n'/, }]"
+until_ok 60 "Postfix refused for good only: ${want//$'\n'/, }" refused_ones || fail "Postfix refused for good [${got//$'\n'/, }], want [${want//$'\n'/, }]"
 got=$(grep -E 'status=bounced|status=expired|sender non-delivery' <<<"$(postfix_log)" || true)
 [ -z "$got" ] && pass "no mail was returned" || fail "returned: $got"
 until_ok 60 "the queue is empty" queue_empty || fail "$(docker compose exec -T edge-postfix postqueue -p)"

@@ -1112,6 +1112,15 @@ off; and while the addresses of the two stores are exchanged in control. Each ma
 once in the right mailbox and nowhere else, only the expected names may get a final refusal,
 and no mail may be returned to its sender.
 
+`scripts/two-stores-login.sh` then uses the published login ports 465, 587, 993 and 995 like a
+mail program: users of the two stores send to each other and read their own mail; a wrong
+password, the sender address of somebody else and a recipient at another server are refused;
+the POP3 switch of a mailbox works; and no volume of the edge holds the text of a delivered
+mail. At the end 50 users with 200 IMAP sessions wait for mail and then read one, all at once.
+The memory of each container is printed
+([architecture section 9](architecture.md#9-resource-budget)), but not judged: the test fails if a
+session is lost, a limit is reached, or a container runs out of memory or restarts.
+
 The test leaves out:
 
 - a network between two hosts: both servers share one Docker host;
