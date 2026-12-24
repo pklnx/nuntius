@@ -494,7 +494,7 @@ func (ss *SecretsSession) ImportTLS(ctx context.Context, expected TLSState, c TL
 
 // ErrTLSReport refuses to follow an edge's report to a T that no history of this
 // deployment can have: T would be used up, and with it every later change.
-var ErrTLSReport = errors.New("the T that this server reports cannot be true; remove it with server remove, or correct it, then repeat")
+var ErrTLSReport = errors.New("this server reports a tls_sequence that cannot be true; remove it with server remove, then repeat")
 
 // maxTLSRaise is how far a restored T may be behind. A certificate and its
 // challenge take a few steps every some weeks.

@@ -250,12 +250,12 @@ and has no guide yet.
 
 After an older database was restored, every edge that has seen newer answers refuses
 those of control. It keeps its certificate, but takes no new one and no challenge, so
-no renewal works. Nothing repairs this by itself:
+no renewal works. This can last for months. To end it:
 
 1. Make sure that this control is the one you want. The refusal protects the edges
    from an old copy that was started by mistake.
-2. Wait until every edge has reported: `./nuntius tls status` shows `conflict
-   control_rollback` and a new `observed_at` for each.
+2. Wait until every edge has reported: for each, `./nuntius tls status` shows
+   `conflict control_rollback` and a new `observed_at`.
 3. Let the edges follow this database:
 
    ```sh
