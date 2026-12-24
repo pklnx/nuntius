@@ -78,17 +78,22 @@ The template alone does not support this yet. It builds the addresses of the mes
 and of control's gate from the server's own `NUNTIUS_SUBNET4`, so a separate store
 server needs a private network to the first server that the template does not set up,
 and a change to `docker-compose.yml`: its `store-gate` with an address of its own in
-that network and with control's gate there in `--control` and `--mesh-net`. The agent
-needs no change. `scripts/store-only-test.sh` in the source repository tests this
-with two Compose projects on one host.
+that network and with control's gate there in `--control` and `--mesh-net`. The first
+server needs a change too: its `mesh` is a network inside that host, which no other
+server reaches. It must be on the private network, with the new store gate's address
+inside its mesh prefix (`NUNTIUS_MESH_PREFIXES`, and `--mesh-net` of `edge-gate` and the
+agent). The store server's agent needs no change. `scripts/store-only-test.sh` in the
+source repository tests only the store server's side, with two Compose projects that
+share one network on one host.
 
 ### Start the enrolment again
 
 Look at `JOINED` in `./nuntius server list` first.
 
 **Was the token given to two servers?** One token enrols one server. The first one
-joined and works; the second one logs `join_outcome_unknown`, while `JOINED` shows the
-time of the first. Do **not** remove the server or its volumes. Only the second server
+joined and works: `docker compose logs agent` shows `enrolled` there. The second one
+logs `join_outcome_unknown` and never `enrolled`, while `JOINED` shows the time of the
+first. Do **not** remove the server or its volumes. Only the second server
 starts again: remove its four `agent-*` volumes as below, set a `NUNTIUS_SERVER_NAME`
 of its own, and begin at step 3 with a `server add` for that name.
 
@@ -138,6 +143,10 @@ them.
 
 `agent journal recovery required` right after a restart can also mean a **full disk**.
 Check the free space first: once there is some, the agent recovers by itself.
+One exception: if the disk was full while the server enrolled, the agent could not
+write its journal for the first time and stays at this error. Its log then never showed
+`enrolled`, and the server holds no mail yet. Free some space, then follow "Start the
+enrolment again", case "`JOINED` shows a time, and it was this server that joined".
 
 Otherwise `agent journal recovery required` means a durable identity/list/G/counter or file
 invariant failed. Preserve both identity and journal and the role volumes. Do not
@@ -495,10 +504,13 @@ waits.
   `reload refused by the doveadm API …`: the allowlist lacks a command the
   agent needs, or (`the key is not loaded`) Dovecot has not loaded the
   agent's key, typically after `nuntius.conf` was lost while the agent was
-  down, or after it was lost and Dovecot restarted. The agent writes the file
-  again. Fix the allowlist or restart that Dovecot once more; the role stays unhealthy
+  down. Fix the allowlist or restart that Dovecot; the role stays unhealthy
   until Dovecot's next start (a new start clears the cause until it is seen
   again). A refused reload leaves the previous `nuntius.conf` in place.
+- WARN `report: the role is not healthy` with the cause `Dovecot does not show the
+  set on the volume`, and it stays: typically `nuntius.conf` was lost and that Dovecot
+  restarted without it. The agent has written the file again: restart that Dovecot
+  once more.
 - ERROR `the new set was refused; the previous configuration stays`: Dovecot
   did not load the new set; the agent restored `nuntius.conf` byte for byte
   without a reload and retries only with a new G or after its own restart.
