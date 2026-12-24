@@ -14,13 +14,17 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/password"
 	"github.com/pklnx/nuntius/internal/testwait"
 )
 
@@ -229,7 +233,7 @@ func (c *observedContext) Done() <-chan struct{} {
 // release, also after the caller has gone; the queue holds 8; a full queue
 // refuses at once and counts queue_full; maps and LMTP are independent.
 func TestPasswordAdmissionRetainsCryptoAndMemory(t *testing.T) {
-	f := newFixture(t)
+	f := argonFixture(t)
 	started := make(chan struct{})
 	finish := make(chan struct{})
 	freeStarted := make(chan struct{})
@@ -243,7 +247,7 @@ func TestPasswordAdmissionRetainsCryptoAndMemory(t *testing.T) {
 	frees := 0
 	f.s.passwords.free = func() {
 		frees++
-		if frees == 2 {
+		if frees == 1 {
 			close(freeStarted)
 			receive(t, freeFinish)
 		}
@@ -310,7 +314,7 @@ func TestPasswordAdmissionRetainsCryptoAndMemory(t *testing.T) {
 	}
 	finishFree()
 	receive(t, done)
-	if len(f.s.passwords.worker) != cryptoWorkers-1 || frees != 2 {
+	if len(f.s.passwords.worker) != cryptoWorkers-1 || frees != 1 {
 		t.Fatal("worker or memory release lifecycle incorrect")
 	}
 	f.s.passwords.free = func() {}
@@ -323,9 +327,72 @@ func TestPasswordAdmissionRetainsCryptoAndMemory(t *testing.T) {
 	// The error path runs the same release; a verifier error is never OK.
 	f.s.passwords.free = func() { frees++ }
 	f.s.verify = func(string, []byte) (bool, error) { return false, errors.New("synthetic verifier failure") }
-	if r := f.s.authenticate(t.Context(), authRequest{User: "one@example.test", Protocol: "smtp"}, []byte("päss")); r.Verdict != verdictTempfail || len(f.s.passwords.worker) != 0 || frees != 4 {
+	if r := f.s.authenticate(t.Context(), authRequest{User: "one@example.test", Protocol: "smtp"}, []byte("päss")); r.Verdict != verdictTempfail || len(f.s.passwords.worker) != 0 || frees != 2 {
 		t.Fatal("verify error lifecycle")
 	}
+	// The other schemes allocate no array and cost no collection.
+	if f.s.authenticate(t.Context(), authRequest{User: "other@other.test", Protocol: "smtp"}, []byte("päss")); frees != 2 {
+		t.Fatal("memory release after a hash without an array")
+	}
+}
+
+// argonFixture is newFixture with an Argon2id hash for one@example.test, so
+// its logins release an array. The hash is never computed: tests replace
+// verify.
+func argonFixture(t *testing.T) *edgeFixture {
+	t.Helper()
+	f := newFixture(t)
+	f.p.Mailboxes[0].PasswordHash = password.EncodeArgon2ID(password.Argon2ID{Memory: 8, Time: 1, Threads: 1, Salt: make([]byte, 16), Key: make([]byte, 32)})
+	f.publish(t, 2, f.clock.Now())
+	return f
+}
+
+// The bound of pklnx/nuntius#112: under a login flood finished arrays do not
+// pile up. The collector's own cycles are off, so an array the service does
+// not free stays and fails the test every time. One array more than workers
+// is allowed: a collection can miss one (edge-service.md, "Why the arrays
+// are bounded").
+func TestPasswordArraysAreBounded(t *testing.T) {
+	limit := debug.SetMemoryLimit(math.MaxInt64)
+	defer debug.SetMemoryLimit(limit)
+	percent := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(percent)
+	f := argonFixture(t)
+	const array = 16 << 20
+	runtime.GC()
+	before := heapObjects()
+	var most atomic.Uint64
+	f.s.verify = func(string, []byte) (bool, error) {
+		b := make([]uint64, array/8)
+		for old, now := most.Load(), heapObjects(); now > old && !most.CompareAndSwap(old, now); old = most.Load() {
+		}
+		b[0] = 1
+		runtime.KeepAlive(b)
+		return true, nil
+	}
+	var logins sync.WaitGroup
+	for range cryptoWorkers + maxQueuedPasswords {
+		logins.Go(func() {
+			for range 5 {
+				r := f.s.authenticate(t.Context(), authRequest{User: "one@example.test", Protocol: "smtp"}, []byte("päss"))
+				if r.Verdict != verdictOK {
+					t.Errorf("login: %s", r.Verdict)
+				}
+			}
+		})
+	}
+	logins.Wait()
+	// Half an array of slack for everything else the test allocates.
+	if held := float64(most.Load()-before) / array; held > cryptoWorkers+1.5 {
+		t.Fatalf("%.1f arrays in the heap at once, want at most %d", held, cryptoWorkers+1)
+	}
+}
+
+// heapObjects is the heap in use, with the dead objects not yet collected.
+func heapObjects() uint64 {
+	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	metrics.Read(sample)
+	return sample[0].Value.Uint64()
 }
 
 // A queued login waits at most the admission timeout, then tempfails.
@@ -545,8 +612,7 @@ func TestHTTPActiveRequestAdmission(t *testing.T) {
 	}
 }
 
-// Without GOMEMLIMIT the edge sets its measured 256 MiB limit, which bounds
-// the verifications' arrays left to the garbage collector; a limit from the
+// Without GOMEMLIMIT the edge sets its measured 256 MiB limit; a limit from the
 // environment, and an explicit GOMEMLIMIT=off, are kept.
 func TestEnsureMemoryLimit(t *testing.T) {
 	previous := debug.SetMemoryLimit(math.MaxInt64)
@@ -570,11 +636,11 @@ func TestEnsureMemoryLimit(t *testing.T) {
 	}
 }
 
-// The measured strategy: the service leaves the verifications' arrays to
-// the garbage collector and does not call debug.FreeOSMemory.
+// The measured strategy: the service frees each verification's array with a
+// garbage collection and does not call debug.FreeOSMemory.
 func TestPasswordAdmissionFreeStrategy(t *testing.T) {
 	free := reflect.ValueOf(defaultPasswordAdmission().free).Pointer()
-	if free != reflect.ValueOf(leaveToGC).Pointer() || free == reflect.ValueOf(debug.FreeOSMemory).Pointer() {
-		t.Fatal("the service's free strategy is not the measured garbage-collector strategy")
+	if free != reflect.ValueOf(runtime.GC).Pointer() {
+		t.Fatal("the service's free strategy is not runtime.GC")
 	}
 }

@@ -40,7 +40,7 @@ import (
 // limits (384 MiB without swap, 2 CPUs, pids 128, GOMAXPROCS=2):
 //
 //	NUNTIUS_EDGE_WORKLOAD  seconds of the flood before the first reload
-//	NUNTIUS_EDGE_FREE      os or gc, as in TestEdgeThroughput
+//	NUNTIUS_EDGE_FREE      collect, os or gc, as in TestEdgeThroughput
 //
 // While a distributed login flood (16 clients, Dovecot's auth worker limit,
 // half of them with wrong passwords) runs and six higher publications are
@@ -64,9 +64,9 @@ func TestEdgeWorkload(t *testing.T) {
 		t.Skip("opt-in: scripts/edge-workload-test.sh")
 	}
 	strategy := os.Getenv("NUNTIUS_EDGE_FREE")
-	free := map[string]func(){"os": debug.FreeOSMemory, "gc": leaveToGC}[strategy]
+	free := freeStrategies[strategy]
 	if free == nil || floodFor < 1 {
-		t.Fatal("NUNTIUS_EDGE_FREE must be os or gc, NUNTIUS_EDGE_WORKLOAD positive")
+		t.Fatal("NUNTIUS_EDGE_FREE must be collect, os or gc, NUNTIUS_EDGE_WORKLOAD positive")
 	}
 	limit := readMemoryMax(t)
 	oomBefore := readMemoryEvents(t)

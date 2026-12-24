@@ -6,19 +6,19 @@
 # run in the verified Nuntius image (an ID; nothing is pulled or built).
 #
 # Variants:
-#   gc      the service's strategy (GOMEMLIMIT 256 MiB, arrays left to the
-#           garbage collector); gated
-#   gc-cpu  the same with a CPU competitor at weight 1024 on the same two
+#   collect      the service's strategy (GOMEMLIMIT 256 MiB, a garbage
+#           collection after each verification); gated
+#   collect-cpu  the same with a CPU competitor at weight 1024 on the same two
 #           CPUs (TestEdgeCPUCompetitor, standing in for edge Dovecot and
 #           Postfix); gated
-#   os      the fallback (debug.FreeOSMemory around each verification);
-#           reported, not gated
+#   os      the fallback (debug.FreeOSMemory in its place); reported, not
+#           gated
 # Prints one edge_workload line per variant.
 set -euo pipefail
 : "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Nuntius image ID}"
 [[ $NUNTIUS_EDGE_TEST_IMAGE =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'verified image ID required' >&2; exit 1; }
-gated=" gc gc-cpu "
-variants=${NUNTIUS_EDGE_WORKLOAD_VARIANTS:-"gc gc-cpu os"}
+gated=" collect collect-cpu "
+variants=${NUNTIUS_EDGE_WORKLOAD_VARIANTS:-"collect collect-cpu os"}
 flood=${NUNTIUS_EDGE_WORKLOAD:-10}
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -42,7 +42,7 @@ failed=0
 for variant in $variants; do
   free=${variant%%-*}
   pin=()
-  if [ "$variant" = gc-cpu ]; then
+  if [ "$variant" = collect-cpu ]; then
     pin=(--cpuset-cpus 0,1)
     docker run -d --name "$name-cpu" "${budget[@]}" ${pin[@]+"${pin[@]}"} --cpu-shares 1024 -e NUNTIUS_EDGE_SPIN=300 \
       "$NUNTIUS_EDGE_TEST_IMAGE" -test.run '^TestEdgeCPUCompetitor$' -test.count=1 -test.timeout=330s >/dev/null
@@ -54,15 +54,15 @@ for variant in $variants; do
   state=$(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' "$name")
   docker rm -f "$name" >/dev/null
   competitor=
-  if [ "$variant" = gc-cpu ]; then
+  if [ "$variant" = collect-cpu ]; then
     competitor=$(docker inspect -f '{{.State.Running}}' "$name-cpu")
     docker rm -f "$name-cpu" >/dev/null
   fi
   line=$(grep -o 'edge_workload .*' "$tmp/result.log" || true)
   # The memory gate ran only if the test read the container's cgroup; the
-  # competitor must still have been spinning at the end (gc-cpu only).
+  # competitor must still have been spinning at the end (collect-cpu only).
   if [ "$rc" = 0 ] && [ "$state" = 'false 0' ] && [ -n "$line" ] && grep -q '^--- PASS: TestEdgeWorkload ' "$tmp/result.log" &&
-    [[ $line =~ \ limit_mib=384\.0\  ]] && [[ $line =~ \ peak_mib=[1-9][0-9]*\.[0-9]\  ]] && { [ "$variant" != gc-cpu ] || [ "$competitor" = true ]; }; then
+    [[ $line =~ \ limit_mib=384\.0\  ]] && [[ $line =~ \ peak_mib=[1-9][0-9]*\.[0-9]\  ]] && { [ "$variant" != collect-cpu ] || [ "$competitor" = true ]; }; then
     echo "PASS $variant $line"
   else
     echo "FAIL $variant exit=$rc oom/restarts=[$state] competitor=[${competitor:-none}] ${line:-no result line}"

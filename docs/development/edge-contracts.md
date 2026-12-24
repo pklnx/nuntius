@@ -331,9 +331,9 @@ The local-service caller must serialize expensive work, retain its token
 until a noncancellable algorithm returns and its memory is released, and
 run verify→new-hash allocations sequentially with `debug.FreeOSMemory`
 between them. The edge service only verifies: two workers, eight queued
-auth requests, a five-second admission bound, the released arrays bounded
-by a 256 MiB Go memory limit instead of `debug.FreeOSMemory`, and
-independent map/LMTP/health admission ([Edge service](edge-service.md),
+auth requests, a five-second admission bound, each array freed
+by a garbage collection before the worker slot is released, instead of
+`debug.FreeOSMemory`, and independent map/LMTP/health admission ([Edge service](edge-service.md),
 "Admission and resource limits" and "Throughput tuning", with the measured
 choice). A wrong-password flood can occupy those workers;
 there is no 0.2 fairness/ban guarantee.

@@ -5,17 +5,17 @@
 # (384 MiB without swap, 2 CPUs, pids 128, GOMAXPROCS=2), run in the
 # verified Nuntius image (an ID; nothing is pulled or built into an image).
 #
-# A variant is workers:free:GOMEMLIMIT-MiB. The production setting
+# A variant is workers:strategy:GOMEMLIMIT-MiB. The production setting
 # (admission.go: cryptoWorkers, the free function and memoryLimit, which
 # the service sets when GOMEMLIMIT is unset) must pass; the other variants
-# are the comparison the choice rests on and are reported, not gated (a
-# variant above 90 % of the memory limit fails by design). Prints one
-# edge_throughput line per variant.
+# are the comparison the choice rests on and are reported, not gated (gc
+# holds more than two arrays, so it fails by design; pklnx/nuntius#112).
+# Prints one edge_throughput line per variant.
 set -euo pipefail
 : "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Nuntius image ID}"
 [[ $NUNTIUS_EDGE_TEST_IMAGE =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'verified image ID required' >&2; exit 1; }
-production=2:gc:256
-variants=${NUNTIUS_EDGE_TUNING_VARIANTS:-"1:os:256 1:gc:256 2:os:256 2:gc:256 2:gc:320"}
+production=2:collect:256
+variants=${NUNTIUS_EDGE_TUNING_VARIANTS:-"1:collect:256 2:os:256 2:gc:256 2:collect:256"}
 logins=${NUNTIUS_EDGE_THROUGHPUT:-60}
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)

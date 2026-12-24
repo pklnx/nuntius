@@ -209,8 +209,11 @@ func (s *service) verifyLogin(ctx context.Context, l *edgereplica.Loader, req au
 		return edgereplica.Result{Status: edgereplica.Temporary}
 	}
 	defer release()
-	s.passwords.free()
 	good, err := s.verify(a.StoredHash(), pw)
+	// Only Argon2id allocates an array; also after a mismatch or an error.
+	if password.Scheme(a.StoredHash()) == password.SchemeArgon2ID {
+		s.passwords.free()
+	}
 	if err != nil {
 		return edgereplica.Result{Status: edgereplica.Temporary}
 	}

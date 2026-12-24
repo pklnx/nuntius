@@ -33,6 +33,10 @@ import (
 
 const throughputPassword = "native-edge-fixture-password"
 
+// freeStrategies are the tuning's strategies for the array of a returned
+// verification.
+var freeStrategies = map[string]func(){"collect": runtime.GC, "os": debug.FreeOSMemory, "gc": func() {}}
+
 // TestEdgeThroughput is the throughput tuning of plan "Login throughput"
 // (pklnx/nuntius#34): the real service with the maximum replica, real
 // Argon2id at today's parameters through the auth socket, the crypto
@@ -43,11 +47,14 @@ const throughputPassword = "native-edge-fixture-password"
 //
 //	NUNTIUS_EDGE_THROUGHPUT  logins to measure
 //	NUNTIUS_EDGE_WORKERS     1 or 2 crypto workers
-//	NUNTIUS_EDGE_FREE        os (debug.FreeOSMemory around each verification) or gc (GOMEMLIMIT only)
+//	NUNTIUS_EDGE_FREE        collect (the service's: runtime.GC after each
+//	                         verification), os (debug.FreeOSMemory there) or
+//	                         gc (GOMEMLIMIT only)
 //
 // It fails on any refused or temporary login, a queue_full, a map, LMTP or
-// health answer slower than 1 s, and, under an enforced memory limit, a
-// peak above 90 % of it or an OOM event.
+// health answer slower than 1 s, a heap that ever holds more than one
+// array beyond the workers' own, and, under an enforced memory limit, a peak above 90 % of it or
+// an OOM event.
 func TestEdgeThroughput(t *testing.T) {
 	logins, err := strconv.Atoi(os.Getenv("NUNTIUS_EDGE_THROUGHPUT"))
 	if err != nil {
@@ -58,9 +65,9 @@ func TestEdgeThroughput(t *testing.T) {
 		t.Fatal("NUNTIUS_EDGE_WORKERS must be 1 or 2, NUNTIUS_EDGE_THROUGHPUT positive")
 	}
 	strategy := os.Getenv("NUNTIUS_EDGE_FREE")
-	free := map[string]func(){"os": debug.FreeOSMemory, "gc": func() {}}[strategy]
+	free := freeStrategies[strategy]
 	if free == nil {
-		t.Fatal("NUNTIUS_EDGE_FREE must be os or gc")
+		t.Fatal("NUNTIUS_EDGE_FREE must be collect, os or gc")
 	}
 	limit := readMemoryMax(t)
 	oomBefore := readMemoryEvents(t)
@@ -74,6 +81,7 @@ func TestEdgeThroughput(t *testing.T) {
 	}
 	f.p = edgereplica.Payload{}
 	debug.FreeOSMemory()
+	heapBefore := heapObjects()
 	client, _ := authClient(t, f.s)
 	maps := mapSocket(t, f.s)
 	conn, err := net.DialTimeout("unix", maps, testwait.Limit(t))
@@ -113,6 +121,7 @@ func TestEdgeThroughput(t *testing.T) {
 	// query them back to back until the last login has returned.
 	var mapMax, lmtpMax, healthMax time.Duration
 	probes := 0
+	heapMax := uint64(0)
 	for running := true; running; {
 		select {
 		case <-done:
@@ -137,6 +146,7 @@ func TestEdgeThroughput(t *testing.T) {
 				t.Fatalf("health during the login saturation: %d", w.Code)
 			}
 		}))
+		heapMax = max(heapMax, heapObjects())
 		probes++
 	}
 	elapsed := time.Since(start)
@@ -159,11 +169,16 @@ func TestEdgeThroughput(t *testing.T) {
 	}
 	peak := readMemoryPeak(t)
 	oomAfter := readMemoryEvents(t)
-	line := fmt.Sprintf("edge_throughput arch=%s workers=%d free=%s gomemlimit_mib=%d logins=%d clients=%d elapsed=%s logins_per_s=%.2f cpu_per_login=%s login_p50=%s login_max=%s map_max=%s lmtp_max=%s health_max=%s probes=%d peak_mib=%.1f limit_mib=%.1f oom_delta=%d",
+	line := fmt.Sprintf("edge_throughput arch=%s workers=%d free=%s gomemlimit_mib=%d logins=%d clients=%d elapsed=%s logins_per_s=%.2f cpu_per_login=%s login_p50=%s login_max=%s map_max=%s lmtp_max=%s health_max=%s probes=%d heap_max_mib=%.1f peak_mib=%.1f limit_mib=%.1f oom_delta=%d",
 		runtime.GOARCH, workers, strategy, debug.SetMemoryLimit(-1)>>20, logins, clients, elapsed.Round(time.Millisecond), float64(logins)/elapsed.Seconds(),
 		(cpu / time.Duration(logins)).Round(time.Millisecond), durations[len(durations)/2].Round(time.Millisecond), durations[len(durations)-1].Round(time.Millisecond),
-		mapMax.Round(time.Microsecond), lmtpMax.Round(time.Microsecond), healthMax.Round(time.Microsecond), probes, float64(peak)/(1<<20), float64(limit)/(1<<20), oomAfter-oomBefore)
+		mapMax.Round(time.Microsecond), lmtpMax.Round(time.Microsecond), healthMax.Round(time.Microsecond), probes, float64(heapMax)/(1<<20), float64(peak)/(1<<20), float64(limit)/(1<<20), oomAfter-oomBefore)
 	t.Log(line)
+	// The arrays are 64 MiB each. A collection can miss one now and then;
+	// half of one is slack for the requests.
+	if heapMax > heapBefore+uint64(workers+1)<<26+1<<25 {
+		t.Fatalf("finished arrays pile up in the heap: %s", line)
+	}
 	if limit > 0 && (peak > limit*9/10 || oomAfter != oomBefore) {
 		t.Fatalf("memory budget: %s", line)
 	}

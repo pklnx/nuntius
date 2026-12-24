@@ -1682,7 +1682,7 @@ cached yet).
 | control | valkey | measured idle 4.0 MiB (#26); predicted: Bayes tokens dominate | 256 MiB |
 | edge | postfix | measured idle 7.0 MiB (#26), 9.7–9.8 MiB (#3 F7) | 128 MiB |
 | edge | dovecot proxy | measured idle 9.3 MiB (#26), 9.7–11.0 MiB (#3 F7), plus login processes per connection | 256 MiB |
-| edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak. | 384 MiB |
+| edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak; pklnx/nuntius#112 frees each array before its worker takes the next login ([Edge service](edge-service.md), "Throughput tuning"). | 384 MiB |
 | edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
 | edge | rspamd-proxy | predicted | 128 MiB |
 | store | dovecot | measured idle 7.4 MiB (#26), 9.8–10.3 MiB (#3 F7), peak 13–19 MiB for one session in another configuration (#4 F6); per session about 9.2 MiB (19 − 9.8, predicted until 0.2.0 measures it; an upper bound: the peak includes the fetch of a 2 MB message) | 128 MiB + about 9.2 MiB × concurrent sessions; 512 MiB covers about 41 (predicted) |
@@ -1805,6 +1805,8 @@ control 896 MiB, edge 928 MiB, store 512 MiB, filter 3840 MiB, groupware
   workers in nuntius-edge's 2-CPU, 384 MiB budget 13.85 logins per second
   on GitHub's amd64 runner and 11.42 on its arm64 runner (17–18 on a
   faster arm64 host), without Dovecot and Postfix competing for the CPUs.
+  Since then pklnx/nuntius#112 frees each array at once, which costs up to
+  about a tenth of that.
   A wrong-password flood fills the two workers and the queue of eight;
   other users' logins then wait up to 5 s or fail temporarily until it
   stops (bans come with 0.3.0). Maps, health and, because edge Dovecot
