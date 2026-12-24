@@ -14,13 +14,14 @@ import (
 
 type settings struct {
 	mode, state, store, edge, control, address, network, matrix, phase string
+	server                                                             string
 	count                                                              int
 	pop3, lmtp, spare                                                  int
 }
 
 func main() {
 	var s settings
-	flag.StringVar(&s.mode, "mode", "", "init, publish, matrix, tls, hold, load, protocol, store")
+	flag.StringVar(&s.mode, "mode", "", "init, publish, matrix, tls, hold, load, protocol, store, peer")
 	flag.StringVar(&s.state, "state", "/state", "synthetic fixture directory")
 	flag.StringVar(&s.store, "store", "/store", "store material directory")
 	flag.StringVar(&s.edge, "edge", "/edge", "edge material directory")
@@ -29,6 +30,7 @@ func main() {
 	flag.StringVar(&s.network, "network", "", "probe network")
 	flag.StringVar(&s.matrix, "matrix", "", "JSON network matrix")
 	flag.StringVar(&s.phase, "phase", "1", "generation, protocol, or load mode")
+	flag.StringVar(&s.server, "server", "", "peer: the name in the gate's certificate")
 	flag.IntVar(&s.count, "count", 200, "load session count (IMAP)")
 	flag.IntVar(&s.pop3, "pop3", 0, "load: further POP3 sessions")
 	flag.IntVar(&s.lmtp, "lmtp", 0, "load: further LMTP sessions")
@@ -64,6 +66,8 @@ func main() {
 		err = rawLoad(ctx, s)
 	case "check":
 		err = checkTLS(ctx, s)
+	case "peer":
+		err = peer(ctx, s)
 	case "seed":
 		err = seed(ctx, s)
 	case "store":

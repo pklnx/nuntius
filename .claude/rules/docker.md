@@ -8,6 +8,7 @@ paths:
   - "deploy/**"
   - "scripts/image-test.sh"
   - "scripts/compose-test.sh"
+  - "scripts/compose-listeners.sh"
   - "tools/check-image-pins/**"
   - "Makefile"
   - "**/Makefile"
@@ -78,7 +79,7 @@ paths:
 - **R1, no network in RUN** (`tools/release-sources`, every release row): every RUN of an image Dockerfile carries `--network=none`, except the `nuntius-apt-install` form (`RUN --mount=type=bind,source=common/nuntius-apt-install,target=/tmp/nuntius-apt-install [--mount=type=secret,id=ca,…] sh /tmp/nuntius-apt-install <package>...`) and the root Dockerfile's single `go mod download` RUN in its Go build stage. That RUN's text is the constant `goModDownload` in `tools/release-sources/main.go`: an edit to the RUN updates the constant in the same PR (`go test ./tools/release-sources/` checks the real Dockerfile, and every release build row runs R1).
 - A new registry, base image, package source or action is a new external service: the maintainer's OK first.
 - **Privileges:** `cap_drop: [ALL]`, `no-new-privileges`, and exactly the capabilities the plan lists per container (Postfix: `CHOWN DAC_OVERRIDE FOWNER SETUID SETGID`, with `chroot = n` for every `master.cf` service; edge Dovecot: `CHOWN KILL SETGID SETUID SYS_CHROOT`; store Dovecot and all others none). Fixed non-zero uids; two root masters: Postfix's and edge Dovecot's (pklnx/nuntius#49: `user: "0:0"`, `command` `nuntius-dovecot-start edge`, read-only root and mounts, login processes as `dovenull` 2527 in their chroot). A read-only service cannot take `configs: content:` (`file:` only). No `privileged`, host network or Docker socket.
-- **R-BIND-PRIVATE:** every listener binds the container's fixed private address or loopback, never `0.0.0.0` or `::`. A new listener adds its protocol, address and port (`tcp:<network>:<port>`) to `want_listen` in `scripts/compose-test.sh`.
+- **R-BIND-PRIVATE:** every listener binds the container's fixed private address or loopback, never `0.0.0.0` or `::`. A new listener adds its protocol, address and port (`tcp:<network>:<port>`) to `want_listen` in `scripts/compose-listeners.sh`.
 - **Healthchecks need a protocol reply** (an SMTP `220 `, `unbound-control status`, `/healthz`), never only a process or an open port, and each is measured red with the service broken or stopped (`scripts/image-test.sh`).
 - Reloads: Postfix and Unbound reload through `images/common/nuntius-watch-reload` (architecture section 5); keep its tests in `scripts/image-test.sh` green.
 - Changes here are container privileges or networking: `second-review`. That includes every change to a `Makefile`, `makefile`, `GNUmakefile` or `*.mk` file: `make images` builds the images locally, and the Makefile rules are a filter, not a proof.
