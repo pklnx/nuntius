@@ -1,0 +1,54 @@
+; File written on Thu Dec 24 01:14:49 2026
+; dnssec-signzone version 9.20.30-1~deb13u1-Debian
+net.			300	IN SOA	ns.example.net. hostmaster.example.net. (
+					1          ; serial
+					3600       ; refresh (1 hour)
+					600        ; retry (10 minutes)
+					86400      ; expire (1 day)
+					300        ; minimum (5 minutes)
+					)
+			300	RRSIG	SOA 13 1 300 (
+					20361231000000 20261224001449 54061 net.
+					ouTES6I55R5XWzm678955WQNwrbhfCU3d7SM
+					lHnQcWN2Rp1j/4UQua1ceB9/T81WNtTbHEcY
+					3p2ZUAG93nJRmQ== )
+			300	NS	ns.example.net.
+			300	RRSIG	NS 13 1 300 (
+					20361231000000 20261224001449 54061 net.
+					ZiFiFzFqE541qOO558mD2ItzmqzJEweXXIT9
+					E0YOeK0ifqL/L4gqDw4EDIp16f6zh2wP2cWZ
+					mBheqJk8VkY8nQ== )
+			300	NSEC	example.net. NS SOA RRSIG NSEC DNSKEY
+			300	RRSIG	NSEC 13 1 300 (
+					20361231000000 20261224001449 54061 net.
+					8P4hE75MjZhkpe5NYQdGqJKon9XYFqabXpbP
+					FLOFzTNji3j9OSRVni70BgPSsn4qvlbosePX
+					r1JuExrmulNa1Q== )
+			300	DNSKEY	256 3 13 (
+					HXK6IMb3pxo3g8Frq3ZDV9uILr/vTLPrcvSw
+					dWk834syqDOvGV8ayWLS+mJ/axdWaPyG06eB
+					pClQgX4np5lH1w==
+					) ; ZSK; alg = ECDSAP256SHA256 ; key id = 54061
+			300	DNSKEY	257 3 13 (
+					E9vBISRqbFiUxAxPtOk2AmU4cgNKSKsxEX36
+					O7G1uq83OtAfEcv5Lco5Xh11FZXDawh51yO2
+					6SM1LSepFODqAg==
+					) ; KSK; alg = ECDSAP256SHA256 ; key id = 52631
+			300	RRSIG	DNSKEY 13 1 300 (
+					20361231000000 20261224001449 52631 net.
+					M89k1RBTZ2cqiFzdhF7qE2yLOh9wSmbRmQD8
+					AGvYfB4LSR3vw5ffxeryL+61wrtHqOC6CNcY
+					ro1wRg1HVA1tFQ== )
+			300	RRSIG	DNSKEY 13 1 300 (
+					20361231000000 20261224001449 54061 net.
+					YB/Fy61TNDaewHJUaoqskqtS9L4xj6qBoc84
+					P8ho1GwBSzPTeIE1WG1JvFPl64Xk1zdaycWY
+					gfayh+UH7lj7Mw== )
+example.net.		300	IN NS	ns.example.net.
+			300	NSEC	net. NS RRSIG NSEC
+			300	RRSIG	NSEC 13 2 300 (
+					20361231000000 20261224001449 54061 net.
+					H1yS2svFQDB9Kkniza0tVJ1Xenxlnvia9ELu
+					3O8MEoZc779mRb/sbmClc3zD2VXx3EirJpfO
+					lFQ6RSFSTGcISA== )
+ns.example.net.		300	IN A	10.254.98.53

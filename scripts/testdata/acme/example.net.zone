@@ -1,0 +1,7 @@
+$TTL 300
+$ORIGIN example.net.
+@ SOA ns.example.net. hostmaster.example.net. 1 3600 600 86400 300
+@ NS ns.example.net.
+ns A 10.254.98.53
+front A 10.254.98.10
+front AAAA fd98:acde:48::10

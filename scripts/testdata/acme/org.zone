@@ -1,0 +1,73 @@
+; File written on Thu Dec 24 01:14:49 2026
+; dnssec-signzone version 9.20.30-1~deb13u1-Debian
+org.			300	IN SOA	ns.example.net. hostmaster.example.net. (
+					1          ; serial
+					3600       ; refresh (1 hour)
+					600        ; retry (10 minutes)
+					86400      ; expire (1 day)
+					300        ; minimum (5 minutes)
+					)
+			300	RRSIG	SOA 13 1 300 (
+					20361231000000 20261224001449 25755 org.
+					gRm0MHq7egmJrxbVubaDI87a4L1uX0LLAqjZ
+					58KmC8Hh8WTaAs7W+DI5mt7pnZjC5HFlAQ7V
+					li7oiMiRW1QBHw== )
+			300	NS	ns.example.net.
+			300	RRSIG	NS 13 1 300 (
+					20361231000000 20261224001449 25755 org.
+					jSkj+r9JSV1F484IU/jG5WSr0L9gfLbBNmAK
+					JsFUKD+tzgHksIp1WhQsxMR0SNq8xJ9DvSeG
+					n4zyTiH9pulzDQ== )
+			300	NSEC	mail.example.org. NS SOA RRSIG NSEC DNSKEY
+			300	RRSIG	NSEC 13 1 300 (
+					20361231000000 20261224001449 25755 org.
+					xx69SReDqqBK5gbi+gDs0jfg5+iz4zscDpGb
+					d8RliJ2G5ruVWTfIyZFvY6/nC0hbyT3HkcPr
+					zfjDTAkc6snwDw== )
+			300	DNSKEY	256 3 13 (
+					QwYSXWR1BXONLFWIGpq/S+v/mBU2LP5PscZq
+					OubAdnoy7xuILO0UwtHDDqCJqFq5A8r1jSuT
+					Tbu5Y7KApTHaMA==
+					) ; ZSK; alg = ECDSAP256SHA256 ; key id = 25755
+			300	DNSKEY	257 3 13 (
+					+Gk2W0ER4oQ5kDbHR+XYn+kYTd0cUCl/X/OK
+					GBesVaDkQk5nmjAOHudPVNLWX9ESfByc7lSP
+					uNyMI141ifcDEg==
+					) ; KSK; alg = ECDSAP256SHA256 ; key id = 6091
+			300	RRSIG	DNSKEY 13 1 300 (
+					20361231000000 20261224001449 6091 org.
+					N83oL1UFGmzw60OoxI2bZpNXoeDHfSSgxVp4
+					0eQM7xwrT4odvDX2lTvoHpzWy4FPUhUXX2CS
+					0XfLf3L4UFa1nA== )
+			300	RRSIG	DNSKEY 13 1 300 (
+					20361231000000 20261224001449 25755 org.
+					bNdYl4TraNanaCmmRPJ8C2WjQBNxm02QnAs2
+					SxivSU+TfMznJCNwKDC0wWDbhw4IeY/81B2h
+					lbhSjI9LcXk39Q== )
+mail.example.org.	300	IN A	10.254.98.20
+			300	RRSIG	A 13 3 300 (
+					20361231000000 20261224001449 25755 org.
+					fp3ZtbBomWlgEVP6Q0eZ+0cZm3SAZgsVoLDh
+					uxDmBqZq1LqDcwRxK+HYWY47MLMK6XGg2ZQE
+					IlaVIT7Is84o8A== )
+			300	NSEC	letsencrypt.org. A RRSIG NSEC
+			300	RRSIG	NSEC 13 3 300 (
+					20361231000000 20261224001449 25755 org.
+					ZcQflsxmAV+bqUXF0264cKXfm6ikHbupGEcR
+					AcgF1Ylbj8khDfm0uLVc0twDBYtgrkQoqfas
+					lUrcxuFO/RLbKw== )
+letsencrypt.org.	300	IN NS	ns.example.net.
+			300	DS	56666 13 2 (
+					CFC8B80B89C07EF00577DFF5B8913F479DD7
+					7A99F3F0311D4C37E7546F1B6940 )
+			300	RRSIG	DS 13 2 300 (
+					20361231000000 20261224001449 25755 org.
+					BhRwyrBI8Sbmi+eTrhpiiW3J5sG+f2SIKzwd
+					9f7Oa6DqqemKQWsvtD898TJYT+/7bR4diro3
+					6TKS60UNFRMnbw== )
+			300	NSEC	org. NS DS RRSIG NSEC
+			300	RRSIG	NSEC 13 2 300 (
+					20361231000000 20261224001449 25755 org.
+					QcavYVaDYB3HLPMPOkKWMoP0HCZuqWKW7M/L
+					IVn2m0fQHraHPu2I3mw4av4qVEmPmTHNcpAU
+					53/0BNiND+pfVw== )
