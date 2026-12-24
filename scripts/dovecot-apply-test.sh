@@ -64,6 +64,10 @@
 #          closed: the mail waits in the queue, then it arrives once, encrypted,
 #          and nothing bounces.
 #
+#   limits (pklnx/nuntius#45) after the agent's reloads and before a restart
+#          ends the cgroup: the peak of memory and pids of both Dovecots is at
+#          most 90 % of the limit, with no out-of-memory and no pids event.
+#
 # Every start of a Dovecot container must show a new S, a Docker restart
 # included, and the first one that the agent did not cause resets its count of
 # forced closes.
@@ -382,6 +386,26 @@ edge_restart() {
 	phase edge-up "after a Docker restart edge Dovecot shows the set on disk under a new S"
 }
 
+# limits <edge|store> <when>: the container's cgroup since its start. A peak
+# includes the page cache, so it is never too low.
+limits() {
+	local got v mem mem_max pids pids_max events
+	got=$(docker exec "$p-$1" sh -c 'cd /sys/fs/cgroup && cat memory.peak memory.max pids.peak pids.max &&
+		awk '"'"'$1 ~ /^(max|oom|oom_kill|oom_group_kill)$/ { n += $2 } END { print n + 0 }'"'"' pids.events &&
+		awk '"'"'$1 ~ /^(oom|oom_kill|oom_group_kill)$/ { n += $2 } END { print n + 0 }'"'"' memory.events' 2>&1 | xargs)
+	if ! [[ $got =~ ^([0-9]+\ ){5}[0-9]+$ ]]; then
+		fail "limits: $1 $2: the cgroup reads [$got]"
+		return
+	fi
+	read -r mem mem_max pids pids_max v events <<<"$got"
+	events=$((events + v))
+	if [ "$((mem * 10))" -le "$((mem_max * 9))" ] && [ "$((pids * 10))" -le "$((pids_max * 9))" ] && [ "$events" = 0 ]; then
+		pass "limits: $1 $2: memory $((mem / 1048576)) of $((mem_max / 1048576)) MiB, pids $pids of $pids_max, no event"
+	else
+		fail "limits: $1 $2: memory $mem of $mem_max, pids $pids of $pids_max (at most 90 %), events $events"
+	fi
+}
+
 # api_volume <role>: the template's doveadm socket volume.
 api_volume() {
 	local args=() x
@@ -570,6 +594,7 @@ phase refused "the previous marker stays, nuntius.conf restored byte for byte, n
 echo '---- N7: API key'
 phase key-running "nuntius.conf lost while the agent runs: the same key"
 phase key-down "nuntius.conf lost while the agent is down: a new key, 401, unhealthy"
+limits store "after its first reloads"
 docker restart "$p-store" >/dev/null
 phase key-after-restart "the Docker restart gives a new S and loads the new key: observed"
 
@@ -588,6 +613,7 @@ for point in partial-set set-written journal-set-written pointer-renamed journal
 	phase kill-resume "$point: a new agent finishes, at most one more reload, no old session left"
 done
 point=
+limits edge "after the normal and the needed reloads"
 
 echo '---- N11: anvil restart'
 phase anvil-baseline "the anvil baseline is journaled"
@@ -663,6 +689,7 @@ docker rm -f -v "$p-postfix" >/dev/null
 edge_conf production 's/^login_proxy_timeout = .*/login_proxy_timeout = 10 mins/'
 edge_restart
 phase revoke-late "a login accepted before the change ends in pass 2"
+limits store "at the end"
 echo "RECORD revoke: $((SECONDS - revoke_start)) s"
 
 echo "---- $failures failure(s)"
