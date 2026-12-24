@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -178,6 +179,16 @@ func TestTemplateLeavesACMEToTheOperator(t *testing.T) {
 				t.Errorf("%s contains %s", file, forbidden)
 			}
 		}
+	}
+	b, err := os.ReadFile("../../docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, resolver, _ := strings.Cut(string(b), "\n  control-unbound:\n")
+	address := regexp.MustCompile(`(?m)^      control-private:\n        ipv4_address: (.+)$`).FindStringSubmatch(resolver)
+	set := regexp.MustCompile(config.EnvACMEResolver+`.*`).FindAllString(string(b), -1)
+	if address == nil || len(set) != 1 || set[0] != config.EnvACMEResolver+": "+address[1] {
+		t.Errorf("the template sets %q, want only control-unbound's address on control-private %q", set, address)
 	}
 }
 
