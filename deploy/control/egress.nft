@@ -1,0 +1,79 @@
+#!/usr/sbin/nft -f
+# Limits control's way out (the Compose network control-egress) on this host:
+# nuntius may open connections to port 443 and control-unbound to port 53 of
+# public addresses. Nothing on that network reaches this host, its local
+# networks, other containers or a cloud's metadata service. Docker cannot
+# filter this itself. Recommended, not required.
+#
+# How to install and check it: docs/operations/tls.md, "Limit control's way
+# out". Copy the file first: an upgrade of Nuntius replaces this one.
+#
+# It is a table of its own that only takes away: what Docker or another table
+# drops stays dropped. It looks only at packets that come in from the bridge
+# below, so mail, logins and your own access to the host never pass it.
+# Loading it again replaces it in one step.
+
+# The same values as in docker-compose.yml with your .env: the bridge is
+# NUNTIUS_EGRESS_BRIDGE, the addresses start with NUNTIUS_SUBNET4 and
+# NUNTIUS_SUBNET6. With another bridge name NOTHING is limited; with other
+# addresses everything is blocked.
+define egress_bridge = "nuntius-egress"
+define nuntius4 = 172.29.9.10
+define nuntius6 = fd7c:3b9e:5a21:9::10
+define unbound4 = 172.29.9.53
+define unbound6 = fd7c:3b9e:5a21:9::53
+
+# Removes the table of an earlier load; the first line is for the first load.
+table inet nuntius_egress
+delete table inet nuntius_egress
+
+table inet nuntius_egress {
+	# Ranges that are not public: private and shared networks, link-local
+	# (metadata services), special use, multicast; 168.63.129.16 is Azure's
+	# host. Add local networks with public addresses here.
+	set blocked4 {
+		type ipv4_addr
+		flags interval
+		auto-merge
+		elements = {
+			0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
+			168.63.129.16, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+			192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3
+		}
+	}
+	# For IPv6 only 2000::/3 is open (below). Add your local networks in it,
+	# for example: elements = { 2001:db8:1::/48 }
+	set blocked6 {
+		type ipv6_addr
+		flags interval
+		auto-merge
+	}
+
+	chain forward {
+		type filter hook forward priority -10; policy accept;
+		iifname $egress_bridge counter jump out
+	}
+	chain out {
+		ct state established,related counter accept
+		ip daddr @blocked4 counter drop
+		ip6 daddr != 2000::/3 counter drop
+		ip6 daddr @blocked6 counter drop
+		ip saddr $nuntius4 tcp dport 443 counter accept
+		ip6 saddr $nuntius6 tcp dport 443 counter accept
+		ip saddr $unbound4 meta l4proto { tcp, udp } th dport 53 counter accept
+		ip6 saddr $unbound6 meta l4proto { tcp, udp } th dport 53 counter accept
+		counter drop
+	}
+
+	# The host itself, on any of its addresses. IPv6 needs its neighbour
+	# messages.
+	chain input {
+		type filter hook input priority -10; policy accept;
+		iifname $egress_bridge counter jump host
+	}
+	chain host {
+		ct state established,related counter accept
+		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+		counter drop
+	}
+}
