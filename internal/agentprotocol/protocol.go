@@ -6,11 +6,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/publictls"
 )
 
 // Wire and admission sizes are shared by the control and future agent client.
@@ -135,6 +137,112 @@ type StatusResponse struct {
 	Version            int   `json:"version"`
 	AcceptedGeneration int64 `json:"accepted_generation"`
 	DesiredGeneration  int64 `json:"desired_generation"`
+}
+
+// What an edge reports about public TLS beside control's answers.
+const (
+	// TLSUnknown: no usable answer. The edge goes on with the last one it took.
+	TLSUnknown = "unknown"
+
+	// TLSRollback: the answer had a lower T, or the same T with another content
+	// ID, so the edge refused it.
+	TLSRollback = "control_rollback"
+	// TLSCertificateKept: the answer was "none" or "not_assigned", but the edge
+	// holds a certificate. Only "dropped" takes it away.
+	TLSCertificateKept = "certificate_kept"
+
+	// TLSChallengeNone: no challenge to answer.
+	TLSChallengeNone = "none"
+	// TLSChallengeWaiting: the responder does not show the challenge yet.
+	TLSChallengeWaiting = "waiting"
+	// TLSChallengeReady: the responder listens with this challenge.
+	TLSChallengeReady = "ready"
+	// TLSChallengeNoResponder: no responder runs on this edge.
+	TLSChallengeNoResponder = "no_responder"
+	// TLSChallengeExpired: by the edge's own clock the deadline has passed.
+	TLSChallengeExpired = "expired"
+)
+
+// TLSStatusRequest is an edge's report on public TLS. TLSSequence and ContentID
+// are those of the last accepted answer, 0 and null without one. The versions
+// are those of the certificate each service has loaded, null for none: a
+// certificate that only reached the edge is reported by null, never as applied.
+type TLSStatusRequest struct {
+	Version        int     `json:"version"`
+	TLSSequence    int64   `json:"tls_sequence"`
+	ContentID      *string `json:"content_id"`
+	State          string  `json:"state"`
+	Conflict       string  `json:"conflict"`
+	Challenge      string  `json:"challenge"`
+	ChallengeEpoch *int64  `json:"challenge_epoch"`
+	ChallengeID    *string `json:"challenge_id"`
+	PostfixVersion *int64  `json:"postfix_version"`
+	DovecotVersion *int64  `json:"dovecot_version"`
+}
+
+// TLSStatusResponse acknowledges the observation.
+type TLSStatusResponse struct {
+	Version int `json:"version"`
+}
+
+// ValidateTLSStatus refuses reports that cannot be true.
+func ValidateTLSStatus(r TLSStatusRequest) error {
+	if r.Version != Version || r.TLSSequence < 0 {
+		return ErrInvalid
+	}
+	if r.ContentID != nil {
+		if _, err := Digest(*r.ContentID); err != nil {
+			return err
+		}
+	} else if r.TLSSequence != 0 || r.State != TLSUnknown {
+		return ErrInvalid
+	}
+	served := true
+	switch r.State {
+	case publictls.StateCertificate:
+		served = r.TLSSequence > 0
+	case publictls.StateNone, TLSUnknown:
+	case publictls.StateNotAssigned, publictls.StateDropped:
+		served = r.TLSSequence > 0 && r.Challenge == TLSChallengeNone
+	default:
+		return ErrInvalid
+	}
+	if !served {
+		return ErrInvalid
+	}
+	switch r.Conflict {
+	case "":
+	case TLSRollback:
+		if r.State != TLSUnknown || r.ContentID == nil {
+			return ErrInvalid
+		}
+	case TLSCertificateKept:
+		if r.State != publictls.StateNone && r.State != publictls.StateNotAssigned {
+			return ErrInvalid
+		}
+	default:
+		return ErrInvalid
+	}
+	if !slices.Contains([]string{TLSChallengeNone, TLSChallengeWaiting, TLSChallengeReady, TLSChallengeNoResponder, TLSChallengeExpired}, r.Challenge) {
+		return ErrInvalid
+	}
+	if none := r.Challenge == TLSChallengeNone; none != (r.ChallengeEpoch == nil) || none != (r.ChallengeID == nil) {
+		return ErrInvalid
+	}
+	if r.ChallengeEpoch != nil && *r.ChallengeEpoch < 1 {
+		return ErrInvalid
+	}
+	if r.ChallengeID != nil {
+		if _, err := Digest(*r.ChallengeID); err != nil {
+			return err
+		}
+	}
+	for _, v := range []*int64{r.PostfixVersion, r.DovecotVersion} {
+		if v != nil && (*v < 1 || *v > math.MaxInt32) {
+			return ErrInvalid
+		}
+	}
+	return nil
 }
 
 // Decode checks bounded bytes and the complete exact typed field set.

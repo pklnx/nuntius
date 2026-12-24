@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"os"
@@ -94,7 +93,7 @@ func TestTLSImportPrecommitPreservesAllState(t *testing.T) {
 		active, err := selectedActive(ctx, session, sealer, selected)
 		tlsMust(t, err)
 		session.Close(ctx)
-		consumerErr := preflightTLS(selected, active, c.now())
+		consumerErr := preflightTLS(selected, active)
 		t.Fatalf("producer committed oversized candidate: T=%d selected=%d pending=%t; intact consumer size refusal=%t", selected.Profile.Sequence, selected.Certificate.Version, len(selected.Order) > 0, errors.Is(consumerErr, publictls.ErrSize))
 	}
 	if !errors.Is(e, publictls.ErrSize) {
@@ -109,7 +108,7 @@ func TestTLSImportPrecommitPreservesAllState(t *testing.T) {
 	if a.CertificateVersion != 1 {
 		t.Fatal("picked highest staged version")
 	}
-	tlsMust(t, preflightTLS(s, a, c.now()))
+	tlsMust(t, preflightTLS(s, a))
 	t.Logf("valid oversized chain=%d key=%d bundle=%d; unchanged active version1, pending version2", len(valid.Chain), len(valid.KeyPEM), len(large))
 }
 func TestTLSConfigurationAndImportLifecycle(t *testing.T) {
@@ -130,7 +129,7 @@ func TestTLSConfigurationAndImportLifecycle(t *testing.T) {
 	cfg := importedConfig()
 	cfg.Mode = "acme"
 	cfg.AgreeTerms = true
-	cfg.Terms = &TLSTerms{URL: "https://terms.example.org/synthetic-terms.pdf", SHA256: strings.Repeat("a", 64), AgreedAt: c.now()}
+	cfg.Terms = &TLSTerms{URL: "https://terms.example.org/synthetic-terms.pdf", AgreedAt: c.now()}
 	tlsMust(t, ConfigureTLS(ctx, st, c, cfg))
 	current := tlsState(t, st, c)
 	if current.Profile.Mode != "acme" || current.Profile.Epoch != old.Profile.Epoch+1 || current.Profile.Sequence != old.Profile.Sequence+1 || current.Certificate.Version != 1 || current.Profile.TermsURL == nil {
@@ -390,10 +389,11 @@ func TestTLSBoundaryPromotion(t *testing.T) {
 	tlsMust(t, e)
 	a, e := selectedActive(t.Context(), ss, sl, s)
 	tlsMust(t, e)
-	env := publictls.Envelope{Version: 1, DeploymentID: fmt.Sprintf("%x", s.DeploymentID), ServerID: 101, Sequence: s.Profile.Sequence, Revision: s.Profile.Revision, Mode: s.Profile.Mode, Names: s.Profile.Names, Active: a}
-	out, e := publictls.Preflight(env, c.now())
+	env, e := tlsEnvelope(s, 101, a, nil)
 	tlsMust(t, e)
-	_, e = publictls.Decode(out, c.now())
+	out, e := publictls.Preflight(env)
+	tlsMust(t, e)
+	_, e = publictls.Decode(out)
 	tlsMust(t, e)
 	if len(a.Chain) != size || a.CertificateVersion != 1 {
 		t.Fatal("boundary candidate not selected")

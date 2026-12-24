@@ -3,7 +3,8 @@
 This is the part-1 implementation contract for #133
 and the approved #98 plan (comment 6932447448).
 Implementation and acceptance are still in progress. This part does not provide
-HTTP endpoints, an agent command, service activation or a working mail flow.
+HTTP endpoints, an agent command or a working mail flow. A store becomes active
+through the agent API ([Store activation](agent-api.md#store-activation)).
 
 ## Durable source and locking
 
@@ -13,8 +14,10 @@ and the bounded status-table foundation. It adds the four-port alignment
 constraint without repairing or renumbering existing routes.
 
 Every source writer takes advisory lock `(9801, 0)` before business rows. This
-includes `Store.write`, `PKIWrite`, standalone `PKITransaction` and initial
-`SecretsSession.CreateSecrets`. Bootstrap's existing session lock precedes it;
+includes `Store.write`, `PKIWrite`, `PKIWriteChanged` (certificate issue and the
+activation of a store), standalone `PKITransaction` and initial
+`SecretsSession.CreateSecrets`. An agent's report is an observation, not source
+data: it takes the servers row and never this lock. Bootstrap's existing session lock precedes it;
 placement/names/addresses/server/store locks and then the CRL lock follow it.
 Hash admission remains a separate leaf lock. Successful source changes update
 `data_revision` and notify in the same transaction. Export metadata and pure

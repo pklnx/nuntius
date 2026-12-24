@@ -15,8 +15,10 @@ import (
 
 // Keyring is the opened control secrets, held in memory by serve (CD10).
 // It holds the anchor keys as crypto.Signers; nothing in it is ever
-// logged.
+// logged. The sealer opens the public TLS keys, which change while serve runs
+// (TLSEnvelope); everything else is opened once.
 type Keyring struct {
+	sealer       *sealer
 	kekID        KEKID
 	deploymentID []byte
 	createdAt    time.Time
@@ -402,7 +404,7 @@ func generateAll(ctx context.Context, sess *store.SecretsSession, c Config) (*Ke
 	if err != nil {
 		return nil, err
 	}
-	return &Keyring{kekID: kek.id, deploymentID: m.deploymentID, createdAt: kr.CreatedAt, m: m, versions: rowVersions(rows)}, nil
+	return &Keyring{sealer: sl, kekID: kek.id, deploymentID: m.deploymentID, createdAt: kr.CreatedAt, m: m, versions: rowVersions(rows)}, nil
 }
 
 // loadKeyring opens the database's secrets with kek.
@@ -437,7 +439,7 @@ func loadKeyring(ctx context.Context, sess *store.SecretsSession, kr *store.Keyr
 		// err's text already starts with the reason's.
 		return nil, &LockedError{Reason: reason, cause: err, msg: err.Error()}
 	}
-	return &Keyring{kekID: kek.id, deploymentID: kr.DeploymentID, createdAt: kr.CreatedAt, lastExportAt: kr.LastExportAt, m: m, versions: rowVersions(rows)}, nil
+	return &Keyring{sealer: sl, kekID: kek.id, deploymentID: kr.DeploymentID, createdAt: kr.CreatedAt, lastExportAt: kr.LastExportAt, m: m, versions: rowVersions(rows)}, nil
 }
 
 // Versions returns immutable secret versions loaded with this keyring.

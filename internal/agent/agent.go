@@ -63,6 +63,8 @@ type Agent struct {
 	// contradicting nuntius-edge from being logged on every pass.
 	reports    map[string]*roleMemory
 	edgeWarned bool
+	// routeWarned is the last logged reason for refusing the edge's routes.
+	routeWarned string
 	// send posts one report; tests replace it to lose requests and answers.
 	send func(context.Context, agentprotocol.StatusRequest) error
 	// pendingSeen holds, per key kind, the digest of a pending key whose leaf

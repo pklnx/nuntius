@@ -144,7 +144,8 @@ func TestTLSPreparedChainValidityFence(t *testing.T) {
 	profile := *before.Profile
 	candidate.Profile = &profile
 	profile.Sequence++
-	tlsMust(t, preflightTLS(candidate, publictls.NewActive(m, before.NextVersion), c.now()))
+	candidate.Certificate = &store.TLSCertificate{Version: before.NextVersion, Names: m.Names, Fingerprint: m.Fingerprint}
+	tlsMust(t, preflightTLS(candidate, publictls.NewActive(m, before.NextVersion)))
 	prepared := store.TLSImport{
 		Certificate: store.TLSCertificate{Version: before.NextVersion, Chain: m.Chain, Names: importedConfig().Names, Fingerprint: m.Fingerprint, Serial: m.Leaf.SerialNumber.Text(16), NotBefore: m.Leaf.NotBefore, NotAfter: m.Leaf.NotAfter},
 		Secret:      store.SecretRow{Name: "tls/edge", Version: before.NextVersion, Public: m.PublicDER, KEKID: sl.id[:], Sealed: sl.seal("tls/edge", before.NextVersion, m.PublicDER, m.KeyDER)},
