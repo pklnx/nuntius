@@ -1,12 +1,14 @@
 #!/bin/bash
 # Sourced by compose-test.sh: the ACME responder edge-acme in the template
 # (pklnx/nuntius#99), test 23. Needs compose-test.sh's config, project,
-# container, helper_image, check_listeners, want_listen, pass and fail. All
+# container, helper_image, check_listeners, want_listen, sudo, pass and fail. All
 # challenges and names are synthetic; nothing contacts a CA.
 #
 # 23  wildcard edge addresses (acme_refusals, before the template starts):
 #     edge-acme never starts on `up`, and a `docker start` of the container
-#     left behind exits 64 on the command's own check.
+#     left behind exits 64 on the command's own check. Here it is published
+#     on a free high port: a process of GitHub's runner can listen on
+#     127.0.0.2:443, and then 0.0.0.0:443 cannot be bound (pklnx/nuntius#117).
 #     Then (acme_checks): the volumes edge-acme (read-only) and
 #     edge-acme-status are mounted by edge-acme only, and it mounts nothing
 #     else; its runtime (uid, read-only, no capability, 32 MiB, pids 64, half a
@@ -41,11 +43,12 @@ acme_health() {
 }
 
 acme_refusals() {
-	local wildcard rc out c state started since code logs
+	local wildcard rc out c state started since code logs socks
+	local ports="${COMPOSE_FILE:-docker-compose.yml}:scripts/testdata/acme/refusals-ports.yml"
 	echo "---- test 23: edge-acme refuses wildcard edge addresses"
 	for wildcard in EDGE_IPV4=0.0.0.0 EDGE_IPV6=::; do
 		rc=0
-		out=$(env "$wildcard" timeout 120 docker compose up -d --no-build --pull never edge-acme 2>&1) || rc=$?
+		out=$(env "$wildcard" COMPOSE_FILE="$ports" timeout 120 docker compose up -d --no-build --pull never edge-acme 2>&1) || rc=$?
 		c=$(container edge-acme)
 		state="no container" started=0001-
 		[ -z "$c" ] || read -r state started < <(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$c")
@@ -55,16 +58,23 @@ acme_refusals() {
 			fail "test 23: $wildcard: up exited $rc, edge-acme is $state (started $started): $(tr '\n' ' ' <<<"$out" | tail -c 300)"
 		fi
 		if [ -n "$c" ]; then
-			since=$(date +%s)
-			docker start "$c" >/dev/null 2>&1 || true
-			code=$(timeout 60 docker events --since "$since" --filter "container=$c" --filter event=die \
+			since=$(date +%s) rc=0 code=""
+			out=$(docker start "$c" 2>&1) || rc=$?
+			# A start that failed gives no "die" event to wait for.
+			[ "$rc" != 0 ] || code=$(timeout 60 docker events --since "$since" --filter "container=$c" --filter event=die \
 				--format '{{index .Actor.Attributes "exitCode"}}' | head -n 1) || true
 			logs=$(docker logs "$c" 2>&1 || true)
 			if [ "$code" = 64 ] && [[ $logs == *"--published: "*"means every interface"* ]]; then
 				pass "test 23: $wildcard: a docker start of that edge-acme exits 64 on its own check"
 			else
-				fail "test 23: $wildcard: a docker start of that edge-acme gave exit '${code:-none within 60 s}': $(tr '\n' ' ' <<<"$logs" | tail -c 300)"
+				# Show the start's error, the container's state and what
+				# listens on the host.
+				state=$(docker inspect -f '{{json .State}}' "$c" 2>&1 || true)
+				socks=$($sudo ss -Htlnp 2>&1 || true)
+				fail "test 23: $wildcard: a docker start of that edge-acme exited $rc ($(tr '\n' ' ' <<<"$out" | tail -c 600)), the container's exit: '${code:-none}', state: $state, listening on the host: [$(tr -s ' \n' ' ' <<<"$socks")], log: $(tr '\n' ' ' <<<"$logs" | tail -c 300)"
 			fi
+		else
+			fail "test 23: $wildcard: no edge-acme is left to start"
 		fi
 		timeout 120 docker compose down --volumes --timeout 10 2>&1 | tail -n 3 || true
 	done

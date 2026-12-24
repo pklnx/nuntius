@@ -24,6 +24,9 @@ const testHash = "{ARGON2ID}$argon2id$v=19$m=65536,t=3,p=1$cGxhY2Vob2xkZXJzYWx0$
 
 // shortTimeout is the lock timeout of the tests that expect a lock wait to
 // fail (go-tests.md: a short lock timeout and an expected error).
+// A write that must succeed uses st, not short: its commit waits for the lock
+// of NOTIFY, which every database of the server shares, so another test's
+// commit can hold it for longer (pklnx/nuntius#117).
 const shortTimeout = 50 * time.Millisecond
 
 // testDB is a migrated test database: st with the default lock timeout,

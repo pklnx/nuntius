@@ -74,11 +74,11 @@ func TestNameAndAddressLocks(t *testing.T) {
 	wantLockTimeout(t, "domain insert with the names lock held", err)
 	_, err = d.short.CreateAliasDomain(ctx, "example.biz", "example.org")
 	wantLockTimeout(t, "alias domain insert with the names lock held", err)
-	if _, err := d.short.CreateDomain(ctx, "example.cc", "acme"); err != nil {
+	if _, err := d.st.CreateDomain(ctx, "example.cc", "acme"); err != nil {
 		t.Errorf("another name with the names lock held: %v", err)
 	}
 	release()
-	if _, err := d.short.CreateDomain(ctx, "example.biz", "acme"); err != nil {
+	if _, err := d.st.CreateDomain(ctx, "example.biz", "acme"); err != nil {
 		t.Errorf("domain insert after the release: %v", err)
 	}
 
@@ -89,7 +89,7 @@ func TestNameAndAddressLocks(t *testing.T) {
 	_, err = d.short.CreateAlias(ctx, frank, []store.Address{{LocalPart: "alice", Domain: "example.org"}})
 	wantLockTimeout(t, "alias insert with the addresses lock held", err)
 	release()
-	if _, err := d.short.CreateMailbox(ctx, store.NewMailbox{Address: frank, PasswordHash: testHash, StoreID: f.active}); err != nil {
+	if _, err := d.st.CreateMailbox(ctx, store.NewMailbox{Address: frank, PasswordHash: testHash, StoreID: f.active}); err != nil {
 		t.Errorf("mailbox insert after the release: %v", err)
 	}
 }
@@ -113,7 +113,7 @@ func TestRowShareLocks(t *testing.T) {
 		t.Errorf("server remove during a mailbox insert (T7's server FOR SHARE): %v, want 55P03", err)
 	}
 	rollback()
-	if err := d.short.SetStoreState(ctx, f.activeGate, store.StoreJoining); err != nil {
+	if err := d.st.SetStoreState(ctx, f.activeGate, store.StoreJoining); err != nil {
 		t.Errorf("store state change after the rollback: %v", err)
 	}
 	if _, err := shortConn.Exec(ctx, "UPDATE servers SET removed_at = now() WHERE id = $1", f.srv1); err != nil {
@@ -124,7 +124,7 @@ func TestRowShareLocks(t *testing.T) {
 	err = d.short.SetServerRoles(ctx, "srv4", []string{"edge"})
 	wantLockTimeout(t, "roles update during a store insert (T8's server FOR SHARE)", err)
 	rollback()
-	if err := d.short.SetServerRoles(ctx, "srv4", []string{"edge"}); err != nil {
+	if err := d.st.SetServerRoles(ctx, "srv4", []string{"edge"}); err != nil {
 		t.Errorf("roles update after the rollback: %v", err)
 	}
 }

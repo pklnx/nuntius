@@ -370,7 +370,7 @@ func TestAuditPurgeSkipsLocked(t *testing.T) {
 	must(t, err)
 	defer func() { _ = tx.Rollback(ctx) }()
 	must(t, db.New(tx).PurgeAudit(ctx))
-	if _, err := d.short.CreateGroup(ctx, "second"); err != nil {
+	if _, err := d.st.CreateGroup(ctx, "second"); err != nil {
 		t.Errorf("a second purge while the first is open: %v, want no wait", err)
 	}
 	must(t, tx.Commit(ctx))
