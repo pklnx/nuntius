@@ -36,6 +36,8 @@ smtp       inet        n       -       n      -      40      smtpd
 # sender must be an address of the mailbox (smtpd_sender_login_maps). Mail to
 # another server is put off at RCPT (default_transport), so a mail program keeps
 # it. 30 logins a minute from one client; more get 450.
+# smtpd_min_data_rate stays at Postfix's 500 here: a mail program can have a slow
+# uplink, and without a login nobody gets as far as sending a mail.
 #
 # Without a certificate there is no login: 587 answers 454 to STARTTLS, and 465
 # closes the connection.
