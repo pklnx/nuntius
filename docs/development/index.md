@@ -317,7 +317,8 @@ locked state above.
   or waits and is then refused. The row is kept, for the lists.
 - **`./nuntius server list`** shows name, roles, the state of the store
   (`joining`, `active`, or `-` without a store and for a removed server), joined,
-  removed and the expiry of the agent certificate, and no secret.
+  removed, the expiry of the agent certificate and the ID that `tls configure --edge`
+  takes, and no secret.
 
 ### Certificates and revocation lists
 

@@ -18,7 +18,8 @@ mode `acme` answer that the variable is not set. Import works.
    nuntius tls terms
    ```
 
-3. Agree with exactly this URL. `--edge` takes the server IDs of `server list`:
+3. Agree with exactly this URL. `--edge` takes the column `ID` of
+   `server list`:
 
    ```sh
    nuntius tls configure --dns-name mail.example.org --edge 1 --agree-terms <URL>
@@ -84,12 +85,58 @@ command if you do not trust that host any more.
 
 ## Import a certificate
 
-```sh
-nuntius tls import --bundle-file /private/mail-bundle.pem
-```
+You can use a certificate of your own instead. nuntius does **not** renew it.
 
-This ends the mode `acme`: nuntius does not renew an imported certificate. Go back
-with `tls configure --agree-terms`.
+1. Name the certificate's names and your edges. `--edge` takes the number in the
+   last column, `ID`, of `./nuntius server list`. Repeat both options as needed:
+
+   ```sh
+   ./nuntius tls configure --mode imported --dns-name mail.example.org --edge 1
+   ```
+
+   The names must be exactly the names in the certificate, without a wildcard.
+2. Import the chain (your certificate first, then the intermediate certificates) and
+   its private key through a pipe:
+
+   ```sh
+   cat fullchain.pem privkey.pem | ./nuntius tls import --bundle-stdin
+   ```
+
+   On the way in, the key goes only into the memory of `nuntius`, which stores it
+   encrypted. It is never an argument or a variable. The edges you named in step 1
+   then get the key and keep it on their disk. Do not type the key on a command
+   line.
+3. Read the line that the import prints: the names, `expires`, the number of
+   certificates and `certificate_version`. `./nuntius tls status` shows them later.
+
+An import with a warning is done all the same:
+
+- **`intermediate certificate missing`**: the file had only your own certificate, like
+  `cert.pem` from certbot. Import `fullchain.pem` instead. If your clients trust the
+  issuer of the certificate directly, ignore it.
+- **`expires before the one it replaces`**: probably you took an old file. Import
+  the newest one.
+- **`was active already`**: the file has not changed since the last import. If you
+  wanted to renew, get the new certificate first.
+
+**Import again before it runs out**, with the command of step 2. Run
+`./nuntius tls status --check` once a day: it exits 1 when less than a quarter of the
+lifetime is left. Step 1 is needed again only when the names or the edges change.
+
+If an import is refused, nothing changes, and for the usual mistakes the message says
+what is wrong. The order in step 2 helps: with the key last, a pipe that ends too early is always
+refused. With the key first it can lose an intermediate certificate at the end:
+compare the number of certificates.
+
+nuntius cannot see where a pipe comes from, so it does **not** check the owner and
+the permissions of your files. Keep the key readable only for you or root
+(`chmod 600`). If only root may read it, run the `cat` with `sudo`.
+
+`--bundle-file <path>` instead of `--bundle-stdin` reads one private file, whose owner
+and permissions it checks. In the template this does not work, because `nuntius`
+runs in a container that does not see your files.
+
+An import ends the mode `acme`. Go back with `tls configure --agree-terms`.
 
 ## Restore a backup
 
