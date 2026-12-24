@@ -34,8 +34,8 @@
 #     the container's own addresses fails too (#61). Dovecot has nothing on
 #     8080 or 9090. Test 22 runs the same check (check_listeners) for
 #     edge-dovecot again after a doveadm reload (pklnx/nuntius#49).
-#  9  networks: every network but edge-public is internal, with the gateway
-#     mode isolated; the host has no address in their subnets and cannot
+#  9  networks: every network but edge-public and control-egress is
+#     internal, with the gateway mode isolated; the host has no address in their subnets and cannot
 #     reach rspamd, clamd, olefy or memcached, which a container on the
 #     same network can (#61); every container is on exactly its networks,
 #     with exactly its fixed addresses (nuntius-edge: network_mode none,
@@ -85,6 +85,7 @@
 # 22  nuntius-edge's boundary (scripts/compose-edge-test.sh).
 # 23  the ACME responder (scripts/compose-acme-test.sh).
 # 24  the agent's boundary, before it is enrolled (scripts/compose-agent-test.sh).
+# 25  control's way out (scripts/compose-egress-test.sh).
 #
 # Every test runs, also after a failure, and names what failed; the exit
 # status is 1 if any failed. Every wait is `--wait` or bounded by a timeout.
@@ -135,14 +136,14 @@ declare -A want_caps=(
 
 # The networks each container joins (#5 plan, "Networks"; test 9).
 declare -A want_networks=(
-	[nuntius]="control-private"
+	[nuntius]="control-egress control-private"
 	[agent]="control-private edge-private store-private"
 	[control-gate]="control-private mesh"
 	[edge-gate]="edge-private mesh"
 	[store-gate]="mesh store-private"
 	[postgres]="control-private"
 	[valkey]="control-private"
-	[control-unbound]="control-private"
+	[control-unbound]="control-egress control-private"
 	[nuntius-edge]="none"
 	[edge-postfix]="edge-private edge-public"
 	[edge-acme]="edge-public"
@@ -289,6 +290,7 @@ done
 
 . scripts/compose-acme-test.sh
 . scripts/compose-agent-test.sh
+. scripts/compose-egress-test.sh
 acme_refusals
 
 # smtp_talk <host> <port> <line>...: an SMTP/LMTP client in bash. It reads
@@ -593,7 +595,7 @@ for n in $(jq -r '.networks | keys[]' <<<"$config"); do
 		continue
 	fi
 	read -r internal mode4 mode6 <<<"$info"
-	if [ "$n" = edge-public ]; then
+	if [ "$n" = edge-public ] || [ "$n" = control-egress ]; then
 		if [ "$internal" = false ]; then
 			pass "test 9: network $n internal=false"
 		else
@@ -647,7 +649,7 @@ doc_line=$(awk '/^## 7\. /{ s = 1; next } /^## /{ s = 0 } s && /config --format 
 # words: the lines of stdin, sorted, on one line (no xargs: a quote in the
 # output must give a FAIL below, not end the script).
 words() { sort | paste -sd ' ' -; }
-want_subnets=$(jq -r '.networks | to_entries[] | select(.key != "edge-public") | .value.ipam.config[].subnet' <<<"$config" | words)
+want_subnets=$(jq -r '.networks | to_entries[] | select(.key != "edge-public" and .key != "control-egress") | .value.ipam.config[].subnet' <<<"$config" | words)
 if [[ $doc_line == *$'\n'* ]] || ! [[ $doc_line =~ $doc_re ]]; then
 	fail "test 9: $arch section 7 has no single subnet line of exactly the form \`docker compose --profile '*' config --format json | jq -r '<filter>'\` (filter: letters, digits, spaces, . [ ] | ( ) _ -); nothing was run: [$doc_line]"
 else
@@ -1173,6 +1175,7 @@ fi
 edge_checks
 acme_checks
 agent_checks
+egress_checks
 
 gate_checks
 
@@ -1261,4 +1264,4 @@ if [ "$failed" != 0 ]; then
 	echo "FAIL compose-test: $failed failure(s)" >&2
 	exit 1
 fi
-echo "ok   compose-test: tests 6, 8-13, 14, 14b, 15–24 passed"
+echo "ok   compose-test: tests 6, 8-13, 14, 14b, 15–25 passed"
