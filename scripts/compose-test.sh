@@ -947,6 +947,7 @@ helper --network none --user 65532:1000 -e STORE_MASTER="$store_master" --entryp
 	  echo "probe@example.org:{PLAIN}compose-test::::::"
 	  i=0
 	  echo "full@example.org::1000:1000::::userdb_quota_storage_size=1048576"
+	  echo "index@example.org::1000:1000::::userdb_quota_storage_size=0"
 	  echo "packed@example.org::1000:1000::::userdb_quota_storage_size=0"
 	  while [ "$i" -lt 220 ]; do
 	    printf "load%s@example.org:{PLAIN}compose-test::::/srv/vmail/example.org/probe::\n" "$i"

@@ -1624,6 +1624,17 @@ From #3 and #4.
   **Decision (maintainer, 2026-12-24): it stays so**, because folder views need
   them fast. The operator docs say it and advise to encrypt the server's disk
   ([Stored mail](../operations/mail.md)).
+- **The text of a mail stays out of the index:** `mail_never_cache_fields =
+  imap.envelope body.snippet`. By default Dovecot keeps the start of a mail's
+  text, about 200 characters, in `dovecot.index.cache` once a client asked for
+  `PREVIEW` (measured, pklnx/nuntius#5). `imap.envelope` is the default of the
+  setting; the header fields are still cached one by one. Every preview is now
+  made from the mail: about 1.0 to 1.5 s for 1,000 mails (once 4 s on a busy
+  machine) and about 0.1 s for 50, against 0.01 s for 1,000 from the cache.
+  Lists without a preview are as fast as before. Names of attachments stay in
+  the index, with the structure of the mail. Previews in an older index do not
+  reliably go away by themselves; the operator docs have the command.
+  `compose-test.sh`, test 25, searches the store's files.
 - **A large mail is in plain text for a moment** (measured, plan review of
   pklnx/nuntius#5): during a delivery the store writes it to a file without a
   name in the container's `/tmp`, which is on the host's disk.

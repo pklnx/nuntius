@@ -36,7 +36,21 @@ store_checks() {
 	[[ $out == 'pop3: mails='*'test 11 plain text'* ]] && pass "test 25: POP3 over the master user: ${out:0:160}" ||
 		fail "test 25: POP3 over the master user: ${out:0:400}"
 
+	store_index "$c"
 	store_packed "$c"
+}
+
+# store_index <container>: after everything mail programs ask for, no text of a
+# mail is in a file of the store, neither in the index nor in the mail. The
+# subject must be found in the index: it may be there, and it shows that this
+# search finds what Dovecot caches.
+store_index() {
+	local out want
+	out=$(store_probe -phase index 2>&1) && pass "test 25: $out" || { fail "test 25: index: $out"; return; }
+	out=$(docker exec "$1" sh -c 'for w in wordstart wordend wordattached wordfrom wordsubject wordfile; do
+		echo "$w:$(grep -rlaF "$w" /srv/vmail/example.org/index /var/lib/dovecot 2>&1 | sed "s,.*/,," | sort -u | tr "\n" ",")"; done' 2>&1 | xargs) || true
+	want='wordstart: wordend: wordattached: wordfrom:dovecot.index.cache, wordsubject:dovecot.index.cache, wordfile:dovecot.index.cache,'
+	[ "$out" = "$want" ] && pass "test 25: in plain text on the store: [$out]" || fail "test 25: in plain text on the store: [$out], want [$want]"
 }
 
 # store_packed <container>: mail that another writer stored compressed,

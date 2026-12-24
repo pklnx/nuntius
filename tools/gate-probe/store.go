@@ -156,6 +156,17 @@ func lmtpEnvelope(c net.Conn, r *bufio.Reader, rcpt string) (string, error) {
 
 // lmtpData sends one mail of about size bytes and returns the final reply.
 func lmtpData(c net.Conn, r *bufio.Reader, subject string, size int) (string, error) {
+	return lmtpWrite(c, r, func(w *bufio.Writer) {
+		_, _ = fmt.Fprintf(w, "Subject: %s\r\n\r\n", subject)
+		for line := strings.Repeat("x", 1022) + "\r\n"; size > 0; size -= len(line) {
+			_, _ = w.WriteString(line)
+		}
+	})
+}
+
+// lmtpWrite sends DATA and the mail that message writes, and returns the
+// reply.
+func lmtpWrite(c net.Conn, r *bufio.Reader, message func(*bufio.Writer)) (string, error) {
 	if _, e := io.WriteString(c, "DATA\r\n"); e != nil {
 		return "", e
 	}
@@ -163,10 +174,7 @@ func lmtpData(c net.Conn, r *bufio.Reader, subject string, size int) (string, er
 		return line, e
 	}
 	w := bufio.NewWriter(c)
-	_, _ = fmt.Fprintf(w, "Subject: %s\r\n\r\n", subject)
-	for line := strings.Repeat("x", 1022) + "\r\n"; size > 0; size -= len(line) {
-		_, _ = w.WriteString(line)
-	}
+	message(w)
 	_, _ = w.WriteString(".\r\n")
 	if e := w.Flush(); e != nil {
 		return "", e
@@ -319,6 +327,107 @@ func storeProbe(ctx context.Context, s settings) error {
 		}
 		fmt.Printf("pop3: mails=%d uidl=%q first=%q\n", len(uidl), uidl[0], strings.Join(mail, "|"))
 		return nil
+	case "index":
+		c, r, e := dial("24")
+		if e != nil {
+			return e
+		}
+		defer c.Close()
+		if line, e := lmtpEnvelope(c, r, "index@example.org"); e != nil || !strings.HasPrefix(line, "250") {
+			return fmt.Errorf("RCPT: %q %w", line, e)
+		}
+		line, e := lmtpWrite(c, r, func(w *bufio.Writer) { _, _ = w.WriteString(indexMail) })
+		if e != nil || !strings.HasPrefix(line, "250") {
+			return fmt.Errorf("DATA: %q %w", line, e)
+		}
+		c, r, e = dial("143")
+		if e != nil {
+			return e
+		}
+		defer c.Close()
+		return indexCommands(c, r)
 	}
 	return fmt.Errorf("unknown store phase %q", s.phase)
+}
+
+// indexMail has a word of its own in each place that test 25 looks for in the
+// store's files.
+const indexMail = "From: wordfrom <sender@example.org>\r\n" +
+	"Subject: wordsubject\r\n" +
+	"MIME-Version: 1.0\r\n" +
+	"Content-Type: multipart/mixed; boundary=b\r\n\r\n" +
+	"--b\r\nContent-Type: text/plain\r\n\r\n" +
+	"wordstart is where the text starts\r\n\r\nand here it ends: wordend\r\n" +
+	"--b\r\nContent-Type: text/plain; name=wordfile.txt\r\n" +
+	"Content-Disposition: attachment; filename=wordfile.txt\r\n\r\n" +
+	"wordattached\r\n--b--\r\n"
+
+// indexCommands does what mail programs do with a folder, twice, so that
+// Dovecot also stores what it caches only on repeated use. The preview must
+// have the start of the text.
+func indexCommands(c net.Conn, r *bufio.Reader) error {
+	if _, e := r.ReadString('\n'); e != nil {
+		return e
+	}
+	login := saslPlain("index@example.org", "nuntius-master", os.Getenv("STORE_MASTER_PASSWORD"))
+	if _, e := fmt.Fprint(c, "a AUTHENTICATE PLAIN\r\n"); e != nil {
+		return e
+	}
+	if line, e := r.ReadString('\n'); e != nil || !strings.HasPrefix(line, "+") {
+		return fmt.Errorf("AUTHENTICATE: %q %w", line, e)
+	}
+	if _, e := fmt.Fprintf(c, "%s\r\n", login); e != nil {
+		return e
+	}
+	for {
+		line, e := r.ReadString('\n')
+		if e != nil {
+			return e
+		}
+		if strings.HasPrefix(line, "a OK") {
+			break
+		}
+		if strings.HasPrefix(line, "a ") {
+			return fmt.Errorf("login: %q", line)
+		}
+	}
+	commands := []string{
+		"FETCH 1:* (FLAGS ENVELOPE PREVIEW)", "FETCH 1:* (BODY BODYSTRUCTURE RFC822.SIZE)",
+		"FETCH 1:* (BODY.PEEK[HEADER.FIELDS (SUBJECT)])", "SEARCH TEXT wordend", "SEARCH BODY wordattached",
+		"SORT (SUBJECT FROM) UTF-8 ALL", "THREAD REFERENCES UTF-8 ALL", "FETCH 1:* BODY.PEEK[]",
+	}
+	if line, e := imapCommand(c, r, "b", "SELECT INBOX"); e != nil || !strings.HasPrefix(line, "b OK") {
+		return fmt.Errorf("SELECT: %q %w", line, e)
+	}
+	previews := 0
+	for range 2 {
+		for _, command := range commands {
+			if _, e := fmt.Fprintf(c, "c %s\r\n", command); e != nil {
+				return e
+			}
+			for {
+				line, e := r.ReadString('\n')
+				if e != nil {
+					return fmt.Errorf("%s: %w", command, e)
+				}
+				if strings.Contains(line, `PREVIEW "wordstart is where`) {
+					previews++
+				}
+				if strings.HasPrefix(line, "c OK") {
+					break
+				}
+				if strings.HasPrefix(line, "c ") {
+					return fmt.Errorf("%s: %q", command, line)
+				}
+			}
+		}
+	}
+	if previews != 2 {
+		return fmt.Errorf("%d previews with the start of the text, want 2", previews)
+	}
+	if line, e := imapCommand(c, r, "z", "LOGOUT"); e != nil || !strings.HasPrefix(line, "z OK") {
+		return fmt.Errorf("LOGOUT: %q %w", line, e)
+	}
+	fmt.Printf("index: %d commands, preview right both times\n", 2*len(commands))
+	return nil
 }

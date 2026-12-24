@@ -9,15 +9,35 @@ How a server with the role store keeps mail. How it works inside:
   for the whole installation. Without that key nobody can read them, you neither: run
   `./nuntius secrets export` once and keep the export and its passphrase apart from
   the server.
-- **The index is not encrypted.** The volume `store-index` holds fields such as
-  `From` and `Subject` of the stored mails in plain text, so that mail programs show
-  folders fast.
+- **The index is not encrypted**, so that mail programs show folders fast. The volume
+  `store-index` holds of every mail, in plain text:
+  - the header fields `Date`, `Subject`, `From`, `Sender`, `Reply-To`, `To`, `Cc`, `Bcc`,
+    `Message-ID`, `In-Reply-To` and `References`, and any other header field that a mail
+    program asks for;
+  - its structure: the types and sizes of its parts, with the names and descriptions of
+    attachments;
+  - its size, the time it arrived, and its flags, such as "read".
+- **The text of a mail and the content of attachments are never in the index**, not even
+  the preview that some mail programs show in their lists.
+- Addresses of mailboxes and names of folders are plain directory names on both volumes.
 - A large mail is also on the server's disk in plain text for a moment while it is
   delivered.
 
 **So encrypt the server's disk** (for example with LUKS). This also protects the
 volume with the keys, which is on the same server. Treat a backup of `store-index`
 as confidential, or leave it out: Dovecot builds the index again from the mails.
+
+### An index from elsewhere
+
+An index that Dovecot wrote with other settings, for example one that you bring from
+mailcow, can hold the first words of mails. They stay until you delete the cache files once:
+
+```sh
+docker compose exec store-dovecot find /var/lib/dovecot -name dovecot.index.cache -delete
+```
+
+This touches no mail, no flags and no numbering; Dovecot fills the cache again while mail
+programs use it. Nuntius 0.1.x stored no mail, so its index needs nothing.
 
 ## Quota
 
