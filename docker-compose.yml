@@ -217,6 +217,9 @@ services:
         target: /etc/nuntius/unbound.conf
       - source: control-unbound-issuer
         target: /etc/nuntius/control.conf
+    # Itself: without this line Docker's resolver in the container would ask the
+    # host's, also past deploy/control/egress.nft.
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.1.53"]
     networks:
       control-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.53

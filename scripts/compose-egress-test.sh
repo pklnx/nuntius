@@ -38,6 +38,15 @@ egress_checks() {
 	want=$(jq -r '.networks["control-egress"].ipam.config[0].subnet | sub("0/24$"; "1/24")' <<<"$config")
 	[[ $got == *" $want "* ]] && pass "test 26: the bridge of control-egress is $bridge" || fail "test 26: $bridge does not hold $want: $got"
 
+	# Both files name the same IPv4 ranges.
+	got=$(sed -n '/set blocked4/,/^	}/p' deploy/control/egress.nft | grep -oE '[0-9]+(\.[0-9]+){3}(/[0-9]+)?' | sort | xargs)
+	ok=true
+	for s in private-address do-not-query-address; do
+		want=$(sed -n "s/^	$s: \([0-9.]*[0-9]\(\/[0-9]*\)\{0,1\}\)\$/\1/p" deploy/control/unbound.conf | sort | xargs)
+		[ -n "$got" ] && [ "$got" = "$want" ] || { ok=false; fail "test 26: egress.nft blocks [$got], $s in unbound.conf has [$want]"; }
+	done
+	! $ok || pass "test 26: the resolver and egress.nft block the same IPv4 ranges"
+
 	# Who can reach the host's own addresses.
 	listener=$(mktemp -d)
 	mkfifo "$listener/port"
@@ -81,6 +90,11 @@ signal.pause()' "$EDGE_IPV4" "$EDGE_IPV6" >"$listener/port" &
 	want=$(jq -r '.services["control-unbound"].networks["control-private"].ipv4_address' <<<"$config")
 	got=$(docker inspect "$(container nuntius)" | jq -r '.[0].Config.Env[] | select(startswith("NUNTIUS_ACME_RESOLVER="))')
 	[ "$got" = "NUNTIUS_ACME_RESOLVER=$want" ] && pass "test 26: nuntius asks control-unbound for the issuer" || fail "test 26: nuntius has [$got], want $want"
+	# Docker's resolver in both containers must not ask the host's.
+	for s in nuntius control-unbound; do
+		got=$(docker inspect -f '{{join .HostConfig.Dns " "}}' "$(container "$s")")
+		[ "$got" = "$want" ] && pass "test 26: $s asks no resolver of the host" || fail "test 26: the resolver of $s is [$got], want $want"
+	done
 	c=$(container control-unbound)
 	ok=true
 	docker exec "$c" cat /etc/nuntius/control.conf | cmp -s - deploy/control/unbound.conf || ok=false
