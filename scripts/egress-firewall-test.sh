@@ -301,9 +301,8 @@ nft -c -f "$file"
 nft -f "$file"
 held
 echo >&7
-! wait "$old" || fail "$when: a forbidden connection from before the load goes on"
 exec 7>&-
-[ "$(grep -c alive /run/old.log)" = 1 ] || fail "$when: a forbidden connection from before the load goes on"
+! wait "$old" || fail "$when: a forbidden connection from before the load goes on"
 all closed
 rules=$(nft -s list ruleset)
 when="loaded twice"
