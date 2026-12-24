@@ -16,8 +16,9 @@ import (
 
 const dummy = "recorder0"
 
-// The markers go to an address that nothing else uses.
-var marker = netip.MustParseAddrPort("198.51.100.99:9")
+// The markers go to addresses that nothing else uses, one of each family: a
+// recorder that loses one family must not look complete.
+var markers = []netip.AddrPort{netip.MustParseAddrPort("198.51.100.99:9"), netip.MustParseAddrPort("[2001:db8:98::99]:9")}
 
 // recorder is a packet socket that prints each different line once.
 type recorder struct {
@@ -77,19 +78,25 @@ func (r *recorder) complete() error {
 	return nil
 }
 
-// isMarker reports whether a described packet went to the marker address, and
-// markerText what it says.
-func isMarker(line string) bool {
-	return strings.HasSuffix(line, fmt.Sprintf(" udp %s %d", marker.Addr(), marker.Port()))
+// markerOf is the marker that a described packet went to, and what it says.
+func markerOf(line string, p []byte) (to netip.AddrPort, text string) {
+	for _, m := range markers {
+		if strings.HasSuffix(line, fmt.Sprintf(" udp %s %d", m.Addr(), m.Port())) {
+			headers := 28
+			if m.Addr().Is6() {
+				headers = 48
+			}
+			return m, string(p[min(headers, len(p)):])
+		}
+	}
+	return to, ""
 }
-
-func markerText(p []byte) string { return string(p[min(28, len(p)):]) }
 
 // record prints each different destination and DNS name once, from every
 // interface of its network namespace. With routes it first adds a dummy interface
 // with the default routes, so that a packet to any address leaves the process
-// instead of failing for want of a route. It sends a marker packet at the start and
-// at the end. Both must come back through the same recording, else it fails.
+// instead of failing for want of a route. It sends marker packets at the start and
+// at the end, over IPv4 and IPv6. All must come back through the same recording, else it fails.
 func record(ctx context.Context, w io.Writer, routes bool) error {
 	r, err := newRecorder(w)
 	if err != nil {
@@ -101,22 +108,22 @@ func record(ctx context.Context, w io.Writer, routes bool) error {
 			return fmt.Errorf("dummy interface: %w", err)
 		}
 	}
-	// next records one packet and reports whether it was the marker text.
-	next := func(text string) (bool, error) {
+	// next records one packet and reports whether it was this marker with this text.
+	next := func(want netip.AddrPort, text string) (bool, error) {
 		p, err := r.packet(true)
 		if p == nil {
 			return false, err
 		}
 		for _, line := range describe(p) {
-			if isMarker(line) {
-				return markerText(p) == text, nil
+			if to, got := markerOf(line, p); to.IsValid() {
+				return to == want && got == text, nil
 			}
 			r.print(line)
 		}
 		return false, nil
 	}
-	mark := func(text string) error {
-		c, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(marker))
+	markOne := func(marker netip.AddrPort, text string) error {
+		c, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(marker))
 		if err != nil {
 			return err
 		}
@@ -125,20 +132,28 @@ func record(ctx context.Context, w io.Writer, routes bool) error {
 			return err
 		}
 		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
-			if ok, err := next(text); err != nil {
+			if ok, err := next(marker, text); err != nil {
 				return err
 			} else if ok {
-				_, _ = fmt.Fprintln(w, "MARK", text)
 				return nil
 			}
 		}
-		return errors.New("the marker " + text + " is not in the recording")
+		return fmt.Errorf("the marker %s to %s is not in the recording", text, marker)
+	}
+	mark := func(text string) error {
+		for _, m := range markers {
+			if err := markOne(m, text); err != nil {
+				return err
+			}
+		}
+		_, _ = fmt.Fprintln(w, "MARK", text)
+		return nil
 	}
 	if err := mark("start"); err != nil {
 		return err
 	}
 	for ctx.Err() == nil {
-		if _, err := next(""); err != nil {
+		if _, err := next(netip.AddrPort{}, ""); err != nil {
 			return err
 		}
 	}
@@ -178,7 +193,7 @@ func recordBridge(ctx context.Context, w io.Writer, bridge string) error {
 			continue
 		}
 		for _, line := range describeFrom(p) {
-			if text := markerText(p); isMarker(line) && (text == "start" || text == "end") {
+			if to, text := markerOf(line, p); to.IsValid() && (text == "start" || text == "end") {
 				line = "MARK " + text + " " + strings.Fields(line)[0]
 			}
 			r.print(line)
