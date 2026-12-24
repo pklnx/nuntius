@@ -16,8 +16,9 @@
 #     addresses, and nothing else: no other port, private address, metadata
 #     service, other container, published port or address of the host, and
 #     nothing with another source address;
-#   - mail in and out, the operator's access and their open connections go on; an
-#     open connection that the file forbids ends;
+#   - mail in and out, the operator's access and their open connections go on;
+#     the host gets answers to what it opens; connections that the file forbids
+#     end, also those from before the load;
 #   - a second load gives the same rules and leaves the other tables alone;
 #     loaded before the bridge exists, and after Docker made its bridge and rules
 #     again, it works too;
@@ -192,7 +193,14 @@ def check():
 
 def hold(addresses):
     """Keeps a connection to each address and uses it for each line on stdin."""
-    conns = [socket.create_connection((a, int(p)), 3) for a, p in (x.rsplit("/", 1) for x in addresses)]
+    conns = []
+    for x in addresses:
+        proto, address, port = x.split("/")
+        c = socket.socket(socket.AF_INET6 if ":" in address else socket.AF_INET,
+                          socket.SOCK_STREAM if proto == "tcp" else socket.SOCK_DGRAM)
+        c.settimeout(3)
+        c.connect((address, int(port)))
+        conns.append(c)
     print("open", flush=True)
     for _ in sys.stdin:
         for c in conns:
@@ -223,6 +231,7 @@ start() { # <where> <ports...>
 start out 22 25 53 80 443
 start host 22 443 5432
 start edge 25 443
+start nuntius 8080
 
 n4=172.29.9.10 u4=172.29.9.53 n6=fd7c:3b9e:5a21:9::10 u6=fd7c:3b9e:5a21:9::53
 public4=203.0.113.2 public6=2001:db8:f::2
@@ -262,7 +271,9 @@ blocked_unbound=$(
 others() {
 	run edge open <<<"$(printf 'tcp - %s 25\n' $public4 $public6; printf 'udp - %s 53\n' $public4 $public6; echo "tcp - 192.168.77.5 443"; echo "tcp - 172.29.3.1 22")"
 	run out open <<<"$(printf 'tcp - %s 25\n' 192.0.2.10 2001:db8::10; printf 'tcp - %s 22\n' 192.0.2.10 2001:db8::10 203.0.113.1)"
-	run host open <<<"$(printf 'tcp - %s 443\n' $public4 $public6 192.168.77.5; echo "tcp - 172.29.3.10 25")"
+	run host open <<<"$(printf 'tcp - %s 443\n' $public4 $public6 192.168.77.5; echo "tcp - 172.29.3.10 25"
+		# The host gets answers from a container on the bridge.
+		printf '%s\n' "tcp - $n4 8080" "udp - $n4 8080" "tcp - $n6 8080" "udp - $n6 8080")"
 }
 # run <where> <open|closed>: the cases on stdin have this result. Each call has
 # its own 200 UDP source ports, below those that the kernel gives out.
@@ -292,33 +303,45 @@ when="without the file"
 all open
 
 # Connections of the operator and of mail, open before the load.
-coproc HELD { ip netns exec out python3 /run/probe.py hold 192.0.2.10/22 192.0.2.10/25 2001:db8::10/22; }
+coproc HELD { ip netns exec out python3 /run/probe.py hold tcp/192.0.2.10/22 tcp/192.0.2.10/25 tcp/2001:db8::10/22; }
 held() {
 	echo >&"${HELD[1]}"
 	read -r -t 30 line <&"${HELD[0]}" && [ "$line" = alive ] || fail "$when: an open connection of the operator or of mail ended"
 }
 read -r -t 30 line <&"${HELD[0]}" && [ "$line" = open ] || fail "no connections to hold"
 
-# A connection of nuntius that the file will forbid.
-mkfifo /run/old
-ip netns exec nuntius python3 /run/probe.py hold $public4/25 </run/old >/run/old.log 2>&1 &
-old=$!
-exec 7>/run/old
-echo >&7
-for ((i = 0; i < 300; i++)); do
-	! grep -q alive /run/old.log || break
-	sleep 0.1
+# Connections of nuntius that the file will forbid, to the outside and to the
+# host. Each has its own process, because each must end.
+declare -A old=()
+forbidden=(tcp/$public4/25 udp/$public4/53 tcp/172.29.9.1/22 udp/172.29.9.1/22 udp/${host6%% *}/22)
+for f in "${forbidden[@]}"; do
+	log=/run/old.${f//\//_}
+	mkfifo "$log.in"
+	ip netns exec nuntius python3 /run/probe.py hold "$f" <"$log.in" >"$log" 2>&1 &
+	old[$f]=$!
+	exec {fd}>"$log.in"
+	fds+=("$fd")
+	echo >&"$fd"
+	for ((i = 0; i < 300; i++)); do
+		! grep -q alive "$log" || break
+		sleep 0.1
+	done
+	grep -q alive "$log" || fail "no forbidden connection to hold: $f: $(cat "$log")"
 done
-grep -q alive /run/old.log || fail "no forbidden connection to hold: $(cat /run/old.log)"
 
 docker_rules=$(nft list table inet docker)
 when="loaded once"
 nft -c -f "$file"
 nft -f "$file"
 held
-echo >&7
-exec 7>&-
-! wait "$old" || fail "$when: a forbidden connection from before the load goes on"
+for fd in "${fds[@]}"; do
+	echo >&"$fd"
+	exec {fd}>&-
+done
+for f in "${forbidden[@]}"; do
+	! wait "${old[$f]}" || fail "$when: a forbidden connection from before the load goes on: $f"
+done
+echo "PASS $when: ${#forbidden[@]} forbidden connections from before the load ended"
 all closed
 rules=$(nft -s list ruleset)
 when="loaded twice"

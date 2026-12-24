@@ -64,14 +64,14 @@ table inet nuntius_egress {
 		counter drop
 	}
 
-	# The host itself, on any of its addresses. IPv6 needs its neighbour
-	# messages.
+	# The host itself, on any of its addresses: only answers to what the host
+	# has opened. IPv6 needs its neighbour messages.
 	chain input {
 		type filter hook input priority -10; policy accept;
 		iifname $egress_bridge counter jump host
 	}
 	chain host {
-		ct state established,related counter accept
+		ct state established,related ct direction reply counter accept
 		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
 		counter drop
 	}

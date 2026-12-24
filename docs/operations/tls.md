@@ -91,9 +91,8 @@ You need `nft` (package `nftables`), also when Docker itself uses iptables.
    mistake in the file, **Docker starts all the same and nothing is limited**. So look
    at it after every edit.
 
-5. Load it before the containers start. If they run already, restart the two
-   afterwards, because open connections to this host stay open:
-   `docker compose restart nuntius control-unbound`.
+5. The containers can go on running when you load it. Connections that the file
+   forbids end at once, also those that were open before.
 
 **Check that it works**, now and after every change of `.env` or of the file, with
 the containers running. This loads the file again, which sets its counters to 0, and
