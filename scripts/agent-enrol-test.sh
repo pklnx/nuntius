@@ -114,6 +114,7 @@ start_key() {
 		print $s "POST /doveadm/v1 HTTP/1.1\r\nHost: doveadm\r\nAuthorization: X-Dovecot-API $ARGV[0]\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n[]";
 		print((split / /, <$s>)[1])' "$key" 2>&1 || true
 }
+start_key_opens() { [ "$(start_key "$1")" = 200 ]; }
 start_key_is() { # <status> <when>
 	local r got
 	for r in edge store; do
@@ -129,7 +130,9 @@ docker compose up -d --no-build --pull never
 until_ok 60 "the agent waits for its token" agent_log 'not enrolled: ' || die "no waiting agent"
 got=$(deliver early)
 grep -q '^451 4\.3\.0' <<<"$got" && pass "not enrolled: $(grep -m1 '^451' <<<"$got")" || fail "not enrolled: LMTP to the edge answers $(xargs -0 <<<"$got")"
-start_key_is 200 "before the first set"
+for r in edge store; do # the store's Dovecot starts last
+	until_ok 60 "before the first set the start key opens the $r API" start_key_opens "$r" || start_key "$r"
+done
 
 echo "---- 15b: enrol"
 (umask 077 && ./nuntius server add mail-one --roles control,edge,store >"$tmp/token") || die "server add"
