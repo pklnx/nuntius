@@ -50,6 +50,10 @@ func TestReceivingNumbers(t *testing.T) {
 	if free := number(t, compose, `(?m)^ +queue_minfree = (\d+)$`); free < (connections+deliveries)*size {
 		t.Errorf("queue_minfree is %d, but %d connections and %d deliveries can write %d", free, connections, deliveries, (connections+deliveries)*size)
 	}
+	// Edge Dovecot waits up to 30 s for a store.
+	if n := number(t, compose, `(?m)^ +lmtp_rcpt_timeout = (\d+)s$`); n <= 30 {
+		t.Errorf("lmtp_rcpt_timeout is %d s, want more than 30", n)
+	}
 	// Both lifetimes: the second is for mail with an empty sender.
 	days := number(t, compose, `(?m)^ +maximal_queue_lifetime = (\d+)d$`)
 	if !strings.Contains(compose, "\n      bounce_queue_lifetime = $$maximal_queue_lifetime\n") {
@@ -58,6 +62,30 @@ func TestReceivingNumbers(t *testing.T) {
 	for _, name := range []string{"docs/development/architecture.md", "docs/operations/mail.md", "docs/operations/agent.md"} {
 		if !strings.Contains(file(t, name), strconv.Itoa(days)+" days") {
 			t.Errorf("%s does not name the %d days", name, days)
+		}
+	}
+}
+
+// TestReceivingSettings checks settings whose loss no mail in TestReceiving
+// shows (pklnx/nuntius#5).
+func TestReceivingSettings(t *testing.T) {
+	compose, master := file(t, "docker-compose.yml"), file(t, "deploy/edge/postfix/master.cf")
+	_, postfix, _ := strings.Cut(compose, "\n  edge-postfix:\n")
+	postfix, _, _ = strings.Cut(postfix, "\n    configs:\n")
+	_, main, _ := strings.Cut(compose, "\n  edge-postfix-main:\n")
+	main, _, _ = strings.Cut(main, "\n  edge-postfix-master:\n")
+	smtp := regexp.MustCompile(`(?m)^smtp +inet .*\n(?:  -o .*\n)+`).FindString(master)
+	for _, c := range []struct{ in, text, line string }{
+		// No reload, because a new smtpd for each connection reads all files.
+		{"edge-postfix", postfix, `      NUNTIUS_RELOAD_COMMAND: "true"`},
+		{"smtp inet", smtp, "  -o max_use=1"},
+		{"main.cf", main, "      smtpd_client_ipv6_prefix_length = 64"},
+		{"main.cf", main, "      smtpd_per_request_deadline = yes"},
+		{"main.cf", main, "      smtpd_peername_lookup = no"},
+		{"main.cf", main, "      notify_classes ="},
+	} {
+		if !strings.Contains("\n"+c.text+"\n", "\n"+c.line+"\n") {
+			t.Errorf("%s has no line %q", c.in, strings.TrimSpace(c.line))
 		}
 	}
 }
