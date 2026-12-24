@@ -121,6 +121,7 @@ cleanup() {
 			No container or virtual machine of this host reaches another network until you run:
 			  docker rm -f -v \$(docker ps -aq --filter label=com.docker.compose.project=$p)
 			  docker network rm \$(docker network ls -q --filter label=com.docker.compose.project=$p)
+			    (if a network is in use, "docker network inspect" on it shows by whom)
 			  docker volume rm \$(docker volume ls -q --filter label=com.docker.compose.project=$p)
 			  $sudo nft delete table inet nuntius_egress
 			  $sudo nft delete table inet $block

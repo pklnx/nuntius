@@ -235,8 +235,8 @@ After `FAILED` come the messages of openssl:
   intermediate certificates ([import](#import-a-certificate)).
 - **`Verify return code: 0`, but the name is not among the names in the certificate**: compare
   with `names` in the status.
-- **`no peer certificate available` with `Verify return code: 0`**: the server has no
-  certificate yet.
+- **`no peer certificate available` with `Verify return code: 0`**, and no
+  `unable to get local issuer certificate`: the server has no certificate yet.
 - **Another serial only on 993 and 995**: edge Dovecot still waits, see above.
 
 ## Monitor it
