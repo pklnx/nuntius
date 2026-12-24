@@ -68,8 +68,12 @@ project=synthetic-project
 docker() { for arg in "$@"; do case "$arg" in GOMEMLIMIT=*) printf '%s\n' "$arg" >&2;; esac; done; }
 bash() { test "$1" = scripts/agent-resource-test.sh; source "$CONTRACT_CONTROLLER"; }
 ` + caller + "\n"
-			cmd := exec.CommandContext(ctx, "bash", "--noprofile", "--norc", "-c", script)
-			cmd.Env = append(os.Environ(), "CONTROL_GOMEMLIMIT=", "CONTRACT_CONTROLLER="+controller, "CONFIG_FIXTURE="+fmt.Sprintf(`{"services":{"nuntius":{"image":"synthetic-image","environment":{"GOMEMLIMIT":%q,"NUNTIUS_DATABASE_URL":"synthetic-database"}}}}`, limit))
+			cmd := exec.CommandContext(ctx, "bash", "--noprofile", "--norc", "-c", script, "scripts/agent-resource-test.sh")
+			// The guard sources the real resource-sizes.sh next to $0. With a
+			// size it neither starts $0 again nor exits; an early exit would
+			// leave the output empty and fail below.
+			cmd.Dir = filepath.Join("..", "..")
+			cmd.Env = append(os.Environ(), "CONTROL_GOMEMLIMIT=", "NUNTIUS_RESOURCE_SIZE=target", "CONTRACT_CONTROLLER="+controller, "CONFIG_FIXTURE="+fmt.Sprintf(`{"services":{"nuntius":{"image":"synthetic-image","environment":{"GOMEMLIMIT":%q,"NUNTIUS_DATABASE_URL":"synthetic-database"}}}}`, limit))
 			out, e := cmd.CombinedOutput()
 			if e != nil || strings.TrimSpace(string(out)) != "GOMEMLIMIT="+limit {
 				t.Fatalf("resolved Compose control target not propagated: %v %q", e, out)

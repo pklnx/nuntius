@@ -219,10 +219,17 @@ or reduced workload substitutes for those checks.
 
 ### Resource acceptance fixture
 
-`BenchmarkAgentAPIOverlap/edges-64` uses the same maximum source constructor as
-publication acceptance: 20,000 mailboxes, 19,960 aliases with three targets each,
-one store and 64 edges. The original publication benchmark keeps its exact
-source rows, projection workload and assertions. The API benchmark serves two
+`BenchmarkAgentAPIOverlap/edges-64` uses the same source constructor as
+publication acceptance, with one store and 64 edges. `NUNTIUS_RESOURCE_SIZE`
+sets the size (`publicationfixture.Mailboxes`, pklnx/nuntius#119):
+
+| Size | Mailboxes | Aliases, three targets each | Use |
+|---|---|---|---|
+| `target` | 500 | 500 | must pass: the target size of 50 active mailboxes, ten times over |
+| `maximum` | 20,000 | 19,960 | reported only, on `main` only: the bound of a replica |
+
+`scripts/resource-sizes.sh` runs the resource tests of the agent, this API and
+the publication with these sizes. The API benchmark serves two
 real edge responses over TCP to clients with bounded receive windows. Both
 responses must remain owned by their serving handlers while a new publication,
 a real 64 MiB password hash, real encrypted export and 20 independent operator
@@ -240,6 +247,10 @@ environment and is passed to the Go runtime; both resource probes verify its
 actual value. The fresh container enforces 256 MiB memory/swap, two CPUs and
 128 PIDs; the test reads the actual cgroup limits, peak and OOM counters.
 Runner exit and container exit/OOM/restart state are preserved on failure.
-A short, smaller-edge publication is not a substitute: it can finish before
-both real hashing operations overlap it. No delay, forced GC, peak reset or
-limit increase is used to turn that into acceptance.
+With 500 mailboxes a publication can finish before both real hashing operations
+overlap it. So the fixture keeps it open at its first write, with its lock and its
+candidate (`HoldPublication`), until the hash is done, the export's hash was seen,
+and all operators and the CLI import wait for it. This waits for these states, not
+for a time, and the publication's own ten-second deadline stays. The API's
+sockets get a small write buffer, so that a response of about 140 KB also blocks
+at a slow reader. No forced GC, peak reset or limit increase is used.

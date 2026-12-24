@@ -383,11 +383,10 @@ job of `compose.yml`, natively on amd64 and arm64. The 384 MiB limit and a
 nonzero peak must be read from the cgroup. One worker, `os` and `gc` are
 no longer run by default; `NUNTIUS_EDGE_TUNING_VARIANTS` selects them. The
 heap in use, sampled during the flood, must never hold more than one array
-beyond the workers' own, and must hold that one in at most 10 % of the
+beyond the workers' own, and must hold that one in at most 5 % of the
 samples. The second bound is for the small replica: there `gc` stayed
-below the first or reached it only just in 3 of 26 runs of 60 logins, but held a third array in
-20–57 % of the samples (10 runs; `collect`: 0–2 %, 6 runs). With both, 16
-of 16 `gc` runs failed. `memory.peak` includes building the replica fixture, so it is
+below the first or reached it only just in 3 of 26 runs of 60 logins, but held a third whole array in
+9–54 % of the samples (`collect`: none in 28 runs, slow ones included). `memory.peak` includes building the replica fixture, so it is
 an upper bound. Dovecot and Postfix competing for the same CPUs and the
 full workload with reloads and slow clients are in "Workload" below.
 
