@@ -991,7 +991,7 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   - `template`: the password interoperability, the agent and ACME tests, then
     the Compose template and everything that needs it running, the release
     bundle and the protection fixtures (about 16 minutes).
-  - `two-stores`: one edge and two mail stores (test 29, about 5 minutes).
+  - `two-stores`: one edge and two mail stores (test 29, about 6 minutes).
 
   A new test goes into the shortest job, unless it needs the state of
   another step; `TestComposeJobs` (`tools/check-image-pins`) lists which test
@@ -1103,11 +1103,25 @@ store, that a store gate refuses the other server's real certificates, and, from
 network of both servers, that only the planned listeners (`scripts/compose-listeners.sh`)
 answer. Its last step is the counter-proof of
 [architecture section 5a](architecture.md#listener-test): a store Dovecot on an ordinary
-network that listens on every address must be found. It leaves out:
+network that listens on every address must be found.
+
+Then `scripts/two-stores-mail.sh` sends mail from outside through the published port 25: to
+mailboxes, `name+word`, an alias, an alias domain and a catch-all on both stores; to unknown
+and disabled names; to a full mailbox; while one store is off or hangs; while `nuntius-edge` is
+off; and while the addresses of the two stores are exchanged in control. Each mail must end up
+once in the right mailbox and nowhere else, only the expected names may get a final refusal,
+and no mail may be returned to its sender.
+
+The test leaves out:
 
 - a network between two hosts: both servers share one Docker host;
 - control's rules, which certificates a server gets and for whom a publication is: only unit
-  tests cover them;
+  tests cover them (`TestStoreServerGetsNothingOfOthers` in `internal/agentapi`, `TestIssueRefused`
+  in `internal/pki`, `TestPublishedStoreUsersAreIsolatedIncludingEmptyAndDisabled` in
+  `internal/desiredstate`);
+- a store that stops after it has the whole mail but before its answer: Postfix then sends the
+  mail again, and it can arrive twice, as LMTP works;
+- how long a store that hangs delays the mail for the others;
 - a wall between the stores by encryption: both hold the same `mail_crypt` key by design, so
   the check shows only that the text is not stored in the clear.
 

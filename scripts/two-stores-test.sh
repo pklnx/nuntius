@@ -19,6 +19,7 @@
 #     listeners answer, on every address the containers have. Counter-proof
 #     (architecture section 5a): a store Dovecot that is also on an ordinary network
 #     and listens on every address is found.
+#  6. Mail from outside [2, 3, 8, 10, 14]: scripts/two-stores-mail.sh, sourced here.
 #
 # A check that something is absent is made only once both servers run the current
 # publication, and together with one that finds the same thing where it belongs.
@@ -26,7 +27,7 @@
 # Usage: scripts/two-stores-test.sh, with the images, the database password and the
 # edge addresses in the environment (compose.yml, job two-stores). In GitHub Actions
 # the script puts the edge addresses on the runner's loopback. Only synthetic
-# data under example.test; no mail leaves the machine.
+# data under .test names; no mail leaves the machine.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -55,7 +56,7 @@ cleanup() {
 	if [ "$rc" != 0 ]; then
 		docker compose ps -a >&2
 		store2 ps -a >&2
-		docker compose logs --no-log-prefix --tail 40 nuntius agent edge-dovecot edge-gate control-gate store-gate store-dovecot >&2
+		docker compose logs --no-log-prefix --tail 40 nuntius agent nuntius-edge edge-postfix edge-dovecot edge-gate control-gate store-gate store-dovecot >&2
 		store2 logs --no-log-prefix --tail 40 >&2
 	fi
 	# store-two first: its gate must leave the mesh before mail-one can go. With
@@ -155,17 +156,20 @@ deliver() {
 		sleep 1
 	done
 }
-# imap <mailbox> <command...>: a login through edge Dovecot, then the commands. A
-# login that is refused for a temporary reason is tried again.
+# imap_once <mailbox> <command...>: a login through edge Dovecot, then the commands.
+imap_once() {
+	client "${COMPOSE_PROJECT_NAME}_edge-private" 'read -r pw; exec 3<>"/dev/tcp/$1/143" || exit 0; user=$2; shift 2
+		cr=$(printf "\r"); n=0; read -r -t 60 l <&3
+		for c in "LOGIN $user@example.test $pw" "$@" LOGOUT; do
+			n=$((n + 1)); printf "a%s %s\r\n" "$n" "$c" >&3
+			while IFS= read -r -t 60 l <&3; do echo "${l%"$cr"}"; [[ $l == "a$n "* ]] && break; done
+		done' "$edge" "$@"
+}
+# imap: the same, but a login that is refused for a temporary reason is tried again.
 imap() {
 	local got end=$((SECONDS + 120))
 	while :; do
-		got=$(client "${COMPOSE_PROJECT_NAME}_edge-private" 'read -r pw; exec 3<>"/dev/tcp/$1/143" || exit 0; user=$2; shift 2
-			cr=$(printf "\r"); n=0; read -r -t 60 l <&3
-			for c in "LOGIN $user@example.test $pw" "$@" LOGOUT; do
-				n=$((n + 1)); printf "a%s %s\r\n" "$n" "$c" >&3
-				while IFS= read -r -t 60 l <&3; do echo "${l%"$cr"}"; [[ $l == "a$n "* ]] && break; done
-			done' "$edge" "$@")
+		got=$(imap_once "$@")
 		if grep -Eq '^a1 (OK|NO \[AUTH)' <<<"$got" || [ "$SECONDS" -ge "$end" ]; then break; fi
 		sleep 1
 	done
@@ -203,14 +207,19 @@ files() {
 		awk -F / -v s="$s" 'NF { print s, $5 }' <<<"$out"
 	done | sort
 }
-# lies <what> <mail> <server> <mailbox>: the mail is there once and nowhere else,
-# and no store holds a file but those of the mails so far.
+# held <what> <mail> <"server mailbox"...>: the mail is once in each of these and
+# nowhere else.
+held() {
+	local got want
+	got=$(where "$2") want=$(printf '%s\n' "${@:3}" | sort)
+	[ "$got" = "$want" ] && pass "$1: once and only in [${got//$'\n'/, }]" || fail "$1: in [${got//$'\n'/, }], want [${want//$'\n'/, }]"
+}
+# lies: the same, and no store holds a file but those of the mails so far.
 all=()
 lies() {
 	local got want
-	all+=("$3 $4")
-	got=$(where "$2")
-	[ "$got" = "$3 $4" ] && pass "$1: only in the mailbox $4 on $3" || fail "$1: in [${got//$'\n'/, }], want [$3 $4]"
+	all+=("${@:3}")
+	held "$@"
 	got=$(files) want=$(printf '%s\n' "${all[@]}" | sort)
 	[ "$got" = "$want" ] || fail "$1: the mail files are of [${got//$'\n'/, }], want [${want//$'\n'/, }]"
 }
@@ -258,7 +267,7 @@ add dave 1GiB mail-one "--store, although store-two has less" --store mail-one.s
 until_ok 300 "both servers run the publication with the mailboxes" in_force || die "$(./nuntius server list 2>/dev/null)"
 for m in "alice mail-one" "bob store-two" "carol store-two" "dave mail-one"; do
 	read -r user server <<<"$m"
-	if deliver "placed-$user" "$user"; then lies "the mail for $user" "placed-$user" "$server" "$user"; fi
+	if deliver "placed-$user" "$user"; then lies "the mail for $user" "placed-$user" "$server $user"; fi
 done
 
 echo "---- 29: a store has only its own mailboxes [7]"
@@ -272,7 +281,7 @@ own() {
 	else
 		fail "$1, mail for its own $4 and the other store's $5: $got"
 	fi
-	lies "the mail given to $1 for $4 and $5" "$mail" "$1" "$4"
+	lies "the mail given to $1 for $4 and $5" "$mail" "$1 $4"
 }
 own mail-one "${COMPOSE_PROJECT_NAME}_store-private" "$(address "$config" store-dovecot store-private)" alice bob
 own store-two "${COMPOSE_PROJECT_NAME}-store-two_store-private" "$(address "$config2" store-dovecot store-private)" bob alice
@@ -288,16 +297,16 @@ for m in "alice mail-one" "bob store-two"; do
 	read -r user server <<<"$m"
 	word=$(random)
 	deliver "$word" "$user" || continue
-	lies "the mail with a random word for $user" "$word" "$server" "$user"
-	# What a mail program asks for. No preview: Dovecot keeps that in the index
-	# until pklnx/nuntius#5.
-	got=$(imap "$user" "SELECT INBOX" "FETCH 1:* (UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODYSTRUCTURE)" \
+	lies "the mail with a random word for $user" "$word" "$server $user"
+	# What a mail program asks for, the preview for its list of mails included.
+	got=$(imap "$user" "SELECT INBOX" "FETCH 1:* (UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODYSTRUCTURE)" "FETCH 1:* (PREVIEW)" \
 		"SEARCH BODY text_$word" "SEARCH TEXT text_$word" "FETCH * BODY.PEEK[]")
 	# The mail is the last of three, both searches read its text, and it comes back.
-	if [ "$(grep -c '^\* SEARCH 3$' <<<"$got")" = 2 ] && grep -q "^text_$word is the text\.$" <<<"$got"; then
-		pass "$user lists, searches and reads the mail"
+	if [ "$(grep -c '^\* SEARCH 3$' <<<"$got")" = 2 ] && grep -q "^text_$word is the text\.$" <<<"$got" &&
+		grep -q "^\* 3 FETCH .*PREVIEW .*text_$word is the text\." <<<"$got"; then
+		pass "$user lists, searches and reads the mail, with a preview of its text"
 	else
-		fail "$user lists, searches and reads the mail: $got"
+		fail "$user lists, searches and reads the mail, with a preview: $got"
 	fi
 	for s in "${stores[@]}"; do
 		got=$(holding "$s" "text_$word")
@@ -403,8 +412,11 @@ want=$(for l in ${want_listen[store-dovecot]}; do echo "network=$ordinary listen
 # The probe waits only a second for a listener that must not answer, so one lost
 # packet hides it. Asked again until it is found: that cannot make it appear.
 finds_it() { got=$(matrix_from "$ordinary" | sort) || true; [ "$got" = "$want" ]; }
+[ -n "$want" ] || die "no listener of store-dovecot in the table"
 until_ok 60 "the listener test finds it: ${want//$'\n'/, }" finds_it || fail "the listener test finds [$got], want [$want]"
 store2 up -d --no-deps --wait --wait-timeout 120 --no-build --pull never store-dovecot || die "store Dovecot does not come back"
+
+. scripts/two-stores-mail.sh
 
 echo "---- 29: restarts"
 got=$(docker inspect -f '{{.Name}} {{.RestartCount}} {{.State.OOMKilled}}' $(docker compose ps -aq) $(store2 ps -aq) | grep -v ' 0 false$' || true)
