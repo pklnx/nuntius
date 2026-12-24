@@ -102,7 +102,7 @@ Prototype files are cited by their path in this repository's `prototypes/`.
 | Role | Containers | Purpose |
 |---|---|---|
 | **control** | `nuntius` (`nuntius serve`: API, admin UI, the internal anchors (section 5a), the key-encryption key and the sealed secrets (section 5), ACME client, desired-state API for agents), `postgres`, `valkey` | The only authoritative state. |
-| **edge** | `postfix` (MX 25, submission 587/465), `dovecot` (proxy only: IMAP, POP3, ManageSieve, LMTP proxy), `nuntius-edge` (`nuntius edge`: Postfix socketmap, Dovecot auth backend, Dovecot auth-policy server, HTTPS front for autoconfig/autodiscover, MTA-STS, the ACME TLS-ALPN-01 challenge on 443 (0.2.0; #102 decides which edge container answers it), reverse proxy to admin UI and webmail), `rspamd-proxy` (milter) | Internet-facing; stateless apart from the Postfix queue. |
+| **edge** | `postfix` (MX 25, submission 587/465), `dovecot` (proxy only: IMAP, POP3, ManageSieve, LMTP proxy), `nuntius-edge` (`nuntius edge`: Postfix socketmap, Dovecot auth backend, Dovecot auth-policy server, HTTPS front for autoconfig/autodiscover, MTA-STS, reverse proxy to admin UI and webmail), `edge-acme` (`nuntius acme-responder`: the ACME TLS-ALPN-01 challenge on 443, open only while there is one; pklnx/nuntius#99), `rspamd-proxy` (milter) | Internet-facing; stateless apart from the Postfix queue. |
 | **store** | `dovecot` (mail storage, LMTP, Sieve/Pigeonhole, mail_crypt and mail_compress) | Holds the mailboxes placed on it. |
 | **filter** | `rspamd` (normal workers), `clamd` (with freshclam), `olefy` | Scanning, DKIM signing, Bayes, greylisting, rate limits. |
 | **groupware** | `sogo`, `memcached`, `groupware-web` (static files, in front of `sogod`) | Webmail, CalDAV/CardDAV, vacation and filters through ManageSieve. Reached only through the edge's HTTPS front, which authenticates (section 4a). |
@@ -135,6 +135,7 @@ flowchart LR
     postfix["postfix"]
     edovecot["dovecot proxy"]
     kedge["nuntius-edge"]
+    eacme["edge-acme"]
     rproxy["rspamd-proxy"]
     egate["gate"]
   end
@@ -163,7 +164,8 @@ flowchart LR
 
   internet -->|"25, 465, 587"| postfix
   internet -->|"993, 995, 4190"| edovecot
-  internet -->|"443"| kedge
+  internet -->|"443 (HTTPS front, 0.4.0)"| kedge
+  internet -->|"443 (acme-tls/1)"| eacme
   postfix -->|"socketmap"| kedge
   edovecot -->|"Lua passdb, auth policy"| kedge
   postfix -->|"milter"| rproxy
@@ -1259,7 +1261,10 @@ socket for the local agent only, no network listener; see
 sockets (R-AUTH-SOCKET). The edge's public ports (25, 465, 587, 993, 995,
 4190, 443) are internet listeners and do not pass a gate. In 0.2.0, 443
 answers only the ACME `acme-tls/1` challenge (TLS-ALPN-01, RFC 8737;
-#93, #102); the HTTPS front comes in 0.4.0. Port 4190 opens with
+#93, #102): `edge-acme`, a container of its own that is on
+edge-public only and listens only while a challenge is open ([Public mail
+TLS](public-tls.md#the-acme-responder)). The HTTPS front comes in 0.4.0 and
+then shares the port. Port 4190 opens with
 ManageSieve in 0.4.0. No port 80 is published. **Rejected:** HTTP-01,
 because it needs a public port 80.
 
@@ -1460,8 +1465,9 @@ the groupware listeners to the same test.
 ## 7. Docker
 
 - **One Compose project per server**, from **one Compose file with a profile
-  per role** (`COMPOSE_PROFILES=control,edge,store,filter,groupware` on a
-  single server; coordinator decision T3). **Rejected:** a Compose file
+  per role** (`COMPOSE_PROFILES=control,edge,acme,store,filter,groupware` on
+  a single server; coordinator decision T3; `acme` belongs to the edge role
+  and is left out where certificates are only imported). **Rejected:** a Compose file
   generated per server, because one static file is reviewable, testable in CI
   (#5's "all roles on one server" template is the all-profiles case) and
   identical across deployments. Same images, pinned by digest, for every
@@ -1515,7 +1521,7 @@ the groupware listeners to the same test.
   `<prefix>:<n>::/64`). **edge-public (network 3, `172.29.3.0/24`,
   `fd7c:3b9e:5a21:3::/64`) is the exception:** it is not internal and
   keeps the gateway mode `nat`, because outbound mail and the published
-  port 25 go through its gateway. So the host holds `172.29.3.1` and
+  ports 25 and 443 go through its gateway. So the host holds `172.29.3.1` and
   `fd7c:3b9e:5a21:3::1` on every Engine, and the pattern leaves network 3
   out. With other subnets, or after a change to the networks, take the
   internal subnets from the template (`--profile '*'` reads every
@@ -1669,6 +1675,7 @@ cached yet).
 | edge | postfix | measured idle 7.0 MiB (#26), 9.7–9.8 MiB (#3 F7) | 128 MiB |
 | edge | dovecot proxy | measured idle 9.3 MiB (#26), 9.7–11.0 MiB (#3 F7), plus login processes per connection | 256 MiB |
 | edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak. | 384 MiB |
+| edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
 | edge | rspamd-proxy | predicted | 128 MiB |
 | store | dovecot | measured idle 7.4 MiB (#26), 9.8–10.3 MiB (#3 F7), peak 13–19 MiB for one session in another configuration (#4 F6); per session about 9.2 MiB (19 − 9.8, predicted until 0.2.0 measures it; an upper bound: the peak includes the fetch of a 2 MB message) | 128 MiB + about 9.2 MiB × concurrent sessions; 512 MiB covers about 41 (predicted) |
 | filter | rspamd | measured idle 104 MiB (#26) | 512 MiB |
@@ -1719,21 +1726,22 @@ all roles on a two-vCPU host. Control's observed Docker memory snapshot was
 about 6.7 MiB during these probes; this is not a saturated control benchmark.
 
 Per role (sum of the limits above, without gate, agent and `unbound`):
-control 896 MiB, edge 896 MiB, store 512 MiB, filter 3840 MiB, groupware
+control 896 MiB, edge 928 MiB, store 512 MiB, filter 3840 MiB, groupware
 640 MiB.
 
-- **All roles on one server:** the sum of the limits is **7392 MiB, about
-  7.2 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
+- **All roles on one server:** the sum of the limits is **7424 MiB, about
+  7.3 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
   of it.
 
-  Arithmetic: per role 896 + 896 + 512 + 3840 + 640 = 6784, plus gates
-  5 × 32 = 160, the agent 64 and `unbound` 3 × 128 = 384, gives 7392.
+  Arithmetic: per role 896 + 928 + 512 + 3840 + 640 = 6816, plus gates
+  5 × 32 = 160, the agent 64 and `unbound` 3 × 128 = 384, gives 7424.
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
     plus 128 MiB since `nuntius` went to 256 MiB.
-  - 0.2.0 adds three gates (96 MiB), the agent (64 MiB) and `nuntius-edge`
-    (384 MiB), so the 0.2.0 template totals **7008 MiB**.
+  - 0.2.0 adds three gates (96 MiB), the agent (64 MiB), `nuntius-edge`
+    (384 MiB) and `edge-acme` (32 MiB), so the 0.2.0 template totals
+    **7040 MiB**. Without the profile `acme` it is 7008 MiB.
   - The filter and groupware gates (64 MiB), rspamd-proxy (128 MiB),
     groupware-web (64 MiB) and freshclam (128 MiB) add 384 MiB in later
     milestones.
@@ -1751,7 +1759,7 @@ control 896 MiB, edge 896 MiB, store 512 MiB, filter 3840 MiB, groupware
   from 8 GiB with the Argon2id limits), **with Docker Engine 28 or later**
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
-  7392 MiB. The rest is for the host, Docker, the page cache and store
+  7424 MiB. The rest is for the host, Docker, the page cache and store
   sessions beyond about 41 (predicted). Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204

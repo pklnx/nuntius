@@ -594,7 +594,7 @@ respecting an explicitly lower memory limit. The soft target leaves room for fil
 pages and other memory outside Go within the unchanged64MiB hard budget; it is
 not a guarantee of native fit. Startup logs query the actual runtime
 values. No new capability, Docker socket, host/public route or mesh attachment is
-permitted for the agent. The0.2 all-role total remains7008MiB; eventual7392MiB and
+permitted for the agent. The0.2 all-role total remains7008MiB, plus32MiB for `edge-acme`; eventual7424MiB and
 store-only608MiB remain unchanged.
 
 The former32MiB soft target passed the final PR run with only4KiB/24KiB reserve,
