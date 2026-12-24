@@ -45,6 +45,10 @@ func describe(p []byte) []string {
 		return out
 	case proto == 58 && len(body) >= 1 && body[0] >= 130 && body[0] <= 143:
 		return nil
+	case proto == 1 && len(body) >= 1 && (body[0] == 3 || body[0] == 11 || body[0] == 12), proto == 58 && len(body) >= 1 && body[0] >= 1 && body[0] <= 4:
+		// The kernel's answer to a packet that nobody takes, as a DNS answer after
+		// the socket is closed. It goes to the sender of that packet.
+		return []string{fmt.Sprintf("OUT icmp-error %s", dst)}
 	}
 	return []string{fmt.Sprintf("OUT protocol %d %s", proto, dst)}
 }
