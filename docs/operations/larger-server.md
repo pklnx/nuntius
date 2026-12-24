@@ -1,0 +1,108 @@
+# Larger server
+
+The limits of Nuntius are made for **about 50 active mailboxes on one server with all
+roles, with 12 GiB of memory and 2 vCPU**. More memory alone changes nothing: the limits
+stay as they are until you raise them. This page says which ones belong together. All of
+them, with the file that sets each: [architecture, "Every
+limit"](../development/architecture.md#every-limit).
+
+**Nothing above these limits has been measured.** There is no formula here for the
+number of mailboxes. Raise in small steps, and look after each step ("Is a limit
+reached?" below).
+
+## Is a limit reached?
+
+Raise a limit only when you see that it is reached. Look on the server with the role:
+
+| What | Where you see it |
+|---|---|
+| IMAP or POP3 connections, deliveries on the store | Log of `store-dovecot`: `service(imap): process_limit (200) reached` (or `pop3`, `lmtp`) |
+| Auth workers on the edge | Log of `edge-dovecot`: `service(auth-worker): process_limit (16) reached` |
+| Connections of a gate | Log of `store-gate`, `edge-gate` or `control-gate`: `connection refused: the connection cap is reached` |
+| Memory and processes of a container | `docker stats --no-stream`: columns `MEM USAGE / LIMIT` and `PIDS` |
+| A container that ran out of memory | `docker inspect`, below: `true`, or a number of restarts that grows |
+| Password checks | No log line. Many users get temporary login errors at the same time, and `nuntius-edge` uses much CPU in `docker stats` |
+
+```sh
+docker compose logs --since 24h store-dovecot edge-dovecot | grep process_limit
+docker compose logs --since 24h store-gate edge-gate control-gate | grep 'cap is reached'
+docker stats --no-stream
+docker inspect -f '{{.Name}} {{.State.OOMKilled}} {{.RestartCount}}' $(docker compose ps -q)
+```
+
+A single `auth-worker` line right after a start or reload of `edge-dovecot` is known and
+passes. One person with very many connections can also fill a limit: look for that
+before you raise it.
+
+## More connections on a store
+
+Four limits belong together. Raise them **in this order**, so that each has room before
+the next one uses it:
+
+1. **Memory of `store-dovecot`** (`mem_limit` in `docker-compose.yml`, now 1 GiB). Measured
+   with 200 IMAP connections: 579 MiB with open inboxes, up to 653 MiB under load. Leave at
+   least a quarter free. The sum of all limits must still fit into the server; the
+   [resource budget](../development/architecture.md#9-resource-budget) has it.
+2. **Processes of `store-dovecot`** (`pids_limit`, same place, now 512). Each connection of
+   the store gate can be one process, and Dovecot needs some of its own: at least 100 more
+   than the connections of step 3.
+3. **Connections of `store-gate`** (now 256): add `"--max-conns", "<number>"` at the end of
+   its `command`. It must be more than all sessions of step 4 together, because logins
+   that wait and deliveries need a place too. If it is full, mail is put off. Raise the
+   gate's `mem_limit` (32 MiB) and `GOMEMLIMIT` (24 MiB) with it: one connection holds
+   about 59 KiB, and 256 are about 15 MiB.
+4. **Sessions** (`process_limit` of `imap`, `pop3` and `lmtp` in
+   `deploy/store/dovecot/dovecot.conf`, now 200, 20 and 20).
+
+Then the edge, if it now has more connections too:
+
+5. **Memory of `edge-dovecot`** (now 384 MiB): measured 0.24 to 0.28 MiB for one
+   connection, with 512 at once.
+6. **Connections of `edge-gate`** (now 512), as in step 3, for the connections to **all**
+   stores together. Measured: under 25 MiB with 512 connections, 41 MB with 64 clients that
+   stop reading; its `mem_limit` is 64 MiB.
+
+Leave the login processes of `edge-dovecot` as they are (12 for IMAP, 4 for POP3, 64
+connections each). Together that is 1024 connections, **and more is not possible today**:
+the agent can list only 1024. With more, each change of a user's access could end all
+connections of the edge ([agent](agent.md#revocation-messages)).
+
+## Make the change
+
+The values are in files of the release: `docker-compose.yml` and
+`deploy/store/dovecot/dovecot.conf`. **An update replaces these files.** Write your values
+down and set them again after each update, before you start the containers.
+
+Compose does not notice a change in `dovecot.conf`, so make the containers new. This ends
+all connections once; mail programs connect again:
+
+```sh
+docker compose config --quiet
+docker compose up -d --no-build --force-recreate store-dovecot store-gate
+docker compose exec store-dovecot doveconf -h service/imap/process_limit
+```
+
+After a change on the edge, the same with `edge-dovecot edge-gate`.
+
+## What stays as it is
+
+- **Two password checks at once, and eight that wait.** They are part of the program, not
+  a setting. Each check takes up to 64 MiB and a full CPU for a moment. On GitHub's
+  servers that gave 11 to 14 logins per second, now up to a tenth less. More vCPU does not change the number two.
+- **How passwords are stored** (Argon2id, 64 MiB, 3 passes). A cheaper setting would make
+  stolen password hashes easier to guess.
+- **20,000 mailboxes, 20,000 aliases and 64 active stores** in one installation.
+
+A second server with the role store would have its own connection limits, while the limits
+of the edge count for all stores together. The template alone does not support a separate
+store yet ([a store on another server](agent.md#a-store-on-another-server)).
+
+## What has not been measured
+
+- More than 200 IMAP, 20 POP3 and 20 delivery sessions on a store.
+- More than 512 connections through an edge.
+- What a mail program sees when the login processes of the edge are full.
+- How many connections a real person has. The limits count with four.
+- How much a larger server needs for PostgreSQL, Valkey, ClamAV, rspamd and SOGo. Their
+  limits do not follow from the number of connections. Look at `docker stats`, and raise the
+  `mem_limit` of a container that comes near it.

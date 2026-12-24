@@ -28,6 +28,9 @@ Moving the reference installation from mailcow to Nuntius:
 What is encrypted, quotas and connection limits of stored mail:
 [docs/operations/mail.md](docs/operations/mail.md).
 
+What to raise for more than about 50 active mailboxes:
+[docs/operations/larger-server.md](docs/operations/larger-server.md).
+
 ## Security
 
 Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
