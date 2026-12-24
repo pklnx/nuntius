@@ -1940,7 +1940,13 @@ what it is stands behind the links and in the budget above. For a larger server 
 | `nuntius-edge`: map connections | 128 | `maxMapConnections`, `internal/edge/socketmap.go` | Further ones wait |
 | Edge Dovecot: IMAP login processes | 12 | `imap-login`, `deploy/edge/dovecot/dovecot.conf` | With 64 connections each: 768. What a client sees above that is not measured |
 | Edge Dovecot: POP3 login processes | 4 | `pop3-login`, same file | 256 connections. Together with IMAP 1024, the most the agent can list ([agent](agent.md)) |
-| Edge Dovecot: deliveries | 12 | `lmtp`, same file | No greeting for a further one. The agent and the health check need a place too, so Postfix must stay at 10 or fewer |
+| Edge Dovecot: deliveries | 12 | `lmtp`, same file | No greeting for a further one. The agent and the health check need a place each, so Postfix stays at 8 (below) |
+| Port 25: connections | 40 | `smtp`, `deploy/edge/postfix/master.cf` | Further ones wait without a greeting. Connections that start then have much shorter time limits (section 3, "Receiving mail") |
+| Port 25: connections of one client | 10 | `smtpd_client_connection_count_limit`, `docker-compose.yml` | `421`, the other server tries again. For IPv6 a client is a /64 |
+| Port 25: slowest sender | 5000 | `smtpd_min_data_rate` in bytes per second, `deploy/edge/postfix/master.cf` | `421` after 300 s in arrears; the other server tries again |
+| Postfix: deliveries to edge Dovecot | 8 | `lmtp`, same file; `lmtp_destination_concurrency_limit`, `docker-compose.yml` | Mail waits in the queue. The two must be the same (`TestReceivingNumbers`) |
+| Free disk that new mail needs | 5368709120 | `queue_minfree` in bytes, `docker-compose.yml` | 5 GiB. Below it new mail is put off (`452`) |
+| Days that mail waits in the queue | 30 | `maximal_queue_lifetime`, `docker-compose.yml` | The mail is deleted, and a sender at another server is not told ([mail](../operations/mail.md#mail-that-waits)). 7 days again with 0.3.0 (pklnx/nuntius#128) |
 | Edge gate: connections | 512 | `DefaultMaxConns`, `internal/gate/config.go`; `--max-conns` | Closed at once; the gate logs `the connection cap is reached` |
 | Store gate: connections | 256 | As above | As above: a login fails for now, a delivery is put off (`451`) |
 | Control gate: connections | 128 | As above | As above: an agent tries again later |
@@ -1951,7 +1957,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Store: deliveries | 20 | `lmtp`, same file | The delivery is put off |
 | Store: IMAP sessions of one user from one address | 20 | `mail_max_userip_connections`, same file | The login fails for now. A limit per user comes with part 3 of pklnx/nuntius#5 |
 | Store: POP3 sessions of one user from one address | 3 | As above, in `protocol pop3` | As for IMAP |
-| Mail size | not set | `edge-postfix-main`, `docker-compose.yml` | Postfix's default is 10,240,000 bytes. Without effect so far: port 25 takes no mail before part 2 of pklnx/nuntius#5 |
+| Mail size | 104857600 | `message_size_limit` in bytes, `edge-postfix-main`, `docker-compose.yml` | 100 MiB, about 73 MB of attachments. A larger mail is refused for good (`552`) |
 | Attachment that ClamAV scans | 20000000 | `max_size` in bytes, `deploy/filter/rspamd/local.d/antivirus.conf` | A larger one is not scanned. No mail reaches the filter before 0.3.0 |
 | Attachment that olefy scans | 10000000 | `max_size` in bytes, `deploy/filter/rspamd/local.d/external_services.conf` | As above |
 | Memory / processes of `nuntius` | 256 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. `GOMEMLIMIT` and the CLI share it |
@@ -1960,7 +1966,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `control-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `agent` | 96 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap |
 | Memory / processes of `edge-addresses` | 16 MiB / 16 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Runs only for a moment at the start |
-| Memory / processes of `edge-postfix` | 128 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `edge-postfix` | 256 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. About 105 MiB with all 40 connections in use (measured) |
 | Memory / processes of `edge-acme` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `nuntius-edge` | 384 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap. Logins and mail for this edge fail for now until it is back |
 | Memory / processes of `edge-dovecot` | 384 MiB / 200 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If a login process ends, up to 64 connections end with it |
