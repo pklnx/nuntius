@@ -21,8 +21,9 @@ then some senders may try STARTTLS, get `454` and come later.
 | Anything, while less than 8 GiB of the disk is free | `452`: put off |
 
 - **`name+word@example.org` arrives at `name@example.org`**, for mailboxes and aliases.
-  Nobody has to set it up. A login with `+word` does not work. A word with a space, one of
-  `( ) < > [ ] : ; @ \ , "`, a dot at the end or two dots in a row is refused.
+  Nobody has to set it up. A login with `+word` does not work. A word with one of
+  `( ) < > [ ] : ; @ \ , "`, a dot at the end or two dots in a row is refused. One with a
+  space is put off (`451`).
 - One other server can have 10 connections at once, all together 40. More have to wait.
 - An address without a domain, `postmaster`, is accepted, but nobody gets this mail. Create
   `postmaster@` as an alias in each of your domains.
