@@ -159,11 +159,11 @@ no secret: the socket's directory is the boundary, and only the agent mounts it.
 | Store gate | Existing `bundle.pem`0400 and `generation`0444; agent RW, only store gate RO |
 | Edge gate | Keyless `egress.json`0400 and `generation`0444; agent RW, only edge gate RO |
 | Edge replica | `identity.json`, `replica.json`, directory0700/files0400; agent RW, only shared edge consumer RO |
-| Edge Dovecot | `client.pem` combines its local key and certificate; `trust.pem`, `nuntius.conf`; directory0750/group1000, files0440; only agent RW and edge Dovecot RO |
+| Edge Dovecot | `client.pem` combines its local key and certificate; `trust.pem`, `nuntius.conf`, and `server.pem` if the edge holds a public mail certificate; directory0750/group1000, files0440; only agent RW and edge Dovecot RO |
 | Store Dovecot | `users`, `master`, `mail-crypt-private.pem`, `mail-crypt-public.pem`, `trust.pem`, `nuntius.conf`; directory0750/group1000, files0440; only agent RW and store Dovecot RO |
-| Postfix | `generation`0444, later `tls.pem`0400 (pklnx/nuntius#6), directory0700, all 65532:65532; agent RW, only Postfix RO |
+| Postfix | `generation`0444, `tls.pem`0400 if the edge holds a public mail certificate, directory0700, all 65532:65532; agent RW, only Postfix RO |
 | Edge ACME | `challenge.json`0400 and `generation`0444, directory0700, all 65532:65532, at `/var/lib/nuntius/edge-acme` (`--edge-acme-dir`); agent RW, only the ACME responder RO |
-| ACME status | The responder's `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-acme-status` (`--edge-acme-status-dir`); agent RO (the agent gets both mounts with pklnx/nuntius#101) |
+| ACME status | The responder's `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-acme-status` (`--edge-acme-status-dir`); agent RO |
 | Gate status | Gate-owned socket0600 in separate0700 volume; agent RO |
 | Edge status | `nuntius-edge`'s `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-edge-status` (`--edge-replica-status-dir`); agent RO |
 
@@ -187,7 +187,7 @@ to #100/#137 before activation; this part does not select the final mailbox layo
 
 The small `nuntius.conf` includes are typed material interfaces, not complete mail
 service configuration; #100 supplies complete policy. The Postfix volume holds
-only `generation` so far, and no Unbound configuration is written. A watcher's
+`generation` and `tls.pem`, and no Unbound configuration is written. A watcher's
 report row has `applied_generation:null`: a greeting never proves that it applied G.
 The ordinary full Compose template is not activated by this part.
 
@@ -348,7 +348,7 @@ store has no kick and no budget.
 the new one, is judged against the latest accepted G: its leaf's serial is
 revoked in G's store-client list, its leaf ends within 72 h, G's service
 anchor is not its `trust.pem`, or G's store-client anchor did not issue its
-leaf. A list without the loaded serial, a new key and a changed template are
+leaf. The public certificate adds one more ([Public TLS](#public-tls-pklnxnuntius100)). A list without the loaded serial, a new key and a changed template are
 no need. Neither old sessions nor the 60 s spacing hold a need reload back:
 
 1. Steps 1 and 7 read the greeting, `who` and `processStatus` as above.
@@ -491,7 +491,10 @@ set after it (N5c), the API key (N7), a need reload (N10), an anvil restart
 between two agent runs (N11) and the forced close (N12, with the outage of the API
 socket), also when anvil
 restarts right after the kicks or right before the reload is sent, and with an
-allowlist without `stop`. Before the first apply, a store without an agent answers 451 to every recipient,
+allowlist without `stop`. The `public` phases run with `ssl = yes` instead of the
+production `ssl = no` and use STARTTLS: a session survives a renewal, the last 72
+hours end only the old session, and an anvil restart then ends all of them once.
+Before the first apply, a store without an agent answers 451 to every recipient,
 and one with users but without the mail key 451 after `DATA`, with nothing
 stored. With a set, a recipient the store does not hold gets 451 and the master
 user cannot log in to it. Each role's allowlist refuses a command it does not
@@ -555,16 +558,19 @@ Postfix mounts it read-only with `NUNTIUS_GENERATION_DIR` set to the mount point
 (pklnx/nuntius#44). Its master reads the volume as root through `DAC_OVERRIDE`,
 which the template already grants; no other user needs it.
 
-**Files.** The list is compiled. It is empty now; pklnx/nuntius#6 adds
-`tls.pem`. The digest of the set is SHA-256 over a version prefix, then the name
-and the content hash of every file in list order.
+**Files.** The list is compiled. It is `tls.pem`, the public mail certificate:
+the key, then the chain, leaf first, for `smtpd_tls_chain_files`. Without a
+certificate there is no file. The digest of the set is SHA-256 over a version
+prefix, then the name and the content hash of every file that is there, in list
+order.
 
 **When it writes.** One predicate decides: the volume is complete when
 `generation` equals the journal's reserved number, the files on disk have the
 wanted digest, and the journal does not hold another digest for that number.
 Complete: nothing is written, so a data-only G causes no reload. Otherwise the
 step journals the next number (`max(file, reserved) + 1`, at least G), writes the
-files (0400), then `generation` (0444), and journals the result.
+files (0400), removes those that have no content any more, then writes
+`generation` (0444), and journals the result.
 
 **The report row** `edge/postfix` (written G, no applied G, counter =
 `generation`, digest = the file set) is journaled together with the finished
@@ -583,6 +589,15 @@ differently, the Postfix step takes one new number instead of ending in
 | `generation` missing, above the reserved number or below the journaled one; files other than the journaled ones | One WARN with the cause, then written again under a higher number, also at the same G |
 | Foreign name, link, wrong owner or mode, unreadable `generation` | `ErrRecovery`; nothing is overwritten |
 
+**Known limit of the reload** (measured, Postfix 3.10.13, for every new
+`generation`): a connection that comes within a few milliseconds of the reload can
+stop all later ones. Port 25 then gives them no greeting until a client that was
+connected at the reload has left; another reload does not help. It happens when every
+`smtpd` has a client, and also with an idle one: in 12 of 25 tries with a
+connection 1 ms after the SIGHUP, in none from 6 ms on. Senders try again later,
+and the `postfix` row is unhealthy. A restart of the container ends it.
+pklnx/nuntius#5 part 2 takes this reload out of the template.
+
 The step runs in every pass, also when a gate does not show its files. Then G
 stays behind at that gate, but a wiped Postfix volume is written again.
 
@@ -595,7 +610,9 @@ new agent per pass against the verified `nuntius-postfix` image and its watcher:
 one reload per new value, none for a data-only G, an agent that ends before and
 after `generation`, a read-only volume and a wiped one. The agent ends itself
 by its own exit at a named step. The fixture list there and in the unit
-tests holds `tls.pem`. The script then runs `TestReportNative` (next section).
+tests holds `tls.pem`. `TestPostfixTLSNative` renews a real certificate with
+Postfix's TLS switched on: an open STARTTLS session survives, and new connections
+get the new one. The script then runs `TestReportNative` (next section).
 
 ## Reports (pklnx/nuntius#41)
 
@@ -656,7 +673,8 @@ back, so `written` and `applied` stay at G and the component is unhealthy:
 
 - The wanted Dovecot set changed at the same G (an agent release that renders
   `nuntius.conf` differently) and its reload is deferred or refused. It heals
-  when the set loads.
+  when the set loads. A set that differs only in the public certificate is
+  still G's ([Public TLS](#public-tls-pklnxnuntius100)).
 - `users`, `master` or `replica.json` was lost or changed from outside, or a new
   agent release renders `users` or `master` differently (then on every store).
   **Known limit:** the agent does not write them again at the same G; the
@@ -841,9 +859,8 @@ the pass: `revocation_pass_test.go`. Against real Dovecots, `nuntius.lua` and a 
 
 On an edge, every pass also asks control for [public TLS](public-tls.md), keeps
 the accepted answer, brings the responder's volume in line with it and reports.
-This part only fetches: **no service loads the certificate yet** (that is
-pklnx/nuntius#101), so the report names no version for Postfix or Dovecot, which
-means "waiting". `internal/agent/publictls.go`.
+The later steps of the pass give the certificate to Postfix and Dovecot
+(pklnx/nuntius#101). `internal/agent/publictls.go`.
 
 It runs right after the bootstrap, before everything that needs a publication: it
 does not depend on G, a dirty publication or a gate, and none of its failures
@@ -864,6 +881,50 @@ reported as `control_rollback`. `certificate` replaces the held one. `none` and
 `not_assigned` never touch it, and neither does a `dropped` whose own T is not
 higher than the T of the last answer with a certificate; then the report says
 `certificate_kept`. Without an answer, the edge goes on with what it has.
+One date counts: a certificate that has expired by the edge's clock does not
+replace one that has not. Only a restored database can name such a one. T is
+accepted all the same, and one WARN says so. Otherwise a certificate is used
+whatever its dates, with a WARN, because a wrong clock must not take TLS away.
+
+**Dovecot** gets the certificate as `server.pem` in its versioned set: the key, then
+the chain, in one file. `nuntius.conf` names it with `ssl_server_cert_file` and
+`ssl_server_key_file`. So key and certificate change together with the pointer,
+and a set that Dovecot refuses goes back with it. A set without a certificate
+renders and hashes as before, so the upgrade causes no reload. Which ports offer
+TLS is `dovecot.conf`'s decision (pklnx/nuntius#5). A renewal is a normal reload:
+open sessions stay, and it waits while a session from before the last reload is
+open.
+
+**The 72-hour rule** (maintainer, 2026-12-24). When the loaded certificate has
+expired or ends within 72 h, and the one the edge holds is good now and ends
+later, the reload is a need reload. It kicks the old sessions. It is a forced close
+of all sessions only if the old ones cannot be told or kicked, within the bound of
+all forced closes. Unlike the other needs, this one is over once the new set is
+loaded: no session is kicked and no close is sent for what is left then, because an
+open session does not check the certificate again.
+
+**Postfix** gets the same bytes as `tls.pem`
+([Postfix writer](#postfix-writer-pklnxnuntius41)). Its reload does not end
+sessions.
+
+Both steps need a pass with a usable publication, as every write to these volumes.
+An edge that has none for a while loads a renewal later.
+
+**What is reported.** `dovecot_version` is the version of the certificate in the set
+whose marker Dovecot has shown. `postfix_version` is that of the last complete
+write: Postfix is a watcher, so it is handed over, not proven to be loaded. Both
+come from the files and the journal. `null` means none, a change that is under
+way, or a certificate that is not among the last nine: the file keeps the
+version and fingerprint of the last eight replaced ones. The report runs before the
+steps, so it shows a change on the next pass. In the role report, a set that differs
+from the wanted one only in `server.pem` counts as G's. A renewal that waits is
+one INFO line and no fault, unless the loaded certificate has 72 h or less, or
+there is none: then `edge-dovecot` is unhealthy.
+
+**A drop** removes `tls.pem` at once and `server.pem` with the next normal reload. The
+set before it stays on the volume for a rollback until the next change, and so
+does its key. A removed server keeps all its files. If a host is not trusted any
+more, order a new key ([A leaked key](../operations/tls.md#a-leaked-key)).
 
 **The challenge** is not in the file, so the file cannot hide one. The ETag lives
 only in memory: after a start the agent asks for the whole answer, also when it

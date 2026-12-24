@@ -659,6 +659,13 @@ func TestPublicTLSThroughGates(t *testing.T) {
 	pass()
 	reported("certificate", "")
 	key := f.a.tls.record.Certificate.Key
+	// Where the private key is, and with which mode: the agent's own file, one
+	// file for Postfix and one for the config process of edge Dovecot.
+	places := map[string]fs.FileMode{
+		filepath.Join(f.cfg.JournalDir, publicTLSFile):   0o600,
+		filepath.Join(f.cfg.Volumes[Postfix], "tls.pem"): 0o400,
+		filepath.Join(f.cfg.Volumes[EdgeDovecot], "sets", strconv.FormatUint(f.a.journal.State().Dovecot[EdgeDovecot].Set, 10), "server.pem"): 0o440,
+	}
 	for _, root := range append(slices.Collect(maps.Values(f.cfg.Volumes)), f.cfg.JournalDir, f.cfg.StagingDir, f.cfg.IdentityDir) {
 		must(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, e error) error {
 			if e != nil || !d.Type().IsRegular() {
@@ -667,12 +674,47 @@ func TestPublicTLSThroughGates(t *testing.T) {
 			b, e := os.ReadFile(path)
 			body, _ := json.Marshal(key)
 			has := bytes.Contains(b, []byte(key)) || bytes.Contains(b, body[1:len(body)-1])
-			if want := path == filepath.Join(f.cfg.JournalDir, publicTLSFile); has != want {
+			mode, want := places[path]
+			if has != want {
 				t.Errorf("%s: mail key there=%t, want %t", path, has, want)
 			}
+			if st, e := d.Info(); e != nil || want && st.Mode() != mode {
+				t.Errorf("%s: mode %v, want %v (%v)", path, st.Mode(), mode, e)
+			}
+			delete(places, path)
 			return e
 		}))
 	}
+	if len(places) != 0 {
+		t.Errorf("no mail key at %v", places)
+	}
+	versions := func(what, postfix, dovecot string) {
+		t.Helper()
+		if want := `"postfix_version":` + postfix + `,"dovecot_version":` + dovecot; !strings.Contains(string(f.a.tls.report), want) {
+			t.Fatalf("%s: reported %s, want %s", what, f.a.tls.report, want)
+		}
+	}
+	versions("first pass", "null", "null")
+	pass()
+	versions("Dovecot is not started", "1", "null")
+	f.dc[EdgeDovecot].Start()
+	pass()
+	pass()
+	versions("both", "1", "1")
+	// A renewal keeps the open session. The one after it waits for that session,
+	// and the report still names what Dovecot has.
+	f.dc[EdgeDovecot].Open("a@example.test", "192.0.2.1")
+	for _, dovecot := range []string{"2", "2"} {
+		f.clock.seconds.Add(120)
+		imported()
+		pass()
+		pass()
+		versions("renewal", strconv.Itoa(f.a.tls.record.Certificate.CertificateVersion), dovecot)
+	}
+	if n := len(f.dc[EdgeDovecot].Users()); n != 1 || f.dc[EdgeDovecot].stops != 0 {
+		t.Fatalf("%d sessions after the renewals", n)
+	}
+	f.dc[EdgeDovecot].CloseAll()
 	sql := func(statement string) {
 		t.Helper()
 		must(t, f.st.PublicationTransaction(f.ctx, func(ctx context.Context, tx *store.PublicationTx) error {
@@ -707,6 +749,13 @@ func TestPublicTLSThroughGates(t *testing.T) {
 	reported("dropped", "")
 	if f.a.tls.record.Certificate != nil {
 		t.Fatal("the new drop is not obeyed")
+	}
+	f.clock.seconds.Add(120)
+	pass()
+	pass()
+	versions("dropped", "null", "null")
+	if _, e := os.Lstat(filepath.Join(f.cfg.Volumes[Postfix], "tls.pem")); !errors.Is(e, fs.ErrNotExist) || bytes.Contains(f.dc[EdgeDovecot].readConf(), []byte("server.pem")) {
+		t.Fatalf("the dropped certificate is still in use: %v", e)
 	}
 }
 

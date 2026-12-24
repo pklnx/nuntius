@@ -277,7 +277,7 @@ func (a *Agent) manifest(ctx context.Context) ([]byte, error) {
 }
 
 func (a *Agent) applyStaged(ctx context.Context, manifest agentprotocol.Manifest) error {
-	c := &candidate{manifest: manifest, certificates: map[string][]byte{}}
+	c := &candidate{manifest: manifest, certificates: map[string][]byte{}, public: a.tls.record.Certificate}
 	var e error
 	// Reopen each pinned staging file, rehash, and use the producer/consumer
 	// validators. Only small certificates, trust and routes survive each pass.

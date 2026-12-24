@@ -35,8 +35,16 @@ mode `acme` answer that the variable is not set. Import works.
 ## Monitor it
 
 `nuntius tls status --check` prints the status and exits 1 when no valid certificate
-is active or less than a quarter of its lifetime is left. Run it once a day. In
-this case `serve` also logs an ERROR, at most once a day.
+is active or less than a quarter of its lifetime is left. **Run it once a day: it is
+the only check that warns before a certificate runs out in every mode.** In the mode
+`acme`, `serve` also logs an ERROR when a try for a new certificate fails in this
+case, at most once a day. Nothing renews an imported certificate, and `serve` logs
+nothing about it.
+
+An edge goes on with an expired certificate when it has no other. The agent logs one
+WARN (`the certificate has expired by this server's clock`), and `edge-dovecot`
+stays healthy: its health says that the certificate the edge holds is loaded, not
+that it is still valid.
 
 | `last_error` | Meaning, and what to do |
 |---|---|
@@ -70,6 +78,10 @@ nuntius tls renew --new-key
 This orders a certificate with a new key at once, without the 56 hours. Use it
 only for this: after five certificates in a week Let's Encrypt refuses more. The old
 certificate is served until the new one is ready. nuntius does not revoke it.
+Dovecot on an edge takes the new one when its old sessions have ended
+([agent](agent.md#public-tls-messages)). To have it at once, restart edge Dovecot.
+An edge that you drop or remove can still have the key on its disk: use this
+command if you do not trust that host any more.
 
 ## Import a certificate
 

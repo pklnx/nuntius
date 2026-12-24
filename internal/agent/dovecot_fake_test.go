@@ -116,6 +116,9 @@ func (f *fakeDovecot) loadConf(raw []byte) bool {
 	if f.role == dovecotset.Store {
 		names = []string{"mail-crypt-private.pem", "mail-crypt-public.pem"}
 	}
+	if bytes.Contains(raw, []byte("\nssl_server_cert_file = ")) {
+		names = append(names, "server.pem")
+	}
 	for _, n := range names {
 		if _, err := os.Stat(filepath.Join(set, n)); err != nil {
 			return false

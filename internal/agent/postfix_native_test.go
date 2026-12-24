@@ -1,14 +1,19 @@
 package agent
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +24,8 @@ import (
 	"github.com/pklnx/nuntius/internal/edgereplica"
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/publictls"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // TestPostfixNative is one pass of the Postfix writer as a new agent process
@@ -62,6 +69,90 @@ func TestPostfixNative(t *testing.T) {
 	value, e := os.ReadFile(filepath.Join(f.dir, "generation"))
 	must(t, e)
 	fmt.Printf("RECORD value=%s progress=%s\n", value[:len(value)-1], raw)
+}
+
+// TestPostfixTLSNative renews the public certificate of a running Postfix
+// (pklnx/nuntius#101) in one agent process, with the compiled file list. An open
+// TLS session survives the reload; new connections get the new certificate.
+func TestPostfixTLSNative(t *testing.T) {
+	smtp := os.Getenv("NUNTIUS_POSTFIX_TLS_SMTP")
+	if smtp == "" {
+		t.Skip("run by scripts/agent-postfix-test.sh")
+	}
+	g, e := strconv.ParseInt(os.Getenv("NUNTIUS_POSTFIX_G"), 10, 64)
+	must(t, e)
+	f := &postfixFixture{t: t, jdir: "/state/journal", dir: "/var/lib/nuntius/postfix", g: g, logs: &logBuffer{}}
+	f.reopen()
+	f.a.postfixFiles = postfixFiles
+	reloads := bufio.NewScanner(os.Stdin) // a line from the script after each reload
+	publish := func(c *publictls.Active) {
+		t.Helper()
+		before := f.value()
+		cand := &candidate{manifest: agentprotocol.Manifest{Generation: g}, routes: []byte("{}"), public: c}
+		must(t, f.a.buildPostfixSet(cand))
+		must(t, f.a.preflightPostfix())
+		must(t, f.a.postfixStep(cand))
+		if f.value() <= before {
+			t.Fatalf("no new generation for certificate %d", c.CertificateVersion)
+		}
+		if !reloads.Scan() {
+			t.Fatalf("Postfix did not reload for certificate %d", c.CertificateVersion)
+		}
+	}
+	// connect returns a TLS session and the leaf it was given, nil without TLS.
+	connect := func() (*textproto.Conn, []byte) {
+		t.Helper()
+		c, e := net.DialTimeout("tcp", net.JoinHostPort(smtp, "25"), testwait.Limit(t))
+		must(t, e)
+		must(t, c.SetDeadline(time.Now().Add(testwait.Limit(t))))
+		p := textproto.NewConn(c)
+		command := func(line string, code int) bool {
+			if line != "" {
+				must(t, p.PrintfLine("%s", line))
+			}
+			_, _, e := p.ReadResponse(code)
+			return e == nil
+		}
+		if !command("", 220) || !command("EHLO client.example.test", 250) {
+			t.Fatal("no SMTP greeting")
+		}
+		if !command("STARTTLS", 220) {
+			_ = p.Close()
+			return nil, nil
+		}
+		tc := tls.Client(c, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) // #nosec G402 -- the test compares the leaf itself.
+		must(t, tc.HandshakeContext(t.Context()))
+		return textproto.NewConn(tc), tc.ConnectionState().PeerCertificates[0].Raw
+	}
+	session := func(c *publictls.Active) *textproto.Conn {
+		t.Helper()
+		want, e := firstCertificate([]byte(c.Chain))
+		must(t, e)
+		s, leaf := connect()
+		if s == nil || !bytes.Equal(leaf, want.Raw) {
+			t.Fatalf("after its reload Postfix does not serve certificate %d", c.CertificateVersion)
+		}
+		return s
+	}
+	alive := func(s *textproto.Conn) {
+		t.Helper()
+		must(t, s.PrintfLine("NOOP"))
+		if _, _, e := s.ReadResponse(250); e != nil {
+			t.Fatal("the open session ended with the renewal:", e)
+		}
+	}
+	one, two := tlsActiveUntil(t, 1, time.Now().Add(80*24*time.Hour)), tlsActiveUntil(t, 2, time.Now().Add(85*24*time.Hour))
+	publish(one)
+	open := session(one)
+	alive(open)
+	publish(two)
+	next := session(two)
+	alive(open)
+	alive(next)
+	_, _ = open.Close(), next.Close()
+	if f.logs.count("PRIVATE KEY") != 0 {
+		t.Fatal("a key in the agent's log")
+	}
 }
 
 // TestReportNative is the edge's part of one pass as a new agent process: the
