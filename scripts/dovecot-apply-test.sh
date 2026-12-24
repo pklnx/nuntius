@@ -328,11 +328,10 @@ store_create() {
 # profiles, logging, dns, healthcheck, networks: the fixture's own
 # network). A new key fails check_deltas until it is mirrored or listed.
 edge_keys='["build","cap_add","cap_drop","command","configs","depends_on","dns","entrypoint","environment","healthcheck","image","logging","mem_limit","networks","pids_limit","profiles","read_only","restart","security_opt","tmpfs","user","volumes"]'
-store_keys='["build","cap_drop","command","configs","entrypoint","healthcheck","image","logging","mem_limit","networks","pids_limit","profiles","restart","security_opt","user","volumes"]'
+store_keys='["build","cap_drop","command","configs","depends_on","entrypoint","healthcheck","image","logging","mem_limit","networks","pids_limit","profiles","restart","security_opt","user","volumes"]'
 
 # edge_create: edge Dovecot on the template's runtime, with the production
-# dovecot.conf and nuntius.lua. Delta: the agent's volume, read-only, which the
-# template gets with the agent service. The restart policy starts Dovecot
+# dovecot.conf and nuntius.lua. The restart policy starts Dovecot
 # again after the forced close.
 edge_create() {
 	local args=() cmd=() x
@@ -405,9 +404,9 @@ gate() {
 	docker start "$p-$1" >/dev/null
 }
 
-# first_setting <file>: the first line that sets or includes anything after
+# first_settings <file>: the first two lines that set or include anything after
 # the two version lines, which Dovecot wants first.
-first_setting() { grep -E '^[!a-z]' "$1" | grep -v '^dovecot_' | head -n 1; }
+first_settings() { grep -E '^[!a-z]' "$1" | grep -v '^dovecot_' | head -n 2; }
 
 # check_deltas: the production files as the agent needs them, and every
 # difference of the runtime from the template's.
@@ -415,9 +414,10 @@ check_deltas() {
 	local before=$failures r f got
 	for r in edge store; do
 		f=deploy/$r/dovecot/dovecot.conf
-		# A global value in nuntius.conf must not override this file.
-		[ "$(first_setting "$f")" = "!include_try /var/lib/nuntius/$r-dovecot/nuntius.conf" ] ||
-			fail "deltas: $f does not include nuntius.conf before every setting"
+		# A global value in nuntius.conf must not override this file, except the
+		# API key for the time before it (dovecotset.StartKey).
+		[ "$(first_settings "$f")" = "doveadm_api_key = $(printf '%064d' 0)"$'\n'"!include_try /var/lib/nuntius/$r-dovecot/nuntius.conf" ] ||
+			fail "deltas: $f does not include nuntius.conf before every setting but the start key"
 		[ "$(grep -c '^doveadm_allowed_commands' "$f")" = 1 ] || fail "deltas: $f does not set the allowlist once"
 	done
 	# The whole lines: one more word is one more thing the API key opens.
@@ -439,7 +439,7 @@ check_deltas() {
 	# The template's services have exactly the keys and mounts that
 	# edge_create and store_create mirror or leave out.
 	if [ "$(jq -c keys <<<"$edge_svc")" != "$edge_keys" ] ||
-		[ "$(jq -c '[.volumes[] | [.source, .target, .read_only, .type]]' <<<"$edge_svc")" != '[["edge-vmail","/srv/vmail",true,"volume"],["edge-auth-http","/run/nuntius-edge-auth",true,"volume"],["edge-dovecot-api","/run/nuntius/dovecot-api",null,"volume"]]' ] ||
+		[ "$(jq -c '[.volumes[] | [.source, .target, .read_only, .type]]' <<<"$edge_svc")" != '[["edge-vmail","/srv/vmail",true,"volume"],["edge-auth-http","/run/nuntius-edge-auth",true,"volume"],["edge-dovecot","/var/lib/nuntius/edge-dovecot",true,"volume"],["edge-dovecot-api","/run/nuntius/dovecot-api",null,"volume"]]' ] ||
 		[ "$(jq -c '[.configs[].target]' <<<"$edge_svc")" != '["/etc/dovecot/dovecot.conf","/etc/dovecot/nuntius.lua"]' ] ||
 		[ "$(jq -c '.environment | keys' <<<"$edge_svc")" != '["NUNTIUS_DOVECOT_LISTEN"]' ] ||
 		[ "$(jq -c .entrypoint <<<"$edge_svc")" != null ]; then

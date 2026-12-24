@@ -7,7 +7,7 @@
 # addresses and the images in the environment.
 #
 #  1. Before the enrolment nothing is accepted; without `server configure` the
-#     joined store stays `joining` and has no route.
+#     joined server gets no configuration and no store.
 #  2. Then the store becomes active, and every service is healthy.
 #  3. A mailbox: LMTP to edge Dovecot arrives encrypted on the store, and an IMAP
 #     login through the edge reads it.
@@ -109,7 +109,7 @@ docker compose exec -T agent nuntius agent token <"$tmp/token" || die "agent tok
 until_ok 60 "the agent has joined" agent_log 'msg=enrolled' || die "no join"
 until_ok 60 "without server configure the agent gets no configuration" agent_log 'agent: not ready' || true
 sleep 40 # longer than the agent's report interval of 30 s
-store_is joining && pass "without server configure the store stays joining" || fail "without server configure: $(./nuntius server list 2>/dev/null)"
+store_is - && pass "without server configure there is no store" || fail "without server configure: $(./nuntius server list 2>/dev/null)"
 ./nuntius server configure mail-one --store-gate-ipv4 "$(addr store-gate mesh)" --edge-gate-ipv4 "$(addr edge-gate edge-private)" || die "server configure"
 until_ok 240 "the store is active" store_is active || die "the store never became active"
 until_ok 60 "the agent is ready" agent_log 'agent: ready' || true

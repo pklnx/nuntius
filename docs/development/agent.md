@@ -144,6 +144,13 @@ the agent reads the manifest to name both sides (`certificateRefused`,
 also while the agent waits for its token: it shows a hanging agent, not an
 unfinished enrolment.
 
+**The first set.** The Dovecots start before the server is enrolled, so they have
+no `nuntius.conf` and no key of the agent. `dovecot.conf` sets a fixed start key
+(`dovecotset.StartKey`, 64 zeros) before the include. While the greeting carries no
+marker and no set was ever observed, the agent uses it to ask for the reload that
+loads the first set; after that only the key in `nuntius.conf` works. The start key is
+no secret: the socket's directory is the boundary, and only the agent mounts it.
+
 ## Role volumes
 
 | Volume | Files and access |

@@ -645,6 +645,13 @@ func (p *apply) probe(ctx context.Context) error {
 	if !same {
 		return p.foreign()
 	}
+	if errors.Is(err, dovecotapi.ErrProtocol) {
+		// Dovecot started before the first set, so nuntius.conf's key is not
+		// loaded yet.
+		if p.api, err = p.a.dovecotAPI(p.v, dovecotset.StartKey); err != nil {
+			return ErrRecovery
+		}
+	}
 	// Other marker, same S: reload once to the current pointer.
 	return p.reload(ctx, true)
 }
@@ -733,7 +740,11 @@ func (p *apply) reload(ctx context.Context, unknown bool) error {
 		// without a reload, as for a deferral.
 		return p.deferralRollback()
 	}
-	// A timeout or a protocol error still polls: only the marker decides.
+	// A timeout or a protocol error still polls: only the marker decides. Once
+	// the set is loaded, its own key is.
+	if p.api, err = p.a.dovecotAPI(p.v, p.mem.key); err != nil {
+		return ErrRecovery
+	}
 	return p.poll(ctx, unknown)
 }
 
