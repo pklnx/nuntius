@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -881,4 +882,65 @@ func TestActivationBounds(t *testing.T) {
 			t.Errorf("limit %v", s.activateLimit)
 		}
 	})
+}
+
+// as lets another server send the reports of fn.
+func (a *activationFixture) as(sid int64, leaf *x509.Certificate, fn func()) {
+	osid, oleaf := a.sid, a.leaf
+	a.sid, a.leaf = sid, leaf
+	fn()
+	a.sid, a.leaf = osid, oleaf
+}
+
+// Two joining stores: the evidence of one never counts for the other, and a
+// report changes only the store of the server that sent it.
+func TestActivationTwoStores(t *testing.T) {
+	a := newActivation(t)
+	ctx := context.Background()
+	sid2, leaf2 := a.joined(t, "store-two", []string{"store"})
+	must(t, a.st.ConfigureServer(ctx, "store-two", store.DesiredConfig{StoreIPv4: netip.MustParseAddr("10.8.0.40"), Mesh: a.p.Mesh}))
+	a.publish()
+	states := func(one, two string) {
+		t.Helper()
+		var x, y string
+		must(t, a.sql.QueryRow(ctx, `SELECT (SELECT state FROM stores WHERE server_id=$1),(SELECT state FROM stores WHERE server_id=$2)`, a.sid, sid2).Scan(&x, &y))
+		if x != one || y != two {
+			t.Errorf("states %s %s, want %s %s", x, y, one, two)
+		}
+	}
+	// store-two proves only Dovecot; edge-one proves only its gate.
+	a.as(sid2, leaf2, func() {
+		if got := a.start(a.report("store", "dovecot"))(); got != store.ActivationComponentMissing {
+			t.Errorf("store-two: %q", got)
+		}
+	})
+	a.log.take(t)
+	a.expect(a.report("store", "store-gate"), store.ActivationComponentMissing)
+	states("joining", "joining")
+	// A complete report of edge-one activates edge-one only.
+	a.expect(a.healthy(), activated)
+	states("active", "joining")
+	a.publish()
+	// Reports of the active store do not try the other, joining one.
+	a.expect(a.healthy(), noAttempt)
+	states("active", "joining")
+}
+
+// The status row of another server does not count either.
+func TestActivationStatusOfAnotherServer(t *testing.T) {
+	a := newActivation(t)
+	ctx := context.Background()
+	sid2, leaf2 := a.joined(t, "store-two", []string{"store"})
+	must(t, a.st.ConfigureServer(ctx, "store-two", store.DesiredConfig{StoreIPv4: netip.MustParseAddr("10.8.0.40"), Mesh: a.p.Mesh}))
+	a.publish()
+	a.as(sid2, leaf2, func() {
+		if got := a.start(a.report("store", "dovecot"))(); got != store.ActivationComponentMissing {
+			t.Errorf("store-two: %q", got)
+		}
+	})
+	a.log.take(t)
+	a.s.activation.before = func() {
+		a.exec(`UPDATE agent_status SET healthy=false,error_code='not_ready' WHERE server_id=$1`, a.sid)
+	}
+	a.expect(a.healthy(), store.ActivationNotHealthy)
 }
