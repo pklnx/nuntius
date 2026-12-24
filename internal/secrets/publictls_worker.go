@@ -57,8 +57,9 @@ type TLSWorker struct {
 	polls       int
 	// loud is when the last ERROR was logged.
 	loud time.Time
-	// rests says that the worker has logged why it rests.
-	rests bool
+	// rests and silent say that the worker has logged why it waits: for an edge
+	// that is ahead, or for any report.
+	rests, silent bool
 }
 
 func (w *TLSWorker) init() {
@@ -278,6 +279,21 @@ func (w *TLSWorker) authorize(ctx context.Context, ss *store.TLSWorkerSession, s
 	if open && w.asked && !w.told {
 		return w.tell(ctx, ss, s, o, a)
 	}
+	if !open && !w.told {
+		// Without an edge that would answer, a challenge only raises T, and a copy of
+		// control that the edges do not reach must not count up in the meantime. It is
+		// no failure: after a start the edges need a moment to report.
+		silent, err := ss.Silent(ctx, now.Add(-edgeWait))
+		if err != nil {
+			return 0, err
+		}
+		if silent && !w.silent {
+			w.Log.Warn("public certificate not renewed until an edge reports again")
+		}
+		if w.silent = silent; silent {
+			return workerIdle, nil
+		}
+	}
 	r, err := w.Issuer.Order(ctx, a, o.URL)
 	if err != nil {
 		return 0, w.fail(ctx, ss, s, err, restartGone(err))
@@ -294,15 +310,6 @@ func (w *TLSWorker) authorize(ctx context.Context, ss *store.TLSWorkerSession, s
 		return 0, w.fail(ctx, ss, s, &acmeclient.Error{Code: acmeclient.CodeAuthorization}, store.TLSRestartOrder)
 	case open:
 		return w.tell(ctx, ss, s, o, a)
-	}
-	// Without an edge that would answer, a challenge only raises T, and a copy of
-	// control that the edges do not reach must not count up in the meantime.
-	silent, err := ss.Silent(ctx, now.Add(-edgeWait))
-	if err != nil {
-		return 0, err
-	}
-	if silent {
-		return 0, w.fail(ctx, ss, s, &acmeclient.Error{Code: "challenge_not_ready"}, store.TLSKeepOrder)
 	}
 	key, err := w.key(ctx, ss, NameACMEChallenge, o.ChallengeVersion)
 	if err != nil {
@@ -326,6 +333,10 @@ func (w *TLSWorker) authorize(ctx context.Context, ss *store.TLSWorkerSession, s
 		}
 		return 1
 	})
+	// A report can have come during the requests; the next step rests then.
+	if ahead, err := ss.Ahead(ctx, s); err != nil || ahead.ID != 0 {
+		return 0, err
+	}
 	return 0, ss.Challenge(ctx, s, out, now.Add(challengeLife))
 }
 

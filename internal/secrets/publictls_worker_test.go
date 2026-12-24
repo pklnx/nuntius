@@ -1024,13 +1024,80 @@ func TestTLSWorkerSilentEdges(t *testing.T) {
 	x.until(time.Hour, func() bool { return x.active() == 1 })
 	before := x.state().Profile.Sequence
 	x.edges = nil
-	x.until(80*day, func() bool { return x.clock.After(x.state().Certificate.NotAfter.Add(-15 * day)) })
+	_, err := x.db.Exec(t.Context(), `UPDATE public_tls_profile SET failures=5`)
+	tlsMust(t, err)
+	calls := x.ca.calls
+	x.clock = x.state().Profile.NextDue.Add(-time.Hour)
+	x.until(day, func() bool { return x.clock.After(x.state().Profile.NextDue.Add(12 * time.Hour)) })
 	p := x.state().Profile
-	if p.Sequence != before || p.LastError == nil || *p.LastError != "challenge_not_ready" {
-		t.Fatalf("T went from %d to %d, last error %v", before, p.Sequence, p.LastError)
+	if p.Sequence != before || p.Failures != 5 || p.RetryAt != nil || x.ca.calls != calls+1 || strings.Count(x.log.String(), "until an edge reports again") != 1 {
+		t.Fatalf("T went from %d to %d, %d failures, retry %v, %d requests\n%s", before, p.Sequence, p.Failures, p.RetryAt, x.ca.calls-calls, x.log.String())
 	}
+	// It is no failure: the first report is enough, without a wait of a day.
 	x.edges = []int64{101}
-	x.until(2*day, func() bool { return x.active() == 2 })
+	x.until(10*time.Minute, func() bool { return x.active() == 2 })
+}
+
+// One assigned edge that has reported in the last ten minutes is enough for a
+// challenge, and a dropped one is not.
+func TestTLSWorkerReportAge(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		one, other time.Duration
+		dropped    bool
+		want       bool
+	}{
+		{"both nine minutes old", 9 * time.Minute, 9 * time.Minute, false, true},
+		{"both eleven minutes old", 11 * time.Minute, 11 * time.Minute, false, false},
+		{"one edge down", time.Minute, 30 * day, false, true},
+		{"only a dropped edge reports", 11 * time.Minute, time.Minute, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			x := newTLSWorld(t)
+			exec := func(sql string, args ...any) {
+				t.Helper()
+				_, err := x.db.Exec(t.Context(), sql, args...)
+				tlsMust(t, err)
+			}
+			exec(`INSERT INTO servers(id,name,roles,joined_at) OVERRIDING SYSTEM VALUE VALUES(104,'tls-second-age','{edge}',now())`)
+			cfg := acmeConfig()
+			cfg.Edges = []int64{101, 104}
+			tlsMust(t, ConfigureTLS(t.Context(), x.st, x.c, cfg))
+			if c.dropped {
+				exec(`UPDATE public_tls_edge SET dropped_at=now(),dropped_sequence=1 WHERE server_id=104`)
+			}
+			for id, age := range map[int64]time.Duration{101: c.one, 104: c.other} {
+				exec(`INSERT INTO public_tls_status(server_id,tls_sequence,state,conflict,challenge,observed_at) VALUES($1,0,'unknown','','none',$2)`, id, x.clock.Add(-age))
+			}
+			for range 5 {
+				tlsMust(t, x.step(t.Context()))
+			}
+			if ch, err := x.state().Challenge(); err != nil || (ch != nil) != c.want {
+				t.Fatalf("challenge %t, want %t, %v", ch != nil, c.want, err)
+			}
+		})
+	}
+}
+
+// A report that comes while the worker asks the issuer still holds the challenge back.
+func TestTLSWorkerReportDuringAStep(t *testing.T) {
+	x := newTLSWorld(t)
+	before := x.state().Profile.Sequence
+	came := false
+	x.ca.crash = func(call int, after bool) { // new order, order, challenges
+		if call == 3 && !after {
+			came = true
+			_, err := x.db.Exec(t.Context(), `INSERT INTO public_tls_status(server_id,tls_sequence,content_id,state,conflict,challenge,observed_at) VALUES(101,$1,repeat('a',64),'certificate','control_rollback','none',$2)`, before, x.clock)
+			tlsMust(t, err)
+		}
+	}
+	x.ca.calls = 0
+	for range 5 {
+		tlsMust(t, x.step(t.Context()))
+	}
+	if after := x.state().Profile.Sequence; !came || after != before {
+		t.Fatalf("report %t, T went from %d to %d", came, before, after)
+	}
 }
 
 // One worker at a time, and Run ends with its context.

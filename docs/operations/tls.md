@@ -260,6 +260,9 @@ Dovecot of this edge still has another certificate. That is normal for a few min
 after a change, and for Dovecot as long as old sessions are open. `--check` does not
 fail because of it.
 
+When no assigned edge has reported for 10 minutes, the worker waits without an error: then
+`observed_at` in the status is old, and the agents of the edges need a look.
+
 An edge goes on with an expired certificate when it has no other. The agent logs one
 WARN (`the certificate has expired by this server's clock`), and `edge-dovecot`
 stays healthy: its health says that the certificate the edge holds is loaded, not

@@ -157,7 +157,8 @@ result is dropped.
   the worker goes on within a minute after `tls after-restore`, `server remove` or a
   drop. Servers that get no certificate from this control do not count. For the same
   reason no challenge goes out when assigned edges have reported before, but none in
-  the last 10 minutes: that is `challenge_not_ready`.
+  the last 10 minutes. That is no failure: the worker logs it once and looks again
+  every minute.
 - **A refused chain** (it does not match the key, the names or a limit) is dropped
   and downloaded again every hour. After the 56 hours a new order is allowed, so no
   operator is needed. A chain that is not valid *yet* is kept until it is.
