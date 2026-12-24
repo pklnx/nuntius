@@ -251,18 +251,31 @@ buffers keep copies until the garbage collector reuses them.
 ### Throughput tuning
 
 `scripts/edge-throughput-test.sh` measures `TestEdgeThroughput`: the
-real service with the largest replica (100,000 records, 20,000 mailboxes
-with today's Argon2id parameters, 1,024 revocations), real verifications
+real service with today's Argon2id parameters, real verifications
 through the auth socket, the crypto admission saturated (workers plus
 eight clients) for 60 logins, while maps, the LMTP lookup and health are
 queried back to back. Each variant runs in a fresh container with
 nuntius-edge's budget: 384 MiB without swap, 2 CPUs, pids 128,
 `GOMAXPROCS=2`, read-only, uid 65532. A variant is workers, the memory
-strategy and `GOMEMLIMIT`. The strategies are `collect` (the service's
+strategy, `GOMEMLIMIT` and the replica. The strategies are `collect` (the service's
 since pklnx/nuntius#112: `runtime.GC` after each verification), `os`
 (`debug.FreeOSMemory` in its place; in the tables of pklnx/nuntius#34
 before and after each verification) and `gc` (only the
 garbage collector's own cycles under `GOMEMLIMIT`).
+
+There are two replicas (`serviceFixture`, pklnx/nuntius#119), here and in
+"Workload":
+
+| Replica | Mailboxes | Aliases | Revocations | Use |
+|---|---|---|---|---|
+| `target` | 500 | 500 | 64 | must pass: the target size of 50 active mailboxes, ten times over |
+| `maximum` | 20,000 | 20,000 | 1,024 | reported only: the largest replica the service accepts (100,000 records) |
+
+A variant that must pass prints `PASS` or `FAIL`; the others print `REPORT`
+and never stop a PR. That the service accepts the largest replica and
+refuses a larger one stays a test that must pass
+(`TestReplicaAdmissionBounds` in `internal/edgereplica`). The tables here and in
+"Workload" were measured with `maximum`.
 
 #### Why the arrays are bounded (pklnx/nuntius#112)
 
@@ -358,12 +371,17 @@ crosses 90 %. A second worker raises the map and LMTP maximum from about
 sets the 256 MiB limit itself when `GOMEMLIMIT` is unset and keeps an
 explicit value, `off` included.
 
-The script runs `2:collect:256` and, for comparison, one worker, `os` and
-`gc` on every CI run in the `edge` job of `compose.yml`, natively on amd64
-and arm64. The service's variant must pass, with the 384 MiB limit and a
-nonzero peak read from the cgroup; the others are reported. The heap in use, sampled during the flood, must never hold more
-than one array beyond the workers' own. `gc` holds three or four nearly all the time, so
-losing the bound fails the test on every run, not by chance. `memory.peak` includes building the replica fixture, so it is
+The script runs `2:collect:256:target`, which must pass, and
+`2:collect:256:maximum`, which is reported, on every CI run in the `edge`
+job of `compose.yml`, natively on amd64 and arm64. The 384 MiB limit and a
+nonzero peak must be read from the cgroup. One worker, `os` and `gc` are
+no longer run by default; `NUNTIUS_EDGE_TUNING_VARIANTS` selects them. The
+heap in use, sampled during the flood, must never hold more than one array
+beyond the workers' own, and must hold that one in at most 10 % of the
+samples. The second bound is for the small replica: there `gc` stayed
+below the first or reached it only just in 3 of 26 runs of 60 logins, but held a third array in
+20–57 % of the samples (10 runs; `collect`: 0–2 %, 6 runs). With both, 16
+of 16 `gc` runs failed. `memory.peak` includes building the replica fixture, so it is
 an upper bound. Dovecot and Postfix competing for the same CPUs and the
 full workload with reloads and slow clients are in "Workload" below.
 
@@ -684,13 +702,13 @@ of waiting). It is never part of the release bundle; CI's bundle test
 ### Workload
 
 `scripts/edge-workload-test.sh` runs `TestEdgeWorkload`: the real service
-with the largest replica (as in "Throughput tuning", Argon2id at today's
-parameters) in a fresh container with `nuntius-edge`'s Compose budget
+(the replicas of "Throughput tuning", Argon2id at today's parameters) in a
+fresh container with `nuntius-edge`'s Compose budget
 (384 MiB without swap, 2 CPUs at weight 256, pids 128, `GOMAXPROCS=2`,
 read-only, uid 65532, no network), with everything at once: a
 distributed login flood of 16 clients (Dovecot's auth worker limit; half
 with a wrong password) for 10 s and through six higher publications of
-the largest replica, each encoded and loaded under the flood; 80
+the replica, each encoded and loaded under the flood; 80
 slow-header and 8 slow-body clients and 4 idle keep-alive clients on the
 auth socket, 140 idle clients on the map socket, all reconnecting as soon
 as they are cut; a 16 KiB header and a 4097-byte body. It requires
@@ -702,18 +720,21 @@ requests; at most 2 verifications at once and 10 admitted, with
 `queue_full`; no wrong password accepted; maps, the LMTP lookup, loopback
 health and status each answered within 1 s throughout; generation 8
 applied; then five concurrent logins of one user all `ok`; the live heap
-after a full collection at most one replica (8 MiB) above its value
-before the reloads, since the service then holds one applied replica as
-before and a replica kept per reload would add about 7.8 MiB each (a peak
-gate does not see that: the margin absorbs it); and
+after a full collection at most 8 MiB above its value before the reloads,
+since the service then holds one applied replica as before (a peak gate
+does not see a replica kept per reload: the margin absorbs it). Such a
+replica adds about 7.8 MiB with `maximum`, but only 0.35 MiB with `target`,
+so there a hundred more reloads follow the logins before the heap is read; and
 a peak at most 90 % of 384 MiB without an OOM event. The bounds are
 literals in the test and the listeners are Run's own (`authListener`,
 `mapListener`, `healthServer`), so changing a constant or the wiring of
 the service fails it. Variants:
 `collect` (the service's strategy) and `collect-cpu` (the same with
 `TestEdgeCPUCompetitor` spinning two CPUs at weight 1024 on the same two
-CPUs, standing in for busy edge Dovecot and Postfix) must pass; `os`
-(the fallback) is reported.
+CPUs, standing in for busy edge Dovecot and Postfix) must pass with the
+`target` replica; `collect-maximum` (`collect` with the `maximum` replica)
+is reported. `os` (the fallback) runs only when
+`NUNTIUS_EDGE_WORKLOAD_VARIANTS` names it.
 
 Native arm64 (Apple silicon host, Linux container, nproc 10), ranges
 over the runs; the peak includes the test's own clients, the encoding of

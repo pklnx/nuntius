@@ -5,12 +5,10 @@ package edge
 import (
 	"bufio"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -28,19 +26,18 @@ import (
 
 	"github.com/pklnx/nuntius/internal/edgereplica"
 	"github.com/pklnx/nuntius/internal/password"
-	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // TestEdgeWorkload is the native workload of pklnx/nuntius#35 (plan revision
-// 2 of pklnx/nuntius#4, part 3): the real service with the largest replica
-// (100,000 records, Argon2id at today's parameters) under everything at
-// once, inside nuntius-edge's budget. Opt-in, run by
+// 2 of pklnx/nuntius#4, part 3): the real service with a serviceFixture
+// replica (Argon2id at today's parameters) under everything at once, inside nuntius-edge's budget. Opt-in, run by
 // scripts/edge-workload-test.sh in a fresh container with nuntius-edge's
 // limits (384 MiB without swap, 2 CPUs, pids 128, GOMAXPROCS=2):
 //
 //	NUNTIUS_EDGE_WORKLOAD  seconds of the flood before the first reload
 //	NUNTIUS_EDGE_FREE      collect, os or gc, as in TestEdgeThroughput
+//	NUNTIUS_EDGE_REPLICA   target or maximum (serviceFixture)
 //
 // While a distributed login flood (16 clients, Dovecot's auth worker limit,
 // half of them with wrong passwords) runs and six higher publications are
@@ -54,8 +51,8 @@ import (
 // at once and 10 admitted (queue_full > 0), no wrong password accepted,
 // maps, the LMTP lookup, loopback health and status each answered within
 // 1 s throughout, every reload applied, then five concurrent logins of one
-// user all ok, the live heap after the reloads at most one replica above
-// the live heap before them, and under an enforced memory limit a peak at
+// user all ok, the live heap after the reloads at most one replica of the
+// largest size above the live heap before them, and under an enforced memory limit a peak at
 // most 90 % of it without an OOM event. The bounds are literals here, so changing a constant in the
 // service fails this test.
 func TestEdgeWorkload(t *testing.T) {
@@ -70,7 +67,7 @@ func TestEdgeWorkload(t *testing.T) {
 	}
 	limit := readMemoryMax(t)
 	oomBefore := readMemoryEvents(t)
-	f := maximumServiceFixture(t)
+	f, load := serviceFixture(t)
 	f.s.passwords = newPasswordAdmission(cryptoWorkers, free)
 	var active, activeMax atomic.Int64
 	f.s.verify = func(stored string, pw []byte) (bool, error) {
@@ -218,7 +215,7 @@ func TestEdgeWorkload(t *testing.T) {
 			return
 		}
 		for g := uint64(3); g <= 8; g++ {
-			if err := reloadMaximum(f, g); err != nil {
+			if _, err := load(g); err != nil {
 				reloadErr <- fmt.Errorf("generation %d: %w", g, err)
 				return
 			}
@@ -305,13 +302,20 @@ func TestEdgeWorkload(t *testing.T) {
 	fiveClient.CloseIdleConnections()
 	probe.CloseIdleConnections()
 	flood.CloseIdleConnections()
+	// Six target replicas (about 0.35 MiB live each) are too small for the
+	// live heap check below; with a hundred more, one kept per reload shows.
+	for g := uint64(9); g <= 108 && len(f.p.Mailboxes) < 20000; g++ {
+		if _, err := load(g); err != nil {
+			t.Fatalf("generation %d: %v", g, err)
+		}
+	}
 	liveAfter := liveHeap()
 
 	peak := readMemoryPeak(t)
 	oomAfter := readMemoryEvents(t)
 	logins := floodOut.ok.Load() + floodOut.failed.Load()
-	line := fmt.Sprintf("edge_workload arch=%s free=%s gomemlimit_mib=%d elapsed=%s logins=%d logins_per_s=%.2f cpu_per_login=%s ok=%d failed=%d tempfail=%d queue_full=%d active_max=%d admitted_max=%d auth_conns_max=%d map_conns_max=%d slow_header_max=%s slow_body_max=%s idle_auth_max=%s idle_map_max=%s closes_server_idle=%d map_max=%s lmtp_max=%s health_max=%s status_max=%s probes=%d generation=%v five_ok=%d live_before_mib=%.1f live_after_mib=%.1f peak_mib=%.1f limit_mib=%.1f oom_delta=%d",
-		runtime.GOARCH, strategy, debug.SetMemoryLimit(-1)>>20, elapsed.Round(time.Millisecond), logins, float64(logins)/elapsed.Seconds(), (cpu / time.Duration(max(logins, 1))).Round(time.Millisecond),
+	line := fmt.Sprintf("edge_workload arch=%s mailboxes=%d free=%s gomemlimit_mib=%d elapsed=%s logins=%d logins_per_s=%.2f cpu_per_login=%s ok=%d failed=%d tempfail=%d queue_full=%d active_max=%d admitted_max=%d auth_conns_max=%d map_conns_max=%d slow_header_max=%s slow_body_max=%s idle_auth_max=%s idle_map_max=%s closes_server_idle=%d map_max=%s lmtp_max=%s health_max=%s status_max=%s probes=%d generation=%v five_ok=%d live_before_mib=%.1f live_after_mib=%.1f peak_mib=%.1f limit_mib=%.1f oom_delta=%d",
+		runtime.GOARCH, len(f.p.Mailboxes), strategy, debug.SetMemoryLimit(-1)>>20, elapsed.Round(time.Millisecond), logins, float64(logins)/elapsed.Seconds(), (cpu / time.Duration(max(logins, 1))).Round(time.Millisecond),
 		floodOut.ok.Load(), floodOut.failed.Load(), floodOut.tempfail.Load(), counters.QueueFull, activeMax.Load(), admittedMax.Load(), authGauge.max.Load(), mapGauge.max.Load(),
 		authGauge.longest("slow-header"), authGauge.longest("slow-body"), authGauge.longest("idle"), mapGauge.longest(""), counters.ClosesServerIdle,
 		mapMax.Round(time.Microsecond), lmtpMax.Round(time.Microsecond), healthMax.Round(time.Microsecond), statusMax.Round(time.Microsecond), probes, generationOf(st), fiveOK.Load(),
@@ -337,9 +341,9 @@ func TestEdgeWorkload(t *testing.T) {
 	check(mapMax <= time.Second && lmtpMax <= time.Second && healthMax <= time.Second && statusMax <= time.Second, "map, LMTP, health or status above 1 s")
 	check(st.Ready && generationOf(st) == "8", "the six reloads were not all applied")
 	check(fiveOK.Load() == 5, "five concurrent logins of one user")
-	// After the six reloads the service holds one applied replica, as
-	// before them: a replica kept per reload (about 7.8 MiB live each)
-	// would leave the live heap at least one replica's size higher. The
+	// After the reloads the service holds one applied replica, as before
+	// them: a replica kept per reload (six of about 7.8 MiB live, or 106 of
+	// 0.35 MiB) would leave the live heap far above this bound. The
 	// collector under GOMEMLIMIT hides such a leak from the peak.
 	check(liveAfter <= liveBefore+edgereplica.MaxBytes, "live heap after the reloads above the live heap before them plus one replica")
 	if limit > 0 {
@@ -631,27 +635,6 @@ func workloadAuth(ctx context.Context, c *http.Client, user, pw string) (string,
 		return "", fmt.Errorf("auth answer %d %q: %w", response.StatusCode, b, err)
 	}
 	return out.Verdict, nil
-}
-
-// reloadMaximum loads generation g of the maximum replica: the same records
-// and revocations under a higher signed list number.
-func reloadMaximum(f *edgeFixture, g uint64) error {
-	now := f.clock.Now()
-	revoked := make([]pki.Revoked, 1024)
-	for i := range revoked {
-		revoked[i] = pki.Revoked{Serial: big.NewInt(int64(i + 1)), RevokedAt: now, NotAfter: now.Add(pki.LeafLifetime)}
-	}
-	der, err := pki.CreateCRL(f.anchor, int64(g), revoked, now)
-	if err != nil {
-		return err
-	}
-	f.p.Role.StoreClientMaterial = edgereplica.Material{Generation: g, AnchorDER: base64.StdEncoding.EncodeToString(f.anchor.Cert.Raw), CRLDER: base64.StdEncoding.EncodeToString(der)}
-	data, err := edgereplica.Encode(f.id, g, f.p, now)
-	if err != nil {
-		return err
-	}
-	defer clear(data)
-	return f.l.Load(data)
 }
 
 // liveHeap is the heap the last full collection found live.

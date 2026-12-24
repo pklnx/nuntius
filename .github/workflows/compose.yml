@@ -124,17 +124,18 @@ jobs:
           NUNTIUS_EDGE_SOAK: "5"
         run: sh scripts/edge-test.sh
       # Login throughput in nuntius-edge's budget (384 MiB, 2 CPUs, pids
-      # 128), one fresh container per variant (workers, memory release,
-      # GOMEMLIMIT): the production variant must pass, the others are the
-      # figures for edge-service.md, "Throughput tuning".
+      # 128), one fresh container per variant: the production setting must
+      # pass with 500 mailboxes; the run with the largest replica is
+      # reported only (pklnx/nuntius#119).
       - name: Native edge login throughput (384 MiB, 2 CPUs)
         env:
           NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
         run: bash scripts/edge-throughput-test.sh
-      # nuntius-edge's workload in its Compose budget (pklnx/nuntius#35): the
-      # largest replica, a login flood, six reloads, slow and idle clients
-      # at every connection bound; the collect strategy alone and with a CPU
-      # competitor must pass, the os fallback is reported.
+      # nuntius-edge's workload in its Compose budget (pklnx/nuntius#35): a
+      # login flood, six reloads, slow and idle clients at every connection
+      # bound. Alone and with a CPU competitor it must pass with 500
+      # mailboxes; the run with the largest replica is reported only
+      # (pklnx/nuntius#119).
       - name: Native edge workload (384 MiB, 2 CPUs, reloads, slow clients)
         env:
           NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
