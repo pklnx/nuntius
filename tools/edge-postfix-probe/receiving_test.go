@@ -484,15 +484,19 @@ func (r *receiving) noReload(address string) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	// The same file (not a new one): it is mounted.
-	changed := strings.Replace(string(data), "smtpd_banner = ", "smtpd_banner = changed.example.org and ", 1)
-	if err = os.WriteFile(r.mainCF, []byte(changed), 0o644); err != nil { // #nosec G306 -- public configuration
-		r.t.Fatal(err)
+	// The same file (not a new one): it is mounted. On a Mac the container can see
+	// the new text cut off for a moment.
+	write := func(text string) {
+		if err := os.WriteFile(r.mainCF, []byte(text), 0o644); err != nil { // #nosec G306 -- public configuration
+			r.t.Fatal(err)
+		}
+		r.until("the container sees main.cf", func() bool {
+			return r.must("exec", r.post, "cat", "/etc/postfix/main.cf") == strings.TrimSpace(text)
+		})
 	}
+	write(strings.Replace(string(data), "smtpd_banner = ", "smtpd_banner = changed.example.org and ", 1))
 	if got := r.talk(r.client, address, []string{"QUIT"})[0][0]; !strings.HasPrefix(got, "220 changed.example.org ") {
 		r.t.Errorf("greeting after a change without a reload: %q", got)
 	}
-	if err = os.WriteFile(r.mainCF, data, 0o644); err != nil { // #nosec G306 -- public configuration
-		r.t.Fatal(err)
-	}
+	write(string(data))
 }
