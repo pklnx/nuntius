@@ -54,6 +54,20 @@ Store/pool, refuses a stale secret version and keeps cache writes out of source
 revision changes. Two simultaneous publisher instances serialize at the source
 lock: only the first creates G and its lists; the second returns without writing.
 
+Control refuses a change that a publication cannot carry (pklnx/nuntius#131). The limits
+are defined once, in `internal/store/limits.go`; `edgereplica` and `pki` use the same
+constants. A store function that inserts a published row counts after the insert, in its
+own transaction. That transaction holds lock `(9801, 0)`, so two changes cannot both take
+the last place. Changes that add no row are not checked and work above a limit too.
+Control accepts `MaxRows` records, which is `MaxRecords` less 1,024 entries for each of the
+four revocation lists: removing a server is never refused for a limit, and its revocations
+always fit into the record budget. The limit of 1,024 entries for one list is not checked
+beforehand. Neither are the byte limits, 8 MiB for an edge and 12 MiB
+for the source. **An installation can reach the 8 MiB below the record limit with ordinary
+names:** with 20,000 mailboxes (Argon2id hashes), 20,000 aliases with one target each and
+send-as grants, about 75,000 records were published and about 80,000 refused. That is far
+above the target size of 50 mailboxes. `server list` then warns too, but names no limit.
+
 ## Validation and projections
 
 Every source row is checked before selecting joined recipients. Disabled and

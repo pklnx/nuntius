@@ -23,13 +23,13 @@ Raise a limit only when you see that it is reached. Look on the server with the 
 | Mail that waits, free disk | `docker compose exec edge-postfix postqueue -p`, and in the log of `edge-postfix`: `Insufficient system storage` ([Mail that waits](mail.md#mail-that-waits)) |
 | Memory and processes of a container | `docker stats --no-stream`: columns `MEM USAGE / LIMIT` and `PIDS` |
 | A container that ran out of memory | `docker inspect`, below: `true`, or a number of restarts that grows |
-| Mailboxes, aliases, targets of an alias, records | Log of `nuntius` (role control): `desired state not ready`, again and again, about every second. The line has other causes too. See "Stay below these numbers" |
+| Mailboxes, aliases, targets of an alias, records | The command that adds one more is refused and names the limit. `./nuntius server list` warns when data is above a limit already. See "Stay below these numbers" |
 | Password checks | No log line. Many users get temporary login errors at the same time, and `nuntius-edge` uses much CPU in `docker stats` |
 
 ```sh
 docker compose logs --since 24h store-dovecot edge-dovecot | grep process_limit
 docker compose logs --since 24h store-gate edge-gate control-gate | grep 'cap is reached'
-docker compose logs --since 1h nuntius | grep 'desired state not ready' | tail -3
+./nuntius server list
 docker stats --no-stream
 docker inspect -f '{{.Name}} {{.State.OOMKilled}} {{.RestartCount}}' $(docker compose ps -q)
 ```
@@ -125,16 +125,25 @@ After a change on the edge, the same with `edge-dovecot edge-gate`.
 | **Targets of one alias** | **100** |
 | All records together: groups, domains, alias domains, mailboxes, aliases, each target of an alias, send-as addresses, servers, stores, revoked certificates | 100,000 |
 
-**No command refuses a change that goes above them, and one such change stops all
-updates for the whole installation.** An alias for all staff with more than 100 mailboxes
-is enough. Then:
+**A command that would go above them changes nothing**, names the limit and exits 1. A
+change that adds no record always works. Of the 100,000 records control accepts at most
+95,904; the rest is kept for revoked certificates, so that you can always remove a server.
+**Do not plan with the full number:** the edges also take at most 8 MiB, which no command
+checks. With 20,000 mailboxes, 20,000 aliases and very many send-as grants, about 80,000
+records were already too large.
 
-- **At once** no change reaches the edges any more: no new mailbox, no new password. A
-  mailbox that you disable still works there.
-- **After 5 to 6 days every login fails and all mail is put off**, for all users.
-- **How you see it:** control logs `desired state not ready` about every second.
-- **How it ends:** go below the limit again; the line then stops, and logins and mail work
-  again when the edges have the new state. For an alias, remove targets:
+An installation that is too large, or that was above a limit before this check existed,
+cannot be published. Then **no change
+reaches the edges any more, for the whole installation**: no new mailbox, no new
+password, and a mailbox that you disable still works there. **After 5 to 6 days every
+login fails and all mail is put off**, for all users.
+
+- **How you see it:** `./nuntius server list` warns that the servers do not have the latest
+  changes, in both cases. It names an exceeded limit. If the installation is only too
+  large, it names none and points to the log.
+- **How it ends:** go below the limit again, or make the installation smaller. The warning then stops, and logins and mail
+  work again when the edges have the new state. For an alias, remove targets; this also
+  lowers the number of records:
 
 ```sh
 ./nuntius alias list

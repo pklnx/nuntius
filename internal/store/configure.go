@@ -134,6 +134,9 @@ func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfi
 				if err != nil {
 					return a, err
 				}
+				if err := checkLimits(ctx, q, growsRows); err != nil {
+					return a, err
+				}
 				changed = true
 			} else {
 				r := rows[0]

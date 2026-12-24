@@ -35,6 +35,9 @@ func (s *Store) CreateSendAs(ctx context.Context, mailbox, as Address) (SendAs, 
 		if err != nil {
 			return audit{}, err
 		}
+		if err := checkLimits(ctx, q, growsRows); err != nil {
+			return audit{}, err
+		}
 		g = SendAs{ID: row.ID, Mailbox: mailbox, As: as, Active: row.Active, CreatedAt: row.CreatedAt.Time}
 		return audit{object: mailbox.String(), details: map[string]any{"send_as": as.String()}}, nil
 	})
