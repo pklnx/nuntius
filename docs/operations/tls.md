@@ -174,11 +174,15 @@ What it does not cover:
    ```
 
    If `last_error` appears, look into [the table below](#monitor-it). You need not start
-   again: after a correction, `./nuntius tls renew` makes the next try due now.
+   again. Find and correct the cause first, then `./nuntius tls renew` makes the next try
+   due now: Let's Encrypt allows only five failed validations of a name per hour.
 4. [Check it from outside](#check-it-from-outside).
 5. Publish the `caa_record` lines of the status in your DNS. Then no other
    account can get a certificate for these names, not even at Let's Encrypt. After
    a change of the account (`caa_record` shows another number) change them too.
+   Such a record also holds for every name **below** it without a CAA record of its own. If
+   your mail name is the domain itself, `example.org`, it stops the certificates that other
+   services get for `www.example.org`, so do not publish it there without a look at those.
 
 **The renewal comes by itself**, when about a third of the lifetime is left (`next_due` in
 the status). Users notice nothing: open connections stay, and new ones get the new
@@ -225,7 +229,7 @@ After `FAILED` come the messages of openssl:
 - **No connection**: a firewall, or the name leads elsewhere. Many home and
   office networks block port 25 on the way out: if only 25 fails, try from a server
   elsewhere. A computer without IPv6 fails all five with `-6`, and a name without an AAAA
-  record too.
+  record too: then the way over IPv6 is not checked, and you need a computer that has it.
 - **`unable to get local issuer certificate`** (or `unable to verify the first
   certificate`): an imported certificate without its
   intermediate certificates ([import](#import-a-certificate)).
