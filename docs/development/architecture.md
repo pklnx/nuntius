@@ -1926,7 +1926,9 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   50 users on two stores, 25 on each, with 4 IMAP connections each through port 993.
   All 200 wait in IDLE, then all read a mail of 1 MB at the same moment. The
   mailboxes hold only this mail, so a session needs less here than in the table above.
-  "Held" is the memory of the container that the kernel cannot take back.
+  "Held" is the memory of the container that the kernel cannot take back. The
+  figures come from a Mac with OrbStack. In CI `edge-gate` was killed by the same load
+  (pklnx/nuntius#143), so for the gates they are too low.
 
   | Container | Sessions | Held before | All in IDLE | After the mail | One session in IDLE | Processes before, in IDLE |
   |---|---:|---:|---:|---:|---:|---:|
@@ -1936,9 +1938,9 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   | `store-dovecot`, each | 100 | 6 MiB | 209 MiB | 235 MiB | 2.0 MiB | 8, 108 |
 
   `nuntius-edge` checks the login and holds nothing for a session. Its highest value,
-  196 MiB of 384 MiB, comes from two password checks at once. No limit was reached and
-  nothing was killed. Test 29 prints these figures in every CI run, there with page
-  tables and kernel stacks.
+  196 MiB of 384 MiB, comes from two password checks at once. On that Mac no limit
+  was reached and nothing was killed. Test 29 prints these figures in every CI run,
+  there with page tables and kernel stacks.
 - **Without ClamAV** (clamd and freshclam left out) the same server needs
   about 4.9 GiB (4992 MiB, predicted from the limits). Option kept here:
   `ConcurrentDatabaseReload no` saves about 1.2 GiB (upstream) but blocks
