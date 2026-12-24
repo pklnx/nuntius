@@ -5,20 +5,22 @@
 # at weight 256, pids 128, GOMAXPROCS=2, read-only, uid 65532, no network),
 # run in the verified Nuntius image (an ID; nothing is pulled or built).
 #
-# Variants:
+# Variants (the replicas are sized in serviceFixture):
 #   collect      the service's strategy (GOMEMLIMIT 256 MiB, a garbage
-#           collection after each verification); gated
+#           collection after each verification), target replica; gated
 #   collect-cpu  the same with a CPU competitor at weight 1024 on the same two
 #           CPUs (TestEdgeCPUCompetitor, standing in for edge Dovecot and
 #           Postfix); gated
-#   os      the fallback (debug.FreeOSMemory in its place); reported, not
-#           gated
-# Prints one edge_workload line per variant.
+#   collect-maximum  the first with the largest replica (pklnx/nuntius#119)
+#   os      the fallback (debug.FreeOSMemory), target replica; not run by
+#           default
+# A gated variant prints PASS or FAIL. The others are measurements (REPORT)
+# and never stop a PR. Prints one edge_workload line per variant.
 set -euo pipefail
 : "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Nuntius image ID}"
 [[ $NUNTIUS_EDGE_TEST_IMAGE =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'verified image ID required' >&2; exit 1; }
 gated=" collect collect-cpu "
-variants=${NUNTIUS_EDGE_WORKLOAD_VARIANTS:-"collect collect-cpu os"}
+variants=${NUNTIUS_EDGE_WORKLOAD_VARIANTS:-"collect collect-cpu collect-maximum"}
 flood=${NUNTIUS_EDGE_WORKLOAD:-10}
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -41,6 +43,10 @@ echo "edge workload: host=$(uname -m) go=$(go env GOARCH) nproc=$(nproc) flood=$
 failed=0
 for variant in $variants; do
   free=${variant%%-*}
+  replica=target
+  if [ "$variant" = collect-maximum ]; then replica=maximum; fi
+  pass=REPORT fail='REPORT (outside a bound, not gated)'
+  if [[ $gated == *" $variant "* ]]; then pass=PASS fail=FAIL; fi
   pin=()
   if [ "$variant" = collect-cpu ]; then
     pin=(--cpuset-cpus 0,1)
@@ -49,7 +55,7 @@ for variant in $variants; do
   fi
   rc=0
   docker run --name "$name" "${budget[@]}" ${pin[@]+"${pin[@]}"} --cpu-shares 256 -e GOMEMLIMIT=256MiB \
-    -e "NUNTIUS_EDGE_WORKLOAD=$flood" -e "NUNTIUS_EDGE_FREE=$free" "$NUNTIUS_EDGE_TEST_IMAGE" \
+    -e "NUNTIUS_EDGE_WORKLOAD=$flood" -e "NUNTIUS_EDGE_FREE=$free" -e "NUNTIUS_EDGE_REPLICA=$replica" "$NUNTIUS_EDGE_TEST_IMAGE" \
     -test.run '^TestEdgeWorkload$' -test.count=1 -test.timeout=300s -test.v >"$tmp/result.log" 2>&1 || rc=$?
   state=$(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' "$name")
   docker rm -f "$name" >/dev/null
@@ -63,11 +69,11 @@ for variant in $variants; do
   # competitor must still have been spinning at the end (collect-cpu only).
   if [ "$rc" = 0 ] && [ "$state" = 'false 0' ] && [ -n "$line" ] && grep -q '^--- PASS: TestEdgeWorkload ' "$tmp/result.log" &&
     [[ $line =~ \ limit_mib=384\.0\  ]] && [[ $line =~ \ peak_mib=[1-9][0-9]*\.[0-9]\  ]] && { [ "$variant" != collect-cpu ] || [ "$competitor" = true ]; }; then
-    echo "PASS $variant $line"
+    echo "$pass $variant $line"
   else
-    echo "FAIL $variant exit=$rc oom/restarts=[$state] competitor=[${competitor:-none}] ${line:-no result line}"
+    echo "$fail $variant exit=$rc oom/restarts=[$state] competitor=[${competitor:-none}] ${line:-no result line}"
     grep -E '_test.go:[0-9]+: ' "$tmp/result.log" | sed 's/: edge_workload arch=.*//' | head -8 || true
-    if [[ $gated == *" $variant "* ]]; then failed=1; fi
+    if [ "$fail" = FAIL ]; then failed=1; fi
   fi
 done
 exit "$failed"

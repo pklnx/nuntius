@@ -5,17 +5,18 @@
 # (384 MiB without swap, 2 CPUs, pids 128, GOMAXPROCS=2), run in the
 # verified Nuntius image (an ID; nothing is pulled or built into an image).
 #
-# A variant is workers:strategy:GOMEMLIMIT-MiB. The production setting
-# (admission.go: cryptoWorkers, the free function and memoryLimit, which
-# the service sets when GOMEMLIMIT is unset) must pass; the other variants
-# are the comparison the choice rests on and are reported, not gated (gc
-# holds more than two arrays, so it fails by design; pklnx/nuntius#112).
+# A variant is workers:strategy:GOMEMLIMIT-MiB:replica (target or maximum,
+# sized in serviceFixture). The production setting (admission.go:
+# cryptoWorkers, the free function and memoryLimit, which the service sets
+# when GOMEMLIMIT is unset) with the target replica must pass (PASS or
+# FAIL). Every other variant is a measurement (REPORT) and never stops a PR;
+# by default that is the largest replica (pklnx/nuntius#119).
 # Prints one edge_throughput line per variant.
 set -euo pipefail
 : "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Nuntius image ID}"
 [[ $NUNTIUS_EDGE_TEST_IMAGE =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'verified image ID required' >&2; exit 1; }
-production=2:collect:256
-variants=${NUNTIUS_EDGE_TUNING_VARIANTS:-"1:collect:256 2:os:256 2:gc:256 2:collect:256"}
+production=2:collect:256:target
+variants=${NUNTIUS_EDGE_TUNING_VARIANTS:-"$production 2:collect:256:maximum"}
 logins=${NUNTIUS_EDGE_THROUGHPUT:-60}
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -31,12 +32,14 @@ chmod 555 "$tmp/edge-test"
 echo "edge throughput: host=$(uname -m) go=$(go env GOARCH) nproc=$(nproc) logins=$logins"
 failed=0
 for variant in $variants; do
-  IFS=: read -r workers free limit <<<"$variant"
+  IFS=: read -r workers free limit replica <<<"$variant"
+  pass=REPORT fail='REPORT (outside a bound, not gated)'
+  if [ "$variant" = "$production" ]; then pass=PASS fail=FAIL; fi
   rc=0
   docker run --name "$name" --pull never --network none --cap-drop ALL --security-opt no-new-privileges \
     --user 65532:65532 --read-only --memory 384m --memory-swap 384m --cpus 2 --pids-limit 128 \
     --tmpfs /tmp:rw,noexec,nosuid,size=16m,mode=1777 \
-    -e GOMAXPROCS=2 -e "GOMEMLIMIT=${limit}MiB" -e "NUNTIUS_EDGE_THROUGHPUT=$logins" -e "NUNTIUS_EDGE_WORKERS=$workers" -e "NUNTIUS_EDGE_FREE=$free" \
+    -e GOMAXPROCS=2 -e "GOMEMLIMIT=${limit}MiB" -e "NUNTIUS_EDGE_THROUGHPUT=$logins" -e "NUNTIUS_EDGE_WORKERS=$workers" -e "NUNTIUS_EDGE_FREE=$free" -e "NUNTIUS_EDGE_REPLICA=$replica" \
     -v "$tmp/edge-test:/edge-test:ro" --entrypoint /edge-test "$NUNTIUS_EDGE_TEST_IMAGE" \
     -test.run '^TestEdgeThroughput$' -test.count=1 -test.timeout=300s -test.v >"$tmp/result.log" 2>&1 || rc=$?
   state=$(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' "$name")
@@ -46,11 +49,11 @@ for variant in $variants; do
   # 384 MiB limit and a nonzero peak must be in the line.
   if [ "$rc" = 0 ] && [ "$state" = 'false 0' ] && [ -n "$line" ] && grep -q '^--- PASS: TestEdgeThroughput ' "$tmp/result.log" &&
     [[ $line =~ \ limit_mib=384\.0\  ]] && [[ $line =~ \ peak_mib=[1-9][0-9]*\.[0-9]\  ]]; then
-    echo "PASS $variant $line"
+    echo "$pass $variant $line"
   else
-    echo "FAIL $variant exit=$rc oom/restarts=[$state] ${line:-no result line}"
+    echo "$fail $variant exit=$rc oom/restarts=[$state] ${line:-no result line}"
     grep -E '_test.go:[0-9]+:' "$tmp/result.log" | grep -v edge_throughput | head -5 || true
-    if [ "$variant" = "$production" ]; then failed=1; fi
+    if [ "$fail" = FAIL ]; then failed=1; fi
   fi
 done
 exit "$failed"
