@@ -1059,7 +1059,10 @@ the first release, and `breaking` raises the minor version before 1.0),
 writes each row's SBOM and source list and the release's `sources.json`
 and `SOURCES.md`. The `template` job of `compose.yml` starts the bundle with the verified
 images in its own project and enrols it like an operator (test 15b,
-`scripts/agent-enrol-test.sh`).
+`scripts/agent-enrol-test.sh`). Next to it, `scripts/store-only-test.sh` (test 28,
+pklnx/nuntius#45) starts a server with the role store alone as a second Compose project
+in the first one's mesh (`scripts/testdata/store-only`), delivers and logs in through the
+first server's edge, and stops and starts control.
 
 **R1, no network in RUN.** Every row also checks its Dockerfile: every
 RUN of an image Dockerfile carries `--network=none`, except two forms.

@@ -62,7 +62,7 @@ What the agent's log says while it waits (each line comes once until it changes)
 | `not enrolled: control cannot be reached through this server's gate, or it is not the one of the token` | Normal for a moment after a start. If it stays, check `control-gate` and `nuntius`, or make a new token (below) |
 | `control refuses the certificate for the role …`, `control sends bundles for the roles …, but this server has …` | The roles in `server add` and `COMPOSE_PROFILES` differ: "Start the enrolment again" |
 | `control knows this server by another name than …` | The name in `server add` and `NUNTIUS_SERVER_NAME` differ: "Start the enrolment again" |
-| `join_outcome_unknown` | Control refused the token (expired or used before), or its answer was lost: "Start the enrolment again" |
+| `join_outcome_unknown` | Control refused the token (expired, or used before, perhaps by another server), or its answer was lost: "Start the enrolment again" |
 
 Until the agent has sent a token, a new one replaces it:
 `./nuntius server token mail-one`, then step 4.
@@ -72,9 +72,25 @@ can correct both there. An enrolled agent ignores a changed name or other profil
 goes on with what it was enrolled with, and logs an ERROR that names both. It stops
 if the address of the edge gate changes: put the old `NUNTIUS_SUBNET4` back.
 
+### A store on another server
+
+The template alone does not support this yet. It builds the addresses of the mesh
+and of control's gate from the server's own `NUNTIUS_SUBNET4`, so a separate store
+server needs a private network to the first server that the template does not set up,
+and a change to `docker-compose.yml`: its `store-gate` with an address of its own in
+that network and with control's gate there in `--control` and `--mesh-net`. The agent
+needs no change. `scripts/store-only-test.sh` in the source repository tests this
+with two Compose projects on one host.
+
 ### Start the enrolment again
 
 Look at `JOINED` in `./nuntius server list` first.
+
+**Was the token given to two servers?** One token enrols one server. The first one
+joined and works; the second one logs `join_outcome_unknown`, while `JOINED` shows the
+time of the first. Do **not** remove the server or its volumes. Only the second server
+starts again: remove its four `agent-*` volumes as below, set a `NUNTIUS_SERVER_NAME`
+of its own, and begin at step 3 with a `server add` for that name.
 
 **`JOINED` is empty (`-`):** control has not taken the token, so only the agent starts
 again. Remove its four private volumes (with the project name in front, here
@@ -86,8 +102,8 @@ docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-stag
 docker compose up -d --no-build
 ```
 
-**`JOINED` shows a time:** this works only for a server that holds **no mail yet**. The
-commands delete all its volumes.
+**`JOINED` shows a time, and it was this server that joined:** this works only for a
+server that holds **no mail yet**. The commands delete all its volumes.
 
 - **Control runs on this server** (the one-server template): control cannot remove
   itself, so start the installation again. This also deletes the database and the
@@ -98,11 +114,13 @@ commands delete all its volumes.
   ```
 
   Then begin at step 1.
-- **Control runs on another server:** remove the server there with
+- **Control runs on another server** (only with a changed template, see "A store on
+  another server"): remove the server there with
   `./nuntius server remove mail-one`, and run `docker compose down --volumes` on this
   server. Begin at step 1 with a **new name** and other gate addresses: control
   keeps those of a removed server and does not give them out again. The edge gate's
-  address changes with `NUNTIUS_SUBNET4`.
+  address changes with `NUNTIUS_SUBNET4`. In the unchanged template this also changes
+  the address at which the server looks for control.
 
 For a server that holds mail there is no way yet: keep every volume. A rejoin after a
 lost key is planned.
@@ -118,7 +136,10 @@ logins and mail for a store when its last configuration expires
 Back up the four `agent-*` volumes only together, and never put back only some of
 them.
 
-`agent journal recovery required` means a durable identity/list/G/counter or file
+`agent journal recovery required` right after a restart can also mean a **full disk**.
+Check the free space first: once there is some, the agent recovers by itself.
+
+Otherwise `agent journal recovery required` means a durable identity/list/G/counter or file
 invariant failed. Preserve both identity and journal and the role volumes. Do not
 remove markers, reset counters, rewrite a lower control G as a higher value, or
 restore only selected files to make the error disappear. A gate volume that had
@@ -474,7 +495,8 @@ waits.
   `reload refused by the doveadm API …`: the allowlist lacks a command the
   agent needs, or (`the key is not loaded`) Dovecot has not loaded the
   agent's key, typically after `nuntius.conf` was lost while the agent was
-  down. Fix the allowlist or restart that Dovecot; the role stays unhealthy
+  down, or after it was lost and Dovecot restarted. The agent writes the file
+  again. Fix the allowlist or restart that Dovecot once more; the role stays unhealthy
   until Dovecot's next start (a new start clears the cause until it is seen
   again). A refused reload leaves the previous `nuntius.conf` in place.
 - ERROR `the new set was refused; the previous configuration stays`: Dovecot
@@ -485,7 +507,9 @@ waits.
   set the agent had rolled back; the agent moved `nuntius.conf` forward to it.
   Nothing to do.
 - ERROR `the first set was not loaded`: the first set on a new volume did not
-  load; check Dovecot's log. The agent does not reload it again until G
+  load; check Dovecot's log. If only the mounted `dovecot.conf` changed in an update,
+  Compose does not recreate that Dovecot: `docker compose restart store-dovecot` (or
+  `edge-dovecot`) loads it. The agent does not reload it again until G
   changes or the agent restarts; a Dovecot restart that loads it is seen. A
   new G writes and reloads its own set.
 - ERROR `a configuration the agent did not write is loaded`, `an unknown
