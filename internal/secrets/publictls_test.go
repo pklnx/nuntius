@@ -114,7 +114,7 @@ func TestTLSImportPrecommitPreservesAllState(t *testing.T) {
 func TestTLSConfigurationAndImportLifecycle(t *testing.T) {
 	st, c, db := tlsFixture(t)
 	ctx := t.Context()
-	for _, cfg := range []TLSConfiguration{{Mode: "acme", Names: importedConfig().Names, Edges: []int64{101}}, {Mode: "acme", Names: importedConfig().Names, Edges: []int64{101}, AgreeTerms: true}, {Mode: "imported", Names: importedConfig().Names, Edges: []int64{102}}, {Mode: "imported", Names: importedConfig().Names, Edges: []int64{103}}} {
+	for _, cfg := range []TLSConfiguration{{Mode: "acme", Names: importedConfig().Names, Edges: []int64{101}}, {Mode: "acme", Names: importedConfig().Names, Edges: []int64{101}, AgreeTerms: "https://terms.example.org/synthetic-terms.pdf"}, {Mode: "imported", Names: importedConfig().Names, Edges: []int64{102}}, {Mode: "imported", Names: importedConfig().Names, Edges: []int64{103}}} {
 		if ConfigureTLS(ctx, st, c, cfg) == nil {
 			t.Fatal("bad configuration accepted")
 		}
@@ -128,8 +128,9 @@ func TestTLSConfigurationAndImportLifecycle(t *testing.T) {
 	old := tlsState(t, st, c)
 	cfg := importedConfig()
 	cfg.Mode = "acme"
-	cfg.AgreeTerms = true
-	cfg.Terms = &TLSTerms{URL: "https://terms.example.org/synthetic-terms.pdf", AgreedAt: c.now()}
+	cfg.AgreeTerms = "https://terms.example.org/synthetic-terms.pdf"
+	issuer := newFakeIssuer(t, c.now)
+	issuer.terms, c.Issuer = cfg.AgreeTerms, issuer
 	tlsMust(t, ConfigureTLS(ctx, st, c, cfg))
 	current := tlsState(t, st, c)
 	if current.Profile.Mode != "acme" || current.Profile.Epoch != old.Profile.Epoch+1 || current.Profile.Sequence != old.Profile.Sequence+1 || current.Certificate.Version != 1 || current.Profile.TermsURL == nil {

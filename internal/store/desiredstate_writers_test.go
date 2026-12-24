@@ -28,15 +28,15 @@ import (
 func TestDesiredWriterEntryPointInventory(t *testing.T) {
 	// TLSState/TLSDelivery/WalkSecrets/OptionalSecrets/TLSObservations and purpose
 	// checks are bounded reads. AlignTLSContent raises only T, under 9801.
-	// ConfigureTLS/ImportTLS serialize through tlsWrite's9801
+	// ConfigureTLS/ImportTLS/RenewTLS and TLSWorkerSession serialize through tlsWrite's9801
 	// boundary but intentionally do not dirty G: TestPublicTLSKeepsRealBasePublication.
 	// TLS fences/rollback/cancellation have dedicated state-preservation tests.
 	want := map[string][]string{
 		"write":    {"AddMailbox", "ConfigureServer", "CreateAlias", "CreateAliasDomain", "CreateDomain", "CreateGroup", "CreateMailbox", "CreateSendAs", "CreateServer", "CreateStore", "PKIWrite", "PKIWriteChanged", "RenameGroup", "SetDomainActive", "SetSendAsActive", "SetServerRoles", "SetStoreRouting", "SetStoreState", "UpdateAlias", "UpdateAliasDomain", "UpdateMailbox"},
-		"BeginTx":  {"AgentTransaction", "AlignTLSContent", "CreateSecrets", "PKITransaction", "PublicationTransaction", "TLSDelivery", "TLSState", "WalkSecrets", "WithHashLock", "tlsWrite", "write"},
+		"BeginTx":  {"AgentTransaction", "AlignTLSContent", "CreateSecrets", "PKITransaction", "PublicationTransaction", "TLSDelivery", "WalkSecrets", "WithHashLock", "tlsState", "tlsWrite", "write"},
 		"Query":    {"OptionalSecrets", "Secrets", "TLSObservations", "WalkSecrets"},
-		"QueryRow": {"AlignTLSContent", "DesiredPublication", "InstallMasterHash", "Keyring", "MasterHash", "Ping", "Secrets"},
-		"Exec":     {"ConfigureTLS", "CreateSecrets", "ImportTLS", "InstallMasterHash", "ListenCRL", "ListenDesiredState", "LockSecrets", "SetLastExport"},
+		"QueryRow": {"AlignTLSContent", "DesiredPublication", "InstallMasterHash", "Keyring", "LockTLSWorker", "MasterHash", "Ping", "Secrets"},
+		"Exec":     {"ConfigureTLS", "CreateSecrets", "Failed", "ImportTLS", "InstallMasterHash", "Issued", "ListenCRL", "ListenDesiredState", "LockSecrets", "Ordered", "RenewTLS", "Select", "SetLastExport", "exec"},
 	}
 	got := map[string][]string{}
 	entries, err := os.ReadDir(".")
@@ -49,7 +49,14 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
 		must(t, err)
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv == nil || fn.Body == nil {
+			if !ok || fn.Body == nil {
+				continue
+			}
+			// tlsState and tlsWrite take the connection of either session.
+			if fn.Recv == nil {
+				if fn.Name.Name == "tlsState" || fn.Name.Name == "tlsWrite" {
+					got["BeginTx"] = append(got["BeginTx"], fn.Name.Name)
+				}
 				continue
 			}
 			// Connection lifecycle/migration setup is reviewed separately. PKITx is
@@ -62,7 +69,7 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
 				continue
 			}
 			typ, ok := recv.X.(*ast.Ident)
-			if !ok || (typ.Name != "Store" && typ.Name != "SecretsSession") {
+			if !ok || (typ.Name != "Store" && typ.Name != "SecretsSession" && typ.Name != "TLSWorkerSession") {
 				continue
 			}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {

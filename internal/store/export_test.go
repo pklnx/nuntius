@@ -49,8 +49,7 @@ func PoolBounds(s *Store) (max, min, idle int32) {
 	return c.MaxConns, c.MinConns, c.MinIdleConns
 }
 
-// TLSWrite is tlsWrite: the write path that the ACME worker's order changes
-// will use, before that worker exists.
+// TLSWrite is tlsWrite on the connection of a command.
 func (ss *SecretsSession) TLSWrite(ctx context.Context, expected TLSState, fn func(pgx.Tx) error) error {
 	return ss.tlsWrite(ctx, expected, fn)
 }

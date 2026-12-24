@@ -59,11 +59,21 @@ func ParseBundle(bundle []byte, names []string, now time.Time) (*Material, error
 	if err != nil {
 		return nil, err
 	}
-	if now.Before(m.ValidFrom) || !now.Before(m.ValidUntil) {
+	if now.Before(m.ValidFrom) {
+		return nil, &NotYetValidError{From: m.ValidFrom}
+	}
+	if !now.Before(m.ValidUntil) {
 		return nil, ErrInvalid
 	}
 	return m, nil
 }
+
+// NotYetValidError is the one refusal that time alone repairs: everything else
+// about the bundle is in order. It is an ErrInvalid.
+type NotYetValidError struct{ From time.Time }
+
+func (e *NotYetValidError) Error() string { return ErrInvalid.Error() + ": not valid yet" }
+func (e *NotYetValidError) Unwrap() error { return ErrInvalid }
 
 // parseBundle is ParseBundle without the clock.
 func parseBundle(bundle []byte, names []string) (*Material, error) {
