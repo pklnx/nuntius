@@ -152,7 +152,7 @@ func TestSteadyGenerations(t *testing.T) {
 			kicked := map[string][]time.Time{}
 			pass := func() {
 				before := len(d.kicks)
-				w.pass()
+				_ = w.pass()
 				for _, k := range d.kicks[before:] {
 					for _, user := range k.users {
 						kicked[user] = append(kicked[user], w.now)
@@ -252,7 +252,7 @@ func TestUnansweredBatchRepeated(t *testing.T) {
 	// u000 logs in with the new password: not kicked again for the old change.
 	d.Open(at("u000"), "192.0.2.1")
 	sent = nil
-	w.pass()
+	_ = w.pass()
 	if slices.ContainsFunc(sent, func(u []string) bool { return slices.Contains(u, at("u000")) }) {
 		t.Fatal("an answered kick was sent again")
 	}
@@ -260,12 +260,12 @@ func TestUnansweredBatchRepeated(t *testing.T) {
 	w.next()
 	w.edge.load()
 	sent = nil
-	w.pass()
+	_ = w.pass()
 	if !slices.ContainsFunc(sent, func(u []string) bool { return slices.Equal(u, []string{at("u000")}) || slices.Contains(u, at("u000")) }) {
 		t.Fatalf("the newer change of an answered user was not sent: %v", sent)
 	}
 	down = false
-	w.pass()
+	_ = w.pass()
 	if r := w.record(); r.Pass1Through != w.g || r.WaitingSince != 0 || d.stops != 0 {
 		t.Fatalf("not confirmed: %+v, %d stops", r, d.stops)
 	}
@@ -335,7 +335,7 @@ func TestUnconfirmedKickCloses(t *testing.T) {
 			w.serve()
 			c.prepare(d)
 			d.outage = 3
-			w.pass()
+			_ = w.pass()
 			if d.stops != 1 || len(d.Users())+len(d.hidden) != 0 {
 				t.Fatalf("%d stops, sessions %v, hidden %v\n%s", d.stops, d.Users(), d.hidden, w.logs.b.String())
 			}
@@ -349,13 +349,39 @@ func TestUnconfirmedKickCloses(t *testing.T) {
 			d.whoErr, d.procErr, d.kickErr, d.noAnvil = nil, nil, nil, false
 			d.Start()
 			w.now = w.now.Add(2 * kickSpacing)
-			w.pass()
+			_ = w.pass()
 			w.wantDone(name)
 			if d.stops != 1 {
 				t.Fatalf("%d stops", d.stops)
 			}
 		})
 	}
+}
+
+// TestCloseEndsOnlyServed: a forced close does not end the passes of a change
+// that nuntius-edge does not serve yet. Its user can still log in with the old
+// password after the close.
+func TestCloseEndsOnlyServed(t *testing.T) {
+	w := kickWorld(t)
+	d := w.dc[EdgeDovecot]
+	w.revoke(0)
+	w.serve()
+	d.whoErr = dovecotapi.ErrUnavailable
+	w.revoke(1)
+	w.next() // on the volume; nuntius-edge still serves a's change
+	d.whoErr, d.outage = dovecotapi.ErrTooLarge, 3
+	_ = w.pass()
+	if r := w.record(); d.stops != 1 || len(d.Users()) != 0 || r.KickSet == "" {
+		t.Fatalf("%d stops, sessions %v, record %+v", d.stops, d.Users(), r)
+	}
+	d.whoErr = nil
+	d.Open(at("b"), "192.0.2.2")
+	w.edge.load()
+	_ = w.pass()
+	w.wantOpen("b's change is served")
+	w.now = w.now.Add(kickSpacing)
+	_ = w.pass()
+	w.wantDone("both passes")
 }
 
 // once runs f after the first call of that name.
@@ -390,12 +416,12 @@ func TestUnavailableIsNoClose(t *testing.T) {
 			w.revoke(0)
 			w.serve()
 			c.set(d, c.e)
-			w.pass()
+			_ = w.pass()
 			if got := w.a.kickCause(w.a.journal.State().Revocation) != ""; got != c.atOnce || w.record().Pass1Through != 0 {
 				t.Fatalf("reported at once: %v, record %+v", got, w.record())
 			}
 			c.set(d, nil)
-			w.pass()
+			_ = w.pass()
 			w.wantOpen("answered again", "b")
 			if d.stops != 0 || w.record().Pass1Through != w.g || w.a.kickCause(w.a.journal.State().Revocation) != "" {
 				t.Fatalf("%d stops, %+v", d.stops, w.record())
@@ -412,7 +438,7 @@ func TestCloseSpacingKicksFirst(t *testing.T) {
 	d.Open("*", "192.0.2.3")
 	w.revoke(0)
 	w.serve()
-	w.pass()
+	_ = w.pass()
 	if d.stops != 1 {
 		t.Fatalf("%d stops", d.stops)
 	}
@@ -421,19 +447,19 @@ func TestCloseSpacingKicksFirst(t *testing.T) {
 	d.Open(at("c"), "192.0.2.4")
 	w.revoke(1)
 	w.serve()
-	w.pass()
+	_ = w.pass()
 	if d.stops != 1 || slices.Contains(d.Users(), at("b")+" 192.0.2.2") || len(d.Users()) != 2 {
 		t.Fatalf("%d stops, sessions %v", d.stops, d.Users())
 	}
 	if w.control["edge"].Healthy {
 		w.now = w.now.Add(reportInterval)
-		w.pass()
+		_ = w.pass()
 	}
 	if r := w.control["edge"]; r.Healthy || r.ErrorCode != "apply_failed" {
 		t.Fatalf("the open close is not reported: %+v", r)
 	}
 	w.now = w.now.Add(closeSpacing)
-	w.pass()
+	_ = w.pass()
 	if d.stops != 2 || len(d.Users()) != 0 {
 		t.Fatalf("%d stops, sessions %v", d.stops, d.Users())
 	}
@@ -452,7 +478,7 @@ func TestStopRefused(t *testing.T) {
 	w.serve()
 	for range 5 {
 		w.now = w.now.Add(reportInterval)
-		w.pass()
+		_ = w.pass()
 	}
 	if r := w.control["edge"]; d.stops != 1 || r.Healthy || r.ErrorCode != "apply_failed" || w.record().Pass1Through != 0 {
 		t.Fatalf("%d stops, report %+v, record %+v", d.stops, r, w.record())
@@ -462,10 +488,10 @@ func TestStopRefused(t *testing.T) {
 		t.Fatalf("phase %s", got)
 	}
 	d.whoErr, d.stopErr = nil, nil
-	w.pass()
+	_ = w.pass()
 	w.wantOpen("allowed again", "b")
 	w.now = w.now.Add(kickSpacing)
-	w.pass()
+	_ = w.pass()
 	w.wantDone("allowed again")
 }
 
@@ -526,22 +552,22 @@ func TestKicksWhileGateStuck(t *testing.T) {
 	w.gate[EdgeGate] = false
 	w.newG() // never completes
 	d.RestartAnvil()
-	w.pass()
+	_ = w.pass()
 	if d.stops != 1 || len(d.hidden)+len(d.Users()) != 0 {
 		t.Fatalf("%d stops, sessions %v, hidden %v", d.stops, d.Users(), d.hidden)
 	}
 	// The same with an anvil that is fine: a kick, no close.
 	w.gate[EdgeGate] = true
-	w.pass()
+	_ = w.pass()
 	w.edge.load()
-	w.pass()
+	_ = w.pass()
 	d.Open(at("c"), "192.0.2.3")
 	d.Open(at("b"), "192.0.2.2")
 	w.revoke(2)
 	w.serve()
 	w.gate[EdgeGate] = false
 	w.newG()
-	w.pass()
+	_ = w.pass()
 	w.wantOpen("a kick behind a stuck gate", "b")
 	if d.stops != 1 {
 		t.Fatalf("%d stops", d.stops)
@@ -562,7 +588,7 @@ func TestKicksWhileSetChangeOpen(t *testing.T) {
 			w.revoke(0)
 			d.hold = true // the reload is sent, not loaded
 			w.newG()
-			w.pass()
+			_ = w.pass()
 			before := w.a.journal.State().Dovecot[EdgeDovecot]
 			if before.Phase == PhaseObserved && before.FailedSet == 0 {
 				t.Fatalf("no open change: %+v", before)
@@ -617,13 +643,13 @@ func TestKickPassStops(t *testing.T) {
 					w.serve()
 				}
 				w.crashAt = step
-				w.pass()
+				_ = w.pass()
 				if w.crashed == "" {
 					t.Fatal("the step was not reached")
 				}
 				w.reopen()
 				for range 4 {
-					w.pass()
+					_ = w.pass()
 					w.now = w.now.Add(kickSpacing)
 				}
 				w.wantOpen("after the stop", "b")
@@ -656,9 +682,9 @@ func TestKicksOverdue(t *testing.T) {
 			begin, unhealthy := w.now, time.Duration(0)
 			for w.now.Before(begin.Add(limit + 2*reportInterval)) {
 				w.newG()
-				w.pass()
+				_ = w.pass()
 				w.edge.load()
-				w.pass()
+				_ = w.pass()
 				if r := w.control["edge"]; r.ErrorCode == "apply_failed" && unhealthy == 0 {
 					unhealthy = w.now.Sub(begin)
 				}
@@ -676,7 +702,7 @@ func TestKicksOverdue(t *testing.T) {
 			d.kickErr = nil
 			for range 3 {
 				w.now = w.now.Add(kickSpacing)
-				w.pass()
+				_ = w.pass()
 			}
 			w.wantDone("answered")
 			w.wantOpen("answered", "b")
@@ -696,14 +722,14 @@ func TestKickClockSetBack(t *testing.T) {
 			if !second {
 				d.kickErr = dovecotapi.ErrUnavailable
 			}
-			w.pass()
+			_ = w.pass()
 			w.now = w.now.Add(-time.Hour)
-			w.pass()
+			_ = w.pass()
 			r := w.record()
 			if second {
 				d.Open(at("a"), "192.0.2.1")
 				w.now = w.now.Add(kickSpacing)
-				w.pass()
+				_ = w.pass()
 				if r.ClosingSince != w.now.Add(-kickSpacing).Unix() {
 					t.Fatalf("the closing time stays in the future: %+v", r)
 				}
@@ -711,7 +737,7 @@ func TestKickClockSetBack(t *testing.T) {
 				return
 			}
 			w.now = w.now.Add(kickOverdue)
-			w.pass()
+			_ = w.pass()
 			if r := w.control["edge"]; r.ErrorCode != "apply_failed" {
 				t.Fatalf("not overdue: %+v, record %+v", r, w.record())
 			}
