@@ -271,6 +271,12 @@ There are two replicas (`serviceFixture`, pklnx/nuntius#119), here and in
 | `target` | 500 | 500 | 64 | must pass: the target size of 50 active mailboxes, ten times over |
 | `maximum` | 20,000 | 20,000 | 1,024 | reported only: the largest replica the service accepts (100,000 records) |
 
+The slowest login must stay within 5 s, the service's longest wait for a
+worker. On a slow machine the bound is 20 times one Argon2id computation alone
+(`argon2id_alone`, measured before and after with fixed parameters), if that is
+longer; `login_bound` in the line says which bound applied. Normally a login
+takes about 5 of them, 0.7 s.
+
 A variant that must pass prints `PASS` or `FAIL`; the others print `REPORT`
 and never stop a PR. That the service accepts the largest replica and
 refuses a larger one stays a test that must pass
@@ -481,7 +487,7 @@ tini, the listen address in `NUNTIUS_DOVECOT_LISTEN` (`listen =
 $ENV:NUNTIUS_DOVECOT_LISTEN` with `import_environment`, so a reload keeps
 it), tmpfs `/run/dovecot` (0:0 0755, `nosuid,nodev,noexec`, 32 MiB, about
 2.2 MB per configuration generation) and `/tmp` (8 MiB), `edge-vmail` and
-`edge-auth-http` read-only, the tmpfs volume `edge-dovecot-api` for the agent's
+`edge-auth-http` read-only, the agent's `edge-dovecot` read-only, the tmpfs volume `edge-dovecot-api` for the agent's
 doveadm socket (0:2528 0750, `nosuid,nodev,noexec`, pklnx/nuntius#44), and the two
 `configs:` (`dovecot.conf`, `nuntius.lua`) only. The health probe drops to nobody (`setpriv
 --reuid=65534`) before it connects. Binding 24 and 143 needs no
@@ -657,18 +663,19 @@ processes' authentication requests); a defect in one of them gives uid
 permitted` and changes nothing, one with anvil's pid restarts anvil.
 
 Edge Dovecot and Postfix depend on `nuntius-edge` with `service_started`
-and never wait for its health. Until the agent of pklnx/nuntius#2 writes
+and never wait for its health. Until the agent is enrolled and writes
 the identity and replica, `nuntius-edge` waits (status `waiting`), every
 lookup is temporary and its healthcheck fails, so `docker compose up
 --wait` with the edge profile fails. `scripts/edge-bootstrap-test.sh`
 is the tests' stand-in for the agent: it writes a synthetic signed
 replica into `edge-replica` from a disposable container with the agent's
-future access (uid 65532, `edge-replica` read-write, `edge-status`
+access (uid 65532, `edge-replica` read-write, `edge-status`
 read-only, no network, no capability) and waits for `ready` and for
 Docker's `healthy` (the check runs every second in the 60 s start period,
 then every 60 s, and `up --wait` refuses an unhealthy container instead
-of waiting). It is never part of the release bundle; CI's bundle test
-(15b) runs it from the checkout.
+of waiting). It is never part of the release bundle, and it refuses a server
+whose agent has sent a join. CI's bundle test (15b) enrols the real agent
+instead (`scripts/agent-enrol-test.sh`).
 
 `scripts/compose-test.sh` checks the service in the template:
 
@@ -763,7 +770,7 @@ production-cost Argon2id hashes (`edge-probe -mode init-local
 -argon2id`; the writer hashes each distinct password once and returns
 each 64 MiB array before the next, peak 68–70 MiB in its 128 MiB
 container) and `nuntius-dovecot` with the production `dovecot.conf` in
-`edge-dovecot`'s runtime and limits (256 MiB, pids 128; "Privileges"). After one LMTP
+`edge-dovecot`'s runtime and limits (384 MiB, pids 200; "Privileges"). After one LMTP
 lookup, for 30 s, 40 real IMAP connections log in and stay open (served
 by the `process_min_avail` `imap-login` processes, up to 64 connections
 each), one probe process floods Dovecot's
@@ -792,7 +799,7 @@ instead of loosening the bound:
   lookups queued for it about 2 s, and an `imap-login` that cannot start
   drops its connection. The first version of this test drove the flood
   with 16 concurrent `docker exec doveadm` calls, whose runtime threads
-  counted against the 128 pids; that caused the 2.1 s RCPT outlier and
+  counted against the 128 pids of that time; that caused the 2.1 s RCPT outlier and
   CI's `imap-login` fork failure.
 - Dovecot's auth process learns the auth workers' process limit from its
   first worker. A burst of more concurrent requests than the limit,

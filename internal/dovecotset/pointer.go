@@ -39,6 +39,12 @@ type Pointer struct {
 // written only into nuntius.conf (plan, design 1).
 func NewAPIKey() (string, error) { return randomHex(32) }
 
+// StartKey is the doveadm API key in the deployed dovecot.conf of both roles. It
+// holds only while Dovecot has not loaded a nuntius.conf, so that the agent can
+// ask a Dovecot that started before its first set to load it. It is no secret:
+// the socket's directory admits only the agent.
+var StartKey = strings.Repeat("0", 64)
+
 // NewMarker returns a fresh marker T: 128 random bits in hex.
 func NewMarker() (string, error) { return randomHex(16) }
 

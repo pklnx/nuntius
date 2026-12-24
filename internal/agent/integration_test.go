@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -41,9 +42,13 @@ func must(t testing.TB, e error) {
 	}
 }
 func ownDir(t testing.TB) string { t.Helper(); p := t.TempDir(); must(t, os.Chmod(p, 0700)); return p }
+
+// fixtureGate stands for the gate of every role.
+var fixtureGate = netip.MustParseAddr("10.2.0.20")
+
 func configFixture(t testing.TB, roles []string) Config {
 	t.Helper()
-	c := Config{Name: "server-one", Roles: roles, Gates: []netip.Addr{netip.MustParseAddr("10.2.0.20")}, Private: []netip.Prefix{netip.MustParsePrefix("10.2.0.0/24")}, Mesh: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/24")}, EdgeGateIP: "10.2.0.20", IdentityDir: ownDir(t), JournalDir: ownDir(t), StagingDir: ownDir(t), Volumes: map[Volume]string{}, Status: map[Volume]string{}, Release: "dev"}
+	c := Config{Name: "server-one", Roles: roles, Gates: map[string]netip.Addr{"control": fixtureGate, "edge": fixtureGate, "store": fixtureGate}, Private: []netip.Prefix{netip.MustParsePrefix("10.2.0.0/24")}, Mesh: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/24")}, EdgeGateIP: "10.2.0.20", IdentityDir: ownDir(t), JournalDir: ownDir(t), StagingDir: ownDir(t), Volumes: map[Volume]string{}, Status: map[Volume]string{}, Release: "dev"}
 	for _, v := range c.requiredVolumes() {
 		p := ownDir(t)
 		if v == EdgeDovecot || v == StoreDovecot {
@@ -111,6 +116,12 @@ func loopback(t testing.TB) netip.Addr {
 }
 func newProducerFixture(t testing.TB, streams ...*nativeStreams) *producerFixture {
 	t.Helper()
+	return newRoleFixture(t, []string{"control", "edge", "store"}, streams...)
+}
+
+// newRoleFixture is a producer fixture whose server has other roles on control.
+func newRoleFixture(t testing.TB, roles []string, streams ...*nativeStreams) *producerFixture {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &producerFixture{t: t, ctx: ctx, cancel: cancel, cfg: configFixture(t, []string{"control", "edge", "store"}), clock: &fixtureClock{}, gates: map[Volume]*gate.Gate{}, started: map[Volume]*atomic.Uint32{}, logs: make(chan struct{}, 128)}
 	f.clock.seconds.Store(time.Now().Unix())
@@ -126,15 +137,26 @@ func newProducerFixture(t testing.TB, streams ...*nativeStreams) *producerFixtur
 	boot, e := secrets.Bootstrap(ctx, f.st, f.sec)
 	must(t, e)
 	f.kr = boot.Keyring
-	token, e := join.AddServer(ctx, f.st, f.kr.Anchor(pki.AnchorService).Cert, f.cfg.Name, f.cfg.Roles, join.DefaultTTL, joinNow)
+	token, e := join.AddServer(ctx, f.st, f.kr.Anchor(pki.AnchorService).Cert, f.cfg.Name, roles, join.DefaultTTL, joinNow)
 	must(t, e)
-	must(t, f.st.ConfigureServer(ctx, f.cfg.Name, store.DesiredConfig{EdgeIPv4: netip.MustParseAddr(f.cfg.EdgeGateIP), StoreIPv4: netip.MustParseAddr("10.8.0.30"), Mesh: f.cfg.Mesh, EdgePrivate: f.cfg.Private}))
-	rows, e := f.st.ListStores(ctx)
-	must(t, e)
-	if len(rows) != 1 {
-		t.Fatal("store allocation")
+	desired := store.DesiredConfig{Mesh: f.cfg.Mesh, EdgePrivate: f.cfg.Private}
+	if slices.Contains(roles, "edge") {
+		desired.EdgeIPv4 = netip.MustParseAddr(f.cfg.EdgeGateIP)
 	}
-	f.storeID = rows[0].ID
+	if slices.Contains(roles, "store") {
+		desired.StoreIPv4 = netip.MustParseAddr("10.8.0.30")
+	}
+	if desired.EdgeIPv4.IsValid() || desired.StoreIPv4.IsValid() {
+		must(t, f.st.ConfigureServer(ctx, f.cfg.Name, desired))
+	}
+	if desired.StoreIPv4.IsValid() {
+		rows, e := f.st.ListStores(ctx)
+		must(t, e)
+		if len(rows) != 1 {
+			t.Fatal("store allocation")
+		}
+		f.storeID = rows[0].ID
+	}
 	tokenDir := ownDir(t)
 	f.cfg.TokenFile = filepath.Join(tokenDir, "token")
 	must(t, os.WriteFile(f.cfg.TokenFile, []byte(token.String()), 0600))
@@ -179,7 +201,7 @@ func newProducerFixture(t testing.TB, streams ...*nativeStreams) *producerFixtur
 	f.startGate(StoreGate, gate.Config{Role: gate.RoleStore, Mesh: []netip.Addr{loopback(t)}, Private: []netip.Addr{loopback(t)}, Target: loopback(t), Control: control, MeshNet: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, Dir: f.cfg.Volumes[StoreGate], StatusDir: f.cfg.Status[StoreGate], MaxConns: 32})
 	opt := Options{Now: f.clock.Now, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 		dest, e := netip.ParseAddrPort(address)
-		if e != nil || dest.Addr() != f.cfg.Gates[0] || (dest.Port() != 7400 && dest.Port() != 7401) {
+		if e != nil || dest.Addr() != fixtureGate || (dest.Port() != 7400 && dest.Port() != 7401) {
 			return nil, errors.New("nonlocal gate destination")
 		}
 		f.calls.Add(1)

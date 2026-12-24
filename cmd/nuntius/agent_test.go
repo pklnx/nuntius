@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/pklnx/nuntius/internal/agent"
+	"github.com/pklnx/nuntius/internal/join"
 )
 
 func TestAgentCommandIndependentConfiguration(t *testing.T) {
@@ -64,7 +66,7 @@ func TestAgentCommandRuntimeClamp(t *testing.T) {
 			cmd.SetErr(&out)
 			// Missing owned identity makes Open refuse before any network work;
 			// the ordinary CLI path must already have applied its runtime ceiling.
-			cmd.SetArgs([]string{"agent", "--name", "runtime-one", "--roles", "control", "--gates", "10.20.0.2", "--private-net", "10.20.0.0/24", "--identity-dir", filepath.Join(t.TempDir(), "missing")})
+			cmd.SetArgs([]string{"agent", "--name", "runtime-one", "--roles", "control", "--gates", "control=10.20.0.2", "--private-net", "10.20.0.0/24", "--identity-dir", filepath.Join(t.TempDir(), "missing")})
 			if e := cmd.Execute(); !errors.Is(e, agent.ErrRecovery) {
 				t.Fatalf("expected private identity refusal after configuration: %v", e)
 			}
@@ -77,5 +79,44 @@ func TestAgentCommandRuntimeClamp(t *testing.T) {
 				t.Fatal("actual runtime marker missing", out.String())
 			}
 		})
+	}
+}
+
+// TestAgentTokenCommand: the token comes from stdin only, and neither the
+// command line nor its output ever holds it.
+func TestAgentTokenCommand(t *testing.T) {
+	dirs := [2]string{t.TempDir(), t.TempDir()}
+	for _, d := range dirs {
+		if e := os.Chmod(d, 0700); e != nil { // #nosec G302 -- a private directory.
+			t.Fatal(e)
+		}
+	}
+	file := filepath.Join(dirs[1], "token")
+	run := func(stdin string, args ...string) (string, error) {
+		cmd := newRootCmd(options{stdin: strings.NewReader(stdin)})
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append([]string{"agent", "token", "--identity-dir", dirs[0], "--token-file", file}, args...))
+		e := cmd.Execute()
+		return out.String(), e
+	}
+	token := join.Token{ID: [16]byte{1}, Secret: [32]byte{2}, Pin: [32]byte{3}}.String()
+	if out, e := run("not-a-token\n"); !errors.Is(e, agent.ErrToken) || strings.Contains(out+e.Error(), "not-a-token") {
+		t.Fatal("bad form: ", e, out)
+	}
+	if _, e := run("", token); e == nil {
+		t.Fatal("a token in argv was accepted")
+	}
+	if _, e := os.Stat(file); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("a refused call wrote the file: ", e)
+	}
+	out, e := run(token + "\n")
+	if e != nil || strings.Contains(out, token) {
+		t.Fatal(e, out)
+	}
+	raw, e := os.ReadFile(file) // #nosec G304 -- the test's own directory.
+	if e != nil || strings.TrimSpace(string(raw)) != token {
+		t.Fatal("token not stored", e)
 	}
 }

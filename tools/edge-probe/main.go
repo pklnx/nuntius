@@ -44,7 +44,7 @@ type settings struct {
 
 func main() {
 	var s settings
-	flag.StringVar(&s.mode, "mode", "", "init-ipc, init-local, health, status, counters, sasl, sasl-flood, cgroup, boundary, identities, imap-hold, imap-keep, lmtp-latency, auth-flood or relay (synthetic fixtures only)")
+	flag.StringVar(&s.mode, "mode", "", "init-ipc, init-local, health, status, counters, sasl, sasl-flood, cgroup, boundary, identities, imap-hold, imap-keep, lmtp-latency, auth-flood, relay (synthetic fixtures only) or unjoined")
 	flag.StringVar(&s.dir, "dir", "/var/lib/nuntius-edge", "owned private directory (replica or socket parent)")
 	flag.StringVar(&s.dirMode, "dir-mode", "0750", "init-ipc: socket parent mode, 0750 (auth, maps) or 0700 (status)")
 	flag.StringVar(&s.edgeIP, "edge-gate-ip", "172.30.1.2", "configured private edge-gate IPv4")
@@ -107,6 +107,8 @@ func run(s settings) error {
 		return imapKeep(s)
 	case "relay":
 		return relay(s)
+	case "unjoined":
+		return unjoined(s.dir)
 	case "lmtp-latency":
 		return lmtpLatency(s)
 	case "auth-flood":
@@ -126,6 +128,27 @@ func initIPC(s settings) error {
 		return fmt.Errorf("socket parent group: %w", err)
 	}
 	return os.Chmod(s.dir, os.FileMode(mode)) // #nosec G302 -- owner and group only, never world.
+}
+
+// unjoined refuses an agent identity whose join was sent. An agent that only
+// waits has stored at most a name, which does not count. The two fields are all
+// it takes from the file, and it prints nothing of it.
+func unjoined(dir string) error {
+	raw, err := os.ReadFile(filepath.Join(dir, "identity.json")) // #nosec G304 -- the mounted agent-identity volume.
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	var state struct {
+		ServerID int64 `json:"server_id"`
+		JoinSent bool  `json:"join_sent"`
+	}
+	if err != nil || json.Unmarshal(raw, &state) != nil {
+		return errors.New("agent identity unreadable")
+	}
+	if state.ServerID != 0 || state.JoinSent {
+		return errors.New("this server is enrolled: its agent writes the replica, synthetic records would replace it")
+	}
+	return nil
 }
 
 func pointer[T any](v T) *T { return &v }

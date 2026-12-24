@@ -398,7 +398,9 @@ func (p *apply) loadedTarget(ctx context.Context, g dovecotapi.Greeting) error {
 			case d.act == actClose:
 				return p.closeLoaded(ctx, d)
 			}
-			p.rec.CloseNeed = false // the kicks and the reload did what an earlier close did not
+			if d.act == actObserve {
+				p.rec.CloseNeed = false // the kicks and the reload did what an earlier close did not
+			}
 		}
 	}
 	return p.observed(g, newStart)

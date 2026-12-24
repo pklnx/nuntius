@@ -1,15 +1,16 @@
 #!/bin/bash
 # Test-only provisioning of nuntius-edge (pklnx/nuntius#35). Until the agent
-# (pklnx/nuntius#2) writes the edge's identity and replica, nuntius-edge in a
+# is enrolled and writes the edge's identity and replica, nuntius-edge in a
 # started template waits: status `waiting`, health 503, so Docker shows it
 # unhealthy and `up --wait` fails. This writes a synthetic signed replica
 # (tools/edge-probe init-local; all records synthetic) into the project's
 # edge-replica volume with the agent's access (uid 65532, edge-replica
 # read-write, edge-status read-only) and waits for `ready`. It is never
-# shipped in the release bundle.
+# shipped in the release bundle, and it refuses an enrolled server. A real
+# server is enrolled instead (docs/operations/agent.md).
 #
-# Sourced by scripts/compose-edge-test.sh, or run from a template or an
-# extracted bundle directory (CI test 15b), which it then starts:
+# Sourced by scripts/compose-edge-test.sh, or run from a template directory with
+# synthetic data only, which it then starts:
 #
 #   bash <checkout>/scripts/edge-bootstrap-test.sh <compose project>
 #
@@ -62,6 +63,17 @@ edge_agent() {
 		"$edge_image" "$@"
 }
 
+# edge_unjoined: fails if the project's agent has sent a join. The probe reads
+# only that from agent-identity, mounted read-only.
+edge_unjoined() {
+	timeout 60 docker run --rm --pull never --network none --cap-drop ALL \
+		--security-opt no-new-privileges:true --user 65532:65532 --read-only \
+		--memory 64m --pids-limit 32 --entrypoint /edge-probe \
+		-v "$edge_tmp/edge-probe:/edge-probe:ro" \
+		--mount "type=volume,src=${edge_project}_agent-identity,dst=/identity,readonly,volume-nocopy" \
+		"$edge_image" -mode unjoined -dir /identity
+}
+
 # edge_provision <generation> [-stale]: writes the synthetic identity and
 # signed replica of that generation.
 edge_provision() {
@@ -95,6 +107,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 	trap 'rc=$?; edge_bootstrap_cleanup; exit "$rc"' EXIT
 	edge_bootstrap_prepare "$(cd "$(dirname "$0")/.." && pwd)" "$1"
 	docker compose -p "$1" up -d --no-build --pull never
+	edge_unjoined
 	edge_status waiting 0
 	edge_provision 1
 	edge_status ready 1

@@ -112,19 +112,24 @@ gate_status() {
    -mode status-denied -address /status/status.sock || return 1
  fi
 }
+# gate_limit <service>: 32 MiB, and 64 MiB for the edge's, which relays both
+# legs (measured peak 41 MB).
+gate_limit() { if [ "$1" = edge-gate ]; then echo 67108864; else echo 33554432; fi; }
 gate_mounts() {
- local s c expected got v mounted_by other modes trusted
+ local s c expected got v mounted_by other modes trusted limit
  echo '---- test 18: gates and read-only mounts'
  for s in control-gate store-gate edge-gate; do
   c=$(container "$s")
   got=$(docker inspect "$c" | jq -r '.[0] | [.Config.User,.HostConfig.ReadonlyRootfs,.HostConfig.Memory,.HostConfig.PidsLimit,((.HostConfig.CapAdd // [])|length),(.Config.Env|index("GOMAXPROCS=2")!=null),(.Config.Env|index("GOMEMLIMIT=24MiB")!=null)] | @tsv')
-  expected=$'65532:65532\ttrue\t33554432\t64\t0\ttrue\ttrue'
-  [ "$got" = "$expected" ] && pass "test 18: $s uid/read-only/32MiB/pids64/caps/GOMAXPROCS/GOMEMLIMIT" || fail "test 18: $s constraints [$got], want [$expected]"
+  limit=$(gate_limit "$s")
+  expected=$'65532:65532\ttrue\t'$limit$'\t64\t0\ttrue\ttrue'
+  [ "$got" = "$expected" ] && pass "test 18: $s uid/read-only/$((limit / 1048576))MiB/pids64/caps/GOMAXPROCS/GOMEMLIMIT" || fail "test 18: $s constraints [$got], want [$expected]"
   v="${project}_${s}-pki"; mounted_by=""
   for other in "${expected_services[@]}" "${oneshot_services[@]}"; do
    if docker inspect "$(container "$other")" | jq -e --arg v "$v" '.[0].Mounts[]|select(.Name==$v)' >/dev/null; then mounted_by+="$other "; fi
   done
-  expected="$s ";[ "$s" != control-gate ] || expected='nuntius control-gate '
+  # Only the agent writes the edge's and the store's (test 24: read-write).
+  expected="$s agent ";[ "$s" != control-gate ] || expected='nuntius control-gate '
   [ "$mounted_by" = "$expected" ] || fail "test 18: $v mounted by [$mounted_by], want [$expected]"
   got=$(docker inspect "$c" | jq -r --arg v "$v" '.[0].Mounts[]|select(.Name==$v)|"\(.Destination) \(.RW)"')
   expected='/var/lib/nuntius/gate false';[ "$s" != control-gate ] || expected='/var/lib/nuntius/control-gate false'
@@ -135,7 +140,8 @@ gate_mounts() {
   for other in "${expected_services[@]}" "${oneshot_services[@]}"; do
    if docker inspect "$(container "$other")" | jq -e --arg v "$v" '.[0].Mounts[]|select(.Name==$v)' >/dev/null; then mounted_by+="$other "; fi
   done
-  [ "$mounted_by" = "$s " ] || fail "test 18: status $v mounted by [$mounted_by], want [$s ]"
+  expected="$s agent ";[ "$s" != control-gate ] || expected='control-gate '
+  [ "$mounted_by" = "$expected" ] || fail "test 18: status $v mounted by [$mounted_by], want [$expected]"
   got=$(docker inspect "$c" | jq -r --arg v "$v" '.[0].Mounts[]|select(.Name==$v)|"\(.Destination) \(.RW)"')
   [ "$got" = '/var/lib/nuntius/gate-status true' ] || fail "test 18: status mount [$got]"
   modes=$(helper --network none --user 65532:65532 --entrypoint stat -v "$v:/g:ro" "$helper_image" -c '%a %u' /g /g/status.sock)
@@ -199,7 +205,7 @@ gate_resources() {
    echo "gate CPU cumulative work usec=$((cpu_after-cpu_before)) role=$role mode=$mode arch=$(uname -m)"
    echo "gate measurement arch=$(uname -m) role=$role mode=$mode sessions=$count baseline_bytes=$baseline memory.peak=$peak incremental_KiB_per_session=$(((peak-baseline)/count/1024))"
    docker stats --no-stream --format 'gate CPU {{.Name}} {{.CPUPerc}} memory={{.MemUsage}} pids={{.PIDs}}' "$(container control-gate)" "$(container store-gate)" "$(container edge-gate)"
-   [ "$peak" -lt 33554432 ] || fail "test 19: $role $mode memory.peak=$peak exceeds 32MiB"
+   [ "$peak" -lt "$(gate_limit "$role-gate")" ] || fail "test 19: $role $mode memory.peak=$peak reaches the limit"
   else
    fail "test 19: $mode load did not become ready"
    echo "failed workload cgroup diagnostics role=$role mode=$mode path=$cg"

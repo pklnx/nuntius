@@ -608,7 +608,7 @@ func TestPublicTLSReportInterval(t *testing.T) {
 }
 
 func TestPublicTLSFlags(t *testing.T) {
-	base := []string{"--name", "mail-one", "--roles", "edge", "--gates", "172.29.2.20", "--private-net", "172.29.1.0/24,172.29.2.0/24", "--mesh-net", "172.29.8.0/24", "--edge-gate-ipv4", "172.29.2.20"}
+	base := []string{"--name", "mail-one", "--roles", "edge", "--gates", "edge=172.29.2.20", "--private-net", "172.29.1.0/24,172.29.2.0/24", "--mesh-net", "172.29.8.0/24", "--edge-gate-ipv4", "172.29.2.20"}
 	c, e := ParseFlags(base, "dev")
 	must(t, e)
 	if c.Volumes[EdgeACME] != "/var/lib/nuntius/edge-acme" || c.Status[EdgeACME] != "/run/nuntius-acme-status" {

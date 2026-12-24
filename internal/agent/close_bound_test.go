@@ -469,6 +469,91 @@ func TestNeedCloseWithoutEffect(t *testing.T) {
 	}
 }
 
+// TestNeedCloseBeforeNewSet: the case above, but a new G with a normal set comes
+// before the repeated close. That set would wait for the session the close must
+// end; so the close goes first, the role stays unhealthy until then, and the
+// set follows.
+func TestNeedCloseBeforeNewSet(t *testing.T) {
+	f, pki := needFixture(t)
+	f.dc.OpenOld("old@example.test", "192.0.2.1")
+	f.dc.stopLost = true
+	f.once("stop", func() { f.dc.loadConf(f.pointer()) })
+	_, _, err := f.needClose(pki)
+	must(t, err)
+	f.dc.stopLost = false
+	m, tr, err := f.nextNeed(pki)
+	must(t, err)
+	if r := f.requireObserved("within the spacing"); f.dc.stops != 1 || f.status().Healthy || !r.CloseNeed || r.Set != 2 || len(f.dc.sessions) == 0 {
+		t.Fatalf("within the spacing: %d stops, %+v, %+v", f.dc.stops, f.status(), r)
+	}
+	f.now = f.now.Add(closeSpacing)
+	must(t, f.run(m, tr))
+	if r := f.requireObserved("closed first"); f.dc.stops != 2 || r.CloseNeed || r.Set != 2 || len(f.dc.sessions) != 0 {
+		t.Fatalf("closed first: %d stops, %+v, %d sessions", f.dc.stops, r, len(f.dc.sessions))
+	}
+	f.now = f.now.Add(closeSlowSpacing)
+	must(t, f.run(m, tr))
+	if r := f.requireObserved("the new set"); f.dc.stops != 2 || r.Set != 3 || !f.status().Healthy {
+		t.Fatalf("the new set: %d stops, %+v, %+v", f.dc.stops, r, f.status())
+	}
+}
+
+// TestNeedCloseKeptWhileRefused: a need close without effect is open and the
+// next stop was refused. The kicks of the need reload then work, but anvil
+// restarts before the check after it, so nobody knows what is left. The refused
+// stop holds that close back; it must stay open and come once stops work.
+func TestNeedCloseKeptWhileRefused(t *testing.T) {
+	f, pki := needFixture(t)
+	f.dc.OpenOld("old@example.test", "192.0.2.1")
+	f.dc.stopLost = true
+	m, tr, err := f.needClose(pki)
+	must(t, err)
+	f.now = f.now.Add(closeSpacing)
+	f.dc.stopLost, f.dc.stopErr, f.dc.whoErr = false, errRefused, dovecotapi.ErrTooLarge
+	must(t, f.run(m, tr))
+	if r := f.rec(); f.dc.stops != 2 || !r.CloseNeed {
+		t.Fatalf("%d stops, %+v", f.dc.stops, r)
+	}
+	f.dc.stopErr, f.dc.whoErr = nil, nil
+	f.once("reload", func() {
+		f.dc.RestartAnvil()
+		f.dc.OpenOld("late@example.test", "192.0.2.9")
+	})
+	f.now = f.now.Add(closeSpacing)
+	must(t, f.run(m, tr))
+	if r := f.requireObserved("reloaded"); f.dc.reloads != 1 || f.dc.stops != 2 || !r.CloseNeed || !r.CloseOpen || f.status().Healthy || len(f.dc.sessions) == 0 {
+		t.Fatalf("reloaded: %d reloads, %d stops, %+v, %+v", f.dc.reloads, f.dc.stops, r, f.status())
+	}
+	f.now = f.now.Add(closeRetry)
+	must(t, f.run(m, tr))
+	if r := f.requireObserved("closed"); f.dc.stops != 3 || r.CloseNeed || len(f.dc.sessions) != 0 {
+		t.Fatalf("closed: %d stops, %+v, %d sessions", f.dc.stops, r, len(f.dc.sessions))
+	}
+}
+
+// TestKickCloseKeepsNeed: a close for revoked sessions has no effect either
+// while an earlier need close is open under the same S. That one stays open.
+func TestKickCloseKeepsNeed(t *testing.T) {
+	w := kickWorld(t)
+	d := w.dc[EdgeDovecot]
+	w.revoke(0)
+	w.serve()
+	// Only now: serve runs a pass, and that would repeat the need close itself.
+	s := w.a.journal.State()
+	r := s.Dovecot[EdgeDovecot]
+	r.CloseLog = CloseLog{CloseAt: w.now.Add(-closeSpacing).Unix(), CloseCount: 1, CloseStart: r.Start, CloseOpen: true, CloseNeed: true}
+	s.Dovecot[EdgeDovecot] = r
+	must(t, w.a.journal.Update(s))
+	d.stopLost, d.kickErr = true, errRefused
+	if d.stops != 0 {
+		t.Fatalf("%d stops before the kicks", d.stops)
+	}
+	must(t, w.a.kickPass(context.Background()))
+	if r := w.dovecotRecord(); d.stops != 1 || !r.CloseOpen || !r.CloseNeed {
+		t.Fatalf("%d stops, %+v", d.stops, r)
+	}
+}
+
 // TestUndoneCloseKeepsFailedSet: a refused set's reload is late. A stop without
 // effect in between puts the pointer back and must not forget that set: when it
 // loads after all, the next stop without effect commits it forward.

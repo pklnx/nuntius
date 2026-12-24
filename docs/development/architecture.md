@@ -1673,7 +1673,7 @@ cached yet).
 | control | postgres | measured idle 31 MiB (#26); upstream default `shared_buffers` 128 MB | 384 MiB |
 | control | valkey | measured idle 4.0 MiB (#26); predicted: Bayes tokens dominate | 256 MiB |
 | edge | postfix | measured idle 7.0 MiB (#26), 9.7–9.8 MiB (#3 F7) | 128 MiB |
-| edge | dovecot proxy | measured idle 9.3 MiB (#26), 9.7–11.0 MiB (#3 F7), plus login processes per connection | 256 MiB |
+| edge | dovecot proxy | measured idle 9.3 MiB (#26), 9.7–11.0 MiB (#3 F7), plus login processes per connection; the limit with the login limits of section 5 (maintainer, 2026-12-06) | 384 MiB |
 | edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak; pklnx/nuntius#112 frees each array before its worker takes the next login ([Edge service](edge-service.md), "Throughput tuning"). | 384 MiB |
 | edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
 | edge | rspamd-proxy | predicted | 128 MiB |
@@ -1684,7 +1684,7 @@ cached yet).
 | groupware | sogo | measured idle 24 MiB without a database (#26) | 512 MiB |
 | groupware | memcached | measured idle 2.1 MiB (#26) | 64 MiB |
 | groupware | groupware-web | predicted | 64 MiB |
-| every role | gate | Go TLS/passthrough proxy; measured store peaks below 19 MiB at 192 sessions and edge peaks below 25 MiB at 512 sessions on native amd64/arm64, including stalled readers (details below). 0.2.0 runs three: control, edge and store. Filter (0.3.0) and groupware (0.5.0) follow. | 32 MiB each, 160 MiB for five roles |
+| every role | gate | Go TLS/passthrough proxy; measured store peaks below 19 MiB at 192 sessions and edge peaks below 25 MiB at 512 sessions on native amd64/arm64, including stalled readers (details below). 0.2.0 runs three: control, edge and store. Filter (0.3.0) and groupware (0.5.0) follow. The edge gate relays both legs: up to 40.9 MB with 64 stalled 1 MiB fetches ([Dovecot reload](dovecot-reload.md)). | 32 MiB each, the edge gate 64 MiB; 192 MiB for five roles |
 | every server | agent | measured peak up to 67 MB with a replica of 20,000 users (#42) | 96 MiB |
 | edge, filter, control | unbound | measured idle 8.5 MiB each (#26) | 128 MiB each, 384 MiB for three |
 
@@ -1715,7 +1715,7 @@ against a test-only mesh echo backend, including stalled readers; it is not
 limited by the store's 192-session cap. No OOM or unexpected restart occurred and an
 extra connection above each cap was refused. The largest later observed edge peak was
 25186304 bytes in the same stalled-reader workload on arm64
-(CI43973039267); every observed peak remains below 33554432 bytes. Limits and the copy strategy are unchanged.
+(CI43973039267); every peak observed here remains below 33554432 bytes. The edge gate has 64 MiB since pklnx/nuntius#44, because of the larger fetches named above.
 
 These are actual cgroup values including kernel socket/splice memory, not
 Go heap or RSS. Peaks are cumulative and later baselines retain allocations,
@@ -1726,22 +1726,22 @@ all roles on a two-vCPU host. Control's observed Docker memory snapshot was
 about 6.7 MiB during these probes; this is not a saturated control benchmark.
 
 Per role (sum of the limits above, without gate, agent and `unbound`):
-control 896 MiB, edge 928 MiB, store 512 MiB, filter 3840 MiB, groupware
+control 896 MiB, edge 1056 MiB, store 512 MiB, filter 3840 MiB, groupware
 640 MiB.
 
-- **All roles on one server:** the sum of the limits is **7456 MiB, about
-  7.3 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
+- **All roles on one server:** the sum of the limits is **7616 MiB, about
+  7.4 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
   of it.
 
-  Arithmetic: per role 896 + 928 + 512 + 3840 + 640 = 6816, plus gates
-  5 × 32 = 160, the agent 96 and `unbound` 3 × 128 = 384, gives 7456.
+  Arithmetic: per role 896 + 1056 + 512 + 3840 + 640 = 6944, plus gates
+  4 × 32 + 64 = 192, the agent 96 and `unbound` 3 × 128 = 384, gives 7616.
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
     plus 128 MiB since `nuntius` went to 256 MiB.
-  - 0.2.0 adds three gates (96 MiB), the agent (96 MiB), `nuntius-edge`
-    (384 MiB) and `edge-acme` (32 MiB), so the 0.2.0 template totals
-    **7072 MiB**. Without the profile `acme` it is 7040 MiB.
+  - 0.2.0 adds three gates (128 MiB), the agent (96 MiB), `nuntius-edge`
+    (384 MiB), `edge-acme` (32 MiB) and 128 MiB for the edge's Dovecot, so the
+    0.2.0 template totals **7232 MiB**. Without the profile `acme` it is 7200 MiB.
   - The filter and groupware gates (64 MiB), rspamd-proxy (128 MiB),
     groupware-web (64 MiB) and freshclam (128 MiB) add 384 MiB in later
     milestones.
@@ -1759,7 +1759,8 @@ control 896 MiB, edge 928 MiB, store 512 MiB, filter 3840 MiB, groupware
   from 8 GiB with the Argon2id limits), **with Docker Engine 28 or later**
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
-  7456 MiB. The rest is for the host, Docker, the page cache and store
+  7616 MiB. All limits follow from one target size, 50 active mailboxes on
+  such a server (maintainer, 2026-12-24). The rest is for the host, Docker, the page cache and store
   sessions beyond about 41 (predicted). Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204
@@ -1781,7 +1782,7 @@ control 896 MiB, edge 928 MiB, store 512 MiB, filter 3840 MiB, groupware
   from #4's peak, which ran in another configuration, second review of
   PR #36, N4).
 - **Without ClamAV** (clamd and freshclam left out) the same server needs
-  about 4.2 GiB (4320 MiB, predicted from the limits). Option kept here:
+  about 4.4 GiB (4480 MiB, predicted from the limits). Option kept here:
   `ConcurrentDatabaseReload no` saves about 1.2 GiB (upstream) but blocks
   scans during the reload, which would defer mail; not chosen.
 - **CPU:** idle 0.00–0.02 % per Dovecot and Postfix container (measured,

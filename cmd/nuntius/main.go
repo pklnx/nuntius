@@ -86,7 +86,7 @@ func newRootCmd(o options) *cobra.Command {
 		newGateCmd(o),
 		newEdgeCmd(o),
 		newACMEResponderCmd(o),
-		newAgentCmd(),
+		newAgentCmd(o),
 	)
 	setUsageErrors(root)
 	return root

@@ -6,6 +6,8 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"time"
@@ -159,17 +161,16 @@ func (a *Agent) validateManifest(raw []byte) (agentprotocol.Manifest, error) {
 	if len(raw) > agentprotocol.MaxManifest || desiredstate.DecodeJSON(raw, &m) != nil || m.Version != 1 || m.DeploymentID != a.id.state.DeploymentID || m.ServerID != a.id.state.ServerID || m.Generation <= 0 || !agentprotocol.Supports(m.Release, a.cfg.Release, "1") || !slices.Equal(m.CompatibleReleases, agentprotocol.Compatible(m.Release)) {
 		return m, ErrPublication
 	}
-	kinds := agentprotocol.Kinds(a.cfg.Roles)
-	if len(m.Bundles) != len(kinds) {
-		return m, ErrPublication
+	if a.kindsDiffer(m) {
+		return m, errRoles
 	}
-	receipts := make([]Receipt, 0, len(kinds))
-	for i, b := range m.Bundles {
+	receipts := make([]Receipt, 0, len(m.Bundles))
+	for _, b := range m.Bundles {
 		limit := agentprotocol.MaxRoleResponse
 		if b.Kind == "agent" || b.Kind == "edge-dovecot" {
 			limit = desiredstate.MaxMetadataBytes
 		}
-		if b.Kind != kinds[i] || b.Bytes <= 0 || b.Bytes > limit {
+		if b.Bytes <= 0 || b.Bytes > limit {
 			return m, ErrPublication
 		}
 		if _, e := agentprotocol.Digest(b.SHA256); e != nil {
@@ -231,6 +232,7 @@ func (a *Agent) validateRole(c *candidate, b agentprotocol.Bundle, raw []byte) e
 		}
 		name, e := pki.GateName(a.cfg.Name, "store")
 		if e != nil || p.GateName != name {
+			a.notice(slog.LevelError, fmt.Sprintf("control knows this server by another name than %s: the name in \"server add\" and NUNTIUS_SERVER_NAME must be the same", a.cfg.Name))
 			return ErrPublication
 		}
 		if e = a.acceptTrust(c, p.Trust); e != nil {

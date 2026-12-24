@@ -138,7 +138,7 @@ func (f *fakeDovecot) Start() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.up, f.start, f.sessions, f.hidden, f.anvil = true, randomHex16(), nil, nil, f.pid()
-	f.key, f.marker, f.anvilListed, f.whoAsked = "", "", false, false
+	f.key, f.marker, f.anvilListed, f.whoAsked = dovecotset.StartKey, "", false, false
 	f.loadConf(f.readConf())
 	f.newGeneration()
 	f.bootLogin, f.bootAnvil = slices.Clone(f.login), f.anvil
@@ -148,7 +148,7 @@ func (f *fakeDovecot) Start() {
 // disk is loaded under a new S; the pids repeat.
 func (f *fakeDovecot) returnLocked() {
 	f.up, f.sessions, f.hidden, f.heldConf = true, nil, nil, nil
-	f.key, f.marker, f.anvilListed, f.whoAsked = "", "", false, false
+	f.key, f.marker, f.anvilListed, f.whoAsked = dovecotset.StartKey, "", false, false
 	raw := f.readConf()
 	if f.oldReturn != nil {
 		raw, f.oldReturn = f.oldReturn, nil
@@ -267,7 +267,7 @@ func (c fakeClient) check() error {
 	if !c.f.up {
 		return errSocketGone
 	}
-	if c.f.key != "" && c.key != c.f.key {
+	if c.key != c.f.key {
 		return dovecotapi.ErrUnauthorized
 	}
 	return nil

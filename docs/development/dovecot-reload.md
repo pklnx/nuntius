@@ -419,12 +419,11 @@ of those transfers are charged to the cgroups (the edge Dovecot's showed
 at 256 MiB (`GOMEMLIMIT 192MiB`) now, the script asserts in every M2 step
 and at each phase start that every gate runs and was not OOM-killed, records
 the edge gate's memory peak with its `sock` share, and prints the gates'
-state and logs on failure. #44 should check the production gate's limit
-against 64 slow 1 MiB fetches. In CI (run 47690339866, fixture gate at
+state and logs on failure. In CI (run 47690339866, fixture gate at
 256 MiB) the edge gate's lifetime memory peak was **40.9 MB on amd64 and
-35.7 MB on arm64**, both above the production gate's 32 MiB (33.5 MB); its
+35.7 MB on arm64**, both above the 32 MiB (33.5 MB) the production gate had; its
 `sock` share at the M2 evaluation points was 7.5–8.8 MB (the peak itself is
-not split by phase). Locally (no socket memory charged) the edge gate peaked
+not split by phase). So the production edge gate has 64 MiB (pklnx/nuntius#44). Locally (no socket memory charged) the edge gate peaked
 at 13–18 MB through M2 and its counter-proofs.
 
 **K_old = 1 measured.** In the second fix round's local run with the same load,

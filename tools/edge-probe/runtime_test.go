@@ -119,10 +119,10 @@ func startEdgeDovecot(t *testing.T, d edgeDovecot) *dovecotProbe {
 		d.network = "none"
 	}
 	if d.memory == "" {
-		d.memory = "256m"
+		d.memory = "384m"
 	}
 	if d.pids == "" {
-		d.pids = "128"
+		d.pids = "200"
 	}
 	etc := t.TempDir()
 	if err := os.Chmod(etc, 0o755); err != nil {

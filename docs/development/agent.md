@@ -121,7 +121,37 @@ It accepts exactly the bounded advertised size. All paths and output names are
 compiled or operator configuration; data fields never become filesystem paths.
 Cleanup replaces only known owned derived temporary files, never mailbox data.
 
-## Role interfaces for subsequent integration
+## Name, roles and gates
+
+`COMPOSE_PROFILES` and `NUNTIUS_SERVER_NAME` reach the agent as `--roles` and
+`--name`. It keeps control, edge and store, sorted, and ignores the profiles acme,
+filter and groupware; an unknown one gets a WARN. **Until a join was sent the flags
+decide; after that the stored identity decides** (`identity.settle`): other flags are
+refused with an ERROR, and the agent goes on with the stored roles, because its
+mounts, networks and addresses do not depend on the profiles. Only another edge
+address stops it. A token of a newly installed control replaces the stored pin in the
+same way, until a join was sent.
+
+`--gates` names one gate per role (`control=…,edge=…,store=…`). The agent dials those
+of its roles in that order and takes the first that answers.
+
+Control's roles can differ from the agent's. With fewer roles on control the
+certificate request is refused before the manifest is read, so on that refusal
+the agent reads the manifest to name both sides (`certificateRefused`,
+`kindsDiffer`).
+
+`/healthz` on 127.0.0.1:8084 answers 200 while passes end at least every ten minutes,
+also while the agent waits for its token: it shows a hanging agent, not an
+unfinished enrolment.
+
+**The first set.** The Dovecots start before the server is enrolled, so they have
+no `nuntius.conf` and no key of the agent. `dovecot.conf` sets a fixed start key
+(`dovecotset.StartKey`, 64 zeros) before the include. While the greeting carries no
+marker and no set was ever observed, the agent uses it to ask for the reload that
+loads the first set; after that only the key in `nuntius.conf` works. The start key is
+no secret: the socket's directory is the boundary, and only the agent mounts it.
+
+## Role volumes
 
 | Volume | Files and access |
 | --- | --- |
@@ -133,9 +163,9 @@ Cleanup replaces only known owned derived temporary files, never mailbox data.
 | Store Dovecot | `users`, `master`, `mail-crypt-private.pem`, `mail-crypt-public.pem`, `trust.pem`, `nuntius.conf`; directory0750/group1000, files0440; only agent RW and store Dovecot RO |
 | Postfix | `generation`0444, later `tls.pem`0400 (pklnx/nuntius#6), directory0700, all 65532:65532; agent RW, only Postfix RO |
 | Edge ACME | `challenge.json`0400 and `generation`0444, directory0700, all 65532:65532, at `/var/lib/nuntius/edge-acme` (`--edge-acme-dir`); agent RW, only the ACME responder RO |
-| ACME status | The responder's `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-acme-status` (`--edge-acme-status-dir`); agent RO (both mounted with pklnx/nuntius#44) |
+| ACME status | The responder's `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-acme-status` (`--edge-acme-status-dir`); agent RO (the agent gets both mounts with pklnx/nuntius#101) |
 | Gate status | Gate-owned socket0600 in separate0700 volume; agent RO |
-| Edge status | `nuntius-edge`'s `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-edge-status` (`--edge-replica-status-dir`); agent RO (mounted with pklnx/nuntius#44) |
+| Edge status | `nuntius-edge`'s `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-edge-status` (`--edge-replica-status-dir`); agent RO |
 
 The replica identity file is exactly `{deployment_id,edge_server_id}`. This is the
 explicit #129/#137 file handoff; #129's actual file consumer is still unmerged and
@@ -495,12 +525,12 @@ template's two services fails until it is mirrored or listed here.
 | Edge passdb | a static passdb with the Lua passdb's proxy reply (`proxy`, `ssl = yes`, `host`, `hostip` of the edge gate, `port` 20000, `master`, `pass`) instead of the Lua passdb with nuntius-edge. The `revoke` phases and the delivery have production's `passdb lua` |
 | Edge `login_proxy_timeout` | 10 minutes, only in the phase of the late login, so that Dovecot keeps the login while the store gate is paused |
 | Edge `doveadm_allowed_commands` | without `stop`, only in the phase of the refused close |
-| Edge agent volume | read-only at `/var/lib/nuntius/edge-dovecot`; the template gets the mount with the agent service |
 | Store volumes | mail and indexes on tmpfs |
 | Both services, not mirrored | image (the verified ID), networks (the fixture's, IPv4 only), healthcheck, logging, dns, depends_on, profiles, build |
 
 Not in this fixture: the real control API and the agent's 96 MiB cgroup
-around these phases (they come with the agent service, pklnx/nuntius#44).
+around these phases. `scripts/agent-enrol-test.sh` (test 15b) runs the agent
+service with both.
 
 The restart policy is the template's (`unless-stopped`); the script fails if
 that would not start Dovecot again after `stop`, which exits 0.

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -28,6 +29,9 @@ import (
 )
 
 var errTransport = errors.New("agent control request refused")
+
+// errForbidden: control knows this server and refuses the request itself.
+var errForbidden = fmt.Errorf("%w: forbidden", errTransport)
 var errChanged = errors.New("agent generation changed")
 
 // errUnchanged: control confirmed the ETag of a conditional request.
@@ -98,7 +102,11 @@ func (t *transport) connect(ctx context.Context, bootstrap bool, pin [32]byte, l
 		d := &net.Dialer{Timeout: 3 * time.Second}
 		dial = d.DialContext
 	}
-	for _, ip := range t.cfg.Gates {
+	for _, role := range t.cfg.Roles {
+		ip, ok := t.cfg.Gates[role]
+		if !ok {
+			continue
+		}
 		conn, e := dial(ctx, "tcp", netip.AddrPortFrom(ip, port).String())
 		if e != nil {
 			continue
@@ -145,6 +153,10 @@ func (t *transport) request(ctx context.Context, bootstrap bool, pin [32]byte, l
 		cleanup()
 		return nil, func() {}, errUnchanged
 	}
+	if resp.StatusCode == http.StatusForbidden {
+		cleanup()
+		return nil, func() {}, errForbidden
+	}
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "" || resp.ContentLength < 0 {
 		cleanup()
 		return nil, func() {}, errTransport
@@ -172,6 +184,10 @@ func readBody(r *http.Response, limit int) ([]byte, error) {
 	}
 	return b, nil
 }
+
+// maxTokenFile is the most the token file and the command's input may hold.
+const maxTokenFile = 512
+
 func readToken(path string) (join.Token, error) {
 	if !validPath(path) {
 		return join.Token{}, ErrNotReady
@@ -181,7 +197,7 @@ func readToken(path string) (join.Token, error) {
 		return join.Token{}, ErrRecovery
 	}
 	defer func() { _ = d.Close() }()
-	b, e := d.Read(filepath.Base(path), 512, 0600)
+	b, e := d.Read(filepath.Base(path), maxTokenFile, 0600)
 	if errors.Is(e, fs.ErrNotExist) {
 		return join.Token{}, ErrNotReady
 	}
@@ -272,11 +288,9 @@ func (t *transport) bootstrap(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	pin := hex.EncodeToString(token.Pin[:])
-	if t.id.state.Pin != "" && t.id.state.Pin != pin {
-		return ErrRecovery
-	}
-	t.id.state.Pin = pin
+	// No join was sent: a new token, also one of another control, replaces the
+	// stored pin.
+	t.id.state.Pin = hex.EncodeToString(token.Pin[:])
 	key, e := t.id.prepareKey("agent")
 	if e != nil {
 		return e

@@ -12,8 +12,8 @@ import (
 // TestDovecotWorkload is the edge pair under load (pklnx/nuntius#35): the real
 // nuntius-edge (384 MiB, 2 CPUs, pids 128) with a replica of production-cost
 // Argon2id hashes, and nuntius-dovecot with the production dovecot.conf
-// under the production runtime and edge-dovecot's limits (256 MiB, pids
-// 128; pklnx/nuntius#49). For 30 s, 40 real IMAP connections log in and stay
+// under the production runtime and edge-dovecot's limits (384 MiB, pids
+// 200; pklnx/nuntius#49). For 30 s, 40 real IMAP connections log in and stay
 // open (since pklnx/nuntius#49 the login processes serve up to 64 connections
 // each, #2's high-performance mode, so the 40 fit into the two
 // process_min_avail processes),
@@ -28,7 +28,7 @@ import (
 // every IMAP connection still open after the hold, served by at most
 // process_min_avail (2) imap-login processes (one per connection, the
 // mode before pklnx/nuntius#49, would be 40); no fork refused in edge Dovecot
-// and its pids peak at most 90 % of 128; both memory peaks at most 90 % of
+// and its pids peak at most 90 % of 200; both memory peaks at most 90 % of
 // their limits; no OOM, restart or exit.
 func TestDovecotWorkload(t *testing.T) {
 	e := startEdgeService(t)
@@ -119,7 +119,7 @@ func TestDovecotWorkload(t *testing.T) {
 	if ok == 0 || failed == 0 || delta.QueueFull == 0 {
 		t.Errorf("the flood did not reach the edge's admission: %s", line)
 	}
-	if dovecotMax != 256<<20 || dovecotPeak <= 0 || dovecotPeak > dovecotMax*9/10 || edgeMax != 384<<20 || edgePeak <= 0 || edgePeak > edgeMax*9/10 {
+	if dovecotMax != 384<<20 || dovecotPeak <= 0 || dovecotPeak > dovecotMax*9/10 || edgeMax != 384<<20 || edgePeak <= 0 || edgePeak > edgeMax*9/10 {
 		t.Errorf("memory: %s", line)
 	}
 	pm := regexp.MustCompile(`pids_sampled_max=(\d+) pids_peak=(\d*) pids_max=(\d+)`).FindStringSubmatch(im.out)
@@ -131,7 +131,7 @@ func TestDovecotWorkload(t *testing.T) {
 	if peak, err := strconv.Atoi(pm[2]); err == nil {
 		pidsPeak = max(pidsPeak, peak)
 	}
-	if pidsLimit != 128 || pidsPeak <= 0 || pidsPeak > pidsLimit*9/10 {
+	if pidsLimit != 200 || pidsPeak <= 0 || pidsPeak > pidsLimit*9/10 {
 		t.Errorf("edge Dovecot pids: peak %d of %d (at most 90 %%): %s", pidsPeak, pidsLimit, line)
 	}
 	e.checkNoRestart()

@@ -5,11 +5,13 @@
 #
 # 12  edge tempfail, before provisioning: nuntius-edge runs and waits (status
 #     `waiting`; its healthcheck exits 1, health is readiness); LMTP RCPT to
-#     edge-dovecot gets 451 4.3.0 and IMAP LOGIN NO [UNAVAILABLE]. Then the
+#     edge-dovecot gets 451 4.3.0 and IMAP LOGIN NO [UNAVAILABLE]; the agent
+#     waits too and is healthy (scripts/compose-agent-test.sh). Then the
 #     test-only provisioning (scripts/edge-bootstrap-test.sh) makes it ready.
 # 22  nuntius-edge's boundary: which containers mount edge-replica,
 #     edge-auth-http, edge-socketmaps and edge-status, where and how
-#     (exactly nuntius-edge, and edge Dovecot and Postfix read-only for
+#     (exactly nuntius-edge, the agent (it writes the replica and reads the
+#     status), and edge Dovecot and Postfix read-only for
 #     their one socket; no other container mounts any of them, and with
 #     network_mode none and no shared namespace (test 10) a volume is the
 #     only way in); nuntius-edge's runtime (uid, groups 2525 and 2526, no
@@ -24,7 +26,7 @@
 #     identities: only the auth worker reaches the auth socket, the login
 #     processes get no userdb answer); a wrong password through edge Dovecot
 #     is refused by nuntius-edge (AUTHENTICATIONFAILED) and a valid one
-#     verified there (the proxy then cannot start without pklnx/nuntius#2's
+#     verified there (the proxy then cannot start without the agent's
 #     TLS material: NO [SERVERBUG] Account is temporarily unavailable.);
 #     Postfix's user reads the maps; after a doveadm reload
 #     edge Dovecot listens exactly as in test 8 and its identities are
@@ -65,6 +67,7 @@ edge_unprovisioned() {
 	[ "$rc" = 1 ] && pass "test 12: nuntius-edge waits; its healthcheck exits 1 (health is readiness)" ||
 		fail "test 12: nuntius-edge's healthcheck exits $rc without a replica, want 1"
 	edge_healthy "$(container edge-dovecot)" || fail "test 12: edge-dovecot did not become healthy"
+	agent_unenrolled
 	edge_addr=$(jq -r '.services["edge-dovecot"].networks["edge-private"].ipv4_address' <<<"$config")
 	out=$(client edge-private smtp_talk "$edge_addr" 24 "LHLO probe.example.org" \
 		"MAIL FROM:<sender@example.org>" "RCPT TO:<probe@example.org>" "QUIT") || true
@@ -92,10 +95,10 @@ edge_checks() {
 	local v s c got want mounts before edge_addr out ok since failed_before=$failed
 	echo "---- test 22: nuntius-edge's boundary"
 	declare -A want_mounts=(
-		[edge-replica]="nuntius-edge:/var/lib/nuntius-edge:false"
+		[edge-replica]="agent:/var/lib/nuntius/edge-replica:true nuntius-edge:/var/lib/nuntius-edge:false"
 		[edge-auth-http]="edge-dovecot:/run/nuntius-edge-auth:false nuntius-edge:/run/nuntius-edge-auth:true"
 		[edge-socketmaps]="edge-postfix:/run/nuntius-edge-maps:false nuntius-edge:/run/nuntius-edge-maps:true"
-		[edge-status]="nuntius-edge:/run/nuntius-edge-status:true"
+		[edge-status]="agent:/run/nuntius-edge-status:false nuntius-edge:/run/nuntius-edge-status:true"
 	)
 	for v in edge-replica edge-auth-http edge-socketmaps edge-status; do
 		mounts=""
@@ -108,8 +111,8 @@ edge_checks() {
 		[ "$got" = "${want_mounts[$v]}" ] && pass "test 22: $v is mounted only as [$got]" ||
 			fail "test 22: $v is mounted as [$got], want [${want_mounts[$v]}]"
 	done
-	# nuntius-edge mounts nothing else (never the store-client key of
-	# pklnx/nuntius#2), apart from the test's probe.
+	# nuntius-edge mounts nothing else (never the store-client key in
+	# edge-dovecot), apart from the test's probe.
 	c=$(container nuntius-edge)
 	got=$(docker inspect "$c" | jq -r '[.[0].Mounts[] | select(.Destination != "/edge-probe") | .Destination] | sort | join(" ")')
 	want="/run/nuntius-edge-auth /run/nuntius-edge-maps /run/nuntius-edge-status /var/lib/nuntius-edge"
@@ -120,11 +123,11 @@ edge_checks() {
 	want='["65532:65532",["2525","2526"],"none",["none"],true,["ALL"],null,["no-new-privileges:true"],402653184,402653184,2000000000,256,128,["GOMAXPROCS=2","GOMEMLIMIT=256MiB"]]'
 	[ "$got" = "$want" ] && pass "test 22: nuntius-edge runtime $got" || fail "test 22: nuntius-edge runtime $got, want $want"
 	# Edge Dovecot's master runs as root without a Compose group; only its
-	# auth worker gets 2526 (pklnx/nuntius#49). Its two volumes are read-only.
+	# auth worker gets 2526 (pklnx/nuntius#49). Its volumes but the socket's are read-only.
 	got=$(docker inspect "$(container edge-dovecot)" | jq -c --arg p "$project" '.[0] | [.HostConfig.GroupAdd,
-		([.Mounts[] | select(.Name == "\($p)_edge-vmail" or .Name == "\($p)_edge-auth-http") | "\(.Destination):\(.RW)"] | sort)]')
-	want='[null,["/run/nuntius-edge-auth:false","/srv/vmail:false"]]'
-	[ "$got" = "$want" ] && pass "test 22: edge-dovecot has no Compose group and read-only edge-vmail and auth mounts: $got" ||
+		([.Mounts[] | select(.Name == "\($p)_edge-vmail" or .Name == "\($p)_edge-auth-http" or .Name == "\($p)_edge-dovecot") | "\(.Destination):\(.RW)"] | sort)]')
+	want='[null,["/run/nuntius-edge-auth:false","/srv/vmail:false","/var/lib/nuntius/edge-dovecot:false"]]'
+	[ "$got" = "$want" ] && pass "test 22: edge-dovecot has no Compose group and read-only edge-vmail, auth and agent mounts: $got" ||
 		fail "test 22: edge-dovecot GroupAdd and mounts $got, want $want"
 	# Through the real chain first, so edge Dovecot's auth workers exist for
 	# the group check below.
@@ -138,13 +141,13 @@ edge_checks() {
 	fi
 	before=$(edge_counter auth_ok)
 	out=$(client edge-private imap_login "$edge_addr" 143 one@example.test short) || true
-	# Verified at the edge; the store-client TLS material of pklnx/nuntius#2 is
+	# Verified at the edge; the agent's store-client TLS material is
 	# missing, so the proxy to the gate cannot be set up and Dovecot ends the
 	# login with "NO [SERVERBUG] Account is temporarily unavailable." (its
 	# answer for a proxy it cannot start; the same on main before
 	# pklnx/nuntius#49, both architectures), never OK.
 	if [ "$(edge_counter auth_ok)" = $((before + 1)) ] && grep -q '^a NO \[SERVERBUG\] Account is temporarily unavailable\.' <<<"$out"; then
-		pass "test 22: a valid password through edge-dovecot is verified by nuntius-edge; without pklnx/nuntius#2's store TLS material the proxy cannot start: $(grep -m1 '^a ' <<<"$out")"
+		pass "test 22: a valid password through edge-dovecot is verified by nuntius-edge; without the agent's store TLS material the proxy cannot start: $(grep -m1 '^a ' <<<"$out")"
 	else
 		fail "test 22: a valid password through edge-dovecot: $(tr '\n' ' ' <<<"$out" | cut -c1-300) (auth_ok $before -> $(edge_counter auth_ok))"
 	fi

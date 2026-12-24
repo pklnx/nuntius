@@ -19,9 +19,9 @@
 # 14b stop (at the very end): edge-postfix runs, and a stop of it must
 #     exit 0 and not be OOM-killed: its check must exec Postfix's
 #     launcher, so the stop signal reaches it (#66).
-#  6  containers and health: the project's containers are exactly the 19
+#  6  containers and health: the project's containers are exactly the 20
 #     expected services, one each, plus the one-shot guard edge-addresses,
-#     which exited 0; every one of the 19 has a healthcheck and is
+#     which exited 0; every one of the 20 has a healthcheck and is
 #     healthy (nuntius-edge after the test-only provisioning, test 12).
 #     olefy also scans with its read-only root (its /tmp is a tmpfs;
 #     without it every scan fails while the probe stays green).
@@ -84,6 +84,7 @@
 # 18–21 the gates (scripts/compose-gate-test.sh).
 # 22  nuntius-edge's boundary (scripts/compose-edge-test.sh).
 # 23  the ACME responder (scripts/compose-acme-test.sh).
+# 24  the agent's boundary, before it is enrolled (scripts/compose-agent-test.sh).
 #
 # Every test runs, also after a failure, and names what failed; the exit
 # status is 1 if any failed. Every wait is `--wait` or bounded by a timeout.
@@ -116,13 +117,14 @@ die() {
 	exit 1
 }
 
-# The planned services: the 19 containers of the five roles, including three 0.2.0 gates.
+# The planned services: the 20 containers of the five roles, including three gates and the agent.
 expected_services=(
 	nuntius control-gate postgres valkey control-unbound
 	nuntius-edge edge-postfix edge-dovecot edge-unbound edge-gate edge-acme
 	store-dovecot store-gate
 	filter-rspamd filter-clamd filter-olefy filter-unbound
 	groupware-sogo groupware-memcached
+	agent
 )
 
 # The capabilities each container gets back (#5 plan, test 10).
@@ -134,6 +136,7 @@ declare -A want_caps=(
 # The networks each container joins (#5 plan, "Networks"; test 9).
 declare -A want_networks=(
 	[nuntius]="control-private"
+	[agent]="control-private edge-private store-private"
 	[control-gate]="control-private mesh"
 	[edge-gate]="edge-private mesh"
 	[store-gate]="mesh store-private"
@@ -161,6 +164,7 @@ declare -A want_networks=(
 # filter-olefy), a UDP socket on a TCP port (memcached without -U 0), or
 # an Unbound that lost TCP 53 fails.
 declare -A want_listen=(
+	[agent]="" # its health on loopback
 	[nuntius-edge]=""
 	[edge-acme]="" # nothing without a challenge; test 23 has one
 	[edge-gate]="tcp:edge-private:7400 tcp:edge-private/6:7400 tcp:edge-private:7401 tcp:edge-private/6:7401 tcp:edge-private:20000 tcp:edge-private/6:20000 tcp:edge-private:20001 tcp:edge-private/6:20001 tcp:edge-private:20002 tcp:edge-private/6:20002 tcp:edge-private:20004 tcp:edge-private/6:20004"
@@ -284,6 +288,7 @@ for wildcard in EDGE_IPV4=0.0.0.0 EDGE_IPV6=::; do
 done
 
 . scripts/compose-acme-test.sh
+. scripts/compose-agent-test.sh
 acme_refusals
 
 # smtp_talk <host> <port> <line>...: an SMTP/LMTP client in bash. It reads
@@ -811,13 +816,13 @@ for s in "${expected_services[@]}"; do
 		ok=false
 	fi
 	# Every process's uid, read on the host. Only Postfix's master (and
-	# tini and the scripts that start it) runs as root, and its health
-	# probe, which Docker runs as the image's user.
+	# tini, the scripts that start it and their inotifywait on the agent's
+	# volume) runs as root, and its health probe, which Docker runs as the image's user.
 	procs=$(docker top "$c" -eo pid,uid,comm | awk 'NR > 1 { print $2, $3 }')
 	root=$(awk '$1 == 0 { print $2 }' <<<"$procs" | sort -u | xargs)
 	if [ "$s" = edge-postfix ]; then
 		# shellcheck disable=SC2086 # one name per word
-		extra=$(printf '%s\n' $root | grep -vxE 'tini|nuntius-watch-r|postfix-script|master|nuntius-health' | xargs || true)
+		extra=$(printf '%s\n' $root | grep -vxE 'tini|nuntius-watch-r|inotifywait|postfix-script|master|nuntius-health' | xargs || true)
 		[[ " $root " == *" master "* ]] || {
 			fail "test 10: edge-postfix runs no master as root (root: [$root])"
 			ok=false
@@ -837,7 +842,7 @@ for s in "${expected_services[@]}"; do
 done
 # Store Dovecot starts through the same start script, which makes the start
 # token, and each role's doveadm socket directory is mounted into its Dovecot
-# only (pklnx/nuntius#44; the agent joins them with its service).
+# and the agent only (pklnx/nuntius#44).
 c=$(container store-dovecot)
 if [ -n "$c" ]; then
 	got=$(docker inspect "$c" | jq -c '.[0].Config | [.Entrypoint, .Cmd]')
@@ -850,16 +855,16 @@ for want in 'edge 0:2528 reload who "proxy kick" "process status" stop' 'store 1
 	for s in "${expected_services[@]}" "${oneshot_services[@]}"; do
 		c=$(container "$s")
 		[ -n "$c" ] || continue
-		mounted+=$(docker inspect "$c" | jq -r --arg v "${project}_$r-dovecot-api" --arg s "$s" '.[0].Mounts[] | select(.Name == $v) | "\($s):\(.Destination)"')
+		mounted+=$(docker inspect "$c" | jq -r --arg v "${project}_$r-dovecot-api" --arg s "$s" '.[0].Mounts[] | select(.Name == $v) | "\($s):\(.Destination) "')
 	done
 	c=$(container "$r-dovecot")
 	got=$(docker exec "$c" stat -c '%u:%g %a' /run/nuntius/dovecot-api 2>&1 || true)
 	options=$(docker exec "$c" awk '$5 == "/run/nuntius/dovecot-api" { print $6 }' /proc/self/mountinfo || true)
 	commands=$(docker exec "$c" doveconf -h doveadm_allowed_commands 2>/dev/null || true)
-	if [ "$mounted" = "$r-dovecot:/run/nuntius/dovecot-api" ] && [ "$got" = "$owner 750" ] && [[ $options == rw,nosuid,nodev,noexec* ]]; then
-		pass "test 10: the doveadm socket directory of $r-dovecot is its own: $got, $options"
+	if [ "$mounted" = "$r-dovecot:/run/nuntius/dovecot-api agent:/run/nuntius/$r-dovecot-api " ] && [ "$got" = "$owner 750" ] && [[ $options == rw,nosuid,nodev,noexec* ]]; then
+		pass "test 10: the doveadm socket directory of $r-dovecot is mounted only there and into the agent: $got, $options"
 	else
-		fail "test 10: $r-dovecot-api is mounted as [$mounted], $got, [$options], want only in $r-dovecot, $owner 750, nosuid,nodev,noexec"
+		fail "test 10: $r-dovecot-api is mounted as [$mounted], $got, [$options], want only in $r-dovecot and the agent, $owner 750, nosuid,nodev,noexec"
 	fi
 	[ "$commands" = "$allowed" ] && pass "test 10: the agent's key may run on $r-dovecot: $commands" ||
 		fail "test 10: the agent's key may run [$commands] on $r-dovecot, want [$allowed]"
@@ -927,7 +932,7 @@ fi
 # tests can log in directly. Publish the complete bounded fixture before
 # its first lookup: passwd-file sync caches within an ioloop second, so
 # appending load users after seeding mail can race the first load login.
-helper --network none --user 0 --entrypoint sh -v "${project}_store-dovecot:/d" "$(docker inspect -f '{{.Image}}' "$(container store-dovecot)")" \
+helper --network none --user 65532:1000 --entrypoint sh -v "${project}_store-dovecot:/d" "$(docker inspect -f '{{.Image}}' "$(container store-dovecot)")" \
 	-c 'set -e
 	cd /d
 	openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out private.pem
@@ -1167,6 +1172,7 @@ fi
 
 edge_checks
 acme_checks
+agent_checks
 
 gate_checks
 
@@ -1255,4 +1261,4 @@ if [ "$failed" != 0 ]; then
 	echo "FAIL compose-test: $failed failure(s)" >&2
 	exit 1
 fi
-echo "ok   compose-test: tests 6, 8-13, 14, 14b, 15–23 passed"
+echo "ok   compose-test: tests 6, 8-13, 14, 14b, 15–24 passed"

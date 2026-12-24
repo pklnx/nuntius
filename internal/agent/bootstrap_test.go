@@ -222,7 +222,7 @@ func TestAgentPrivateIdentityAndConfiguration(t *testing.T) {
 		t.Fatal("noncanonical identity accepted")
 	}
 	must(t, os.WriteFile(file, raw, 0600))
-	for _, mutate := range []func(*Config){func(c *Config) { c.Gates = []netip.Addr{netip.MustParseAddr("1.1.1.1")} }, func(c *Config) { c.Gates = []netip.Addr{netip.MustParseAddr("10.8.0.30")} }, func(c *Config) { c.StagingDir = c.IdentityDir }, func(c *Config) { c.Roles = []string{"filter"} }, func(c *Config) { c.Release = "0.1.0" }} {
+	for _, mutate := range []func(*Config){func(c *Config) { c.Gates = map[string]netip.Addr{"control": netip.MustParseAddr("1.1.1.1")} }, func(c *Config) { c.Gates = map[string]netip.Addr{"control": netip.MustParseAddr("10.8.0.30")} }, func(c *Config) { c.Gates = map[string]netip.Addr{"store": fixtureGate} }, func(c *Config) { c.StagingDir = c.IdentityDir }, func(c *Config) { c.Roles = []string{"filter"} }, func(c *Config) { c.Release = "0.1.0" }} {
 		c := f.cfg
 		mutate(&c)
 		if c.Check() == nil {
