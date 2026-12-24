@@ -204,9 +204,12 @@ after a `Connection: close` answer counts as neither.
 | Wait for a worker | 5 s, bounded by the caller's context |
 
 A worker slot is held until the algorithm has returned, also when the
-client has gone; its 64 MiB array is left to the garbage collector under a
-256 MiB Go memory limit, which the service sets itself when `GOMEMLIMIT`
-is unset (measured choice, below). Admission is one semaphore for the
+client has gone. After an Argon2id verification the worker runs a garbage
+collection before it releases the slot, which frees the verification's
+array of up to 64 MiB. So finished arrays do not pile up: two arrays, now
+and then a third ("Why the arrays are bounded" below). The Go memory limit of 256 MiB,
+which the service sets itself when `GOMEMLIMIT` is unset, returns free
+memory to the system. Admission is one semaphore for the
 workers and the queue, so a login that moves from the queue to a worker
 never counts twice (with a separate queue, the saturated throughput test
 refused a ninth waiter now and then). A refused queue or an expired wait is
@@ -255,10 +258,66 @@ eight clients) for 60 logins, while maps, the LMTP lookup and health are
 queried back to back. Each variant runs in a fresh container with
 nuntius-edge's budget: 384 MiB without swap, 2 CPUs, pids 128,
 `GOMAXPROCS=2`, read-only, uid 65532. A variant is workers, the memory
-strategy (`os`: `debug.FreeOSMemory` before and after each verification;
-`gc`: the garbage collector under `GOMEMLIMIT`) and `GOMEMLIMIT`.
+strategy and `GOMEMLIMIT`. The strategies are `collect` (the service's
+since pklnx/nuntius#112: `runtime.GC` after each verification), `os`
+(`debug.FreeOSMemory` in its place; in the tables of pklnx/nuntius#34
+before and after each verification) and `gc` (only the
+garbage collector's own cycles under `GOMEMLIMIT`).
 
-Selection rule: the highest arm64 logins/s whose peak (cgroup
+#### Why the arrays are bounded (pklnx/nuntius#112)
+
+With `gc` a finished array stays until a collection that starts after its
+verification has marked and swept. While one collection marks, a worker can
+finish and allocate again, and its new array survives that collection too.
+`GOMEMLIMIT` is soft: it starts collections earlier but refuses no
+allocation. So the code sets no upper limit for `gc`. Measured on arm64 in
+the service's budget with the largest replica, over 36,000 logins (floods
+of 15 s to 5 min, also with Argon2id at t=1, reloads back to back and CPU
+competitors):
+
+| `gc` | Arrays at once | Heap in use | Go memory | `memory.peak` |
+|---|---|---|---|---|
+| Usual flood | 4 | 268 MiB | 275 MiB | 274–303 MiB |
+| Highest, flood alone | 5 | 332 MiB | 340 MiB | 342 MiB (CI: 346) |
+| Highest, with reloads | 5 | 359 MiB | 368 MiB | 328 MiB |
+
+No run was killed and none failed to answer. But 368 MiB of Go memory (not
+every page was touched yet, so the peak shows less) plus about 7 MiB outside
+Go leaves about 9 MiB of the 384. A sixth array alone would be 384 MiB. The
+service could therefore be killed in an ordinary login flood; it was not
+seen, only not excluded.
+
+With `collect` every verification ends with a full collection, so an array
+can stay only if that collection misses it. Once in about 24,000 logins
+without reloads a third array stayed for a moment, and none piled up. The cause is
+not traced (a likely one: the runtime scans the stack of a preempted
+goroutine conservatively, so a stale pointer can keep an array). The heap in
+use was at most 238 MiB with reloads and `memory.peak` at most 268 MiB. A
+third array on top of the reload maximum gives about 320 MiB. Free memory
+that is not reused stays below the 256 MiB Go limit.
+
+The price is one collection per login. Alternating runs on a busy arm64
+host (rough timings; compare only within a column):
+
+| Strategy, 2 workers | Logins/s, flood alone (6 × 15 s) | Logins/s, `TestEdgeThroughput` (150 logins, 8–16 runs) | CPU per login | `memory.peak` |
+|---|---|---|---|---|
+| `gc` | 14.5 | 9.1 | 179 ms | 275–342 MiB |
+| **`collect`** | **14.9** | **8.1** | 188 ms | 146–228 MiB |
+| `os` | 12.2 | 7.4 | 211 ms | 146–178 MiB |
+
+Also tried, 5 × 15 s each against `gc` at 15.2 logins/s: a collection only
+when a third array would exist (13.2), `debug.FreeOSMemory` at that point
+(12.0), and `gc` with `GOMEMLIMIT` 192 MiB (15.0, but up to four arrays and
+no bound). A collection before the next array instead of after the
+verification was as fast (15.1) and saw a third array 4 times in about 23,000
+logins, too few events to tell the two apart.
+
+#### First choice (pklnx/nuntius#34)
+
+The tables below are the measurements of pklnx/nuntius#34, which chose two
+workers and `gc`. The number of workers still stands; `gc` is replaced.
+
+Selection rule then: the highest arm64 logins/s whose peak (cgroup
 `memory.peak`) stays at or below 90 % of 384 MiB (345.6 MiB), with no OOM
 event, every login `ok`, no `queue_full`, and maps, LMTP and health each
 answered within 1 s during the saturation.
@@ -286,7 +345,7 @@ GitHub's runners (nproc 4; CI run 47558544915, one run each):
 | **2 workers, gc, 256** | **13.85** | 294 (77 %) | **11.42** | 287 (75 %) | **pass, chosen** |
 | 2 workers, gc, 320 | 14.30 | 347 | 11.51 | 350 | above 90 % |
 
-Health stayed below 25 ms in every run. The choice is two workers, the
+Health stayed below 25 ms in every run. The choice was two workers, the
 `gc` strategy and a 256 MiB Go memory limit (`cryptoWorkers`,
 `memoryLimit` in `internal/edge/admission.go`), on both architectures the
 fastest variant within the rule: 11–14 logins/s on GitHub's runners and
@@ -299,13 +358,14 @@ crosses 90 %. A second worker raises the map and LMTP maximum from about
 sets the 256 MiB limit itself when `GOMEMLIMIT` is unset and keeps an
 explicit value, `off` included.
 
-The script runs these variants on every CI run in the `edge` job of `compose.yml`,
-natively on amd64 and arm64; the chosen variant must pass, with the
-384 MiB limit and a nonzero peak read from the cgroup, and the others are
-reported. `memory.peak` includes building the replica fixture, so it is
+The script runs `2:collect:256` and, for comparison, one worker, `os` and
+`gc` on every CI run in the `edge` job of `compose.yml`, natively on amd64
+and arm64. The service's variant must pass, with the 384 MiB limit and a
+nonzero peak read from the cgroup; the others are reported. The heap in use, sampled during the flood, must never hold more
+than one array beyond the workers' own. `gc` holds three or four nearly all the time, so
+losing the bound fails the test on every run, not by chance. `memory.peak` includes building the replica fixture, so it is
 an upper bound. Dovecot and Postfix competing for the same CPUs and the
-full workload with reloads and slow clients are in "Workload" below; the
-`gc` strategy holds there too.
+full workload with reloads and slow clients are in "Workload" below.
 
 A wrong-password flood costs the same Argon2id as valid logins: it fills
 the two workers and the queue of eight, so other users' logins wait up
@@ -641,12 +701,12 @@ applied; then five concurrent logins of one user all `ok`; the live heap
 after a full collection at most one replica (8 MiB) above its value
 before the reloads, since the service then holds one applied replica as
 before and a replica kept per reload would add about 7.8 MiB each (a peak
-gate does not see that: the collector under `GOMEMLIMIT` absorbs it); and
+gate does not see that: the margin absorbs it); and
 a peak at most 90 % of 384 MiB without an OOM event. The bounds are
 literals in the test and the listeners are Run's own (`authListener`,
 `mapListener`, `healthServer`), so changing a constant or the wiring of
 the service fails it. Variants:
-`gc` (the service's strategy) and `gc-cpu` (the same with
+`collect` (the service's strategy) and `collect-cpu` (the same with
 `TestEdgeCPUCompetitor` spinning two CPUs at weight 1024 on the same two
 CPUs, standing in for busy edge Dovecot and Postfix) must pass; `os`
 (the fallback) is reported.
@@ -657,16 +717,16 @@ six replicas and the payload kept for them, so it is an upper bound:
 
 | Variant | Runs | Logins/s | CPU per login | Map / LMTP / health / status max | Peak MiB | Result |
 |---|---|---|---|---|---|---|
-| **gc** | 4 | 11.84–13.25 | 150–167 ms | 61–89 / 71–80 / 113–146 / 70–83 ms | 309–329 (81–86 %) | pass |
+| **collect** | 1 | 7.66 (busy host) | 248 ms | 64 / 61 / 149 / 68 ms | 268 (70 %) | pass |
+| collect-cpu | 1 | 0.71 (busy host) | 502 ms | 159 / 364 / 251 / 150 ms | 259 (67 %) | pass |
+| gc (until pklnx/nuntius#112) | 4 | 11.84–13.25 | 150–167 ms | 61–89 / 71–80 / 113–146 / 70–83 ms | 309–329 (81–86 %) | pass |
 | gc-cpu | 2 | 1.63–1.71 | 239–243 ms | 135–140 / 99–125 / 174–192 / 99–104 ms | 296–306 (77–80 %) | pass |
 | os | 2 | 10.30–10.73 | 184–192 ms | 51–75 / 46–52 / 107–110 / 60–74 ms | 259–260 (67–68 %) | reported |
 
 The live heap was 17.6 MiB before and 12.4 MiB after the reloads (a
-replica kept per reload, as a counter-proof: 25.4 and 67.1 MiB). The
-`gc` strategy stays below 90 % under the reloads, so it is kept (the
-margin to the 345.6 MiB gate is 15–37 MiB locally, with a review run at
-330.9 MiB; GitHub's runners peaked at 302–303 MiB); the
-fallback would cost about a fifth of the logins. With a competitor at
+replica kept per reload, as a counter-proof: 25.4 and 67.1 MiB). With
+`collect` the peak is about 78 MiB below the 345.6 MiB gate; with `gc` it
+was 15–37 MiB. With a competitor at
 four times its weight on both CPUs, `nuntius-edge` gets about a fifth of
 them: logins slow to under 2 per second, but every bound and every
 lookup within 1 s holds. Most of the flood's answers are immediate

@@ -133,7 +133,7 @@ jobs:
         run: bash scripts/edge-throughput-test.sh
       # nuntius-edge's workload in its Compose budget (pklnx/nuntius#35): the
       # largest replica, a login flood, six reloads, slow and idle clients
-      # at every connection bound; the gc strategy alone and with a CPU
+      # at every connection bound; the collect strategy alone and with a CPU
       # competitor must pass, the os fallback is reported.
       - name: Native edge workload (384 MiB, 2 CPUs, reloads, slow clients)
         env:

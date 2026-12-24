@@ -358,10 +358,10 @@ services:
     group_add: ["2525", "2526"]
     read_only: true
     network_mode: none
-    # Two Argon2id verifications (64 MiB each) left to the garbage collector
-    # under the 256 MiB Go limit, plus the largest replica twice during a
-    # reload (edge-service.md, "Admission and resource limits"). Without
-    # swap: the measured workload is bounded at 384 MiB, never paged out.
+    # At most two Argon2id arrays (64 MiB each) in memory at once, plus the
+    # largest replica twice during a reload (edge-service.md, "Admission and
+    # resource limits"). Without swap: the measured workload is bounded at
+    # 384 MiB, never paged out.
     mem_limit: 384m
     memswap_limit: 384m
     # Logins may use both CPUs of an idle server; under contention the

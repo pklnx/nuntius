@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"time"
 )
@@ -15,14 +16,11 @@ const (
 	maxQueuedPasswords = 8
 	admissionTimeout   = 5 * time.Second
 	// cryptoWorkers is the number of password verifications that run at once.
-	// Measured choice (edge-service.md, "Throughput tuning"): two workers,
-	// the released arrays left to the garbage collector under a 256 MiB Go
-	// memory limit (memoryLimit).
+	// Measured choice (edge-service.md, "Throughput tuning").
 	cryptoWorkers = 2
 	// memoryLimit is the Go memory limit the edge needs when the environment
-	// sets none: with the verifications' 64 MiB arrays left to the garbage
-	// collector, the limit is what keeps the heap below nuntius-edge's
-	// 384 MiB container limit.
+	// sets none. It is a soft limit: it returns free memory to the system but
+	// does not bound the verifications' arrays (pklnx/nuntius#112); free does.
 	memoryLimit = 256 << 20
 	// authIdleTimeout is far above the Lua client's 1 s idle close, so the
 	// client always closes an idle auth connection first (pklnx/nuntius#4,
@@ -43,11 +41,12 @@ type passwordAdmission struct {
 	// (with a separate queue its slot was freed only after the worker was
 	// taken, and a saturated host could refuse a ninth waiter in between).
 	admitted chan struct{}
-	// free runs before each verification and after it, before the worker
-	// slot is released. The service's is a no-op: the garbage collector
-	// reclaims the arrays under memoryLimit. The tuning's other strategy,
-	// debug.FreeOSMemory, returns each array before the next is allocated
-	// and was measured slower (edge-service.md, "Throughput tuning").
+	// free runs after each Argon2id verification, before the worker slot is
+	// released, and frees the verification's array, so finished arrays do
+	// not pile up. The garbage collector's own cycles give no such bound: a
+	// worker can finish and allocate again while one marks
+	// (pklnx/nuntius#112). The service's is runtime.GC; debug.FreeOSMemory
+	// was measured slower (edge-service.md, "Throughput tuning").
 	free func()
 	wait time.Duration
 }
@@ -57,12 +56,8 @@ func newPasswordAdmission(workers int, free func()) *passwordAdmission {
 }
 
 func defaultPasswordAdmission() *passwordAdmission {
-	return newPasswordAdmission(cryptoWorkers, leaveToGC)
+	return newPasswordAdmission(cryptoWorkers, runtime.GC)
 }
-
-// leaveToGC is the service's free function: the garbage collector reclaims
-// the verifications' arrays under the Go memory limit.
-func leaveToGC() {}
 
 // ensureMemoryLimit sets memoryLimit when GOMEMLIMIT is unset. A limit the
 // environment sets is kept, and so is an explicit GOMEMLIMIT=off: the
@@ -115,9 +110,6 @@ func (a *passwordAdmission) acquire(ctx context.Context, c *counters) (func(), b
 }
 
 func (a *passwordAdmission) release() {
-	// The algorithm's arrays are unreachable before the slot is free, also on
-	// mismatch, error and disconnect paths.
-	a.free()
 	<-a.worker
 	<-a.admitted
 }
