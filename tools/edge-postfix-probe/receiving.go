@@ -1,0 +1,177 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/textproto"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The two modes of the receiving test (receiving_test.go), which runs the
+// production main.cf and master.cf. Both use only the test's own networks.
+
+// talk runs SMTP sessions one after another: sessions is a JSON list of lists of
+// commands. It prints a JSON list with the replies of each session, the greeting
+// first; a reply is "code text", lines joined by "|". A command "=<n>" writes n
+// bytes of text without reading a reply. A closed connection ends a session with
+// the reply "closed".
+func talk(ctx context.Context, address, sessions string) error {
+	var in [][]string
+	if err := json.Unmarshal([]byte(sessions), &in); err != nil {
+		return err
+	}
+	out := make([][]string, len(in))
+	for i, commands := range in {
+		c, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address)
+		if err != nil {
+			return errors.New("SMTP unavailable")
+		}
+		if d, ok := ctx.Deadline(); ok {
+			_ = c.SetDeadline(d)
+		}
+		r := textproto.NewReader(bufio.NewReader(io.LimitReader(c, 64<<10)))
+		read := func() bool {
+			code, msg, err := r.ReadResponse(0)
+			if err != nil && code == 0 {
+				out[i] = append(out[i], "closed")
+				return false
+			}
+			out[i] = append(out[i], fmt.Sprintf("%d %s", code, strings.ReplaceAll(msg, "\n", "|")))
+			return true
+		}
+		ok := read()
+		for _, line := range commands {
+			if !ok {
+				break
+			}
+			var n int
+			if _, err := fmt.Sscanf(line, "=%d", &n); err == nil {
+				_, _ = io.WriteString(c, "Subject: test\r\n\r\n"+strings.Repeat(strings.Repeat("x", 70)+"\r\n", n/72+1))
+				continue
+			}
+			if _, err := io.WriteString(c, line+"\r\n"); err != nil {
+				break
+			}
+			ok = read()
+		}
+		_ = c.Close()
+	}
+	return json.NewEncoder(os.Stdout).Encode(out)
+}
+
+// hold opens n connections, prints one line per greeting ("-" without one after
+// the wait) and keeps them open until its input ends.
+func hold(address string, n int, wait time.Duration) error {
+	for range n {
+		c, err := net.DialTimeout("tcp", address, 5*time.Second)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = c.Close() }()
+		_ = c.SetReadDeadline(time.Now().Add(wait))
+		line, err := bufio.NewReader(c).ReadString('\n')
+		if err != nil {
+			line = "-"
+		}
+		fmt.Println(strings.TrimSpace(line))
+	}
+	fmt.Println("held")
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	return nil
+}
+
+// lmtp stands in for edge Dovecot. It prints "peak <n>" for each new highest
+// number of connections and "mail <recipient> <bytes>" for each mail taken.
+// /tmp/answer, when it is there, is the answer to every RCPT; while /tmp/hold is
+// there, the answer to a mail waits; with /tmp/slow it takes 100 ms.
+func lmtp(ctx context.Context, address string) error {
+	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
+	if err != nil {
+		return err
+	}
+	var mu sync.Mutex
+	open, peak := 0, 0
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		if open++; open > peak {
+			peak = open
+			fmt.Println("peak", peak)
+		}
+		mu.Unlock()
+		go func() {
+			defer func() { _ = c.Close(); mu.Lock(); open--; mu.Unlock() }()
+			lmtpSession(c)
+		}()
+	}
+}
+
+func lmtpSession(c net.Conn) {
+	r := textproto.NewReader(bufio.NewReader(c))
+	say := func(s string) { _, _ = io.WriteString(c, s+"\r\n") }
+	say("220 fixture LMTP")
+	var to []string
+	for {
+		line, err := r.ReadLine()
+		if err != nil {
+			return
+		}
+		verb, _, _ := strings.Cut(strings.ToUpper(line), " ")
+		switch verb {
+		case "LHLO":
+			say("250-fixture\r\n250-PIPELINING\r\n250 ENHANCEDSTATUSCODES")
+		case "RCPT":
+			if answer, err := os.ReadFile("/tmp/answer"); err == nil {
+				say(strings.TrimSpace(string(answer)))
+				continue
+			}
+			_, address, _ := strings.Cut(line, "<")
+			address, _, _ = strings.Cut(address, ">")
+			to = append(to, address)
+			say("250 2.1.5 ok")
+		case "DATA":
+			if len(to) == 0 {
+				say("503 5.5.1 no recipient")
+				continue
+			}
+			say("354 go on")
+			n, err := io.Copy(io.Discard, r.DotReader())
+			if err != nil {
+				return
+			}
+			for {
+				if _, err := os.Stat("/tmp/hold"); err != nil {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			if _, err := os.Stat("/tmp/slow"); err == nil {
+				time.Sleep(100 * time.Millisecond)
+			}
+			for _, address := range to {
+				fmt.Println("mail", address, n)
+				say("250 2.0.0 taken")
+			}
+			to = nil
+		case "MAIL", "RSET":
+			to = nil
+			say("250 2.0.0 ok")
+		case "QUIT":
+			say("221 2.0.0 bye")
+			return
+		default:
+			say("502 5.5.2 no")
+		}
+	}
+}

@@ -1,0 +1,63 @@
+package main
+
+import (
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func file(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile("../../" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// number is the one match of the pattern's group.
+func number(t *testing.T, text, pattern string) int {
+	t.Helper()
+	m := regexp.MustCompile(pattern).FindAllStringSubmatch(text, -1)
+	if len(m) != 1 {
+		t.Fatalf("%d matches of %s, want 1", len(m), pattern)
+	}
+	n, err := strconv.Atoi(m[0][1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestReceivingNumbers checks the numbers of the mail path that stand in more
+// than one file and must fit together (pklnx/nuntius#5).
+func TestReceivingNumbers(t *testing.T) {
+	compose, master := file(t, "docker-compose.yml"), file(t, "deploy/edge/postfix/master.cf")
+	connections := number(t, master, `(?m)^smtp +inet .* (\d+) +smtpd$`)
+	deliveries := number(t, master, `(?m)^lmtp +unix .* (\d+) +lmtp$`)
+	if n := number(t, compose, `(?m)^ +lmtp_destination_concurrency_limit = (\d+)$`); n != deliveries {
+		t.Errorf("main.cf allows %d deliveries at once, master.cf %d", n, deliveries)
+	}
+	// The agent and the health check need one place each at edge Dovecot, and two
+	// may still be closing.
+	places := number(t, file(t, "deploy/edge/dovecot/dovecot.conf"), `(?s)service lmtp \{[^}]*?process_limit = (\d+)`)
+	if places-2-deliveries < 2 {
+		t.Errorf("edge Dovecot has %d places for %d deliveries, the agent and the health check", places, deliveries)
+	}
+	size := number(t, compose, `(?m)^ +message_size_limit = (\d+)$`)
+	if free := number(t, compose, `(?m)^ +queue_minfree = (\d+)$`); free < (connections+deliveries)*size {
+		t.Errorf("queue_minfree is %d, but %d connections and %d deliveries can write %d", free, connections, deliveries, (connections+deliveries)*size)
+	}
+	// Both lifetimes: the second is for mail with an empty sender.
+	days := number(t, compose, `(?m)^ +maximal_queue_lifetime = (\d+)d$`)
+	if !strings.Contains(compose, "\n      bounce_queue_lifetime = $$maximal_queue_lifetime\n") {
+		t.Error("bounce_queue_lifetime does not follow maximal_queue_lifetime")
+	}
+	for _, name := range []string{"docs/development/architecture.md", "docs/operations/mail.md", "docs/operations/agent.md"} {
+		if !strings.Contains(file(t, name), strconv.Itoa(days)+" days") {
+			t.Errorf("%s does not name the %d days", name, days)
+		}
+	}
+}

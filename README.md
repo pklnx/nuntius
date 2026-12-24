@@ -25,7 +25,8 @@ Moving the reference installation from mailcow to Nuntius:
 [docs/operations/mailcow-migration.md](docs/operations/mailcow-migration.md)
 (a skeleton that grows with the milestones).
 
-What is encrypted, quotas and connection limits of stored mail:
+Receiving mail, mail that waits, and what is encrypted, quotas and limits of
+stored mail:
 [docs/operations/mail.md](docs/operations/mail.md).
 
 What to raise for more than about 50 active mailboxes:
