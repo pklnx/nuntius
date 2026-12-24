@@ -13,10 +13,12 @@ import (
 )
 
 // The Postfix writer (pklnx/nuntius#41, design 1). The image's watcher runs
-// `postfix reload` once per new value of `generation`
-// (images/common/nuntius-watch-reload), so the agent writes every other file
-// first and `generation` last, and writes nothing while the volume is
-// complete. The volume is 65532:65532 0700; Postfix's master reads it as root.
+// NUNTIUS_RELOAD_COMMAND once per new value of `generation`
+// (images/common/nuntius-watch-reload): `postfix reload` by default, nothing in
+// the template, where each connection gets a new smtpd that reads the files
+// again (pklnx/nuntius#5). So the agent writes every other file first and
+// `generation` last, and writes nothing while the volume is complete.
+// The volume is 65532:65532 0700; Postfix's master reads it as root.
 
 // postfixFloor names the journaled report row of the Postfix volume.
 const postfixFloor = "edge/postfix"

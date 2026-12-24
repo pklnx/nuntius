@@ -269,7 +269,7 @@ nuntius server configure mail-one --store-gate-ipv4 172.29.8.31 --store-gate-ipv
   clients connect again. Postfix retries a delivery that was in progress. If the
   connection broke just after the store saved a mail, that mail can arrive twice.
 - A wrong address cuts off the whole store. Its users cannot log in, and its mail
-  waits on the edges for up to 7 days, then it bounces. The same command corrects
+  waits on the edges for up to 30 days ([Mail](mail.md#mail-that-waits)). The same command corrects
   it. Mail and logins do not go to another store at that address, because the edge
   checks the name in the gate's certificate.
 
@@ -329,7 +329,7 @@ log.
 
 **An active store stays active**, also when it fails. There is no way back to
 `joining`. While it is down, its users cannot log in, and its mail waits on the edges
-for up to 7 days, then it bounces. `mailbox add` may still choose it; name another
+for up to 30 days ([Mail](mail.md#mail-that-waits)). `mailbox add` may still choose it; name another
 store with `--store` until it works again. To take a store away for good, use
 `server remove`; it refuses while the store has mailboxes.
 
@@ -369,7 +369,7 @@ The agent writes the Postfix volume on an edge and logs these on stderr with
 - WARN `the volume is not as the agent left it; it is written again` (with a
   cause): something other than the agent changed the volume, or an older
   journal was restored. The agent writes the files again under a higher
-  number, and Postfix reloads once. Mail keeps flowing. Causes:
+  number. Mail keeps flowing. Causes:
   - `generation is missing`: the volume was wiped or replaced;
   - `generation is above the journal`: a foreign write or a restored journal;
   - `generation is below the journal`: a foreign write or a restored volume;
@@ -381,9 +381,7 @@ The agent writes the Postfix volume on an edge and logs these on stderr with
   to it: only the agent may have it writable.
 - WARN `the volume could not be written; every pass tries again`: check that the
   volume is mounted read-write for the agent and that the disk is not full.
-  A running Postfix keeps the configuration it has loaded until then. With more
-  than one file in the volume, a Postfix that restarts meanwhile can load new
-  and old files together.
+  Until then Postfix uses the certificate that is in the volume.
 - `agent journal recovery required` with a file in the volume that the agent
   does not know, or a link, a wrong owner or a wrong mode: the agent overwrites
   nothing. Preserve the volume and the journal as for every recovery error.

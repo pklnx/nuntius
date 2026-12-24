@@ -19,6 +19,8 @@ Raise a limit only when you see that it is reached. Look on the server with the 
 | IMAP or POP3 connections, deliveries on the store | Log of `store-dovecot`: `service(imap): process_limit (200) reached` (or `pop3`, `lmtp`) |
 | Auth workers on the edge | Log of `edge-dovecot`: `service(auth-worker): process_limit (16) reached` |
 | Connections of a gate | Log of `store-gate`, `edge-gate` or `control-gate`: `connection refused: the connection cap is reached` |
+| Connections on port 25 | Log of `edge-postfix`: `Connection concurrency limit exceeded` for one client; `has reached its process limit "40"` when all 40 are in use |
+| Mail that waits, free disk | `docker compose exec edge-postfix postqueue -p`, and in the log of `edge-postfix`: `Insufficient system storage` ([Mail that waits](mail.md#mail-that-waits)) |
 | Memory and processes of a container | `docker stats --no-stream`: columns `MEM USAGE / LIMIT` and `PIDS` |
 | A container that ran out of memory | `docker inspect`, below: `true`, or a number of restarts that grows |
 | Mailboxes, aliases, targets of an alias, records | Log of `nuntius` (role control): `desired state not ready`, again and again, about every second. The line has other causes too. See "Stay below these numbers" |

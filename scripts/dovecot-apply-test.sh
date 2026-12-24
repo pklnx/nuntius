@@ -358,6 +358,7 @@ edge_create() {
 		--mount "type=volume,src=$p-edge-conf,dst=/etc/dovecot/nuntius.lua,volume-subpath=nuntius.lua,readonly" \
 		-v "$p-edge-vmail:/srv/vmail:ro" -v "$p-edge-auth:/run/nuntius-edge-auth:ro" \
 		-v "$p-edge-dovecot:/var/lib/nuntius/edge-dovecot:ro" -v "$p-edge-api:/run/nuntius/dovecot-api" \
+		-v "$p-edge-lmtp-temp:/var/lib/nuntius-lmtp-temp" \
 		"$dimg" "${cmd[@]}" >/dev/null
 	containers+=("$p-edge")
 }
@@ -476,7 +477,7 @@ check_deltas() {
 	# The template's services have exactly the keys and mounts that
 	# edge_create and store_create mirror or leave out.
 	if [ "$(jq -c keys <<<"$edge_svc")" != "$edge_keys" ] ||
-		[ "$(jq -c '[.volumes[] | [.source, .target, .read_only, .type]]' <<<"$edge_svc")" != '[["edge-vmail","/srv/vmail",true,"volume"],["edge-auth-http","/run/nuntius-edge-auth",true,"volume"],["edge-dovecot","/var/lib/nuntius/edge-dovecot",true,"volume"],["edge-dovecot-api","/run/nuntius/dovecot-api",null,"volume"]]' ] ||
+		[ "$(jq -c '[.volumes[] | [.source, .target, .read_only, .type]]' <<<"$edge_svc")" != '[["edge-vmail","/srv/vmail",true,"volume"],["edge-auth-http","/run/nuntius-edge-auth",true,"volume"],["edge-dovecot","/var/lib/nuntius/edge-dovecot",true,"volume"],["edge-dovecot-api","/run/nuntius/dovecot-api",null,"volume"],["edge-lmtp-temp","/var/lib/nuntius-lmtp-temp",null,"volume"]]' ] ||
 		[ "$(jq -c '[.configs[].target]' <<<"$edge_svc")" != '["/etc/dovecot/dovecot.conf","/etc/dovecot/nuntius.lua"]' ] ||
 		[ "$(jq -c '.environment | keys' <<<"$edge_svc")" != '["NUNTIUS_DOVECOT_LISTEN"]' ] ||
 		[ "$(jq -c .entrypoint <<<"$edge_svc")" != null ]; then
@@ -516,7 +517,7 @@ edge_gate_mesh=$prefix.20 store_gate_mesh=$prefix.40 control_mesh=$prefix.250
 mesh_subnet=$prefix.0/24
 new_network store
 store_ip=$prefix.10 store_gate=$prefix.20 agent_store=$prefix.30
-for v in bin state edge-conf edge-vmail edge-auth edge-replica edge-maps edge-status store-conf edge-dovecot store-dovecot; do new_volume "$v"; done
+for v in bin state edge-conf edge-vmail edge-lmtp-temp edge-auth edge-replica edge-maps edge-status store-conf edge-dovecot store-dovecot; do new_volume "$v"; done
 api_volume edge
 api_volume store
 # The gates' volumes take the image's owners on first mount.
@@ -532,6 +533,7 @@ own bin 0:0 0755
 own state 65532:65532 0700
 own edge-conf 0:0 0755
 own edge-vmail 1000:1000 0750
+own edge-lmtp-temp 1000:1000 0700
 own edge-auth 65532:2526 0750
 own edge-replica 65532:65532 0700
 own edge-maps 65532:2525 0750

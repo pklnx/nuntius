@@ -367,8 +367,9 @@ services:
     # The master runs as root, which Postfix needs, with exactly these
     # five capabilities; every master.cf service runs with chroot = n (C14).
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
-    mem_limit: 128m
-    # The master and its services, each up to default_process_limit (100).
+    # Measured with every connection of master.cf taken (architecture section 9).
+    mem_limit: 256m
+    # The master and its services, each up to its limit in master.cf.
     pids_limit: 512
     # The image's entrypoint and command, with the edge address check as
     # the first step: with a wildcard the container exits 1 before Postfix
@@ -378,20 +379,25 @@ services:
     command: ["postfix", "start-fg"]
     environment:
       NUNTIUS_HEALTH_ADDR: ${NUNTIUS_SUBNET4:-172.29}.2.10
-      # The agent's: a new generation there reloads Postfix.
+      # The agent's volume with the certificate. Nothing to reload: every
+      # connection gets a new smtpd (max_use in master.cf), which reads all files
+      # again. A reload at the wrong moment can keep port 25 silent until a client
+      # leaves (docs/development/agent.md, "Postfix writer").
       NUNTIUS_GENERATION_DIR: /var/lib/nuntius/postfix
+      NUNTIUS_RELOAD_COMMAND: "true"
       EDGE_IPV4: ${EDGE_IPV4:-192.0.2.10}
       EDGE_IPV6: ${EDGE_IPV6:-2001:db8::10}
     configs:
       - source: edge-postfix-main
         target: /etc/postfix/main.cf
+      - source: edge-postfix-master
+        target: /etc/postfix/master.cf
       - source: edge-addresses
         target: /etc/nuntius/check-edge-addresses.sh
     volumes:
       - postfix-spool:/var/spool/postfix
       # nuntius-edge's map socket (65532:2525 0660 in a 0750 parent);
-      # Postfix's user is in group 2525 (images/postfix/Dockerfile). The
-      # production map wiring in main.cf comes with pklnx/nuntius#5.
+      # Postfix's user is in group 2525 (images/postfix/Dockerfile).
       - edge-socketmaps:/run/nuntius-edge-maps:ro
       - postfix-config:/var/lib/nuntius/postfix:ro
     # Only to the edge addresses. Unset, they are documentation addresses
@@ -557,6 +563,10 @@ services:
       - edge-dovecot:/var/lib/nuntius/edge-dovecot:ro
       # Dovecot creates the agent's doveadm socket here.
       - edge-dovecot-api:/run/nuntius/dovecot-api
+      # Each mail for a moment while it is delivered, in clear text and
+      # without a name (mail_temp_dir in dovecot.conf). On disk: in memory,
+      # large mails fill the container's memory limit. Only here.
+      - edge-lmtp-temp:/var/lib/nuntius-lmtp-temp
     depends_on:
       nuntius-edge:
         condition: service_started
@@ -1028,6 +1038,7 @@ volumes:
   valkey-data:
   postfix-spool:
   edge-vmail:
+  edge-lmtp-temp:
   # The doveadm sockets, one volume per Dovecot, for that Dovecot and the
   # agent only (pklnx/nuntius#44). In memory, so no socket outlives its use on
   # the disk; the size bounds it. nuntius-dovecot-start checks the edge's.
@@ -1088,21 +1099,67 @@ configs:
       # addresses that port 25 is published to, never a wildcard.
       inet_interfaces = ${NUNTIUS_SUBNET4:-172.29}.2.10, ${NUNTIUS_SUBNET4:-172.29}.3.10, [${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::10]
       inet_protocols = all
-      # No domains yet (#2, property 1): nothing is local, nothing relays,
-      # and only loopback counts as a trusted network. A recipient gets
-      # 454 4.7.1, so mail is deferred, never bounced.
+      # Nothing is local, no network is trusted, nobody may relay: mail is
+      # accepted only for the domains and recipients that nuntius-edge knows.
+      # Without an answer from it, every recipient gets 451, never 550.
       mydestination =
       relay_domains =
-      mynetworks = 127.0.0.0/8 [::1]/128
-      smtpd_relay_restrictions = permit_mynetworks defer_unauth_destination
+      mynetworks =
+      smtpd_relay_restrictions = reject_unauth_destination
+      smtpd_recipient_restrictions = reject_unlisted_recipient
+      virtual_mailbox_domains = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:domains
+      virtual_mailbox_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:mailboxes
+      virtual_alias_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:aliases
+      # One mail to many names of a mailbox is one delivery. With `yes`, Postfix
+      # delivers it once for each name, more than Dovecot takes for one user.
+      enable_original_recipient = no
       alias_maps =
       alias_database =
       local_recipient_maps =
-      # TLS comes with the certificates in a later milestone.
+      disable_vrfy_command = yes
+      # Delivery only over edge Dovecot, which knows the store. An address with
+      # this server's IP address has no mailbox; other servers wait for 0.3.0.
+      virtual_transport = lmtp:inet:[${NUNTIUS_SUBNET4:-172.29}.2.11]:24
+      local_transport = error:5.1.1 no such mailbox
+      default_transport = retry:4.4.1 mail to other servers is not available yet
+      relay_transport = $$default_transport
+      # The same 8 as in master.cf, which has the reason. The timeout must stay
+      # above the 30 s that edge Dovecot waits for a store.
+      lmtp_destination_concurrency_limit = 8
+      lmtp_rcpt_timeout = 300s
+      # No resolver: nothing here looks up a name.
+      smtpd_peername_lookup = no
+      smtp_dns_support_level = disabled
+      smtp_host_lookup = native
+      lmtp_host_lookup = native
+      # Dovecot's LMTP does not offer SMTPUTF8.
+      smtputf8_enable = no
+      # 100 MiB, about 73 MB of attachments.
+      message_size_limit = 104857600
+      # Below 5 GiB free, new mail is put off (452), while the database and the
+      # store still have room: the 40 connections of master.cf can each receive
+      # one more mail after this check, and 8 deliveries hold a copy each.
+      queue_minfree = 5368709120
+      # Mail that cannot be delivered is kept 30 days until Nuntius can send
+      # failure notices to other servers (0.3.0), then 7 days (architecture
+      # section 13). The second line covers mail with an empty sender.
+      maximal_queue_lifetime = 30d
+      bounce_queue_lifetime = $$maximal_queue_lifetime
+      # No reports of Postfix to a postmaster mailbox, which does not exist.
+      notify_classes =
+      # One client may hold 10 of the 40 connections. For IPv6 a client is a
+      # /64, the least that a customer gets.
+      smtpd_client_connection_count_limit = 10
+      smtpd_client_ipv6_prefix_length = 64
+      # The time limit is for a whole command, not for each byte of it. For the
+      # text of a mail smtpd_min_data_rate counts (master.cf).
+      smtpd_per_request_deadline = yes
+      # TLS comes with the login ports (pklnx/nuntius#5, part 3).
       smtpd_tls_security_level = none
       smtp_tls_security_level = none
-      maximal_queue_lifetime = 7d
 
+  edge-postfix-master:
+    file: ./deploy/edge/postfix/master.cf
   edge-addresses:
     file: ./deploy/edge/check-edge-addresses.sh
   edge-dovecot:

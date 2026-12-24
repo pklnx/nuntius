@@ -23,7 +23,8 @@
 # no-new-privileges; a read-only root file system; /run/dovecot (0:0 0755)
 # and /tmp as nosuid,nodev,noexec tmpfs; only the expected mounts (check 3),
 # read-only; tini as pid 1 of the container's own pid namespace; the empty
-# edge-vmail (1000:1000, no group or other write); nuntius-edge's auth
+# edge-vmail (1000:1000, no group or other write); edge-lmtp-temp on disk,
+# writable, 1000:1000 0700; nuntius-edge's auth
 # socket directory 65532:2526 0750; the agent directory, when present,
 # readable by the config process's identity; NUNTIUS_DOVECOT_LISTEN one IPv4
 # address; the image's users and groups. The check runs only as the
@@ -111,13 +112,14 @@ set -- $nnp
 # options [optional] - fstype source superoptions. Mount points with blanks
 # are escaped (\040) and match nothing below. Allowed: the template's
 # mounts (read-only but the two tmpfs), pklnx/nuntius#44's doveadm socket
-# directory (writable, nosuid,nodev,noexec, owner checked below), Docker's
+# directory (writable, nosuid,nodev,noexec, owner checked below), the LMTP
+# proxy's temporary files (writable, on disk, owner checked below), Docker's
 # own /etc/hosts, /etc/hostname and /etc/resolv.conf (read-only) and
 # Docker's kernel file systems under /proc, /sys and /dev (its masks
 # included), and the tests' probe binaries (/probe, /edge-probe; read-only
 # regular files). Any other mount is refused, read-only or not. No mount
 # may be a socket.
-root_ro='' run_ok='' tmp_ok='' api='' proc_sys='' proc_sysrq='' masks=' '
+root_ro='' run_ok='' tmp_ok='' lmtp_temp='' api='' proc_sys='' proc_sysrq='' masks=' '
 while read -r _ _ _ mroot point options rest; do
 	fstype=${rest#*- }
 	fstype=${fstype%% *}
@@ -153,6 +155,12 @@ while read -r _ _ _ mroot point options rest; do
 			case ,$options, in *,$o,*) ;; *) refuse mounts "$point is $options, want $o" ;; esac
 		done
 		api=1
+		;;
+	/var/lib/nuntius-lmtp-temp)
+		# In memory, a few large mails would end this container's processes.
+		case $fstype in tmpfs | ramfs) refuse mounts "$point is $fstype, want a volume on disk" ;; esac
+		[ -z "$ro" ] || refuse mounts "$point is $options, want rw"
+		lmtp_temp=1
 		;;
 	/proc | /proc/* | /sys | /sys/* | /dev | /dev/*)
 		# Docker's kernel file systems and masks, each type only where
@@ -204,6 +212,7 @@ done </proc/self/mountinfo || refuse mounts "/proc/self/mountinfo unreadable"
 [ -n "$root_ro" ] || refuse mounts "no root mount"
 [ -n "$run_ok" ] || refuse mounts "/run/dovecot is not a tmpfs mount"
 [ -n "$tmp_ok" ] || refuse mounts "/tmp is not a tmpfs mount"
+[ -n "$lmtp_temp" ] || refuse mounts "/var/lib/nuntius-lmtp-temp is not a mount"
 # Docker's default protection of /proc (absent with systempaths=unconfined
 # or privileged): /proc/sys and /proc/sysrq-trigger read-only (the latter
 # only where the kernel has it, CONFIG_MAGIC_SYSRQ), and its file masks on
@@ -226,6 +235,10 @@ for node in $nodes; do
 done
 owner=$(stat -c '%u:%g %a' /run/dovecot) || refuse mounts "/run/dovecot: stat failed"
 [ "$owner" = '0:0 755' ] || refuse mounts "/run/dovecot is $owner, want 0:0 755"
+# Not writable for vmail, Dovecot would keep mails in memory without a word.
+# Whether it is empty does not matter: a leftover file must not stop the edge.
+owner=$(stat -c '%u:%g %a' /var/lib/nuntius-lmtp-temp) || refuse mounts "/var/lib/nuntius-lmtp-temp: stat failed"
+[ "$owner" = '1000:1000 700' ] || refuse mounts "/var/lib/nuntius-lmtp-temp is $owner, want 1000:1000 700"
 if [ -n "$api" ]; then
 	owner=$(stat -c '%u:%g %a' /run/nuntius/dovecot-api) || refuse mounts "/run/nuntius/dovecot-api: stat failed"
 	[ "$owner" = '0:2528 750' ] || refuse mounts "/run/nuntius/dovecot-api is $owner, want 0:2528 750"

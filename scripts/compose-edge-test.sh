@@ -98,9 +98,10 @@ edge_checks() {
 		[edge-replica]="agent:/var/lib/nuntius/edge-replica:true nuntius-edge:/var/lib/nuntius-edge:false"
 		[edge-auth-http]="edge-dovecot:/run/nuntius-edge-auth:false nuntius-edge:/run/nuntius-edge-auth:true"
 		[edge-socketmaps]="edge-postfix:/run/nuntius-edge-maps:false nuntius-edge:/run/nuntius-edge-maps:true"
+		[edge-lmtp-temp]="edge-dovecot:/var/lib/nuntius-lmtp-temp:true"
 		[edge-status]="agent:/run/nuntius-edge-status:false nuntius-edge:/run/nuntius-edge-status:true"
 	)
-	for v in edge-replica edge-auth-http edge-socketmaps edge-status; do
+	for v in edge-replica edge-auth-http edge-socketmaps edge-status edge-lmtp-temp; do
 		mounts=""
 		for s in "${expected_services[@]}" "${oneshot_services[@]}"; do
 			c=$(container "$s")
