@@ -32,11 +32,19 @@ func processes(service string) string {
 	return `(?m)^service ` + service + ` \{[^{}]*?^  process_limit = (\d+)$`
 }
 
+// login is the same for a login service, with the 64 connections per process
+// that the table's 768, 256 and 1024 count with.
+func login(service string) string {
+	return `(?m)^service ` + service + ` \{[^{}]*?^  client_limit = 64\n  process_limit = (\d+)$`
+}
+
 // sources says where each row's value is. The expression must match exactly
 // once. The rows of the containers come from docker-compose.yml itself.
 var sources = map[string]struct{ file, expr string }{
 	"Mailboxes in one installation":                     {replica, constant("MaxMailboxes")},
 	"Aliases in one installation":                       {replica, constant("MaxAliases")},
+	"Targets of one alias":                              {replica, constant("MaxTargets")},
+	"Records in one installation":                       {replica, constant("MaxRecords")},
 	"Active stores":                                     {replica, constant("MaxStores")},
 	"Password checks at once":                           {admission, constant("cryptoWorkers")},
 	"Password checks that wait":                         {admission, constant("maxQueuedPasswords")},
@@ -45,8 +53,8 @@ var sources = map[string]struct{ file, expr string }{
 	"`nuntius-edge`: login connections":                 {admission, constant("maxAuthConnections")},
 	"`nuntius-edge`: login requests at once":            {admission, constant("maxAuthRequests")},
 	"`nuntius-edge`: map connections":                   {"internal/edge/socketmap.go", constant("maxMapConnections")},
-	"Edge Dovecot: IMAP login processes":                {edgeConf, processes("imap-login")},
-	"Edge Dovecot: POP3 login processes":                {edgeConf, processes("pop3-login")},
+	"Edge Dovecot: IMAP login processes":                {edgeConf, login("imap-login")},
+	"Edge Dovecot: POP3 login processes":                {edgeConf, login("pop3-login")},
 	"Edge Dovecot: deliveries":                          {edgeConf, processes("lmtp")},
 	"Edge gate: connections":                            {gate, `DefaultMaxConns = .*RoleEdge: (\d+)`},
 	"Store gate: connections":                           {gate, `DefaultMaxConns = .*RoleStore: (\d+)`},
@@ -95,6 +103,9 @@ func TestTableOfLimits(t *testing.T) {
 	}
 	if found := regexp.MustCompile(`(?m)^\s*message_size_limit\s*=\s*(\d+)`).FindStringSubmatch(text); found != nil {
 		want["Mail size"] = found[1]
+	}
+	if strings.Contains(text, "--max-conns") {
+		t.Error("docker-compose.yml sets --max-conns: the table has the gates' defaults")
 	}
 	total := 0
 	for name, service := range template.Services {

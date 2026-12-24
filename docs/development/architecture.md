@@ -1882,8 +1882,10 @@ what it is stands behind the links and in the budget above. For a larger server 
 
 | Limit | Value | Set in | When it is reached |
 |---|---:|---|---|
-| Mailboxes in one installation | 20000 | `MaxMailboxes`, `internal/edgereplica/format.go` | Control publishes nothing new; edges and stores keep what they have ([publication](desired-state-publication.md)) |
+| Mailboxes in one installation | 20000 | `MaxMailboxes`, `internal/edgereplica/format.go` | The rule for the publication below. Disabled ones count too |
 | Aliases in one installation | 20000 | `MaxAliases`, same file | As for mailboxes |
+| Targets of one alias | 100 | `MaxTargets`, same file | The rule for the publication below, for the whole installation, not only this alias. `alias add` and `alias set` accept target 101 |
+| Records in one installation | 100000 | `MaxRecords`, same file | The rule for the publication below. Counted together: groups, domains, alias domains, mailboxes, aliases, each target of an alias, send-as addresses, servers, stores and revoked certificates |
 | Active stores | 64 | `MaxStores`, same file | A further store stays `joining`, WARN `store_limit` ([agent](../operations/agent.md#store-activation)) |
 | Password checks at once | 2 | `cryptoWorkers`, `internal/edge/admission.go` | The next logins wait, up to 5 s, then they fail for now ([edge service](edge-service.md#admission-and-resource-limits)) |
 | Password checks that wait | 8 | `maxQueuedPasswords`, same file | A further login fails at once with a temporary error and counts as `queue_full` |
@@ -1930,10 +1932,21 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `edge-gate` | 64 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | As for `control-gate` |
 | Memory / processes of `store-gate` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | As for `control-gate` |
 
+**The rule for the publication.** Above one of these limits control refuses each
+[publication](desired-state-publication.md), also the daily renewal, and logs WARN
+`desired state not ready` about every second. First only changes are missing: a new
+password or a disabled mailbox does not reach the edges. At the store deadline
+(`CRL.NextUpdate - 24h`, [edge service](edge-service.md)), 5 to 6 days after the last
+good publication, **every login fails and all mail is put off, for all users**. The
+next good publication ends it.
+
 **The rule for containers.** Above its memory a container first uses swap, if the
 host has some and the row does not say otherwise. Then the kernel ends a process in
 it. If that was its main process, Docker starts the container again. Above its
-number of processes (threads count too) a new one cannot start; the others go on.
+number of processes (threads count too) a new one cannot start. Dovecot, Postfix and
+PostgreSQL go on with those they have. Our Go programs (`nuntius`, `agent`,
+`nuntius-edge`, `edge-acme` and the gates) end when they cannot start a thread;
+Docker starts them again, and the connections of a gate end with it.
 
 ## 10. Data model sketch
 
