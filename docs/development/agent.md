@@ -785,7 +785,8 @@ its user's access: by about one hour after the last close, and 5 minutes more if
 greeting is missing. If `stop` is refused or has no effect, or the API refuses
 the key, it lives until somebody restarts edge Dovecot. A first set that was
 never observed has nothing before it to close. The 5 minutes without a greeting
-are in memory and start again with the agent. A compromised login process can hide its sessions from `who` or answer a
+are in memory and start again with the agent, after a greeting, and when edge
+Dovecot was unreachable in between. A compromised login process can hide its sessions from `who` or answer a
 kick without closing the session; the agent cannot see that. POP3 sessions take
 the same path but are tested only with fakes.
 

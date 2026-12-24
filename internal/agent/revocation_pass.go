@@ -308,8 +308,13 @@ func (a *Agent) endSessions(ctx context.Context, set []kick, due func(kick) (due
 		a.kicks.answered = nil
 	}
 	before, err := p.anvilNow(ctx, start)
-	if err != nil || start == "" && errors.Is(before.err, dovecotapi.ErrUnavailable) {
-		return kicksRetry, err // unreachable
+	if err != nil {
+		return kicksRetry, err
+	}
+	if start == "" && errors.Is(before.err, dovecotapi.ErrUnavailable) {
+		// Unreachable: it may start next, and then it gets the whole time.
+		a.kicks.blind = time.Time{}
+		return kicksRetry, nil
 	}
 	sessions, whoErr := p.api.Who(ctx)
 	users, unknown := a.dueUsers(sessions, set, due)

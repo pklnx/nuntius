@@ -359,22 +359,54 @@ func TestCloseProofIsAnOutage(t *testing.T) {
 // ends: its old login process greets. Only once the API answers again the close
 // is judged.
 func TestCloseAfterOutageWaitsForAPI(t *testing.T) {
-	f, pki := classifierFixture(t)
-	f.dc.stopLost = true
-	f.once("stop", func() { f.dc.procErr = errSocketGone })
-	m, tr, err := f.needClose(pki)
-	must(t, err)
-	if r := f.rec(); r.Phase != PhaseCloseSent || f.logs.count("the forced close is done")+f.logs.count(causeCloseNoEffect) != 0 {
-		t.Fatalf("judged while the API is gone: %+v", r)
+	for _, cause := range []syscall.Errno{syscall.ECONNREFUSED, syscall.ENOENT} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			f, pki := classifierFixture(t)
+			f.dc.stopLost = true
+			f.once("stop", func() { f.dc.procErr = apiSilent(cause) })
+			m, tr, err := f.needClose(pki)
+			must(t, err)
+			if r := f.rec(); r.Phase != PhaseCloseSent || f.logs.count("the forced close is done")+f.logs.count(causeCloseNoEffect) != 0 {
+				t.Fatalf("judged while the API is gone: %+v", r)
+			}
+			// The old set is loaded, so only the outage is a proof.
+			f.dc.procErr = nil
+			must(t, f.run(m, tr))
+			if f.logs.count("the forced close is done") != 1 || f.logs.count(causeCloseNoEffect) != 0 || f.dc.stops != 1 {
+				t.Fatalf("not done: %+v", f.status())
+			}
+		})
 	}
-	f.dc.procErr = nil
-	f.dc.mu.Lock()
-	f.dc.returnLocked()
-	f.dc.mu.Unlock()
-	must(t, f.run(m, tr))
-	if f.requireObserved("back"); f.logs.count("the forced close is done") != 1 || f.dc.stops != 1 {
-		t.Fatalf("not done: %+v", f.status())
+}
+
+// TestNoEffectFailedSetLoaded is the row "not ended, failed marker": a refused
+// reload landed late, so the failed set is loaded, and the stop has no effect.
+// The record follows what is loaded.
+func TestNoEffectFailedSetLoaded(t *testing.T) {
+	w := kickWorld(t)
+	d := w.dc[EdgeDovecot]
+	w.now = w.now.Add(reloadSpacing)
+	d.CloseAll()
+	d.refuse = true
+	w.newEdgeSet()
+	w.newG()
+	_ = w.pass()
+	d.Open(at("a"), "192.0.2.1")
+	w.revoke(0)
+	w.serve()
+	r := w.dovecotRecord()
+	if r.FailedSet == 0 || r.Phase != PhaseObserved {
+		t.Fatalf("no failed set: %+v", r)
 	}
+	d.marker, d.stopLost, d.kickErr = r.FailedMarker, true, errRefused
+	for i := range 4 {
+		must(t, w.a.kickPass(context.Background()))
+		if now := w.dovecotRecord(); d.stops == 0 || now.Phase != PhaseObserved || now.Set != r.FailedSet || now.Marker != d.marker {
+			t.Fatalf("pass %d: %d stops, the record does not name the loaded set: %+v", i, d.stops, now)
+		}
+		w.now = w.now.Add(closeSpacing)
+	}
+	w.wantOpen("nothing ended", "a")
 }
 
 // TestNoEffectUnseenSet: without a greeting a stop has no effect or is refused, but the new
@@ -463,6 +495,61 @@ func TestKicksWithoutGreeting(t *testing.T) {
 			t.Fatalf("%d stops", d.stops)
 		}
 	})
+}
+
+// TestBlindTimeStartsAgain: the 5 minutes without a greeting start again after
+// a greeting, and when Dovecot was unreachable in between.
+func TestBlindTimeStartsAgain(t *testing.T) {
+	for _, between := range []string{"a greeting", "unreachable"} {
+		t.Run(between, func(t *testing.T) {
+			w := kickWorld(t)
+			d := w.dc[EdgeDovecot]
+			w.revoke(0)
+			w.serve()
+			d.kickErr = dovecotapi.ErrUnavailable // nothing is confirmed
+			pass := func(greeting, api error) {
+				t.Helper()
+				d.greetErr, d.procErr, d.whoErr = greeting, api, api
+				must(t, w.a.kickPass(context.Background()))
+			}
+			pass(dovecotapi.ErrUnavailable, nil)
+			w.now = w.now.Add(kickOverdue - time.Second)
+			if between == "unreachable" {
+				pass(dovecotapi.ErrUnavailable, apiSilent(context.DeadlineExceeded))
+			} else {
+				pass(nil, nil)
+			}
+			w.now = w.now.Add(time.Second)
+			pass(dovecotapi.ErrNotYet, nil)
+			w.now = w.now.Add(kickOverdue - time.Second)
+			if pass(dovecotapi.ErrNotYet, nil); d.stops != 0 {
+				t.Fatalf("closed too early: %d stops", d.stops)
+			}
+			w.now = w.now.Add(time.Second)
+			if pass(dovecotapi.ErrNotYet, nil); d.stops != 1 {
+				t.Fatalf("%d stops after the whole time", d.stops)
+			}
+		})
+	}
+}
+
+// TestNoCloseAfterConfirmed: a close had no effect, then the kicks worked. No
+// other close follows although the first one is still open in the record.
+func TestNoCloseAfterConfirmed(t *testing.T) {
+	w := kickWorld(t)
+	d := w.dc[EdgeDovecot]
+	d.stopLost, d.kickErr = true, errRefused
+	w.revoke(0)
+	w.serve()
+	must(t, w.a.kickPass(context.Background()))
+	d.stopLost, d.kickErr = false, nil
+	for range 6 {
+		_ = w.pass()
+		w.now = w.now.Add(kickSpacing)
+	}
+	if w.wantDone("confirmed"); d.stops != 1 || !w.dovecotRecord().CloseOpen {
+		t.Fatalf("%d stops, %+v", d.stops, w.dovecotRecord())
+	}
 }
 
 // TestUnreachableIsNotClosed: neither a greeting nor an API: no stop, however
@@ -591,6 +678,30 @@ func TestNoGreetingWhileSetChangeOpen(t *testing.T) {
 				w.wantDone("closed")
 			})
 		}
+	}
+	for _, phase := range []string{PhasePointerWritten, PhaseReloadSent} {
+		t.Run(phase+" the old set is still loaded", func(t *testing.T) {
+			w := kickWorld(t)
+			d := w.dc[EdgeDovecot]
+			w.now = w.now.Add(reloadSpacing)
+			d.hold = true
+			w.newEdgeSet()
+			w.revoke(0)
+			w.newG()
+			w.crash("edge-dovecot/" + phase)
+			w.crashed = ""
+			w.edge.load()
+			old := d.marker
+			d.greetErr, d.kickMiss, d.stopLost = dovecotapi.ErrUnavailable, true, true
+			must(t, w.a.kickPass(context.Background()))
+			w.now = w.now.Add(kickOverdue)
+			d.afterCall = once("stop", func() { d.greetErr = nil })
+			must(t, w.a.kickPass(context.Background()))
+			if r := w.dovecotRecord(); d.stops != 1 || r.Phase != PhaseObserved || r.Marker != old || d.marker != old {
+				t.Fatalf("%d stops, %+v, loaded %s", d.stops, r, d.marker)
+			}
+			w.wantOpen("nothing ended", "a", "b")
+		})
 	}
 	t.Run("the first set", func(t *testing.T) {
 		// Nothing was loaded before: there is nothing to close.
