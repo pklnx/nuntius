@@ -623,6 +623,7 @@ func TestReplicaPlusAddresses(t *testing.T) {
 		{"one+a+b@example.test", "one", "one"},
 		{"one+@example.test", "one", "one"},
 		{"one+a=b%c!d@example.test", "one", "one"},
+		{"one+.a.b@example.test", "one", "one"},
 		{"one+" + long + "@example.test", "one", "one"},
 		{"one+w" + long + "@example.test", "", ""},
 		{"list+word@example.test", "one", "one"},
@@ -656,6 +657,18 @@ func TestReplicaPlusAddresses(t *testing.T) {
 			}
 			if l.LookupLMTP(recipients[0]).Status != Found {
 				t.Errorf("%s: no route for the rewritten name", recipients[0])
+			}
+		}
+	}
+	// A word that needs quotes: absent for a mailbox, an alias, a catch-all and an
+	// alias domain, as it is written and in the quoted form that Postfix asks for.
+	for _, word := range []string{"a(b", "a)b", "a<b", "a>b", "a[b", "a]b", "a:b", "a;b", "a@b", `a\b`, "a,b", `a"b`, "a.", ".", "a..b", "a b", "a\tb"} {
+		for _, name := range []string{"one+%s@example.test", "list+%s@example.test", "nobody+%s@example.test", "one+%s@alias.test"} {
+			for _, form := range []string{name, `"` + strings.Replace(name, "@", `"@`, 1)} {
+				address := fmt.Sprintf(form, word)
+				if r, a := with.Resolve(address), with.Aliases(address); r.Status != Absent || a.Status != Absent {
+					t.Errorf("%q: %+v, rewrite %+v, want both absent", address, r, a)
+				}
 			}
 		}
 	}

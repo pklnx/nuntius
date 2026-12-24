@@ -232,7 +232,9 @@ Resolution order is exact mailbox, active exact alias, active catch-all:
 
 - `name+word@` is looked up as `name@` (maintainer, 2026-12-24). A mailbox or alias
   with the plus in its own name would come first; no such name is valid today. The
-  word is any visible ASCII text, or empty; `+word@` without a name is absent.
+  word may be empty and holds only what needs no quotes in an address: no space,
+  none of `( ) < > [ ] : ; @ \ , "`, no dot at the end and no two dots in a row;
+  any other word is absent for every name. `+word@` without a name is absent too.
   `Aliases` answers with the name, because the LMTP lookup knows only names. Logins
   and `SenderLogins` know no plus.
 - A disabled exact mailbox stops; a catch-all never rescues it.

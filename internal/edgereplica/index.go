@@ -64,8 +64,10 @@ func parseAddress(input string) (string, string, bool) {
 }
 
 // parseRecipient is parseAddress for the address of a new mail: name+word is
-// name, so base is local up to its first plus. The word can be any visible
-// ASCII text, or empty; a name must be there.
+// name, so base is local up to its first plus. A name must be there; the word
+// can be empty, and holds only what needs no quotes in an address (RFC 5321
+// Dot-string). Postfix asks `mailboxes` without quotes but `aliases` with them,
+// so a word that needs them would be accepted here and never be rewritten.
 func parseRecipient(input string) (local, base, domain string, ok bool) {
 	normalized, ascii := asciiLower(input)
 	if len(input) > 254 || !ascii {
@@ -74,9 +76,12 @@ func parseRecipient(input string) (local, base, domain string, ok bool) {
 	local, domain, ok = strings.Cut(normalized, "@")
 	base, word, _ := strings.Cut(local, "+")
 	for _, c := range []byte(word) {
-		if c <= ' ' || c == 127 {
+		if c <= ' ' || c == 127 || strings.IndexByte("()<>[]:;@\\,\"", c) >= 0 {
 			return "", "", "", false
 		}
+	}
+	if strings.HasSuffix(word, ".") || strings.Contains(word, "..") {
+		return "", "", "", false
 	}
 	return local, base, domain, ok && validLocal(base) && validHost(domain, true)
 }

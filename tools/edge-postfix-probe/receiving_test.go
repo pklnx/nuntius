@@ -274,6 +274,9 @@ func (r *receiving) answers(addresses []string) {
 			"one@example.test": "250 2.1.5", "ONE@Example.TEST": "250 2.1.5", "one+word@example.test": "250 2.1.5", "one@alias.test": "250 2.1.5", "one+word@alias.test": "250 2.1.5",
 			"list@example.test": "250 2.1.5", "list+word@example.test": "250 2.1.5", "any@example.test": "250 2.1.5", "any+word@example.test": "250 2.1.5", "other@other.test": "250 2.1.5",
 			"missing@other.test": "550 5.1.1", "missing+word@other.test": "550 5.1.1", "disabled@example.test": "550 5.1.1", "disabled+word@example.test": "550 5.1.1",
+			// A word that needs quotes: Postfix would not rewrite it to the name.
+			"one+a:b@example.test": "550 5.1.1", "list+a:b@example.test": "550 5.1.1", "any+a:b@example.test": "550 5.1.1", "one+a:b@alias.test": "550 5.1.1",
+			"one+a.@example.test": "550 5.1.1", "list+a.@example.test": "550 5.1.1", "any+a..b@example.test": "550 5.1.1", `"list+a,b"@example.test`: "550 5.1.1",
 			"empty@example.test": "550 5.1.1", "one@inactive.test": "550 5.1.1", "foreign@foreign.test": "554 5.7.1",
 		} {
 			for _, from := range []string{"outside@sender.test", ""} {
@@ -282,7 +285,8 @@ func (r *receiving) answers(addresses []string) {
 					r.t.Errorf("%s from <%s> over %s: %q, want %s", to, from, address, got, want)
 				}
 				if strings.HasPrefix(want, "550") {
-					unknown[strings.Replace(got, "<"+to+">", "<>", 1)] = true
+					// Postfix shows the address without quotes.
+					unknown[strings.Replace(got, "<"+strings.ReplaceAll(to, `"`, "")+">", "<>", 1)] = true
 				}
 			}
 		}
@@ -344,6 +348,27 @@ func (r *receiving) delivery() {
 	// Always the canonical name: the delivery lookup knows no other.
 	if want := []string{"one@example.test", "one@example.test", "one@example.test", "other@other.test"}; !slices.Equal(got, want) {
 		r.t.Errorf("delivered to %v, want %v", got, want)
+	}
+	// Every printable character in the word, in quotes: what port 25 accepts is
+	// delivered to the name, whatever form Postfix asks the maps in.
+	before = r.mails()
+	sessions := make([][]string, 0, '~'-' '+1)
+	for c := ' '; c <= '~'; c++ {
+		sessions = append(sessions, envelope("outside@sender.test", `<"list+a\`+string(c)+`b"@example.test>`, "DATA", "=100", "."))
+	}
+	accepted := 0
+	for i, got := range r.talk(r.client, r.net4+".3.10:25", sessions...) {
+		if len(got) > 3 && strings.HasPrefix(got[3], "250 ") {
+			accepted++
+		} else if c := ' ' + rune(i); c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' {
+			r.t.Errorf("list+a%cb@example.test: %q, want 250", c, got)
+		}
+	}
+	r.delivered(len(before) + accepted)
+	for _, to := range r.mails()[len(before):] {
+		if to != "one@example.test" {
+			r.t.Errorf("a name+word address was delivered to %s, want one@example.test", to)
+		}
 	}
 	if got := last(r.talk(r.client, r.net4+".3.10:25", []string{"EHLO client.example.test", "MAIL FROM:<outside@sender.test> SIZE=104857601"})[0]); !strings.HasPrefix(got, "552 5.3.4 ") {
 		r.t.Errorf("a mail over 100 MiB: %q, want 552", got)

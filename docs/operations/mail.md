@@ -19,7 +19,8 @@ Nuntius knows. Everything else is refused. Mail to other servers comes with 0.3.
 | Anything, while less than 5 GiB of the disk is free | `452`: put off |
 
 - **`name+word@example.org` arrives at `name@example.org`**, for mailboxes and aliases.
-  Nobody has to set it up. A login with `+word` does not work.
+  Nobody has to set it up. A login with `+word` does not work. A word with a space, one of
+  `( ) < > [ ] : ; @ \ , "`, a dot at the end or two dots in a row is refused.
 - One other server can have 10 connections at once, all together 40. More have to wait.
 - An address without a domain, `postmaster`, is accepted, but nobody gets this mail. Create
   `postmaster@` as an alias in each of your domains.
