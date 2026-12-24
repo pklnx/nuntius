@@ -943,7 +943,10 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   Postfix writer and edge report (`scripts/agent-postfix-test.sh`,
   pklnx/nuntius#41: one reload per new value of the real watcher, crash,
   read-only and wiped volume; the report against a real `nuntius-edge` and
-  Postfix; [agent](agent.md#postfix-writer-pklnxnuntius41)). Then
+  Postfix; [agent](agent.md#postfix-writer-pklnxnuntius41)) and the ACME client
+  (`scripts/acme-test.sh`, pklnx/nuntius#98: the verified Nuntius image against
+  Pebble on an internal network, with a recording of every host and name it
+  contacts; [public TLS](public-tls.md#the-acme-worker)). Then
   `scripts/compose-test.sh` (tests 6 and 8–14), `./nuntius migrate` and `./nuntius
   migrate status` (test 7: version 1 applied), `scripts/nuntius-cli-test.sh`
   (test 7b: the [operator CLI](#operator-cli) through `./nuntius`, with a store
