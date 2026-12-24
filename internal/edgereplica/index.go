@@ -62,6 +62,24 @@ func parseAddress(input string) (string, string, bool) {
 	local, domain, ok := strings.Cut(normalized, "@")
 	return local, domain, ok && validLocal(local) && validHost(domain, true)
 }
+
+// parseRecipient is parseAddress for the address of a new mail: name+word is
+// name, so base is local up to its first plus. The word can be any visible
+// ASCII text, or empty; a name must be there.
+func parseRecipient(input string) (local, base, domain string, ok bool) {
+	normalized, ascii := asciiLower(input)
+	if len(input) > 254 || !ascii {
+		return "", "", "", false
+	}
+	local, domain, ok = strings.Cut(normalized, "@")
+	base, word, _ := strings.Cut(local, "+")
+	for _, c := range []byte(word) {
+		if c <= ' ' || c == 127 {
+			return "", "", "", false
+		}
+	}
+	return local, base, domain, ok && validLocal(base) && validHost(domain, true)
+}
 func asciiLower(input string) (string, bool) {
 	b := []byte(input)
 	for i, c := range b {
@@ -130,7 +148,7 @@ func (l *Loader) Resolve(input string) Result {
 	return l.resolveLocked(s, input)
 }
 func (l *Loader) resolveLocked(s *snapshot, input string) Result {
-	local, name, valid := parseAddress(input)
+	local, base, name, valid := parseRecipient(input)
 	if !valid {
 		return result(Absent, s.generation)
 	}
@@ -138,7 +156,13 @@ func (l *Loader) resolveLocked(s *snapshot, input string) Result {
 	if !active {
 		return result(Absent, s.generation)
 	}
+	// A mailbox or alias that has the plus in its own name comes first. No such
+	// name is valid today (validLocal).
 	key := addressKey{d.ID, local}
+	if s.addresses[key] == 0 && s.alias(key).ID == 0 {
+		local = base
+		key.local = base
+	}
 	if id := s.addresses[key]; id != 0 {
 		m := s.mailbox(id)
 		if !s.eligible(m) {
@@ -198,7 +222,9 @@ func (l *Loader) Aliases(input string) Result {
 	if r.Status != Found {
 		return r
 	}
-	local, name, _ := parseAddress(input)
+	// Compared with the whole address: one+word@ needs the rewrite to one@,
+	// because LookupLMTP knows only the name.
+	local, _, name, _ := parseRecipient(input)
 	if len(r.Recipients) == 1 && r.Recipients[0] == local+"@"+name {
 		return result(Absent, s.generation)
 	}

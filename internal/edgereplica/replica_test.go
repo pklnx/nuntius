@@ -577,7 +577,7 @@ func TestReplicaAuthAndRecipientContracts(t *testing.T) {
 			t.Fatalf("%s: %+v", a, r)
 		}
 	}
-	for _, a := range []string{"disabled@example.test", "empty@example.test", "bad+tag@example.test", "@example.test"} {
+	for _, a := range []string{"disabled@example.test", "empty@example.test", "@example.test"} {
 		if l.Resolve(a).Status != Absent {
 			t.Fatal("disabled/invalid was rescued", a)
 		}
@@ -602,6 +602,87 @@ func TestReplicaAuthAndRecipientContracts(t *testing.T) {
 		if l.SenderLogins(a).Status != Absent {
 			t.Fatal("implicit authority", a)
 		}
+	}
+}
+
+// name+word arrives at name (pklnx/nuntius#5), and only there: a login, an
+// owner of a sender address and the store's lookup know no such name.
+func TestReplicaPlusAddresses(t *testing.T) {
+	f := newFixture(t)
+	f.p.Mailboxes = append(f.p.Mailboxes, f.p.Mailboxes[0])
+	f.p.Mailboxes[2].ID, f.p.Mailboxes[2].LocalPart = 3, "all"
+	f.p.Aliases[3].Targets = []int64{3} // the catch-all
+	with := loadFixture(t, f, newClock(fixtureTime))
+	f.p.Aliases[3].Active = false
+	without := loadFixture(t, f, newClock(fixtureTime))
+	long := strings.Repeat("w", 254-len("one+@example.test"))
+	for _, c := range []struct{ address, with, without string }{
+		{"one+word@example.test", "one", "one"},
+		{"ONE+Word@Example.Test", "one", "one"},
+		{"one+word@alias.test", "one", "one"},
+		{"one+a+b@example.test", "one", "one"},
+		{"one+@example.test", "one", "one"},
+		{"one+a=b%c!d@example.test", "one", "one"},
+		{"one+" + long + "@example.test", "one", "one"},
+		{"one+w" + long + "@example.test", "", ""},
+		{"list+word@example.test", "one", "one"},
+		{"inactive+word@example.test", "all", ""},
+		{"nobody+word@example.test", "all", ""},
+		{"disabled+word@example.test", "", ""},
+		{"empty+word@example.test", "", ""},
+		{"+word@example.test", "", ""},
+		{"on+e@example.test", "all", ""},
+		{"one+a b@example.test", "", ""},
+		{"one+a\x7f@example.test", "", ""},
+		{"one+\u00f6@example.test", "", ""},
+		{"one+word@foreign.test", "", ""},
+		{"one+word@foreign.test@example.test", "", ""},
+	} {
+		for name, l := range map[string]*Loader{"with": with, "without": without} {
+			want := c.with
+			if name == "without" {
+				want = c.without
+			}
+			r, a := l.Resolve(c.address), l.Aliases(c.address)
+			if want == "" {
+				if r.Status != Absent || a.Status != Absent {
+					t.Errorf("%q, %s a catch-all: %+v, rewrite %+v, want both absent", c.address, name, r, a)
+				}
+				continue
+			}
+			recipients := []string{want + "@example.test"}
+			if r.Status != Found || a.Status != Found || !reflect.DeepEqual(a.Recipients, recipients) {
+				t.Errorf("%q, %s a catch-all: %+v, rewrite %+v, want a rewrite to %s", c.address, name, r, a, recipients)
+			}
+			if l.LookupLMTP(recipients[0]).Status != Found {
+				t.Errorf("%s: no route for the rewritten name", recipients[0])
+			}
+		}
+	}
+	if with.VerifyAuth("one+word@example.test", "imap", []byte("legacy-fixture")).Status != Absent || with.SenderLogins("one+word@example.test").Status != Absent {
+		t.Error("a plus address is a login or a sender")
+	}
+}
+
+// A mailbox or alias with a plus in its own name wins over the split. The
+// replica accepts no such name today, so the test puts them into the index.
+func TestReplicaPlusInOwnName(t *testing.T) {
+	f := newFixture(t)
+	f.p.Mailboxes = append(f.p.Mailboxes, f.p.Mailboxes[0])
+	f.p.Mailboxes[2].ID, f.p.Mailboxes[2].LocalPart = 3, "two"
+	f.p.Aliases[0].Targets = []int64{3}
+	l := loadFixture(t, f, newClock(fixtureTime))
+	s := l.current
+	s.addresses[addressKey{1, "one+box"}] = 3
+	s.aliases[addressKey{1, "one+list"}] = s.aliases[addressKey{1, "list"}]
+	if r := l.Aliases("one+box@example.test"); r.Status != Absent {
+		t.Errorf("mailbox one+box: %+v, want no rewrite", r)
+	}
+	if r := l.Aliases("one+list@example.test"); !reflect.DeepEqual(r.Recipients, []string{"two@example.test"}) {
+		t.Errorf("alias one+list: %+v", r)
+	}
+	if r := l.Aliases("one+other@example.test"); !reflect.DeepEqual(r.Recipients, []string{"one@example.test"}) {
+		t.Errorf("one+other: %+v", r)
 	}
 }
 

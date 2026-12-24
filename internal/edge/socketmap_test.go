@@ -84,6 +84,7 @@ func TestSocketmapsRealSequentialFraming(t *testing.T) {
 	c := dialMap(t, mapSocket(t, f.s))
 	for _, tc := range []struct{ input, want string }{
 		{"domains example.test", "OK 1"}, {"domains alias.test", "OK 1"}, {"domains foreign.test", "NOTFOUND"},
+		{"mailboxes one+word@example.test", "OK 1"}, {"aliases one+word@example.test", "OK one@example.test"}, {"mailboxes disabled+word@example.test", "NOTFOUND"}, {"sender_logins one+word@example.test", "NOTFOUND"},
 		{"mailboxes one@example.test", "OK 1"}, {"mailboxes disabled@example.test", "NOTFOUND"}, {"mailboxes inactive@example.test", "OK 1"}, {"mailboxes empty@example.test", "NOTFOUND"},
 		{"aliases one@example.test", "NOTFOUND"}, {"aliases one@alias.test", "OK one@example.test"}, {"aliases list@example.test", "OK one@example.test"}, {"aliases inactive@example.test", "OK one@example.test"}, {"aliases empty@example.test", "NOTFOUND"}, {"aliases disabled@example.test", "NOTFOUND"}, {"aliases @example.test", "NOTFOUND"},
 		{"sender_logins send@example.test", "OK one@example.test"}, {"sender_logins list@example.test", "NOTFOUND"}, {"sender_logins one@alias.test", "OK one@example.test"}, {"sender_logins other@other.test", "OK other@other.test"},
