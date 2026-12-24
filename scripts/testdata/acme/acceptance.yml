@@ -1,0 +1,11 @@
+# scripts/tls-acceptance-test.sh only, over docker-compose.yml: nuntius trusts the
+# front of the test instead of the public CAs, and control-unbound begins at the
+# test's root zone. Nothing else of the template changes.
+services:
+  nuntius:
+    volumes:
+      - "${NUNTIUS_ACCEPTANCE_CA:?}:/etc/ssl/certs/ca-certificates.crt:ro"
+  control-unbound:
+    volumes:
+      - ./scripts/testdata/acme/root.key:/usr/share/dns/root.key:ro
+      - ./scripts/testdata/acme/root.hints:/usr/share/dns/root.hints:ro
