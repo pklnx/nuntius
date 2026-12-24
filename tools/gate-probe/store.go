@@ -303,7 +303,40 @@ func storeProbe(ctx context.Context, s settings) error {
 			}
 			fmt.Printf("quota: %s: %s\n", step.name, got)
 		}
+		c, r, e := dial("143")
+		if e != nil {
+			return e
+		}
+		defer c.Close()
+		if e = fullMailbox(c, r); e != nil {
+			return e
+		}
+		got, e := deliver("full@example.org", 10)
+		if e != nil || !strings.HasPrefix(got, "RCPT 452 4.2.2 ") {
+			return fmt.Errorf("a mail after the move to the trash: %q %w, want RCPT 452 4.2.2", got, e)
+		}
 		return nil
+	case "users":
+		// One user from one address: the login above the limit is refused, and
+		// another user still gets in.
+		imap := func(user string) (net.Conn, error) {
+			c, r, e := dial("143")
+			if e != nil {
+				return nil, e
+			}
+			return c, imapMaster(c, r, user)
+		}
+		pop := func(user string) (net.Conn, error) {
+			c, r, e := dial("110")
+			if e != nil {
+				return nil, e
+			}
+			return c, (&popClient{c: c, r: r}).login(user, os.Getenv("STORE_MASTER_PASSWORD"), "nuntius-master")
+		}
+		if e := userLimit("IMAP", 20, imap); e != nil {
+			return e
+		}
+		return userLimit("POP3", 3, pop)
 	case "pop3":
 		c, r, e := dial("110")
 		if e != nil {
@@ -362,14 +395,13 @@ const indexMail = "From: wordfrom <sender@example.org>\r\n" +
 	"Content-Disposition: attachment; filename=wordfile.txt\r\n\r\n" +
 	"wordattached\r\n--b--\r\n"
 
-// indexCommands does what mail programs do with a folder, twice, so that
-// Dovecot also stores what it caches only on repeated use. The preview must
-// have the start of the text.
-func indexCommands(c net.Conn, r *bufio.Reader) error {
+// imapMaster reads the greeting and logs in as the master user on behalf of
+// user, like the edge.
+func imapMaster(c net.Conn, r *bufio.Reader, user string) error {
 	if _, e := r.ReadString('\n'); e != nil {
 		return e
 	}
-	login := saslPlain("index@example.org", "nuntius-master", os.Getenv("STORE_MASTER_PASSWORD"))
+	login := saslPlain(user, "nuntius-master", os.Getenv("STORE_MASTER_PASSWORD"))
 	if _, e := fmt.Fprint(c, "a AUTHENTICATE PLAIN\r\n"); e != nil {
 		return e
 	}
@@ -385,11 +417,20 @@ func indexCommands(c net.Conn, r *bufio.Reader) error {
 			return e
 		}
 		if strings.HasPrefix(line, "a OK") {
-			break
+			return nil
 		}
 		if strings.HasPrefix(line, "a ") {
-			return fmt.Errorf("login: %q", line)
+			return fmt.Errorf("login: %q", strings.TrimSpace(line))
 		}
+	}
+}
+
+// indexCommands does what mail programs do with a folder, twice, so that
+// Dovecot also stores what it caches only on repeated use. The preview must
+// have the start of the text.
+func indexCommands(c net.Conn, r *bufio.Reader) error {
+	if e := imapMaster(c, r, "index@example.org"); e != nil {
+		return e
 	}
 	commands := []string{
 		"FETCH 1:* (FLAGS ENVELOPE PREVIEW)", "FETCH 1:* (BODY BODYSTRUCTURE RFC822.SIZE)",
@@ -429,5 +470,88 @@ func indexCommands(c net.Conn, r *bufio.Reader) error {
 		return fmt.Errorf("LOGOUT: %q %w", line, e)
 	}
 	fmt.Printf("index: %d commands, preview right both times\n", 2*len(commands))
+	return nil
+}
+
+// fullMailbox does what mail programs do to make room in the full mailbox of
+// phase "quota": delete by moving to the trash, whose name they choose. Any
+// other folder stays full.
+func fullMailbox(c net.Conn, r *bufio.Reader) error {
+	if e := imapMaster(c, r, "full@example.org"); e != nil {
+		return e
+	}
+	const over = "NO [OVERQUOTA]"
+	steps := []struct{ command, want string }{{"SELECT INBOX", "OK"}, {"CREATE Archive", "OK"}, {"COPY 1 Archive", over}}
+	for _, trash := range []string{
+		"Deleted Items", "Deleted Messages", "Papierkorb", "Gel&APY-schte Elemente", "Gel&APY-schte Objekte", "Trash",
+	} {
+		steps = append(steps, struct{ command, want string }{`CREATE "` + trash + `"`, "OK"},
+			struct{ command, want string }{`COPY 1 "` + trash + `"`, "OK"})
+	}
+	steps = append(steps, struct{ command, want string }{"MOVE 1 Trash", "OK"})
+	for _, step := range steps {
+		line, e := imapCommand(c, r, "m", step.command)
+		if e != nil || !strings.HasPrefix(line, "m "+step.want) {
+			return fmt.Errorf("full mailbox: %s: %q %w, want %s", step.command, line, e, step.want)
+		}
+	}
+	// The trash is not unlimited: doubling its mails (hard links, no space) ends
+	// at its extra room of 100 MB.
+	line, e := imapCommand(c, r, "m", "SELECT Trash")
+	for i := 0; i < 10 && e == nil && strings.HasPrefix(line, "m OK"); i++ {
+		line, e = imapCommand(c, r, "m", "COPY 1:* Trash")
+	}
+	if e != nil || !strings.HasPrefix(line, "m "+over) {
+		return fmt.Errorf("the trash takes more and more: %q %w, want %s", line, e, over)
+	}
+	// Mail programs show how full the mailbox is (imap_quota).
+	if _, e := fmt.Fprint(c, "q GETQUOTAROOT INBOX\r\n"); e != nil {
+		return e
+	}
+	for {
+		line, e := r.ReadString('\n')
+		if e != nil {
+			return e
+		}
+		if strings.HasPrefix(line, "q ") {
+			return fmt.Errorf("GETQUOTAROOT without the limit: %q", line)
+		}
+		if strings.HasPrefix(line, "* QUOTA ") && strings.HasSuffix(line, " 1024)\r\n") {
+			fmt.Printf("quota: MOVE and COPY to the trash folders, %s\n", strings.TrimSpace(line))
+			return nil
+		}
+	}
+}
+
+// userLimit logs one user in limit times, wants the next login refused and
+// another user let in.
+func userLimit(name string, limit int, login func(string) (net.Conn, error)) error {
+	for i := range limit {
+		c, e := login("full@example.org")
+		if c != nil {
+			defer c.Close()
+		}
+		if e != nil {
+			return fmt.Errorf("%s login %d of one user: %w", name, i+1, e)
+		}
+	}
+	c, refused := login("full@example.org")
+	if c != nil {
+		defer c.Close()
+	}
+	if refused == nil {
+		return fmt.Errorf("%s login %d of one user got in, want a refusal", name, limit+1)
+	}
+	if !strings.Contains(refused.Error(), "[LIMIT]") && !strings.Contains(refused.Error(), "[IN-USE]") {
+		return fmt.Errorf("%s login %d of one user: %w, want a refusal for the limit", name, limit+1, refused)
+	}
+	c, e := login("index@example.org")
+	if c != nil {
+		defer c.Close()
+	}
+	if e != nil {
+		return fmt.Errorf("%s login of another user: %w", name, e)
+	}
+	fmt.Printf("%s: %d logins of one user, then %v; another user gets in\n", name, limit, refused)
 	return nil
 }

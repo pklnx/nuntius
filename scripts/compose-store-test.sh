@@ -28,8 +28,11 @@ store_checks() {
 	[ "$got" -ge $((gate_store_cap + 100)) ] || fail "test 25: pids_limit $got, want room for $gate_store_cap connections and Dovecot's own processes"
 
 	# R-QUOTA-4XX: a full mailbox is a temporary failure, at RCPT if it is
-	# already full.
+	# already full. Mail can still be moved to the trash, and only there.
 	out=$(store_probe -phase quota 2>&1) && pass "test 25: $out" || fail "test 25: quota: $out"
+
+	# One user from one address cannot take all sessions.
+	out=$(store_probe -phase users 2>&1) && pass "test 25: $out" || fail "test 25: sessions of one user: $out"
 
 	# The edge logs in as the master user on behalf of the mailbox.
 	out=$(store_probe -phase pop3 2>&1) || true
