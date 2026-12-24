@@ -230,6 +230,13 @@ mismatch() {
 	grep -q " $2[(:].*certificate doesn't match expected host name $3\.store\.nuntius\.internal" \
 		<<<"$(docker compose logs --no-log-prefix --since "$1" edge-dovecot 2>&1)"
 }
+# login_mismatch <since> <server> <user>: the same for a login. A login can fail for
+# another passing reason first, so it is tried again.
+login_mismatch() {
+	mismatch "$1" imap-login "$2" && return
+	imap_once "$3" >/dev/null || true
+	mismatch "$1" imap-login "$2"
+}
 now() { date -u +%Y-%m-%dT%H:%M:%S.%NZ; }
 exchange "$address2" "$address1"
 in_force_now "both servers run the publication with the wrong addresses"
@@ -241,10 +248,10 @@ if accept exchanged team@example.test; then
 		got=$(imap_once "$m" | grep '^a1 ' || true)
 		[[ $got == "a1 NO "* && $got != *AUTHENTICATIONFAILED* ]] && pass "wrong addresses: $m cannot log in: $got" || fail "wrong addresses: the login of $m: [$got]"
 	done
-	for s in "${stores[@]}"; do
-		for p in lmtp imap-login; do
-			until_ok 60 "wrong addresses: the edge's $p refuses the certificate at $s's address" mismatch "$since" "$p" "$s" || true
-		done
+	for p in "${both[@]}"; do
+		read -r s m <<<"$p"
+		until_ok 60 "wrong addresses: the edge's lmtp refuses the certificate at $s's address" mismatch "$since" lmtp "$s" || true
+		until_ok 60 "wrong addresses: the edge's imap-login refuses the certificate at $s's address" login_mismatch "$since" "$s" "$m" || true
 	done
 	until_ok 60 "wrong addresses: the edge was at both stores and left without a word" visits_both "$since" 0 || true
 	got=$(visits "$since" '[1-9][0-9]*')
