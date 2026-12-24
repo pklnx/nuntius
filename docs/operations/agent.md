@@ -91,15 +91,18 @@ share one network on one host.
 Look at `JOINED` in `./nuntius server list` first.
 
 **Was the token given to two servers?** One token enrols one server. The first one
-joined and works: `docker compose logs agent` shows `enrolled` there. The second one
-logs `join_outcome_unknown` and never `enrolled`, while `JOINED` shows the time of the
-first. Do **not** remove the server or its volumes. Only the second server
-starts again: remove its four `agent-*` volumes as below, set a `NUNTIUS_SERVER_NAME`
-of its own, and begin at step 3 with a `server add` for that name.
+joined and works. The second one's agent stops with `join_outcome_unknown` at every
+start (`docker compose logs agent` there), while `JOINED` shows the time of the first;
+an enrolled agent never logs that. A missing `enrolled` in a log proves nothing: the
+log starts again when the container is recreated, as in every update. Do **not** remove
+the first server or its volumes. Only the second server starts again: remove its four
+`agent-*` volumes as below, set a `NUNTIUS_SERVER_NAME` of its own, and begin at step 3
+with a `server add` for that name.
 
 **`JOINED` is empty (`-`):** control has not taken the token, so only the agent starts
 again. Remove its four private volumes (with the project name in front, here
-`nuntius`), then give it a new token as in step 4:
+`nuntius`), then give it a new token as in step 4. They hold this server's keys towards
+control and the agent's notes, no mail:
 
 ```sh
 docker compose rm --stop --force agent
@@ -108,11 +111,34 @@ docker compose up -d --no-build
 ```
 
 **`JOINED` shows a time, and it was this server that joined:** this works only for a
-server that holds **no mail yet**. The commands delete all its volumes.
+server that has **never held mail**. Check all three signs before you remove anything.
+The first two commands run on control, the third on the server itself:
+
+```sh
+./nuntius server list
+./nuntius mailbox list
+docker compose exec -T store-dovecot find /srv/vmail -type f
+```
+
+- `STORE` is `joining` or `-` for this server. A store that was once `active` never goes
+  back to `joining`.
+- No mailbox has this server in its column `STORE` (`mail-one.store.nuntius.internal`).
+- `find` prints nothing, and no error. Check this also when the first two look right:
+  a database restored from an old copy does not know newer mailboxes. A server
+  without the role store has no `store-dovecot`; leave this command out there.
+
+If control runs on this server, the first two must be true for **every** server: no
+store is `active`, and the list of mailboxes is empty. Every store's mail needs the
+key-encryption key on this server.
+
+A missing `enrolled` in the agent's log is not a sign: the log starts again when the
+container is recreated. **If you are not sure, or a command fails, keep every volume.**
 
 - **Control runs on this server** (the one-server template): control cannot remove
-  itself, so start the installation again. This also deletes the database and the
-  key-encryption key:
+  itself, so start the installation again. **This deletes every volume of the
+  project:** all mail and the mail queue, the database with all domains, mailboxes and
+  passwords, and the key-encryption key. Without that key, or an export of it, no
+  copy of the mail can be read:
 
   ```sh
   docker compose down --volumes
@@ -121,14 +147,22 @@ server that holds **no mail yet**. The commands delete all its volumes.
   Then begin at step 1.
 - **Control runs on another server** (only with a changed template, see "A store on
   another server"): remove the server there with
-  `./nuntius server remove mail-one`, and run `docker compose down --volumes` on this
-  server. Begin at step 1 with a **new name** and other gate addresses: control
+  `./nuntius server remove mail-one`; this refuses while the store has mailboxes. On this
+  server only the agent's four volumes have to go, with the project name in front as
+  above. Never use `down --volumes` here:
+
+  ```sh
+  docker compose down
+  docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-staging nuntius_agent-token
+  ```
+
+  Begin at step 1 with a **new name** and other gate addresses: control
   keeps those of a removed server and does not give them out again. The edge gate's
   address changes with `NUNTIUS_SUBNET4`. In the unchanged template this also changes
   the address at which the server looks for control.
 
-For a server that holds mail there is no way yet: keep every volume. A rejoin after a
-lost key is planned.
+For a server that holds mail, or has held some, there is no way yet: keep every
+volume. A rejoin after a lost key is planned.
 
 ## Restart, full disk, missing control
 
@@ -144,11 +178,14 @@ them.
 `agent journal recovery required` right after a restart can also mean a **full disk**.
 Check the free space first: once there is some, the agent recovers by itself.
 One exception: if the disk was full while the server enrolled, the agent could not
-write its journal for the first time and stays at this error. Its log then never showed
-`enrolled`, and the server holds no mail yet. Free some space, then follow "Start the
-enrolment again", case "`JOINED` shows a time, and it was this server that joined".
+write its journal for the first time and stays at this error also with free space.
+This is the case only if the server has never held mail: check the three signs under
+"Start the enrolment again", case "`JOINED` shows a time, and it was this server that
+joined", and then follow that case. A damaged journal on a server full of mail gives
+the same error, and a log without `enrolled` does not tell them apart. **If you are not
+sure, keep every volume.**
 
-Otherwise `agent journal recovery required` means a durable identity/list/G/counter or file
+In every other case `agent journal recovery required` means a durable identity/list/G/counter or file
 invariant failed. Preserve both identity and journal and the role volumes. Do not
 remove markers, reset counters, rewrite a lower control G as a higher value, or
 restore only selected files to make the error disappear. A gate volume that had
