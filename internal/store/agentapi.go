@@ -107,7 +107,8 @@ func (t *AgentTx) StoreJoining(ctx context.Context, serverID int64) (bool, error
 }
 
 // PKIWriteChanged performs an agent's authenticated source write (issuance,
-// store activation) with an idempotent no-change result. A false changed result rolls back and produces neither audit nor G.
+// store activation) with an idempotent no-change result. A false changed result
+// rolls back and produces neither audit nor G.
 func (s *Store) PKIWriteChanged(ctx context.Context, action string, fn func(context.Context, *PKITx) (string, map[string]any, bool, error)) error {
 	return s.write(ctx, action, func(ctx context.Context, q *db.Queries) (audit, error) {
 		object, details, changed, err := fn(ctx, &PKITx{q: q})
