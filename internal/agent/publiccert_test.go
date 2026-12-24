@@ -542,6 +542,33 @@ func TestPublicCertificateWaitingHealth(t *testing.T) {
 	}
 }
 
+// Which waiting certificate is a fault. The test above cannot tell: there the API
+// is away in the last 72 hours, which is a fault of its own.
+func TestPublicCertificateWaitingCause(t *testing.T) {
+	w := upWorld(t)
+	end := w.now.Add(10 * 24 * time.Hour)
+	loaded := (&candidate{public: tlsActiveUntil(t, 1, end)}).serverPEM()
+	renewed := (&candidate{public: tlsActiveUntil(t, 2, end.Add(1000*time.Hour))}).serverPEM()
+	for _, c := range []struct {
+		what         string
+		want, loaded []byte
+		left         time.Duration
+		cause        string
+	}{
+		{"nothing waits, although the loaded one has ended", loaded, loaded, -time.Hour, ""},
+		{"more than 72 hours left", renewed, loaded, needExpiry + time.Second, ""},
+		{"72 hours left", renewed, loaded, needExpiry, causePublicWaits},
+		{"ended", renewed, loaded, -time.Hour, causePublicWaits},
+		{"none loaded", renewed, nil, needExpiry + time.Hour, causePublicWaits},
+		{"taken away", nil, loaded, time.Hour, ""},
+	} {
+		w.now = end.Add(-c.left)
+		if got := w.a.publicWaits(EdgeDovecot, c.want, c.loaded); got != c.cause {
+			t.Errorf("%s: cause %q, want %q", c.what, got, c.cause)
+		}
+	}
+}
+
 // publicCandidate is a publication's candidate of an edge that holds public.
 func publicCandidate(t *testing.T, now time.Time, public *publictls.Active) *candidate {
 	t.Helper()
