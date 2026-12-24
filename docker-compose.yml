@@ -273,11 +273,13 @@ services:
       - edge-gate-pki:/var/lib/nuntius/edge-gate
       - edge-dovecot:/var/lib/nuntius/edge-dovecot
       - postfix-config:/var/lib/nuntius/postfix
+      - edge-acme:/var/lib/nuntius/edge-acme
       - store-gate-pki:/var/lib/nuntius/store-gate
       - store-dovecot:/var/lib/nuntius/store-dovecot
       # What it asks: status sockets, and doveadm of both Dovecots.
       - edge-status:/run/nuntius-edge-status:ro
       - edge-gate-status:/var/lib/nuntius/edge-gate-status:ro
+      - edge-acme-status:/run/nuntius-acme-status:ro
       - store-gate-status:/var/lib/nuntius/store-gate-status:ro
       - edge-dovecot-api:/run/nuntius/edge-dovecot-api
       - store-dovecot-api:/run/nuntius/store-dovecot-api
@@ -419,8 +421,7 @@ services:
     # refuses a wildcard however the container is started, like edge-postfix.
     command: ["acme-responder", "--listen", "${NUNTIUS_SUBNET4:-172.29}.3.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::20", "--published", "${EDGE_IPV4:-192.0.2.10},${EDGE_IPV6:-2001:db8::10}"]
     volumes:
-      # Read-only here; the agent's read-write mount comes with
-      # pklnx/nuntius#101.
+      # Read-only here; only the agent writes to it.
       - edge-acme:/var/lib/nuntius/edge-acme:ro
       - edge-acme-status:/run/nuntius-acme-status
     depends_on:

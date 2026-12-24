@@ -10,9 +10,10 @@
 #     on a free high port: a process of GitHub's runner can listen on
 #     127.0.0.2:443, and then 0.0.0.0:443 cannot be bound (pklnx/nuntius#117).
 #     Then (acme_checks): the volumes edge-acme (read-only) and
-#     edge-acme-status are mounted by edge-acme only, and it mounts nothing
-#     else; its runtime (uid, read-only, no capability, 32 MiB, pids 64, half a
-#     CPU, GOMEMLIMIT). Without a challenge it is healthy and nothing listens
+#     edge-acme-status are mounted by edge-acme and the agent only, which has
+#     them the other way round, and edge-acme mounts nothing else; its
+#     runtime (uid, read-only, no capability, 32 MiB, pids 64, half a CPU,
+#     GOMEMLIMIT). Without a challenge it is healthy and nothing listens
 #     (test 8 too); with one it listens on exactly port 443 of its two
 #     addresses, answers the CA's handshake there and on the edge addresses,
 #     and refuses every other one without a certificate; after the removal,
@@ -95,7 +96,10 @@ acme_checks() {
 		got=$(for s in "${expected_services[@]}" "${oneshot_services[@]}"; do
 			docker inspect "$(container "$s")" | jq -r --arg v "${project}_${v%%:*}" --arg s "$s" '.[0].Mounts[] | select(.Name == $v) | "\($s):\(.Destination):\(.RW)"'
 		done | xargs)
-		want="edge-acme:${v#*:}"
+		path=${v#*:}
+		path=${path%:*}
+		rw=${v##*:}
+		want="edge-acme:$path:$rw agent:$path:$([ "$rw" = true ] && echo false || echo true)"
 		[ "$got" = "$want" ] && pass "test 23: the volume ${v%%:*} is mounted only as [$got]" || fail "test 23: the volume ${v%%:*} is mounted as [$got], want [$want]"
 	done
 	got=$(docker inspect "$c" | jq -c '.[0] | [(.Mounts | length), .Config.User, .HostConfig.ReadonlyRootfs, .HostConfig.CapDrop, .HostConfig.CapAdd,

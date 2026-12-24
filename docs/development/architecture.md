@@ -907,7 +907,8 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   the leaf, the leaf chains to an accepted anchor and is valid, the mail_crypt
   private key matches its public key.
 - **Material sets and one pointer:** each Dovecot volume holds
-  `sets/<seq>/` (edge: `client.pem`, `trust.pem`; store: the mail_crypt pair)
+  `sets/<seq>/` (edge: `client.pem`, `trust.pem` and, if there is one, the
+  public certificate `server.pem`; store: the mail_crypt pair)
   and the typed `nuntius.conf`, written last (temporary file, fsync, rename,
   directory fsync); its rename is the commit point. It is a closed template
   per role: global keys only, no filter block, no passdb or userdb, and on
@@ -959,7 +960,9 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   generation still holds sessions. A need reload kicks that generation's
   sessions (`proxyKick` by user and IP), then reloads at once. A need is: the
   loaded edge-Dovecot leaf is revoked in the accepted list, the loaded
-  material expires within 72 h, or a trust anchor changes (Q1 (a)); stores
+  material expires within 72 h, or a trust anchor changes (Q1 (a)), or the
+  loaded public certificate ends within 72 h and a newer one waits
+  (maintainer, 2026-12-24, #101); stores
   never kick (Q1 (c)).
 - **Revocation kicks:** users whose password hash, status, protocol flags,
   domain state or route changed, and removed or renamed users, lose their
@@ -986,7 +989,8 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
   pending set only sets that role's Dovecot status. Only a foreign write
   into the agent's own volume or journal (an unknown name, a key or marker
   the agent did not write) stops the pass with `ErrRecovery`.
-- **Material:** the edge `client.pem` is the PKCS#8 key, then the leaf;
+- **Material:** the edge `client.pem` is the PKCS#8 key, then the leaf, and
+  `server.pem` the public certificate's key, then its chain;
   `trust.pem` holds only the service anchor, which issues the store gates'
   server certificates (the `store-client` anchor issues the edge leaf and
   verifies nothing for it). The store set is the PKCS#8 mail_crypt pair.
