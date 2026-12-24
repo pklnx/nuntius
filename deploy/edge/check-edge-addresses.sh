@@ -1,13 +1,13 @@
-# Nuntius: refuses edge addresses that would publish port 25 on every
+# Nuntius: refuses edge addresses that would publish the mail ports on every
 # interface (#61). It runs in two places:
-# - as the one-shot Compose service edge-addresses, which edge-postfix
-#   depends on (service_completed_successfully): on `up`, a wildcard in
-#   EDGE_IPV4 or EDGE_IPV6 stops the edge role before edge-postfix starts,
+# - as the one-shot Compose service edge-addresses, which the services with
+#   published ports depend on (service_completed_successfully): on `up`, a
+#   wildcard in EDGE_IPV4 or EDGE_IPV6 stops the edge role before they start,
 #   so nothing is published;
-# - as edge-postfix's own first step, with Postfix's command as its
-#   arguments: it runs them (exec) only if the addresses pass. A start that
+# - as the first step of edge-postfix and edge-dovecot, with their command as
+#   its arguments: it runs them (exec) only if the addresses pass. A start that
 #   skips the dependency (`restart`, `docker start`, `up --no-deps`) after
-#   a refused `up` exits 1 before Postfix runs. Docker publishes the port
+#   a refused `up` exits 1 before the program runs. Docker publishes the port
 #   for that moment: docker-proxy can briefly accept a TCP handshake, but
 #   nothing in the container listens and no data is handled.
 #
@@ -23,7 +23,7 @@
 # it into the documentation address); it is refused all the same.
 #
 # Only shell builtins, so it depends on no tool of the image it runs in
-# (nuntius-dovecot for edge-addresses, nuntius-postfix for edge-postfix).
+# (nuntius-dovecot and nuntius-postfix).
 # Usage: EDGE_IPV4=<a> EDGE_IPV6=<b> sh check-edge-addresses.sh [command...]
 set -eu
 
@@ -158,7 +158,7 @@ rc=0
 check_v4 "$v4" || rc=$?
 case $rc in
 0) ;;
-2) refuse "EDGE_IPV4='$v4' means every interface (0.0.0.0/8): port 25 would be published on all of them. Set this server's own IPv4 address." ;;
+2) refuse "EDGE_IPV4='$v4' means every interface (0.0.0.0/8): the mail ports would be published on all of them. Set this server's own IPv4 address." ;;
 *) refuse "EDGE_IPV4='$v4' is not an IPv4 address in dotted-quad form (four octets, no leading zeros). Set this server's own IPv4 address." ;;
 esac
 

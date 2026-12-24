@@ -7,7 +7,9 @@
 # pair under load with Argon2id hashes, real IMAP connections and LMTP
 # latency (TestDovecotWorkload, pklnx/nuntius#35), edge Dovecot's privilege
 # split under the production runtime (TestEdgeDovecotPrivileges with the
-# kick and forged-CONNECT checks, TestEdgeDovecotListeners; pklnx/nuntius#49)
+# kick and forged-CONNECT checks, TestEdgeDovecotListeners; pklnx/nuntius#49),
+# the ports 993 and 995 with and without a public certificate
+# (TestEdgeDovecotClientPorts, pklnx/nuntius#5)
 # and the short soak (NUNTIUS_EDGE_SOAK rounds, default 5; 0 skips it).
 # Both images are used by their verified IDs; nothing is pulled.
 set -eu
@@ -33,7 +35,7 @@ out=$(mktemp)
 trap 'rm -f "$out"' EXIT
 GOMAXPROCS=2 go test -count=1 -v -timeout=20m -run '^Test(Edge)?Dovecot' ./tools/edge-probe | tee "$out"
 # Every test ran; none skipped for a missing image.
-for name in TestDovecotAdapter TestDovecotAdapterWithoutService TestDovecotService TestDovecotConfiguration TestDovecotIdleCloseOrder TestDovecotLoginFlood TestDovecotWorkload TestEdgeDovecotListeners TestEdgeDovecotPrivileges; do
+for name in TestDovecotAdapter TestDovecotAdapterWithoutService TestDovecotService TestDovecotConfiguration TestDovecotIdleCloseOrder TestDovecotLoginFlood TestDovecotWorkload TestEdgeDovecotClientPorts TestEdgeDovecotListeners TestEdgeDovecotPrivileges; do
   grep -q "^--- PASS: $name " "$out" || { echo "$name did not pass" >&2; exit 1; }
 done
 if [ -n "${NUNTIUS_EDGE_SOAK+x}" ]; then

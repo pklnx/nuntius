@@ -45,8 +45,8 @@
 #   N10    the loaded leaf is revoked: a waiting renewal kicks the old
 #          generation's (user, IP) pairs and reloads at once; other sessions
 #          survive;
-#   public (pklnx/nuntius#101) the edge's public certificate, with ssl = yes
-#          and STARTTLS: an open session survives a renewal; a renewal that
+#   public (pklnx/nuntius#101) the edge's public certificate, with STARTTLS:
+#          an open session survives a renewal; a renewal that
 #          waits for one ends only the old sessions in the certificate's last
 #          72 h, or once all of them after an anvil restart; new connections
 #          get the new certificate; the login processes cannot read the key;
@@ -342,7 +342,7 @@ store_create() {
 # the keys it leaves out (build, image: the verified ID; depends_on,
 # profiles, logging, dns, healthcheck, networks: the fixture's own
 # network). A new key fails check_deltas until it is mirrored or listed.
-edge_keys='["build","cap_add","cap_drop","command","configs","depends_on","dns","entrypoint","environment","healthcheck","image","logging","mem_limit","networks","pids_limit","profiles","read_only","restart","security_opt","tmpfs","ulimits","user","volumes"]'
+edge_keys='["build","cap_add","cap_drop","command","configs","depends_on","dns","entrypoint","environment","healthcheck","image","logging","mem_limit","networks","pids_limit","ports","profiles","read_only","restart","security_opt","tmpfs","ulimits","user","volumes"]'
 store_keys='["build","cap_drop","command","configs","depends_on","entrypoint","healthcheck","image","logging","mem_limit","networks","pids_limit","profiles","restart","security_opt","ulimits","user","volumes"]'
 
 # edge_create: edge Dovecot on the template's runtime, with the production
@@ -353,7 +353,7 @@ edge_create() {
 	while IFS= read -r x; do args+=("$x"); done < <(runtime "$edge_svc")
 	while IFS= read -r x; do cmd+=("$x"); done < <(jq -r '.command[]' <<<"$edge_svc")
 	docker create --name "$p-edge" --pull never --network "$p-edge" --ip "$edge_ip" "${args[@]}" \
-		-e NUNTIUS_DOVECOT_LISTEN="$edge_ip" \
+		-e NUNTIUS_DOVECOT_LISTEN="$edge_ip" -e NUNTIUS_DOVECOT_PUBLIC="127.0.0.1 ::1" \
 		--mount "type=volume,src=$p-edge-conf,dst=/etc/dovecot/dovecot.conf,volume-subpath=dovecot.conf,readonly" \
 		--mount "type=volume,src=$p-edge-conf,dst=/etc/dovecot/nuntius.lua,volume-subpath=nuntius.lua,readonly" \
 		-v "$p-edge-vmail:/srv/vmail:ro" -v "$p-edge-auth:/run/nuntius-edge-auth:ro" \
@@ -478,9 +478,9 @@ check_deltas() {
 	# edge_create and store_create mirror or leave out.
 	if [ "$(jq -c keys <<<"$edge_svc")" != "$edge_keys" ] ||
 		[ "$(jq -c '[.volumes[] | [.source, .target, .read_only, .type]]' <<<"$edge_svc")" != '[["edge-vmail","/srv/vmail",true,"volume"],["edge-auth-http","/run/nuntius-edge-auth",true,"volume"],["edge-dovecot","/var/lib/nuntius/edge-dovecot",true,"volume"],["edge-dovecot-api","/run/nuntius/dovecot-api",null,"volume"],["edge-lmtp-temp","/var/lib/nuntius-lmtp-temp",null,"volume"]]' ] ||
-		[ "$(jq -c '[.configs[].target]' <<<"$edge_svc")" != '["/etc/dovecot/dovecot.conf","/etc/dovecot/nuntius.lua"]' ] ||
-		[ "$(jq -c '.environment | keys' <<<"$edge_svc")" != '["NUNTIUS_DOVECOT_LISTEN"]' ] ||
-		[ "$(jq -c .entrypoint <<<"$edge_svc")" != null ]; then
+		[ "$(jq -c '[.configs[].target]' <<<"$edge_svc")" != '["/etc/dovecot/dovecot.conf","/etc/dovecot/nuntius.lua","/etc/nuntius/check-edge-addresses.sh"]' ] ||
+		[ "$(jq -c '.environment | keys' <<<"$edge_svc")" != '["EDGE_IPV4","EDGE_IPV6","NUNTIUS_DOVECOT_LISTEN","NUNTIUS_DOVECOT_PUBLIC"]' ] ||
+		[ "$(jq -c .entrypoint <<<"$edge_svc")" != '["/usr/bin/tini","--","sh","/etc/nuntius/check-edge-addresses.sh"]' ]; then
 		fail "deltas: the template's edge-dovecot service changed; mirror it in edge_create or list it"
 		jq -c 'del(.healthcheck, .build)' <<<"$edge_svc"
 	fi
@@ -551,7 +551,7 @@ master=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 edge_conf static
 put "$p-edge-conf" nuntius.lua 0:0 0444 <deploy/edge/dovecot/nuntius.lua
 put "$p-store-conf" dovecot.conf 0:0 0444 <deploy/store/dovecot/dovecot.conf
-printf 'listen = %s\nlogin_trusted_networks = %s/32\n' "$store_ip" "$store_gate" | put "$p-store-conf" nuntius-listen.conf 0:0 0444
+printf 'listen = %s\n' "$store_ip" | put "$p-store-conf" nuntius-listen.conf 0:0 0444
 
 # The phases' requests go through the state volume; $p-sync reads them.
 point=
@@ -620,8 +620,7 @@ echo '---- N10: need reload'
 phase need "a waiting renewal becomes a need: the old pairs are kicked right before the reload, the others survive"
 
 echo '---- public certificate'
-phase public-first "server.pem loads next to the production ssl = no; no TLS yet"
-edge_conf static 's/^ssl = no$/ssl = yes/'
+phase public-first "no TLS without a certificate; the first one loads"
 edge_restart
 phase public "a TLS session survives a renewal, new connections get the new certificate; in the last 72 h only the old session ends"
 phase public-close "anvil restarts in the last 72 h: one container restart, the new certificate, no second one"
@@ -633,7 +632,6 @@ else
 fi
 logged=$(docker logs "$p-edge" 2>&1 | grep -c 'PRIVATE KEY' || :)
 [ "$logged" = 0 ] && pass "public: no key in Dovecot's log" || fail "public: a key in Dovecot's log"
-edge_conf static
 edge_restart
 
 echo '---- N6: SIGKILL of the agent in a need reload'
