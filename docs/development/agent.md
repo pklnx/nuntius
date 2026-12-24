@@ -590,11 +590,13 @@ differently, the Postfix step takes one new number instead of ending in
 | Foreign name, link, wrong owner or mode, unreadable `generation` | `ErrRecovery`; nothing is overwritten |
 
 **Known limit of the reload** (measured, Postfix 3.10.13, for every new
-`generation`): if a connection comes within a few milliseconds of the reload while
-every `smtpd` has a client, the master can start no new `smtpd` until one of these
-clients has left; another reload does not help. Port 25 then gives no greeting
-for that time, senders try again later, and the `postfix` row is unhealthy. A
-restart of Postfix ends it at once.
+`generation`): a connection that comes within a few milliseconds of the reload can
+stop all later ones. Port 25 then gives them no greeting until a client that was
+connected at the reload has left; another reload does not help. It happens when every
+`smtpd` has a client, and also with an idle one: in 12 of 25 tries with a
+connection 1 ms after the SIGHUP, in none from 6 ms on. Senders try again later,
+and the `postfix` row is unhealthy. A restart of the container ends it.
+pklnx/nuntius#5 part 2 takes this reload out of the template.
 
 The step runs in every pass, also when a gate does not show its files. Then G
 stays behind at that gate, but a wiped Postfix volume is written again.

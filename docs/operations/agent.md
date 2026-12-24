@@ -330,7 +330,7 @@ TLS: a new answer is accepted` shows each change. The WARN lines start with
 | `control's answer is refused; the last one stays` | Control and agent have different releases, or the answer was changed on the way. Update both |
 | `control's answer is older than the accepted one or contradicts it (control_rollback); the last one stays` | Control's database was restored: see [Public mail TLS state](../development/public-tls.md#what-control-answers-an-edge) |
 | `the accepted answer cannot be stored; the last one stays` | The journal volume is full or read-only |
-| `control names a certificate that has expired by this server's clock; the one in use stays` | Control's database was restored, or the clock is wrong. Correct the clock, or renew or import a certificate |
+| `control names a certificate that has expired by this server's clock; the one in use stays` | Control's database was restored, or the clock is wrong. Correct the clock and then restart the agent, because it does not look at the same answer again; or renew or import a certificate |
 | `the certificate has expired by this server's clock`, `the certificate is not valid yet by this server's clock` | It is served all the same. Correct the clock, or see [Public mail certificate](tls.md) for why there is no new one |
 | `the challenge has expired by this server's clock` | If it comes right after a new challenge, correct the clock |
 | `the challenge is refused` | The responder could not use it. Control makes a new one; if it recurs, report it |
