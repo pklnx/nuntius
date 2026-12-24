@@ -321,7 +321,7 @@ jobs:
       - run: make image-pins-test image-pins
 
   # The compose tests (compose.yml), one call per architecture, each with
-  # four jobs side by side. If a docker-build row fails, a call is skipped.
+  # five jobs side by side. If a docker-build row fails, a call is skipped.
   compose-tests-amd64:
     needs: docker-build
     permissions:
