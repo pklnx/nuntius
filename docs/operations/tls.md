@@ -192,14 +192,22 @@ connect again.
 
 ## Check it from outside
 
-Run this on **another computer, outside of the server's network**, with your mail name:
+Run this on **another computer, outside of the server's network**, with your mail name.
+It works with OpenSSL, and with the LibreSSL of macOS:
 
 ```sh
 name=mail.example.org
 check() {
-  echo "== $*"
-  openssl s_client "$@" -servername $name -verify_hostname $name -verify_return_error </dev/null 2>/dev/null |
-    openssl x509 -noout -serial -enddate
+  out=$(openssl s_client "$@" -servername "$name" -verify_return_error </dev/null 2>&1)
+  names=$(printf '%s\n' "$out" | openssl x509 -noout -text 2>/dev/null | grep DNS: | tr -d ' ')
+  if printf '%s\n' "$out" | grep -q 'Verify return code: 0 ' &&
+    printf '%s\n' "$names," | grep -qF "DNS:$name,"; then
+    echo "OK $*" $(printf '%s\n' "$out" | openssl x509 -noout -serial -enddate)
+  else
+    echo "FAILED $*"
+    printf '%s\n' "$out" "names in the certificate: $names" |
+      grep -iE 'error|errno|refused|timed out|no route|no peer|option|verify return code|names in'
+  fi
 }
 for ip in -4 -6; do
   for port in 465 993 995; do check $ip -connect $name:$port; done
@@ -207,22 +215,24 @@ for ip in -4 -6; do
 done
 ```
 
-Each of the ten must print `serial=` and `notAfter=`, with the values that `serial` and
-`expires` have in `./nuntius tls status` (openssl writes the serial in capital letters, and
-perhaps with a 0 in front). `openssl` prints them only if the chain and the name are right.
-Repeat it for every name of the certificate.
+Each of the ten must say `OK`: then the chain and the name are right. `serial` and
+`notAfter` must have the values of `serial` and `expires` in `./nuntius tls status`
+(openssl writes the serial in capital letters, and perhaps with a 0 in front). Repeat it
+for every name of the certificate.
 
-If one prints an error instead, run its `openssl s_client` line alone and without
-`2>/dev/null`:
+After `FAILED` come the messages of openssl:
 
 - **No connection**: a firewall, or the name leads elsewhere. Many home and
   office networks block port 25 on the way out: if only 25 fails, try from a server
   elsewhere. A computer without IPv6 fails all five with `-6`, and a name without an AAAA
   record too.
-- **`unable to get local issuer certificate`**: an imported certificate without its
+- **`unable to get local issuer certificate`** (or `unable to verify the first
+  certificate`): an imported certificate without its
   intermediate certificates ([import](#import-a-certificate)).
-- **`hostname mismatch`**: the name is not in the certificate. Compare with `names` in the
-  status.
+- **`Verify return code: 0`, but the name is not among the names in the certificate**: compare
+  with `names` in the status.
+- **`no peer certificate available` with `Verify return code: 0`**: the server has no
+  certificate yet.
 - **Another serial only on 993 and 995**: edge Dovecot still waits, see above.
 
 ## Monitor it
