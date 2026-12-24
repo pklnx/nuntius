@@ -312,8 +312,10 @@ func (a *Agent) endSessions(ctx context.Context, set []kick, due func(kick) (due
 		return kicksRetry, err
 	}
 	if start == "" && errors.Is(before.err, dovecotapi.ErrUnavailable) {
-		// Unreachable: it may start next, and then it gets the whole time.
-		a.kicks.blind = time.Time{}
+		// Unreachable. If it has ended, it gets the whole time when it starts.
+		if socketGone(before.err) {
+			a.kicks.blind = time.Time{}
+		}
 		return kicksRetry, nil
 	}
 	sessions, whoErr := p.api.Who(ctx)

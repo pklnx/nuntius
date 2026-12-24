@@ -390,7 +390,7 @@ was not there right before the `stop` is a proof too.
 | ended, the previous or the failed marker | the close is done; the probe of `pointer_written` reloads or rolls back; no further `stop` |
 | ended, no greeting for 70 s or one without a marker | the close is done; no reload, no `stop`; unhealthy, "restart edge Dovecot" |
 | ended, a marker the agent does not know | the close is done and journaled with the new S; then recovery is refused |
-| not ended after 10 s | ERROR "the forced close had no effect", and a revocation stays open. With the previous marker the pointer goes back, observed at the previous set. With the target or the failed marker the record follows what is loaded. Without a greeting nobody knows what is loaded: `pointer_written`, and the probe decides once there is one |
+| not ended after 10 s | ERROR "the forced close had no effect", and a revocation stays open. With the previous marker the pointer goes back, observed at the previous set. With the target or the failed marker the record follows what is loaded. Without a greeting nobody knows what is loaded: `pointer_written`, and the probe decides once there is one. If only the marker differs (a close of the loaded set), it puts the pointer back without a reload |
 | not ended, a marker the agent does not know | recovery is refused |
 | unreachable | `close_sent` stays; ERROR after 70 s, "check the restart policy" |
 
@@ -785,8 +785,8 @@ its user's access: by about one hour after the last close, and 5 minutes more if
 greeting is missing. If `stop` is refused or has no effect, or the API refuses
 the key, it lives until somebody restarts edge Dovecot. A first set that was
 never observed has nothing before it to close. The 5 minutes without a greeting
-are in memory and start again with the agent, after a greeting, and when edge
-Dovecot was unreachable in between. A compromised login process can hide its sessions from `who` or answer a
+are in memory and start again with the agent, after a greeting, and when the API
+socket was refused or gone in between. A timeout does not start them again. A compromised login process can hide its sessions from `who` or answer a
 kick without closing the session; the agent cannot see that. POP3 sessions take
 the same path but are tested only with fakes.
 

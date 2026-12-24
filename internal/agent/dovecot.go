@@ -605,6 +605,11 @@ func (p *apply) probe(ctx context.Context) error {
 	case outTarget:
 		return p.loadedTarget(ctx, g)
 	case outPrevious:
+		if p.rec.Set == p.rec.Previous {
+			// A close of the loaded set without proof: only the marker differs,
+			// so there is nothing to reload.
+			return p.deferralRollback()
+		}
 		// Same S: not applied yet. New S: a restart loaded the previous
 		// pointer, but the disk now names the target, so reload.
 		return p.reload(ctx, false)

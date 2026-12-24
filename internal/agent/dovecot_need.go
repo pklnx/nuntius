@@ -658,7 +658,13 @@ func (p *apply) judgeClose(ctx context.Context) (bool, error) {
 // compared.
 func (p *apply) apiState(ctx context.Context) (up, gone bool) {
 	_, err := p.api.ProcessStatus(ctx, []string{anvilService})
-	return !errors.Is(err, dovecotapi.ErrUnavailable), errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)
+	return !errors.Is(err, dovecotapi.ErrUnavailable), socketGone(err)
+}
+
+// socketGone reports whether Dovecot does not hold its API socket: then it has
+// ended. No other missing answer shows that, a timeout or a full socket least.
+func socketGone(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)
 }
 
 func (p *apply) closeLost() {
