@@ -1,5 +1,5 @@
 #!/bin/sh
-# Names why ./nuntius failed in test 7's counter-case (the CI compose job, "./nuntius
+# Names why ./nuntius failed in test 7's counter-case (the CI job `template`, "./nuntius
 # with a wrong database password fails"; #61, #69). With a wrong database
 # password, nuntius's serve cannot log in and exits, and Docker restarts it
 # again and again (restart: unless-stopped). The wrapper's exec meets that

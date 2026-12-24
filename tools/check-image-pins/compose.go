@@ -247,7 +247,7 @@ func checkDovecot(line int, name string, svc map[string]any, add func(int, strin
 
 // ownImageOverride is an own image's name behind a variable that can
 // replace it as a whole: ${NUNTIUS_<NAME>_IMAGE:-<default>}, or
-// ${NUNTIUS_IMAGE:-<default>}. The CI compose job sets it to the verified
+// ${NUNTIUS_IMAGE:-<default>}. The CI job `template` sets it to the verified
 // image ID of the loaded image, so nothing goes by tag after the
 // verification (#26; .claude/rules/docker.md). The default is checked as
 // the name.

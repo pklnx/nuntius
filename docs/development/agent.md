@@ -199,7 +199,7 @@ Architecture, section 5, "Dovecot reload and apply", has the design.
   contains it (0.2.0). After that release, any schema change needs version 3
   with its own upgrade.
 - `scripts/dovecot-primitives-test.sh` runs these against the real
-  `nuntius-dovecot` image in both compose jobs.
+  `nuntius-dovecot` image in the `template` job of `compose.yml`, on both architectures.
 
 ## Dovecot apply (pklnx/nuntius#40)
 
@@ -442,7 +442,7 @@ old-generation session lives; with one it applies in the same pass).
 
 ### Native Dovecot apply fixture
 
-`scripts/dovecot-apply-test.sh` (both compose jobs) runs
+`scripts/dovecot-apply-test.sh` (`template` job of `compose.yml`) runs
 `TestDovecotApplyNative` once per phase as a new agent (uid 65532, groups
 1000 and 2528, read-only root) against real Dovecots of the verified
 `nuntius-dovecot` image and the release's real edge and store gates: the
@@ -554,7 +554,7 @@ An interrupted write of the agent itself is no repair and is not logged as one:
 the journal then holds a reservation above the last row. A lost volume whose
 first write was never journaled looks the same.
 
-`scripts/agent-postfix-test.sh` (both compose jobs) runs `TestPostfixNative` as a
+`scripts/agent-postfix-test.sh` (`template` job of `compose.yml`) runs `TestPostfixNative` as a
 new agent per pass against the verified `nuntius-postfix` image and its watcher:
 one reload per new value, none for a data-only G, an agent that ends before and
 after `generation`, a read-only volume and a wiped one. The agent ends itself
