@@ -104,7 +104,7 @@ var (
 	// reportStates: G complete everywhere; G pending; the edge service, a
 	// Dovecot or the Postfix volume behind G; a gate that does not answer.
 	reportStates = []string{"complete", "pending", "edge behind", "dovecot behind", "postfix behind", "gate down"}
-	reportHooks  = []string{"store-gate/gate-written", "edge-gate/gate-written", "store-dovecot/data-written", "edge-replica/kicks-journaled", "edge-replica/kicks-written", "edge-replica/reserved", "edge-replica/renamed", "store-dovecot/pointer-renamed", "edge-dovecot/pointer-renamed", "store-dovecot/observed", "edge-dovecot/observed", "postfix/reserved", "postfix/generation-written", "report/rows-journaled", "report/sent"}
+	reportHooks  = []string{"store-gate/gate-written", "edge-gate/gate-written", "store-dovecot/data-written", "edge-replica/kicks-journaled", "edge-replica/kicks-written", "edge-replica/reserved", "edge-replica/renamed", "edge-replica/kicks-passed", "store-dovecot/pointer-renamed", "edge-dovecot/pointer-renamed", "store-dovecot/observed", "edge-dovecot/observed", "postfix/reserved", "postfix/generation-written", "report/rows-journaled", "report/sent"}
 )
 
 // fakeEdge is nuntius-edge's status: a replica is loaded only when the test
@@ -418,7 +418,8 @@ func (w *reportWorld) send(_ context.Context, r agentprotocol.StatusRequest) err
 	return nil
 }
 
-// pass is one Reconcile without the transport and the bundle validation.
+// pass is one Reconcile without the transport and the bundle validation: the
+// early kick pass, then the writers, the late kick pass and the report.
 func (w *reportWorld) pass() error {
 	w.crashed = ""
 	w.model.begin()
@@ -429,7 +430,10 @@ func (w *reportWorld) pass() error {
 		must(w.t, w.a.staging.Write(name, []byte(raw), 0o600))
 	}
 	must(w.t, w.a.buildPostfixSet(&c))
-	e := w.a.applyCandidate(context.Background(), &c)
+	e := w.a.kickPass(context.Background())
+	if e == nil {
+		e = w.a.applyCandidate(context.Background(), &c)
+	}
 	_ = unix.Rmdir(w.blocker())
 	w.model.end(e)
 	return e
@@ -573,7 +577,11 @@ func (m *reportModel) collect() {
 	} else if old, ok := m.rows[key]; ok && honest && int64(e.applied) <= old.Written { // #nosec G115 -- a test's small G.
 		m.next(key, old.Written, int64(e.applied), old.Counter, old.SHA256) // #nosec G115 -- a test's small G.
 	}
-	failed["edge"] = honest && (e.refusal == edge.RefusalCandidateRefused || e.refusal == edge.RefusalIdentityRefused)
+	// As for a Dovecot's status below, the model takes the outcome of the kick
+	// pass from the agent; revocation_pass_test.go says what it must be.
+	kicks := w.a.kickCause(w.a.journal.State().Revocation) != ""
+	healthy[key] = healthy[key] && !kicks
+	failed["edge"] = kicks || honest && (e.refusal == edge.RefusalCandidateRefused || e.refusal == edge.RefusalIdentityRefused)
 	// postfix: the number and the file on the volume are the last thing written
 	n, _ := strconv.ParseUint(strings.TrimSpace(string(m.file(Postfix, "generation"))), 10, 64)
 	complete := string(m.file(Postfix, "tls.pem")) == w.files && n > 0 && w.a.journal.State().Volumes[Postfix].Reserved == n
@@ -877,7 +885,7 @@ func randomReports(t *testing.T, seed uint64, seen map[string]int) string {
 			w.dc[v].refuse = !w.dc[v].refuse
 		case "session":
 			if w.dc[v].up {
-				w.dc[v].Open("a@example.org", "192.0.2.1")
+				w.dc[v].Open([]string{"a", "b", "c", "d"}[r.IntN(4)]+"@example.test", "192.0.2.1")
 			}
 		case "banner":
 			p := []Volume{Postfix, EdgeDovecot, StoreDovecot}[r.IntN(3)]

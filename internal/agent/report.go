@@ -277,12 +277,22 @@ func gateKind(v Volume) string {
 }
 
 // edgeRow: written, counter and digest come from the agent's own write;
-// nuntius-edge can only raise applied, up to written.
-func (a *Agent) edgeRow(ctx context.Context, c *candidate, s State) component {
-	out, staged := component{name: "edge", row: s.Floors["edge/edge"]}, s.Volumes[EdgeReplica].Staged
+// nuntius-edge can only raise applied, up to written. Sessions of revoked users
+// that could not be ended make the edge unhealthy too.
+func (a *Agent) edgeRow(ctx context.Context, c *candidate, s State) (out component) {
+	staged := s.Volumes[EdgeReplica].Staged
+	out = component{name: "edge", row: s.Floors["edge/edge"]}
 	if staged {
 		out.row = Floor{Written: c.manifest.Generation, Applied: out.row.Applied, Counter: s.Volumes[EdgeReplica].Reserved, SHA256: c.bundleSHA256("edge")}
 	}
+	defer func() {
+		if cause := a.kickCause(s.Revocation); cause != "" {
+			out.failed = true
+			if out.cause == "" {
+				out.cause = cause
+			}
+		}
+	}()
 	now := a.now() // before the request: the answer cannot be older
 	st, e := a.edgeStatus(ctx)
 	if e != nil {

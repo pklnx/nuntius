@@ -30,6 +30,8 @@ const (
 	maxKickSet   = len(kickSetHeader) + maxKicks*len(kick{})
 )
 
+const kickSetLostText = "revocation kick set lost: ending every proxied session once"
+
 // unknownDigest stands in the record for a file that was lost. No file has it,
 // so a pass after a crash finds the same loss again and ends every session,
 // instead of taking what it finds for the start of a first run.
@@ -221,7 +223,9 @@ func (a *Agent) revokedUsers(d *privatefile.Dir, c *candidate, s State, want str
 		ok = disk == r.Target || r.open() && disk == r.Baseline
 	} else {
 		// A first run, or a journal from before the record existed.
-		ok = present || !s.Volumes[EdgeReplica].Published
+		// Exactly a volume that was written has a replica: one without that
+		// note in the journal means that the journal was wiped.
+		ok = present == s.Volumes[EdgeReplica].Published
 	}
 	if !ok || !present || disk == want {
 		return disk, nil, ok, nil
@@ -290,12 +294,12 @@ func (a *Agent) recordRevocations(d *privatefile.Dir, c *candidate, want string)
 	previous := disk
 	r.Baseline = volume
 	if !held {
-		a.log().Error("revocation kick set lost: a kick of every proxied session is recorded")
+		a.log().Error(kickSetLostText)
 		added = append(added, newKick(everyUser, r.TargetGeneration))
 		previous = unknownDigest
 	}
 	if !known {
-		a.log().Error("revocation baseline lost: a kick of every proxied session is recorded")
+		a.log().Error("revocation baseline lost: ending every proxied session once")
 		added = append(added, newKick(everyUser, g))
 		r.Baseline = unknownDigest
 	}
@@ -306,7 +310,7 @@ func (a *Agent) recordRevocations(d *privatefile.Dir, c *candidate, want string)
 	}
 	set, full := boundKicks(r, append(slices.Grow(set, len(added)), added...))
 	for _, group := range full {
-		a.log().Error("too many revoked users at once: a kick of every proxied session is recorded instead", "group", group.String(), "limit", maxKickUsers)
+		a.log().Error("too many revoked users at once: ending every proxied session instead", "group", group.String(), "limit", maxKickUsers)
 	}
 	raw := encodeKicks(set)
 	r.Target, r.TargetGeneration, r.KickSet, r.PreviousKickSet = want, g, "", ""
@@ -317,6 +321,12 @@ func (a *Agent) recordRevocations(d *privatefile.Dir, c *candidate, want string)
 		r.PreviousKickSet = previous
 	}
 	s.Revocation = &r
+	return a.saveKicks(s, raw, disk)
+}
+
+// saveKicks makes a state and its kick set durable: first the journal, then the
+// file, or its removal without a set. disk is the digest of the file there.
+func (a *Agent) saveKicks(s State, raw []byte, disk string) error {
 	if a.journal.Update(s) != nil {
 		return ErrRecovery
 	}
@@ -324,8 +334,8 @@ func (a *Agent) recordRevocations(d *privatefile.Dir, c *candidate, want string)
 		return e
 	}
 	switch {
-	case r.KickSet == disk:
-	case r.KickSet != "":
+	case s.Revocation.KickSet == disk:
+	case s.Revocation.KickSet != "":
 		if a.journal.dir.Write(kickSetFile, raw, 0o600) != nil {
 			return ErrRecovery
 		}

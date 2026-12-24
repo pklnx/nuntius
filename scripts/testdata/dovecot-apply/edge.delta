@@ -4,7 +4,7 @@
 35a38,39
 > # Fixture delta (pklnx/nuntius#44): sessions survive a reload.
 > shutdown_clients = no
-88,89c92,105
+93,94c97,110
 < passdb lua {
 <   lua_file = /etc/dovecot/nuntius.lua
 ---
@@ -22,7 +22,7 @@
 >     master = master
 >     pass = @MASTER@
 >   }
-236a253,266
+241a258,271
 > 
 > # Fixture delta (pklnx/nuntius#44): the agent's doveadm HTTP API on its
 > # socket directory (0:2528 0750), group nuntius-dovecot-api, and the edge

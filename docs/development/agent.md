@@ -423,7 +423,15 @@ session (N4), a refused set (N5), a reload that arrives after its rollback
 set after it (N5c), the API key (N7), a need reload (N10), an anvil restart
 between two agent runs (N11) and the forced close (N12), also when anvil
 restarts right after the kicks or right before the reload is sent, and with an
-allowlist without `stop`. N3 writes `users` and `master` as the agent's
+allowlist without `stop`. The `revoke` phases (pklnx/nuntius#42) run last, with
+`nuntius.lua`, a real `nuntius-edge` and signed replicas: a changed password,
+status, protocol flag, domain, route, a rename and a delete each end that user's
+IMAP sessions, one user's in two generations and from two addresses, one after a
+mixed-case login, while a neighbour's session stays; a login that hangs at the
+paused store gate until after pass 1 ends in pass 2; the agent ends itself with
+SIGKILL after the record, the set file, the replica and pass 1; an anvil restart
+ends in one forced close and the store sees no old connection; a lost replica
+ends every session without a restart. N3 writes `users` and `master` as the agent's
 writer does, not through `publishStoreData`, and does not change the master
 password (TestUsersUnchangedNotWritten and TestUsersMtimeRaise cover the
 writer).
@@ -439,7 +447,8 @@ template's `edge-dovecot` service fails until it is mirrored or listed here.
 | Delta | From main | Until |
 |---|---|---|
 | Edge `dovecot.conf` | `NUNTIUS_START` in `import_environment`; `shutdown_clients = no`; `service doveadm` `unix_listener /run/nuntius/dovecot-api/doveadm.sock { type = http; mode = 0660; group = nuntius-dovecot-api }`; `doveadm_allowed_commands = reload who "proxy kick" "process status" stop` | #44 |
-| Edge passdb | fallback: a static passdb with the Lua passdb's proxy reply (`proxy`, `ssl = yes`, `host`, `hostip` of the edge gate, `port` 20000, `master`, `pass`) instead of the Lua passdb with nuntius-edge, whose signed replica the fixture would have to provision; no `nuntius.lua` mount | stays a fixture delta |
+| Edge passdb | fallback: a static passdb with the Lua passdb's proxy reply (`proxy`, `ssl = yes`, `host`, `hostip` of the edge gate, `port` 20000, `master`, `pass`) instead of the Lua passdb with nuntius-edge. The `revoke` phases have production's `passdb lua` | stays a fixture delta |
+| Edge `login_proxy_timeout` | 10 minutes, only in the phase of the late login, so that Dovecot keeps the login while the store gate is paused | stays a fixture delta |
 | Edge mounts | the agent volume read-only at `/var/lib/nuntius/edge-dovecot`; the doveadm socket directory, a tmpfs volume (0:2528 0750, nosuid, nodev, noexec) at `/run/nuntius/dovecot-api` | #44 |
 | Edge `NUNTIUS_START` | from the container's environment, one token per container (so the restart of a forced close keeps S) instead of a fresh one from `nuntius-dovecot-start` per start | #44 |
 | Edge service, not mirrored | image (the verified ID), networks (the fixture's, IPv4 only), healthcheck, logging, dns, depends_on, profiles, build | stays |
@@ -542,8 +551,8 @@ report that control refuses (409).
   row on it is always sent, if need be with `healthy:false`.
 - **Role health** (`roleHealth`): every expected component is there, healthy, and
   has written and applied G. Otherwise the error code is `apply_failed`
-  (Dovecot refused or failed a set, or `nuntius-edge` refused the replica or
-  its identity) or `not_ready`. Reports no longer use
+  (Dovecot refused or failed a set, `nuntius-edge` refused the replica or
+  its identity, or the kicks of revoked users cannot be confirmed) or `not_ready`. Reports no longer use
   `configuration_incomplete`; the control API still answers HTTP 503 with that name.
 - **When.** At once when a row or G changed, otherwise every 30 s. A clock
   that was set back makes the report due at once; it never holds one back. The bound is
@@ -593,8 +602,12 @@ end at the replica's and the report's steps.
 ## Revocations (pklnx/nuntius#42)
 
 A changed password must also end the sessions that edge Dovecot already proxies.
-This part records who must go; **nothing is kicked yet**, that is part 2 of
-pklnx/nuntius#42. `internal/agent/revocation.go`, `internal/edgereplica/users.go`.
+The agent records who must go before it writes a new replica
+(`internal/agent/revocation.go`, `internal/edgereplica/users.go`), and ends their
+sessions once `nuntius-edge` serves it (`internal/agent/revocation_pass.go`, "The
+kick pass" below). Only the affected users' sessions end. Edge Dovecot is closed,
+which ends every session, only when the agent cannot confirm the kicks
+(maintainer, 2026-12-23).
 
 **Who.** `edgereplica.Inspect` returns a `UserIndex`: per mailbox 16 bytes of
 SHA-256 of the canonical address and 16 bytes of SHA-256 over the mailbox ID, the password hash,
@@ -643,8 +656,9 @@ while the write is open and the old replica is still there.
 | Journal and volume | Result |
 |---|---|
 | no record, no replica, never published | first run: nobody |
-| no record, a replica that decodes | upgrade: it is the baseline |
+| no record, published, a replica that decodes | upgrade: it is the baseline |
 | no record, published, no replica | baseline lost |
+| no record, never published, but a replica on the volume | baseline lost: the journal was wiped and the identity kept |
 | a record, and a replica that is missing or that the record does not name | baseline lost |
 | a replica that does not decode | baseline lost |
 | the set file is missing or not the journal's | set lost |
@@ -653,7 +667,11 @@ A lost baseline adds "every user" at the new G, a lost set adds it at the
 record's G, the newest a lost entry can have. Each is logged as ERROR. A lost file
 stands in the record as 64 zeros, so a stop does not turn the loss into a first
 run. A set file the journal does not name is the rest of a finished set: it is
-removed and is no loss.
+removed and is no loss. The kick pass compares the set file with the journal
+itself, so a lost set does not wait for the next G.
+
+If the volume is restored to exactly the state before a write that is still open,
+a user that only the lost generation had is not recorded.
 
 **A new entry always waits for both passes.** If its G is not above
 `pass1_through`, or something was lost, the group values go back to 0 and every
@@ -661,15 +679,83 @@ entry that is not done waits again. This matters when a lost replica is written
 again at a G that was already served and kicked.
 
 **Bounds.** Per group a user has one entry, in the waiting group two: the oldest,
-so that a newer change cannot postpone the kick, and the newest. A group with more
+so that a newer change cannot postpone the kick, and the newest. So a change
+between these two is kicked only when the newest G is served. A group with more
 than 20,000 users becomes "every user" at its oldest and newest G, with one ERROR.
 So the set has at most 80,000 entries, 1,920,017 bytes.
 
-**Tests.** `TestRevocationRandom` runs random changes, stops, restarts and lost
-files, with a model of both passes, and checks that every change that reached the
-volume is followed by both. Fixed cases: `TestKickSetCrashWithPendingSet`,
+**The kick pass.** Every entry is kicked twice. Pass 1 comes once `nuntius-edge`
+serves its G; earlier the client could log in again with the old password. Pass 2
+comes D = 65 s later, for a login that was accepted before the change and reached
+its store only after pass 1. D is twice `login_proxy_timeout` (30 s, written out
+in `deploy/edge/dovecot/dovecot.conf`; `TestLoginProxyTimeoutPinned` compares the
+two) plus 5 s, because Dovecot may start a new connection attempt until just
+before the end of the first timeout. An entry that waits in the group "next" gets
+pass 2 between D and 2 × D after pass 1, plus up to two pass intervals.
+
+The pass runs at the start of every `Reconcile`, before the agent asks control, and
+again after the volumes are written. So neither an unreachable control nor a stuck
+gate holds a due kick back.
+
+1. A forced close that is still open (`close_sent`) is finished first.
+2. The status of `nuntius-edge` gives the served G. It is compared with the
+   record (`target_generation`, `target_sha256`). If nothing is due, the pass ends.
+3. The greeting gives S, `processStatus` anvil's pid, `who` the sessions.
+4. Each name that fits the address grammar is hashed and looked up in the due
+   entries. The found names are kicked without an IP, so on every address and in
+   every generation of Dovecot, up to 50 per call. Other names are never sent.
+   Nothing that is wrong with one name or with anvil keeps the others from being kicked.
+5. `processStatus` again, then the decision.
+
+| Seen | Result |
+|---|---|
+| every call answered, every name valid, anvil the one of the baseline | confirmed: the groups move on in one journal update |
+| Dovecot or its API gives no answer, or one kick has none | the next pass tries again; it sends only kicks that were not answered |
+| 401 | the same, and unhealthy at once; `stop` would be refused too |
+| a name outside the grammar | forced close |
+| anvil restarted, or not exactly one anvil | forced close |
+| `who` or `processStatus` refused, malformed or too large, `proxyKick` refused | forced close |
+| one of these while a change of the Dovecot set is open | no close, tried again after the Dovecot step; unhealthy at once, except for an anvil restart |
+
+Which kicks were answered is in memory only, by user, G and pass. So a newer
+change of the same user is another kick, and an agent restart can repeat some.
+D runs on the monotonic clock and starts again with the agent; a wall clock that
+was set back holds nothing back. Pass 2 can also end a session that logged in with
+the new password: the agent cannot tell the two apart, and the client reconnects.
+
+The forced close is the one of "Dovecot apply", with the loaded set under a new
+marker, at most once per 60 s; kicks go on meanwhile. Once it is proven, no
+session and no login in progress is left of the time before it. That ends both
+passes for every entry whose G was served before the close. If `stop` is refused,
+the kicks stay pending and the edge is unhealthy. When everything is done, the
+journal drops the set, then the file goes. A stop in between leaves a file the
+journal does not name.
+
+**Health.** The `edge` component is unhealthy with `apply_failed` at once if the
+API refuses the key, a name does not fit the grammar, or a close is refused or not
+proven; and if pass 1 is not confirmed 5 minutes after it was first blocked, or
+pass 2 not 5 minutes after its time. Both times are in the journal, so neither a
+newer G nor an agent restart starts them again. Logs have counts and causes, never
+an address.
+
+**Limits.** `who` is bounded (1024 sessions, 512 KiB). The login services of the
+edge's `dovecot.conf` accept at most as many (`client_limit` × `process_limit`, IMAP
+and POP3 together), so only two generations of login processes during a reload can
+pass the bound. Above it a revocation is a forced close, also one of a user without
+a session, and a `who` that stays refused means one close per revocation. pklnx/nuntius#44 will bound repeated
+closes. A compromised login process can hide its sessions from `who` or answer a
+kick without closing the session; the agent cannot see that. POP3 sessions take
+the same path but are tested only with fakes.
+
+**Tests.** `TestKickPassRandom` runs random changes, stops, agent and Dovecot
+restarts, lost files and API failures against the fakes, and checks that no
+session of a revoked user is left at the end (`NUNTIUS_KICK_SEEDS` raises the
+number). Fixed cases for the record: `TestKickSetCrashWithPendingSet`, `TestTwoStops`,
 `TestBaselineAcrossReplicaRename`, `TestBaselineTable`, `TestKickSetLost`,
-`TestLostBaselineAtServedGeneration`, `TestBoundKicks`, `TestUserIndexRevoked`.
+`TestLostBaselineAtServedGeneration`, `TestBoundKicks`, `TestUserIndexRevoked`; for
+the pass: `revocation_pass_test.go`. Against real Dovecots, `nuntius.lua` and a real
+`nuntius-edge`: the `revoke` phases of the
+[native fixture](#native-dovecot-apply-fixture).
 
 ## Resource and verification evidence
 

@@ -250,20 +250,49 @@ The agent writes the Postfix volume on an edge and logs these on stderr with
 
 ## Revocation messages
 
-The agent records which users' sessions must end after a change
-(pklnx/nuntius#42). It does not end them yet: that is the next part. Until then a
-session that is open when a password changes or a mailbox is disabled stays open.
-These lines are ERROR on stderr:
+When a password, the state, a protocol, the domain or the store of a mailbox
+changes, or the mailbox is renamed or deleted, the agent on the edge ends that
+user's open mail sessions (pklnx/nuntius#42): once `nuntius-edge` has the change,
+and again after 65 s for a login that was still on its way. The second time can
+also end a session with the new password; the client reconnects. Other users'
+sessions stay open. This is about IMAP and POP3: an SMTP submission session that
+is already open is not ended.
 
-- `revocation baseline lost: a kick of every proxied session is recorded`: the replica
+- INFO `revocation: kicked the sessions of users whose access changed` (with
+  `users`, `calls` and `kicked`): the normal case. Nothing to do.
+- ERROR `revocation: the kicks could not be confirmed` (with a `cause`): sessions
+  of these users may still be open. The edge is unhealthy until a later pass
+  succeeds; the agent goes on trying.
+
+| `cause` | What to do |
+| --- | --- |
+| `the doveadm API refuses the agent's key: revoked sessions stay open` | Restart edge Dovecot: it loads the agent's current key |
+| `forced close refused: stop not allowed` | Put `stop` into edge Dovecot's `doveadm_allowed_commands` and restart it |
+| `the forced close for revoked sessions is not proven` | See the messages on the forced close under "Dovecot apply messages" |
+| anything else | The agent is about to close edge Dovecot, or waits for an open change of its set. If it stays, restart edge Dovecot: that ends every session |
+
+The role `edge` also gets the cause `revoked sessions could not be ended for 5
+minutes` when edge Dovecot or its API gives no answer that long. Restart edge
+Dovecot; no old session survives that.
+
+If the agent cannot tell whether the kicks worked, it stops edge Dovecot and
+Docker starts it again: ERROR `forced close: every session of the edge ends and
+its Dovecot restarts`. Every client reconnects after about 1–2 s. The agent can
+list at most 1024 sessions, which is also what edge Dovecot accepts. Only while
+it reloads can there be more for a moment; the next such change then closes them
+all once.
+
+These lines are ERROR too. Every session ends once after them:
+
+- `revocation baseline lost: ending every proxied session once`: the replica
   volume was wiped, changed or restored from a copy, or its file cannot be read.
-  The agent cannot tell whose access changed, so it records every user.
-- `revocation kick set lost: a kick of every proxied session is recorded`:
+  The agent cannot tell whose access changed.
+- `revocation kick set lost: ending every proxied session once`:
   `revocation-kicks.set` in the journal volume is missing or was changed.
-- `too many revoked users at once: a kick of every proxied session is recorded instead` (with
+- `too many revoked users at once: ending every proxied session instead` (with
   `group` and `limit`): more than 20,000 users wait to be disconnected.
 
-There is nothing to repair, and no session ends yet. If you did not
+There is nothing to repair. If you did not
 restore or replace a volume, find out what did: only the agent may have the
 replica and journal volumes writable. Restore a journal volume only as a whole.
 
@@ -301,8 +330,8 @@ waits.
   end. Restart edge Dovecot to end them now. If the cause of the second one
   names the refused `stop`, a forced close was due: fix the allowlist too.
 - ERROR `forced close: every session of the edge ends and its Dovecot
-  restarts` (with a cause): such a reload was needed, but the agent could not
-  tell or kick the old sessions. It stops edge Dovecot; Docker starts it again
+  restarts` (with a cause): such a reload was needed, or users lost their access
+  ("Revocation messages"), but the agent could not tell or kick the sessions. It stops edge Dovecot; Docker starts it again
   with the new set. Clients reconnect after about 1–2 s, and Postfix retries
   deliveries. WARN `the forced close is done` follows. If it recurs, look at
   the cause: it points at an anvil crash, a wrong allowlist or a compromised
