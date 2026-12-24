@@ -895,10 +895,10 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   its marker. `nuntius.conf` sets `login_greeting = Nuntius ready <T>
   %{env:NUNTIUS_START}`: T is a random 128-bit marker kept in the agent's
   journal, and `NUNTIUS_START` is a random 128-bit token S that the image's
-  start script exports at every container start and the role's static
-  configuration imports (`import_environment`). "Applied" means a new
-  connection on the role's private plain IMAP listener greets with T; the
-  greeting `Waiting for authentication process` means "not yet". S is
+  start script (`nuntius-dovecot-start edge|store`) makes at every container
+  start and the role's static configuration imports (`import_environment`).
+  "Applied" means a new connection on the role's private LMTP listener
+  greets with T. S is
   unchanged by a reload and changes with a restart (measured), so it tells
   the agent that every old generation is gone.
 - **The marker proves loaded, not valid:** a readable but garbled PEM or a
@@ -1001,29 +1001,18 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
   marker appears later (a delayed reload), the pointer moves forward to it
   (late acceptance). The previous configuration is always the last one
   observed, never just the pointer on disk.
-- **The greeting path is the login processes':** the probe connects to the
-  role's private plain IMAP listener, which login processes serve. On the
-  edge a compromised login process (N18) can answer it: showing the previous
-  marker after a real reload gives a false refusal (rollback, `apply_failed`,
-  the digest pinned until G changes), and an unknown marker gives
-  `ErrRecovery`. The loaded marker with another S looks like a restart: the
-  agent journals that S and starts the anvil baseline again. So a compromised
-  login process that kills anvil and then answers with a forged S suppresses
-  the forced close: a need reload runs and the role reads healthy, but a
-  session of an old generation that anvil no longer knows stays open. A
-  forged S does not hold the reload back. It cannot show the target marker of
-  a set its generation never loaded, so it cannot trigger the key promotion
-  early. A probe that login processes do not serve is a handoff to #44. No
-  greeting
+- **The greeting path is not the login processes'** (pklnx/nuntius#44): the
+  probe connects to the role's private LMTP listener. On the edge the `lmtp`
+  service runs as vmail and the login processes as dovenull, chrooted, so a
+  compromised login process (N18) cannot answer the probe with a forged marker
+  or S. The IMAP greeting carries the same T and S and is never read as a proof;
+  a report only asks whether IMAP greets at all. The probe takes one of edge
+  Dovecot's 12 LMTP slots. No greeting
   means no decision (`pending`): S, the anvil baseline and the persistent
   causes need it. A greeting without the Nuntius marker has no S. While no
   anvil baseline is journaled, no set of ours was loaded, and the decision
   goes on without the anvil guard; once there is one, such a greeting means
-  no decision (`pending`, unhealthy). So a compromised login process that
-  greets without the marker, or not at all, holds a need reload back for as
-  long as it does so. One that shows the old marker after a forced close
-  hides the proof, and the agent sends `stop` again every 60 s. The remedy
-  for all of these is the probe of #44.
+  no decision (`pending`, unhealthy).
 - **Normal reloads** (a new set without a need) wait for a known edge
   state: `who`, then `processStatus` (`imap-login`, `pop3-login`, `anvil`);
   a session whose login pid is not a current login pid belongs to an old

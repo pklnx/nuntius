@@ -28,7 +28,6 @@ type edgeDovecot struct {
 	config   []byte // dovecot.conf (default: the production file)
 	authVol  string // nuntius-edge's auth socket volume (65532:2526 0750)
 	agentVol string // optional: the agent directory, read-only
-	apiVol   string // optional: the doveadm socket directory, read-write at /run/nuntius/dovecot-api (pklnx/nuntius#44's path, root:2528 0750)
 	network  string // default none
 	ip       string // the address on network, also the listen address (default 127.0.0.1)
 	memory   string
@@ -144,12 +143,10 @@ func startEdgeDovecot(t *testing.T, d edgeDovecot) *dovecotProbe {
 	args = append(args, edgeRuntime...)
 	args = append(args, "--memory", d.memory, "--memory-swap", d.memory, "--pids-limit", d.pids, "-e", "NUNTIUS_DOVECOT_LISTEN="+d.ip,
 		"-v", vmail+":/srv/vmail:ro", "-v", d.authVol+":/run/nuntius-edge-auth:ro", "-v", probe+":/probe:ro",
+		"-v", apiVolume(t)+":/run/nuntius/dovecot-api:nocopy",
 		"-v", filepath.Join(etc, "dovecot.conf")+":/etc/dovecot/dovecot.conf:ro", "-v", filepath.Join(etc, "nuntius.lua")+":/etc/dovecot/nuntius.lua:ro")
 	if d.agentVol != "" {
 		args = append(args, "-v", d.agentVol+":/var/lib/nuntius/edge-dovecot:ro")
-	}
-	if d.apiVol != "" {
-		args = append(args, "-v", d.apiVol+":/run/nuntius/dovecot-api:nocopy")
 	}
 	must(t, append(args, image, "/usr/local/bin/nuntius-dovecot-start", "edge")...)
 	t.Cleanup(func() {

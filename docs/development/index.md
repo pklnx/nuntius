@@ -853,8 +853,10 @@ replica with `scripts/edge-bootstrap-test.sh`
   material, written by `nuntius`; see [The control gate's
   bundle](#the-control-gates-bundle)), `postgres-data`,
   `valkey-data`, `postfix-spool`, `edge-vmail` (stays empty),
-  `store-mail`, `store-index`, `store-users`, `rspamd-data` and
-  `sogo-spool`. Mail is in `store-mail` at exactly `/srv/vmail`, the
+  `store-mail`, `store-index`, `store-dovecot` (what the agent writes
+  for store Dovecot, read-only there), `rspamd-data` and `sogo-spool`. Each
+  Dovecot also has a tmpfs volume for the agent's doveadm socket
+  (`edge-dovecot-api`, `store-dovecot-api`). Mail is in `store-mail` at exactly `/srv/vmail`, the
   indexes in `store-index`.
 - **Logs** go to journald (`NUNTIUS_LOG_DRIVER`, `local` on a host without
   it); the host keeps them 30 days.
@@ -975,7 +977,8 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   socket, marker and per-start token across reload and restart) and the
   agent's Dovecot apply (`scripts/dovecot-apply-test.sh`, pklnx/nuntius#40:
   migration, first apply, data-only G, mail_crypt, deferral, refused set,
-  API key, anvil restart, need reload, SIGKILLs of the agent, forced close, and pklnx/nuntius#42: the
+  API key, anvil restart, need reload, SIGKILLs of the agent, forced close, a delivery from a real Postfix that it
+  interrupts, all with the production `dovecot.conf` of both roles, and pklnx/nuntius#42: the
   kicks of revoked users with a real `nuntius-edge`; [agent](agent.md#native-dovecot-apply-fixture)) and the agent's
   Postfix writer and edge report (`scripts/agent-postfix-test.sh`,
   pklnx/nuntius#41: one reload per new value of the real watcher, crash,

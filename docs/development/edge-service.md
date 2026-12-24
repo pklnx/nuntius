@@ -463,8 +463,9 @@ tini, the listen address in `NUNTIUS_DOVECOT_LISTEN` (`listen =
 $ENV:NUNTIUS_DOVECOT_LISTEN` with `import_environment`, so a reload keeps
 it), tmpfs `/run/dovecot` (0:0 0755, `nosuid,nodev,noexec`, 32 MiB, about
 2.2 MB per configuration generation) and `/tmp` (8 MiB), `edge-vmail` and
-`edge-auth-http` read-only, and the two `configs:` (`dovecot.conf`,
-`nuntius.lua`) only. The health probe drops to nobody (`setpriv
+`edge-auth-http` read-only, the tmpfs volume `edge-dovecot-api` for the agent's
+doveadm socket (0:2528 0750, `nosuid,nodev,noexec`, pklnx/nuntius#44), and the two
+`configs:` (`dovecot.conf`, `nuntius.lua`) only. The health probe drops to nobody (`setpriv
 --reuid=65534`) before it connects. Binding 24 and 143 needs no
 `NET_BIND_SERVICE`: Docker sets `net.ipv4.ip_unprivileged_port_start=0` in
 the container (measured 0); another runtime would need it.
@@ -513,8 +514,9 @@ session list (`who`) with forged `CONNECT` lines, and anvil kills the
 named pid on a kick without checking it. As vmail that reaches only uid
 1000 processes, never the master.
 
-**Start check** (`images/dovecot/nuntius-dovecot-start`). Before `exec
-dovecot -F` it refuses, with one line `nuntius-dovecot-start: <check>:
+**Start check** (`images/dovecot/nuntius-dovecot-start`). First it makes the
+start token S (`NUNTIUS_START`, 16 random bytes, never the environment's; a
+failure is a refusal, `start-token`). Before `exec dovecot -F` it refuses, with one line `nuntius-dovecot-start: <check>:
 <observed>` and exit 1, and never repairs: uid and gid other than 0 or any
 supplementary group but 0 (`identity`); capabilities other than the five
 in the effective, permitted and bounding sets, or any inheritable or
@@ -601,7 +603,9 @@ reload` or `kick` as root.
 login process maps the whole parsed configuration, the store-client key
 and `doveadm_api_key` included; with the master credential of any session
 it serves it holds what R-STORE-KEY-EDGE-DOVECOT says opens a store, and
-only the doveadm socket's group keeps it from using the API key. In
+only the doveadm socket's group keeps it from using the API key. The agent
+reads the marker and S over LMTP, which the login processes do not serve
+(pklnx/nuntius#44). In
 high-performance mode one login process serves up to 64 connections (a
 limit it enforces itself, no bound against a compromised one), so a
 compromised one sees the other sessions it serves, the master credential

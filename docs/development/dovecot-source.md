@@ -26,8 +26,8 @@ core commit `0cbb641`):
   the adapter below from their fixed image paths, as the provider fixture
   does;
 - the same uid and gid 1000 (`vmail`) and `VOLUME /srv/vmail`, and
-  `/var/lib/dovecot` owned by 1000, so existing `store-mail`, `store-index`,
-  `store-users` and `edge-vmail` volumes keep working unchanged;
+  `/var/lib/dovecot` owned by 1000, so existing `store-mail`, `store-index`
+  and `edge-vmail` volumes keep working unchanged;
   pklnx/nuntius#49 adds the user `dovenull` (2527) and the groups
   `nuntius-edge-auth` (2526) and `nuntius-dovecot-api` (2528), and
   `/run/dovecot` is 1000:1000 0755 (with 0700 a root master would repair
@@ -35,7 +35,8 @@ core commit `0cbb641`):
 - store Dovecot runs every process as uid 1000 (a rootless master cannot
   give login processes another uid, drop a group for them or chroot them);
   edge Dovecot separates them with a root master and the start check
-  `nuntius-dovecot-start edge` (pklnx/nuntius#49). What that rests on in
+  `nuntius-dovecot-start edge` (pklnx/nuntius#49); the same script starts the
+  store and makes the start token of both (pklnx/nuntius#44). What that rests on in
   2.4.5, measured: anvil kicks a proxied session over the login process's
   own anvil connection (`anvil-connect-limit`, kick type A; not the
   `srv.*-login/<pid>` admin socket) only with `client_limit > 1` and

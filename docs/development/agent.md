@@ -179,8 +179,10 @@ Architecture, section 5, "Dovecot reload and apply", has the design.
   defines), exactly one
   `doveadmResponse` with the request's tag; every error tuple is refused, also
   with HTTP 200. Its key never appears in an error or log line. The greeting
-  probe reads T and S from one bounded line and treats `Waiting for
-  authentication process` as "not yet".
+  probe reads T and S from the one bounded line of a new LMTP connection
+  (port 24): `220 <host> Nuntius ready <T> <S>`. LMTP, because the login
+  processes serve the IMAP listener and a compromised one could answer any T
+  and S there.
 - **Journal version 2** adds per Dovecot volume the target G, set, set digest,
   marker T, last seen S, previous set and phase; per reported component the
   floors (written, applied, counter, digest); and the revocation record
@@ -380,9 +382,8 @@ an answer of the API, where a refusal is an answer.
 the API socket refused the connection or was gone (`ECONNREFUSED`, `ENOENT`).
 Dovecot's master holds that socket, so its end is also the end of every login process.
 No greeting, a timeout, a full socket and a dropped connection prove nothing.
-After an outage the agent decides only once the API answers again. Before part B
-of pklnx/nuntius#44 a container restart keeps S, so for now a target marker that
-was not there right before the `stop` is a proof too.
+After an outage the agent decides only once the API answers again. The target
+marker under the old S is no proof either: a delayed reload can load the set.
 
 | After the `stop` | Result |
 |---|---|
@@ -417,11 +418,7 @@ A restart between the decision of a normal reload and the reload defers it.
 **Limits:** an anvil restart between Dovecot's start and the first pass that
 gets anvil's pid under the new S is not noticed. "anvil restarted" is in the
 agent's memory, its baseline in the journal: after an agent restart the role
-reads healthy until `processStatus` answers again. A Docker restart keeps the
-container's environment and so S: the cause then stays although no session is
-hidden, until the next reload decision or an agent restart compares anvil
-again and finds the baseline's pid (pids repeat there, `dovecot-reload.md`).
-pklnx/nuntius#44 ends that with a new S on every start.
+reads healthy until `processStatus` answers again.
 
 **Flags:** `--edge-dovecot-api` and `--store-dovecot-api` (default
 `/run/nuntius/<volume>-api/doveadm.sock`), `--edge-dovecot-imap` and
@@ -459,7 +456,14 @@ set after it (N5c), the API key (N7), a need reload (N10), an anvil restart
 between two agent runs (N11) and the forced close (N12, with the outage of the API
 socket), also when anvil
 restarts right after the kicks or right before the reload is sent, and with an
-allowlist without `stop`. The `revoke` phases (pklnx/nuntius#42) run last, with
+allowlist without `stop`. Before the first apply, a store without an agent answers 451 to every recipient,
+and one with users but without the mail key 451 after `DATA`, with nothing
+stored. With a set, a recipient the store does not hold gets 451 and the master
+user cannot log in to it. Each role's allowlist refuses a command it does not
+name, and an IMAP greeting with the right T and S is refused as a proof. Every
+Docker restart in the script must show a new S. That also starts the count of
+forced closes again; otherwise the later closes would wait an hour. The `revoke` phases
+(pklnx/nuntius#42) run last, with
 `nuntius.lua`, a real `nuntius-edge` and signed replicas: a changed password,
 status, protocol flag, domain, route, a rename and a delete each end that user's
 IMAP sessions, one user's in two generations and from two addresses, one after a
@@ -467,34 +471,31 @@ mixed-case login, while a neighbour's session stays; a login that hangs at the
 paused store gate until after pass 1 ends in pass 2; the agent ends itself with
 SIGKILL after the record, the set file, the replica and pass 1; an anvil restart
 ends in one forced close and the store sees no old connection; a lost replica
-ends every session without a restart. N3 writes `users` and `master` as the agent's
+ends every session without a restart. A real Postfix then has a delivery open to
+edge Dovecot, which waits for the paused store gate, when a forced close ends edge
+Dovecot: Postfix defers the mail and delivers it once afterwards, encrypted, and
+nothing bounces. N3 writes `users` and `master` as the agent's
 writer does, not through `publishStoreData`, and does not change the master
 password (TestUsersUnchangedNotWritten and TestUsersMtimeRaise cover the
 writer).
 
-Edge Dovecot runs on the template's runtime: its user, capabilities,
-security options, tmpfs mounts, read-only root, limits, command (the real
-`nuntius-dovecot-start edge`) and mounts come from `docker compose config`.
-The script checks every difference: the edge `dovecot.conf` differs from
-`deploy/edge/dovecot/dovecot.conf` exactly by
-`scripts/testdata/dovecot-apply/edge.delta`, and a new key or mount of the
-template's `edge-dovecot` service fails until it is mirrored or listed here.
+Both Dovecots read the production `dovecot.conf` of their role and run on the
+template's runtime: user, capabilities, security options, tmpfs mounts,
+read-only root, limits, command (`nuntius-dovecot-start`) and the doveadm
+socket's volume come from `docker compose config`. A new key or mount of the
+template's two services fails until it is mirrored or listed here.
 
-| Delta | From main | Until |
-|---|---|---|
-| Edge `dovecot.conf` | `NUNTIUS_START` in `import_environment`; `shutdown_clients = no`; `service doveadm` `unix_listener /run/nuntius/dovecot-api/doveadm.sock { type = http; mode = 0660; group = nuntius-dovecot-api }`; `doveadm_allowed_commands = reload who "proxy kick" "process status" stop` | #44 |
-| Edge passdb | fallback: a static passdb with the Lua passdb's proxy reply (`proxy`, `ssl = yes`, `host`, `hostip` of the edge gate, `port` 20000, `master`, `pass`) instead of the Lua passdb with nuntius-edge. The `revoke` phases have production's `passdb lua` | stays a fixture delta |
-| Edge `login_proxy_timeout` | 10 minutes, only in the phase of the late login, so that Dovecot keeps the login while the store gate is paused | stays a fixture delta |
-| Edge mounts | the agent volume read-only at `/var/lib/nuntius/edge-dovecot`; the doveadm socket directory, a tmpfs volume (0:2528 0750, nosuid, nodev, noexec) at `/run/nuntius/dovecot-api` | #44 |
-| Edge `NUNTIUS_START` | from the container's environment, one token per container (so the restart of a forced close keeps S) instead of a fresh one from `nuntius-dovecot-start` per start | #44 |
-| Edge service, not mirrored | image (the verified ID), networks (the fixture's, IPv4 only), healthcheck, logging, dns, depends_on, profiles, build | stays |
-| Store `dovecot.conf` (main has none of these) | `!include_try /var/lib/nuntius/store-dovecot/nuntius.conf` first; `shutdown_clients = no`; `import_environment { NUNTIUS_START }`; master passdb (`passwd-file`, `master = yes`) on `…/store-dovecot/master`; the regular `passdb passwd-file` and the userdb on `…/store-dovecot/users` (with a master passdb alone logins hang waiting for the authentication process); `mail_crypt` in `mail_plugins` (keys from `nuntius.conf`); the doveadm `unix_listener` with `doveadm_allowed_commands = reload` | #44 |
-| Store runtime | uid 1000, no capabilities, the reload fixture's start script (a fresh `NUNTIUS_START` per start) | #44 |
-| Store Compose (handoff) | `store-users` at `/etc/dovecot/users` replaced by the agent's store volume, read-only | #44 |
+| Delta | What |
+|---|---|
+| Edge passdb | a static passdb with the Lua passdb's proxy reply (`proxy`, `ssl = yes`, `host`, `hostip` of the edge gate, `port` 20000, `master`, `pass`) instead of the Lua passdb with nuntius-edge. The `revoke` phases and the delivery have production's `passdb lua` |
+| Edge `login_proxy_timeout` | 10 minutes, only in the phase of the late login, so that Dovecot keeps the login while the store gate is paused |
+| Edge `doveadm_allowed_commands` | without `stop`, only in the phase of the refused close |
+| Edge agent volume | read-only at `/var/lib/nuntius/edge-dovecot`; the template gets the mount with the agent service |
+| Store volumes | mail and indexes on tmpfs |
+| Both services, not mirrored | image (the verified ID), networks (the fixture's, IPv4 only), healthcheck, logging, dns, depends_on, profiles, build |
 
 Not in this fixture: the real control API and the agent's 96 MiB cgroup
-around these phases (#44); LMTP through the store gate (N8 appends as the
-master user over IMAP).
+around these phases (they come with the agent service, pklnx/nuntius#44).
 
 The restart policy is the template's (`unless-stopped`); the script fails if
 that would not start Dovecot again after `stop`, which exits 0.
@@ -573,7 +574,7 @@ evidence, never from the fact that a step ran:
 | --- | --- | --- | --- | --- | --- |
 | `agent` | G | G | G | the role bundle | the publication is complete and the agent key promoted |
 | `store-gate`, `edge-gate` | G once its files are written | G once the gate showed them | the reserved number | the bundle's material; the routes | the gate showed them in this pass |
-| `dovecot` (both roles) | G once `users` and `master` on the volume are G's and `nuntius.conf` names G's set | G once a greeting read for this report shows the marker on the volume | +1 for every new digest | what is on the volume: the set; on the store the set, `users` and `master` | such a greeting, a healthy last apply step, and `220 ` from LMTP (port 24) |
+| `dovecot` (both roles) | G once `users` and `master` on the volume are G's and `nuntius.conf` names G's set | G once a greeting read for this report shows the marker on the volume | +1 for every new digest | what is on the volume: the set; on the store the set, `users` and `master` | such a greeting, a healthy last apply step, and `* OK ` from IMAP (port 143) |
 | `edge` | G once `replica.json` is written | what `nuntius-edge` says, never above written | the reserved number | SHA-256 of `replica.json` | `ready` with the written G and digest, and the file is still on the volume |
 | `postfix` | G once the volume is complete | `null` | `generation` | the file set | the volume is complete, and `220 ` from SMTP (port 25) |
 
@@ -594,7 +595,7 @@ report that control refuses (409).
   that was set back makes the report due at once; it never holds one back. The bound is
   one report per role and pass (5 s): a stuck gate, which gets a new number on
   every pass, and a `nuntius-edge` whose applied generation rises reach it. A
-  change of health alone waits for the 30 s, and SMTP, LMTP and Dovecot are
+  change of health alone waits for the 30 s, and SMTP, IMAP and the marker over LMTP are
   probed only when a report is due.
 - **Logs.** One line when a role's health changes: role, component and a fixed
   cause, never a peer's text.
@@ -611,7 +612,7 @@ is logged once. An accepted applied generation is journaled as a floor, at
 most the written one. So a compromised `nuntius-edge` can claim to have
 applied what the agent wrote, and with that it can only lie about itself:
 it cannot change written, counter or digest, another component, or stop the
-agent. The banner probes read at most 512 bytes in at most 5 s, before they
+agent. The banner probes read at most 1024 bytes in at most 5 s, before they
 write anything. A probe without a configured address (`--edge-postfix-smtp`,
 `--edge-dovecot-imap`, `--store-dovecot-imap`) is unhealthy, never assumed healthy.
 

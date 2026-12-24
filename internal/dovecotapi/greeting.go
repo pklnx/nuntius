@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"errors"
 	"io"
 	"net"
 	"time"
@@ -14,23 +13,22 @@ import (
 // GreetingTimeout bounds one marker probe.
 const GreetingTimeout = 5 * time.Second
 
-// maxGreeting bounds the greeting line, capability list included.
+// maxGreeting bounds the greeting line.
 const maxGreeting = 1024
 
-// ErrNotYet is a greeting that does not carry the marker yet: Dovecot's
-// "Waiting for authentication process" greeting (plan, design 1).
-var ErrNotYet = errors.New("dovecot greeting not ready")
-
-// Greeting is the marker T and the per-start token S of a new IMAP connection
-// on the role's private plain listener: "Nuntius ready <T> <S>".
+// Greeting is the marker T and the per-start token S of a new LMTP connection
+// on the role's private listener: "220 <host> Nuntius ready <T> <S>". LMTP and
+// not IMAP: a compromised login process holds the IMAP listener and could
+// answer any T and S there, but the LMTP listener belongs to the lmtp service,
+// which runs under another uid on the edge (pklnx/nuntius#44).
 type Greeting struct {
 	Marker string
 	Start  string
 }
 
-// ProbeGreeting dials one new IMAP connection, reads its bounded greeting
-// line, sends LOGOUT and closes it. A greeting other than the marker or the
-// waiting text is ErrProtocol; the caller compares T with the pointer.
+// ProbeGreeting dials one new LMTP connection, reads its bounded greeting
+// line, sends QUIT and closes it. A greeting without the marker (Dovecot
+// without nuntius.conf) is ErrProtocol; the caller compares T with the pointer.
 func ProbeGreeting(ctx context.Context, dial func(context.Context) (net.Conn, error)) (Greeting, error) {
 	ctx, cancel := context.WithTimeout(ctx, GreetingTimeout)
 	defer cancel()
@@ -49,36 +47,22 @@ func ProbeGreeting(ctx context.Context, dial func(context.Context) (net.Conn, er
 		return Greeting{}, ErrUnavailable
 	}
 	g, err := parseGreeting(line)
-	_, _ = conn.Write([]byte("k LOGOUT\r\n"))
+	_, _ = conn.Write([]byte("QUIT\r\n"))
 	return g, err
 }
 
-// parseGreeting reads "* OK [CAPABILITY …] Nuntius ready <T> <S>\r\n"; the
-// capability code is optional.
+// parseGreeting reads "220 <host> Nuntius ready <T> <S>\r\n" and nothing else.
 func parseGreeting(line []byte) (Greeting, error) {
 	text, ok := bytes.CutSuffix(line, []byte("\r\n"))
 	if !ok {
 		return Greeting{}, ErrProtocol
 	}
-	text, ok = bytes.CutPrefix(text, []byte("* OK "))
-	if !ok {
-		return Greeting{}, ErrProtocol
-	}
-	if rest, ok := bytes.CutPrefix(text, []byte("[")); ok {
-		i := bytes.IndexByte(rest, ']')
-		if i < 0 || !bytes.HasPrefix(rest, []byte("CAPABILITY ")) {
-			return Greeting{}, ErrProtocol
-		}
-		text = bytes.TrimPrefix(rest[i+1:], []byte(" "))
-	}
-	if bytes.HasPrefix(text, []byte("Waiting for authentication process")) {
-		return Greeting{}, ErrNotYet
-	}
 	fields := bytes.Split(text, []byte(" "))
-	if len(fields) != 4 || string(fields[0]) != "Nuntius" || string(fields[1]) != "ready" || !hex16(fields[2]) || !hex16(fields[3]) {
+	if len(fields) != 6 || string(fields[0]) != "220" || len(fields[1]) == 0 || string(fields[2]) != "Nuntius" ||
+		string(fields[3]) != "ready" || !hex16(fields[4]) || !hex16(fields[5]) {
 		return Greeting{}, ErrProtocol
 	}
-	return Greeting{Marker: string(fields[2]), Start: string(fields[3])}, nil
+	return Greeting{Marker: string(fields[4]), Start: string(fields[5])}, nil
 }
 
 func hex16(b []byte) bool {

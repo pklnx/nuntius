@@ -331,8 +331,7 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 			}
 		case 20:
 			f.now = f.now.Add(closeSlowSpacing / 2)
-			f.dc.newS = r.IntN(2) == 0
-			trace = append(trace, fmt.Sprintf("+30min newS=%v", f.dc.newS))
+			trace = append(trace, "+30min")
 		}
 		if msg := pass(); msg != "" {
 			return msg

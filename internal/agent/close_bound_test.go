@@ -43,10 +43,9 @@ func (f *applyFixture) needClose(pki edgePKI) (dovecotset.Material, dovecotset.T
 }
 
 // quickCloses are the three closes that need only 60 s between them.
-func quickCloses(t *testing.T, newS bool) (*applyFixture, edgePKI) {
+func quickCloses(t *testing.T) (*applyFixture, edgePKI) {
 	t.Helper()
 	f, pki := classifierFixture(t)
-	f.dc.newS = newS
 	for i := range closeQuick {
 		_, _, err := f.needClose(pki)
 		must(t, err)
@@ -64,7 +63,7 @@ func quickCloses(t *testing.T, newS bool) (*applyFixture, edgePKI) {
 func TestClosesBounded(t *testing.T) {
 	w := kickWorld(t)
 	d := w.dc[EdgeDovecot]
-	d.newS, d.whoErr = true, errRefused
+	d.whoErr = errRefused
 	var stops []time.Duration
 	begin := w.now
 	d.afterCall = func(name string) {
@@ -127,7 +126,7 @@ func TestCloseCount(t *testing.T) {
 		"a foreign restart": {func(_ *testing.T, f *applyFixture, _ edgePKI) { f.dc.Start() }, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, pki := quickCloses(t, true)
+			f, pki := quickCloses(t)
 			tc.change(t, f, pki)
 			f.now = f.now.Add(time.Second)
 			if closed := next(t, f, pki); closed != tc.closed {
@@ -137,14 +136,14 @@ func TestCloseCount(t *testing.T) {
 	}
 	t.Run("the clock set back", func(t *testing.T) {
 		// One close more, not three: a time in the future holds nothing back.
-		f, pki := quickCloses(t, true)
+		f, pki := quickCloses(t)
 		f.now = f.now.Add(-time.Hour)
 		if !next(t, f, pki) || next(t, f, pki) {
 			t.Fatalf("record %+v", f.rec())
 		}
 	})
 	t.Run("a day", func(t *testing.T) {
-		f, pki := quickCloses(t, true)
+		f, pki := quickCloses(t)
 		f.now = f.now.Add(closeReset)
 		for range closeQuick {
 			if !next(t, f, pki) {
@@ -169,7 +168,6 @@ func TestCloseCountLateReturn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, pki := classifierFixture(t)
-			f.dc.newS = true
 			f.dc.noReturn, f.dc.stopLost = !tc.noEffect, tc.noEffect
 			m, tr, err := f.needClose(pki)
 			must(t, err)
@@ -198,7 +196,7 @@ func TestCloseCountLateReturn(t *testing.T) {
 
 // TestCloseRefusedKeepsCount: a refused stop puts everything back.
 func TestCloseRefusedKeepsCount(t *testing.T) {
-	f, pki := quickCloses(t, true)
+	f, pki := quickCloses(t)
 	f.now = f.now.Add(closeSlowSpacing)
 	before := f.rec().CloseLog
 	f.dc.stopErr = errRefused
@@ -234,13 +232,17 @@ func TestCloseOutcome(t *testing.T) {
 			setup: func(f *applyFixture) { f.dc.oldReturn = []byte("none") },
 			phase: PhasePointerWritten, cause: "the greeting does not carry the Nuntius marker: restart edge Dovecot"},
 		"ended, no greeting": {
-			after: func(f *applyFixture) { f.dc.greetErr = dovecotapi.ErrNotYet },
+			after: func(f *applyFixture) { f.dc.greetErr = dovecotapi.ErrUnavailable },
 			phase: PhasePointerWritten, cause: "the greeting does not carry the Nuntius marker: restart edge Dovecot"},
 		"ended, unknown marker": {
 			setup: func(f *applyFixture) { f.dc.oldReturn = conf(f, foreign) },
 			phase: PhasePointerWritten, err: ErrRecovery},
 		"not ended, previous marker": {
 			setup: func(f *applyFixture) { f.dc.stopLost = true },
+			phase: PhaseObserved, cause: causeCloseNoEffect},
+		"not ended, target marker": { // an earlier reload loads the pointer
+			setup: func(f *applyFixture) { f.dc.stopLost = true },
+			after: func(f *applyFixture) { f.dc.loadConf(f.pointer()) },
 			phase: PhaseObserved, cause: causeCloseNoEffect},
 		"not ended, no marker": {
 			setup: func(f *applyFixture) { f.dc.stopLost = true },
@@ -264,7 +266,7 @@ func TestCloseOutcome(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, pki := classifierFixture(t)
 			must(t, f.run(f.loadedEdge, f.loadedTrust))
-			f.dc.newS, f.dc.outage = true, 3
+			f.dc.outage = 3
 			f.dc.Open("old@example.test", "192.0.2.1")
 			if tc.setup != nil {
 				tc.setup(f)
@@ -293,6 +295,9 @@ func TestCloseOutcome(t *testing.T) {
 			back := name == "not ended, previous marker" // nobody else knows what is loaded
 			if back != bytes.Equal(f.pointer(), before) || strings.HasPrefix(name, "not ended") != (f.logs.count(causeCloseNoEffect) == 1) || strings.HasPrefix(name, "ended") != (f.logs.count("the forced close is done") == 1) {
 				t.Fatalf("the pointer went back: %v\n%s", bytes.Equal(f.pointer(), before), f.logs.b.String())
+			}
+			if name == "not ended, target marker" && (r.Previous != r.Set || r.PreviousMarker != r.Marker) {
+				t.Fatalf("closeAgain would not repeat the close: %+v", r)
 			}
 			if name == "ended, unknown marker" && r.Start != f.dc.start {
 				t.Fatalf("the new S is not journaled: %+v", r)
@@ -410,6 +415,36 @@ func TestNoEffectFailedSetLoaded(t *testing.T) {
 	w.wantOpen("nothing ended", "a")
 }
 
+// TestUndoneCloseKeepsFailedSet: a refused set's reload is late. A stop without
+// effect in between puts the pointer back and must not forget that set: when it
+// loads after all, the next stop without effect commits it forward.
+func TestUndoneCloseKeepsFailedSet(t *testing.T) {
+	w := kickWorld(t)
+	d := w.dc[EdgeDovecot]
+	w.now = w.now.Add(reloadSpacing)
+	d.CloseAll()
+	d.refuse = true
+	w.newEdgeSet()
+	w.newG()
+	_ = w.pass()
+	d.Open(at("a"), "192.0.2.1")
+	w.revoke(0)
+	w.serve()
+	r := w.dovecotRecord()
+	d.stopLost, d.kickErr = true, errRefused
+	must(t, w.a.kickPass(context.Background()))
+	now := w.dovecotRecord()
+	if r.FailedSet == 0 || d.stops != 1 || now.Set != r.Set || now.FailedSet != r.FailedSet || now.FailedMarker != r.FailedMarker {
+		t.Fatalf("%d stops, the failed set is forgotten: %+v, before %+v", d.stops, now, r)
+	}
+	d.marker = r.FailedMarker
+	w.now = w.now.Add(closeSpacing)
+	must(t, w.a.kickPass(context.Background()))
+	if now = w.dovecotRecord(); d.stops != 2 || now.Phase != PhaseObserved || now.Set != r.FailedSet {
+		t.Fatalf("%d stops, %+v", d.stops, now)
+	}
+}
+
 // TestNoEffectUnseenSet: without a greeting a stop has no effect or is refused, but the new
 // pointer was loaded unseen, by the same S or a new one. When the greeting is
 // back, the agent knows that marker, and the revocation is still open.
@@ -419,7 +454,6 @@ func TestNoEffectUnseenSet(t *testing.T) {
 		t.Run(fmt.Sprintf("restarted=%v refused=%v", restarted, refused), func(t *testing.T) {
 			w := kickWorld(t)
 			d := w.dc[EdgeDovecot]
-			d.newS = true
 			w.revoke(0)
 			w.serve()
 			d.greetErr, d.kickMiss, d.stopLost = dovecotapi.ErrUnavailable, true, true
@@ -563,7 +597,7 @@ func TestBlindTimeStartsAgain(t *testing.T) {
 				pass(nil, nil)
 			}
 			w.now = w.now.Add(time.Second)
-			pass(dovecotapi.ErrNotYet, nil)
+			pass(dovecotapi.ErrUnavailable, nil)
 			if between == "timeout" {
 				if d.stops != 1 {
 					t.Fatalf("%d stops after the whole time", d.stops)
@@ -571,11 +605,11 @@ func TestBlindTimeStartsAgain(t *testing.T) {
 				return
 			}
 			w.now = w.now.Add(kickOverdue - time.Second)
-			if pass(dovecotapi.ErrNotYet, nil); d.stops != 0 {
+			if pass(dovecotapi.ErrUnavailable, nil); d.stops != 0 {
 				t.Fatalf("closed too early: %d stops", d.stops)
 			}
 			w.now = w.now.Add(time.Second)
-			if pass(dovecotapi.ErrNotYet, nil); d.stops != 1 {
+			if pass(dovecotapi.ErrUnavailable, nil); d.stops != 1 {
 				t.Fatalf("%d stops after the whole time", d.stops)
 			}
 		})
@@ -632,7 +666,6 @@ func TestOldStartIsNoProof(t *testing.T) {
 		t.Run(fmt.Sprintf("unseen=%v back=%s", unseen, back), func(t *testing.T) {
 			w := kickWorld(t)
 			d := w.dc[EdgeDovecot]
-			d.newS = true
 			w.revoke(0)
 			w.serve()
 			if unseen { // the record keeps the S from before

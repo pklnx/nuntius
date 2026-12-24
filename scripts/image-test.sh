@@ -48,7 +48,8 @@
 #   check (nuntius-dovecot-start edge) starts the template's runtime with
 #   both historical edge-vmail shapes and with or without the agent
 #   directory, and refuses every wrong item of its design 4 with its one
-#   line (edge_matrix).
+#   line (edge_matrix); the store's start refuses a wrong uid and listen
+#   address, and every start has a new start token (store_matrix).
 #
 # Every wait reads a signal (docker events, a log line, docker wait), bounded
 # by a timeout. No network: the containers run with --network none.
@@ -748,7 +749,7 @@ edge_volume() {
 		-v "$v:/v" --entrypoint sh "$ref" -c "$script"
 }
 
-# edge_started <container>: follows its log until Dovecot starts (0) or the
+# edge_started <container> [since]: follows its log until Dovecot starts (0) or the
 # start check refuses (3), bounded to 60 s (1). Not read_until: a refused
 # start ends the log at once, and a coprocess that has already exited
 # leaves no file descriptor to read. Kills only the follower it started.
@@ -759,7 +760,7 @@ edge_started() {
 		*'starting up'*) rc=0 && break ;;
 		*'nuntius-dovecot-start:'*) rc=3 && break ;;
 		esac
-	done < <(exec timeout 60 docker logs -f "$1" 2>&1)
+	done < <(exec timeout 60 docker logs -f ${2:+--since "$2"} "$1" 2>&1)
 	kill "$!" 2>/dev/null || true
 	return "$rc"
 }
@@ -773,7 +774,8 @@ edge_started() {
 # (no-new-privileges, yes/no), run and tmp (the /run/dovecot and /tmp tmpfs
 # options, none for no tmpfs), ro (read-only root, yes/no), groups
 # (--group-add), entry (an entrypoint that runs before the start check,
-# setpriv's options), user (--user), listen (NUNTIUS_DOVECOT_LISTEN), extra
+# setpriv's options), user (--user), listen (NUNTIUS_DOVECOT_LISTEN), api
+# (the volume of the doveadm socket directory), extra
 # (more docker run options, one per word), tiniwarn (yes: tini is not pid
 # 1 and warns before the refusal).
 edge_case() {
@@ -781,7 +783,7 @@ edge_case() {
 	shift 3
 	local vmail="$prefix-vmail:ro,nocopy" auth="$prefix-auth:ro" agent="" caps="CHOWN KILL SETGID SETUID SYS_CHROOT" nnp=yes
 	local run="rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0755" tmp="rw,noexec,nosuid,nodev,size=8m,mode=1777"
-	local ro=yes groups="" entry="" user=0:0 listen=127.0.0.1 extra="" tiniwarn=no
+	local ro=yes groups="" entry="" user=0:0 listen=127.0.0.1 extra="" tiniwarn=no api="$prefix-api"
 	for kv in "$@"; do
 		k=${kv%%=*} v=${kv#*=}
 		case $k in
@@ -794,6 +796,7 @@ edge_case() {
 		tmp) tmp=$v ;;
 		user) user=$v ;;
 		listen) listen=$v ;;
+		api) api=$v ;;
 		extra) extra=$v ;;
 		tiniwarn) tiniwarn=$v ;;
 		ro) ro=$v ;;
@@ -807,7 +810,8 @@ edge_case() {
 		-e "NUNTIUS_DOVECOT_LISTEN=$listen"
 		--mount "type=bind,src=$edge_conf/dovecot.conf,dst=/etc/dovecot/dovecot.conf,readonly"
 		--mount "type=bind,src=$edge_conf/nuntius.lua,dst=/etc/dovecot/nuntius.lua,readonly"
-		-v "${vmail%%:*}:/srv/vmail${vmail#"${vmail%%:*}"}" -v "${auth%%:*}:/run/nuntius-edge-auth${auth#"${auth%%:*}"}")
+		-v "${vmail%%:*}:/srv/vmail${vmail#"${vmail%%:*}"}" -v "${auth%%:*}:/run/nuntius-edge-auth${auth#"${auth%%:*}"}"
+		-v "$api:/run/nuntius/dovecot-api:nocopy")
 	[ "$run" = none ] || args+=(--tmpfs "/run/dovecot:$run")
 	[ "$tmp" = none ] || args+=(--tmpfs "/tmp:$tmp")
 	# shellcheck disable=SC2206 # docker run options, one per word
@@ -917,8 +921,9 @@ edge_matrix() {
 		edge_volume "agent-$name" 65532:1000 0750 "${files[@]}"
 	done
 	edge_fixture=$base
-	# pklnx/nuntius#44's doveadm socket directory: a tmpfs volume
-	# (nosuid,nodev,noexec), or a plain one (api-plain, without them).
+	# The doveadm socket directory (docker-compose.yml, edge-dovecot-api): a
+	# tmpfs volume (nosuid,nodev,noexec), or a plain one (api-plain, without
+	# them).
 	local api
 	for api in api:0750 api-wide:0770; do
 		docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
@@ -988,9 +993,8 @@ edge_matrix() {
 	edge_case 'an extra device (--device)' refuse 'mounts: device node /dev/xnull' 'extra=--device /dev/null:/dev/xnull'
 	edge_case 'listen 0.0.0.0' refuse 'listen: NUNTIUS_DOVECOT_LISTEN [0.0.0.0], want the container'"'"'s own address' listen=0.0.0.0
 	edge_case 'tty: true (devpts at /dev/console)' start '' extra=-t
-	edge_case 'the doveadm socket directory 0:2528 0750' start '' "extra=-v $prefix-api:/run/nuntius/dovecot-api:nocopy"
-	edge_case 'the doveadm socket directory 0:2528 0770' refuse 'mounts: /run/nuntius/dovecot-api is 0:2528 770' "extra=-v $prefix-api-wide:/run/nuntius/dovecot-api:nocopy"
-	edge_case 'the doveadm socket directory without nosuid' refuse 'mounts: /run/nuntius/dovecot-api is ' "extra=-v $prefix-api-plain:/run/nuntius/dovecot-api:nocopy"
+	edge_case 'the doveadm socket directory 0:2528 0770' refuse 'mounts: /run/nuntius/dovecot-api is 0:2528 770' "api=$prefix-api-wide"
+	edge_case 'the doveadm socket directory without nosuid' refuse 'mounts: /run/nuntius/dovecot-api is ' "api=$prefix-api-plain"
 	# Under /proc, /sys and /dev only Docker's own kernel file systems.
 	edge_case "a writable tmpfs volume under /dev" refuse "mounts: /dev/hostshm is tmpfs, want Docker's kernel file system there" "extra=-v $prefix-api:/dev/hostshm:nocopy"
 	edge_case "a disk volume under /dev" refuse "want Docker's kernel file system there" "extra=-v $prefix-api-plain:/dev/x:ro,nocopy"
@@ -1007,6 +1011,9 @@ edge_matrix() {
 	edge_case 'listen address empty' refuse 'listen: NUNTIUS_DOVECOT_LISTEN [], want one IPv4 address' listen=
 	edge_case 'listen address IPv6' refuse 'listen: NUNTIUS_DOVECOT_LISTEN [fd00::11], want one IPv4 address' listen=fd00::11
 	edge_case 'listen octet above 255' refuse 'listen: NUNTIUS_DOVECOT_LISTEN [127.0.0.256], want one IPv4 address' listen=127.0.0.256
+	# The start token comes from /dev/urandom or not at all; this check runs
+	# before the mount check, which refuses the bind too.
+	edge_case 'no start token (an empty /dev/urandom)' refuse 'start-token: 0 hex digits, want 32' 'extra=--mount type=bind,src=/dev/null,dst=/dev/urandom'
 	# The refusal carries doveconf's first stderr line only, never a file's
 	# content.
 	out=$(timeout 60 docker run --rm --pull never --network none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add KILL \
@@ -1020,6 +1027,61 @@ edge_matrix() {
 	[[ $out != *"$marker"* ]] || fail "start check: the refusal shows a file's content: $out"
 	pass "start check: the doveconf refusal names no file content"
 	rm -rf "$edge_fixture"
+}
+
+# store_token <container>: the T and S of the LMTP greeting, "" when there is
+# none.
+store_token() {
+	docker exec "$1" perl -MIO::Socket::INET -e 'my $s = IO::Socket::INET->new("127.0.0.1:24") or exit; $_ = <$s>;
+		print "$1\n" if /^220 \S+ Nuntius ready (t [0-9a-f]{32})\r$/'
+}
+
+# store_matrix: the store's start (pklnx/nuntius#44): uid and listen address,
+# and the start token S, which every start makes anew.
+store_matrix() {
+	local dir label text user listen args out rc c=$prefix-store first second
+	dir=$(mktemp -d)
+	chmod 755 "$dir"
+	printf 'login_greeting = Nuntius ready t %%{env:NUNTIUS_START}\n' >"$dir/nuntius.conf"
+	args=(--pull never --network none --cap-drop ALL --security-opt no-new-privileges:true --no-healthcheck --memory 256m --pids-limit 128
+		-e NUNTIUS_START=0123456789abcdef0123456789abcdef --tmpfs /run/nuntius/dovecot-api:uid=1000,gid=1000,mode=0750
+		--mount "type=bind,src=$repo_root/deploy/store/dovecot/dovecot.conf,dst=/etc/dovecot/dovecot.conf,readonly"
+		--mount "type=bind,src=$dir/nuntius.conf,dst=/var/lib/nuntius/store-dovecot/nuntius.conf,readonly")
+	while IFS='|' read -r label text user listen; do
+		printf 'listen = %s\n' "$listen" >"$dir/$label.conf"
+		chmod 644 "$dir"/*
+		rc=0
+		out=$(timeout 60 docker run --rm "${args[@]}" --user "$user" \
+			--mount "type=bind,src=$dir/$label.conf,dst=/etc/dovecot/nuntius-listen.conf,readonly" \
+			"$ref" /usr/local/bin/nuntius-dovecot-start store 2>&1) || rc=$?
+		{ [ "$rc" = 1 ] && [[ $out == "nuntius-dovecot-start: $text"* ]] && [[ $out != *$'\n'* ]]; } ||
+			fail "store start, $label: exit $rc, [$out], want [$text]"
+		pass "store start, $label: $out"
+	done <<-'CASES'
+		root|identity: uid 0 0 0 0, want 1000|0:0|127.0.0.1
+		wildcard|listen: listen [0.0.0.0], want the container's own address|1000:1000|0.0.0.0
+		no-address|listen: listen [], want one IPv4 address|1000:1000|
+	CASES
+	printf 'listen = 127.0.0.1\n' >"$dir/listen.conf"
+	chmod 644 "$dir"/*
+	rc=0
+	out=$(timeout 60 docker run --rm --pull never --network none "$ref" /usr/local/bin/nuntius-dovecot-start stores 2>&1) || rc=$?
+	{ [ "$rc" = 1 ] && [ "$out" = 'nuntius-dovecot-start: role: want exactly the argument edge or store' ]; } || fail "an unknown role: exit $rc, [$out]"
+	pass "an unknown role: $out"
+	created+=("$c")
+	docker run -d --name "$c" "${args[@]}" --mount "type=bind,src=$dir/listen.conf,dst=/etc/dovecot/nuntius-listen.conf,readonly" \
+		"$ref" /usr/local/bin/nuntius-dovecot-start store >/dev/null
+	edge_started "$c" || fail "the store did not start: $(logs_of "$c")"
+	first=$(store_token "$c")
+	mark
+	docker restart "$c" >/dev/null
+	edge_started "$c" "$t0" || fail "the store did not start again: $(logs_of "$c")"
+	second=$(store_token "$c")
+	{ [ -n "$first" ] && [ -n "$second" ] && [ "$first" != "$second" ]; } || fail "start token: [$first], after a Docker restart [$second]"
+	[[ "$first $second" != *0123456789abcdef0123456789abcdef* ]] || fail "the start token came from the environment"
+	pass "start token: a new one after a Docker restart, and never the environment's"
+	docker rm -f "$c" >/dev/null
+	rm -rf "$dir"
 }
 
 check_notices
@@ -1125,6 +1187,7 @@ dovecot)
 	done
 	pass 'coherent Dovecot source, Lua, modules, protocol health and address helper; no lifetime claim'
 	edge_matrix
+	store_matrix
 	;;
 # The Go image. The pattern matches exactly the bake target's name. That name
 # is never a word of its own in this file (hence the [n] here, the regular

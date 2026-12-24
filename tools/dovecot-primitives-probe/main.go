@@ -43,8 +43,8 @@ import (
 )
 
 type settings struct {
-	mode, role, dir, socket, imap, marker, users, password, dest string
-	set                                                          uint64
+	mode, role, dir, socket, imap, marker, users, password, dest, lmtp string
+	set                                                                uint64
 }
 
 func main() {
@@ -54,6 +54,7 @@ func main() {
 	flag.StringVar(&s.dir, "dir", "", "the role's material volume, as the agent mounts it")
 	flag.StringVar(&s.socket, "socket", "/run/nuntius/dovecot-api/doveadm.sock", "doveadm HTTP API socket")
 	flag.StringVar(&s.imap, "imap", "", "host:port of the private plain IMAP listener")
+	flag.StringVar(&s.lmtp, "lmtp", "", "host:port of the private LMTP listener (marker)")
 	flag.StringVar(&s.marker, "marker", "", "expected marker T (marker)")
 	flag.StringVar(&s.users, "users", "", "comma-separated fixture users: the first is kicked (sessions)")
 	flag.StringVar(&s.password, "password", "", "fixture password (sessions)")
@@ -225,20 +226,18 @@ func dialer(addr string) func(context.Context) (net.Conn, error) {
 	}
 }
 
-// waitMarker probes new connections until one greets with the marker. The
-// waiting greeting and an older marker mean "not yet".
+// waitMarker probes new connections until one greets with the marker. An
+// older marker means "not yet".
 func waitMarker(ctx context.Context, s settings) error {
 	var last string
 	for ctx.Err() == nil {
-		g, err := dovecotapi.ProbeGreeting(ctx, dialer(s.imap))
+		g, err := dovecotapi.ProbeGreeting(ctx, dialer(s.lmtp))
 		switch {
 		case err == nil && g.Marker == s.marker:
 			fmt.Println(g.Start)
 			return nil
 		case err == nil:
 			last = "marker " + g.Marker
-		case errors.Is(err, dovecotapi.ErrNotYet):
-			last = "waiting for authentication"
 		case !errors.Is(err, dovecotapi.ErrUnavailable):
 			return err
 		default:
