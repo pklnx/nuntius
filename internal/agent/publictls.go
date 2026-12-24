@@ -14,6 +14,7 @@ import (
 	"github.com/pklnx/nuntius/internal/acmeresponder"
 	"github.com/pklnx/nuntius/internal/agentprotocol"
 	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/dovecotset"
 	"github.com/pklnx/nuntius/internal/gate"
 	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/privatefile"
@@ -24,8 +25,8 @@ import (
 // asks control what to do, keeps the accepted answer in one private file, brings
 // the responder's volume in line with it and reports. It is independent of G,
 // and nothing here keeps the rest of the pass from running: only a damaged file
-// or journal is ErrRecovery. No service loads the certificate yet
-// (pklnx/nuntius#101).
+// or journal is ErrRecovery. The steps of Dovecot and Postfix take the certificate
+// from the record (pklnx/nuntius#101).
 
 const (
 	// publicTLSFile holds the last accepted answer in the journal directory.
@@ -59,6 +60,47 @@ type tlsRecord struct {
 	// CertificateSequence, the T of the last answer that gave it, takes it away.
 	Certificate         *publictls.Active `json:"certificate"`
 	CertificateSequence int64             `json:"certificate_sequence"`
+	// Replaced are the certificates before it, the newest first. A service can
+	// still have one of them loaded, and the report names its version.
+	Replaced []replacedCertificate `json:"replaced,omitempty"`
+}
+
+type replacedCertificate struct {
+	Version int    `json:"certificate_version"`
+	SHA256  string `json:"sha256"`
+}
+
+// maxReplaced bounds tlsRecord.Replaced.
+const maxReplaced = 8
+
+// version is the certificate version of a leaf, nil if the edge does not know it.
+func (r tlsRecord) version(leaf []byte) *int64 {
+	known := r.Replaced
+	if c := r.Certificate; c != nil {
+		known = append([]replacedCertificate{{c.CertificateVersion, c.Fingerprint}}, known...)
+	}
+	for _, c := range known {
+		if c.SHA256 == sum(leaf) {
+			v := int64(c.Version)
+			return &v
+		}
+	}
+	return nil
+}
+
+// replace changes the certificate and remembers the one before.
+func (r *tlsRecord) replace(c *publictls.Active) {
+	if old := r.Certificate; old != nil && (c == nil || c.Fingerprint != old.Fingerprint) {
+		before := slices.DeleteFunc(slices.Clone(r.Replaced), func(o replacedCertificate) bool { return o.SHA256 == old.Fingerprint })
+		r.Replaced = append([]replacedCertificate{{old.CertificateVersion, old.Fingerprint}}, before[:min(len(before), maxReplaced-1)]...)
+	}
+	r.Certificate = c
+}
+
+// expired judges the leaf's end by the edge's clock.
+func expired(c *publictls.Active, now time.Time) bool {
+	end, e := time.Parse(time.RFC3339, c.NotAfter)
+	return e == nil && !now.Before(end)
 }
 
 // valid has no clock: a wrong one must not make the file "damaged".
@@ -73,20 +115,28 @@ func (r tlsRecord) valid(deployment string, server int64) bool {
 	if r.State == publictls.StateCertificate && r.CertificateSequence != r.Sequence {
 		return false
 	}
+	if len(r.Replaced) > maxReplaced || slices.ContainsFunc(r.Replaced, func(c replacedCertificate) bool { return c.Version < 1 || !digest(c.SHA256) }) {
+		return false
+	}
 	return r.Certificate == nil || r.Certificate.Check() == nil
 }
 
-// next is the record after the answer e.
-func (r tlsRecord) next(e publictls.Envelope) (tlsRecord, error) {
+// next is the record after the answer e. The edge refuses no certificate because
+// of its dates, with one exception: an expired one, which only a restored
+// database can still name, does not replace one that is not.
+func (r tlsRecord) next(e publictls.Envelope, now time.Time) (tlsRecord, error) {
 	if e.Sequence < r.Sequence || r.ContentID != "" && e.Sequence == r.Sequence && e.ContentID != r.ContentID {
 		return r, errTLSRollback
 	}
 	r.Sequence, r.ContentID, r.State = e.Sequence, e.ContentID, e.State
 	switch {
 	case e.State == publictls.StateCertificate:
-		r.Certificate, r.CertificateSequence = e.Active, e.Sequence
+		if r.CertificateSequence = e.Sequence; r.Certificate == nil || expired(r.Certificate, now) || !expired(e.Active, now) {
+			r.replace(e.Active)
+		}
 	case e.State == publictls.StateDropped && e.DroppedSequence > r.CertificateSequence:
-		r.Certificate, r.CertificateSequence = nil, 0
+		r.replace(nil)
+		r.CertificateSequence = 0
 	}
 	return r, nil
 }
@@ -148,6 +198,7 @@ func (a *Agent) publicTLSPass(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	a.warnDates()
 	challenge, e := a.challengeStep(ctx)
 	if e != nil {
 		return e
@@ -170,6 +221,20 @@ func (a *Agent) tlsWarn(subject, cause string) {
 	}
 }
 
+// warnDates logs a certificate whose dates are wrong by the edge's clock. It is
+// served all the same: a wrong clock must not take TLS away.
+func (a *Agent) warnDates() {
+	c, cause := a.tls.record.Certificate, ""
+	if c != nil {
+		if start, e := time.Parse(time.RFC3339, c.NotBefore); e == nil && a.now().Before(start) {
+			cause = "the certificate is not valid yet by this server's clock"
+		} else if expired(c, a.now()) {
+			cause = "the certificate has expired by this server's clock"
+		}
+	}
+	a.tlsWarn("certificate", cause)
+}
+
 // fetchPublicTLS asks control and takes the answer. Without a usable one the
 // state is "unknown", and the edge goes on with the last accepted answer.
 func (a *Agent) fetchPublicTLS(ctx context.Context) (state, conflict string, _ error) {
@@ -190,14 +255,19 @@ func (a *Agent) fetchPublicTLS(ctx context.Context) (state, conflict string, _ e
 			a.tlsWarn("answer", cause)
 			return agentprotocol.TLSUnknown, "", nil
 		}
-		next, e := m.record.next(answer)
+		next, e := m.record.next(answer, a.now())
 		if e != nil {
 			a.tlsWarn("answer", "control's answer is older than the accepted one or contradicts it (control_rollback); the last one stays")
 			return agentprotocol.TLSUnknown, agentprotocol.TLSRollback, nil
 		}
+		cause = ""
+		if next.State == publictls.StateCertificate && next.Certificate.Fingerprint != answer.Active.Fingerprint {
+			cause = "control names a certificate that has expired by this server's clock; the one in use stays"
+		}
+		a.tlsWarn("expired answer", cause)
 		// The file comes before any volume. A failed write is no recovery case:
 		// either file is an accepted answer, and the next pass asks again.
-		if next.Sequence != m.record.Sequence || next.ContentID != m.record.ContentID {
+		if held := m.record.Certificate; next.Sequence != m.record.Sequence || next.ContentID != m.record.ContentID || held != nil && next.Certificate != nil && held.Fingerprint != next.Certificate.Fingerprint {
 			b, _ := json.Marshal(next)
 			if len(b) > maxPublicTLSFile || a.journal.dir.Write(publicTLSFile, b, 0o600) != nil {
 				a.tlsWarn("answer", "the accepted answer cannot be stored; the last one stays")
@@ -326,11 +396,12 @@ func (a *Agent) responderState(ctx context.Context, c *publictls.Challenge) stri
 }
 
 // reportPublicTLS reports at once when something changed, otherwise every 30
-// seconds. The two versions stay null: a certificate that only reached the edge
-// waits and is not applied. A lost report is sent again by the next pass.
+// seconds. A lost report is sent again by the next pass. The report comes before
+// the steps of the pass, so a version that changes is reported by the next one.
 func (a *Agent) reportPublicTLS(ctx context.Context, state, conflict, challenge string) {
 	m := &a.tls
 	r := agentprotocol.TLSStatusRequest{Version: 1, TLSSequence: m.record.Sequence, State: state, Conflict: conflict, Challenge: challenge}
+	r.PostfixVersion, r.DovecotVersion = a.publicVersions()
 	if m.record.ContentID != "" {
 		r.ContentID = &m.record.ContentID
 	}
@@ -348,6 +419,38 @@ func (a *Agent) reportPublicTLS(ctx context.Context, state, conflict, challenge 
 	if m.send(ctx, b) == nil {
 		m.report, m.reportedAt = b, a.now()
 	}
+}
+
+// publicVersions reads which certificate each service has, from its volume and the
+// journal: Dovecot the one of the set whose marker was observed, Postfix the one
+// of the last complete write, which its watcher reloads. A set or write that is
+// under way, and a certificate the edge does not know, give nil.
+func (a *Agent) publicVersions() (postfix, dovecot *int64) {
+	s := a.journal.State()
+	version := func(raw []byte) *int64 {
+		c, e := firstCertificate(raw)
+		if e != nil {
+			return nil
+		}
+		return a.tls.record.version(c.Raw)
+	}
+	if s.Volumes[Postfix].Staged {
+		if d, e := privatefile.Open(a.cfg.Volumes[Postfix]); e == nil {
+			if raw, e := d.Read(postfixTLSFile, publictls.MaxCombined, 0o400); e == nil {
+				postfix = version(raw)
+			}
+			_ = d.Close()
+		}
+	}
+	if p := s.Dovecot[EdgeDovecot]; p.Phase == PhaseObserved {
+		if vol, e := dovecotset.Open(a.cfg.Volumes[EdgeDovecot], dovecotset.Edge); e == nil {
+			if m, e := vol.ReadSet(p.Set); e == nil {
+				dovecot = version(m.ServerPEM)
+			}
+			_ = vol.Close()
+		}
+	}
+	return postfix, dovecot
 }
 
 // publicTLS gets control's answer, or errUnchanged if etag still names it.

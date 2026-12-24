@@ -22,7 +22,7 @@ agent_unenrolled() {
 	local c v got want mounts=() names=() log
 	c=$(container agent)
 	want=$'agent-identity 65532:65532 700\nagent-journal 65532:65532 700\nagent-staging 65532:65532 700\nagent-token 65532:65532 700
-edge-dovecot 65532:1000 750\nedge-gate-pki 65532:65532 700\nedge-replica 65532:65532 700\npostfix-config 65532:65532 700
+edge-acme 65532:65532 700\nedge-dovecot 65532:1000 750\nedge-gate-pki 65532:65532 700\nedge-replica 65532:65532 700\npostfix-config 65532:65532 700
 store-dovecot 65532:1000 750\nstore-gate-pki 65532:65532 700'
 	for v in $(cut -d ' ' -f 1 <<<"$want"); do
 		# nocopy: the helper's image must not give an empty volume its owner.
@@ -60,6 +60,8 @@ agent_checks() {
 		[edge-gate-status]="agent:/var/lib/nuntius/edge-gate-status:false edge-gate:/var/lib/nuntius/gate-status:true"
 		[store-gate-pki]="agent:/var/lib/nuntius/store-gate:true store-gate:/var/lib/nuntius/gate:false"
 		[store-gate-status]="agent:/var/lib/nuntius/store-gate-status:false store-gate:/var/lib/nuntius/gate-status:true"
+		[edge-acme]="agent:/var/lib/nuntius/edge-acme:true edge-acme:/var/lib/nuntius/edge-acme:false"
+		[edge-acme-status]="agent:/run/nuntius-acme-status:false edge-acme:/run/nuntius-acme-status:true"
 		[edge-dovecot]="agent:/var/lib/nuntius/edge-dovecot:true edge-dovecot:/var/lib/nuntius/edge-dovecot:false"
 		[store-dovecot]="agent:/var/lib/nuntius/store-dovecot:true store-dovecot:/var/lib/nuntius/store-dovecot:false"
 		[postfix-config]="agent:/var/lib/nuntius/postfix:true edge-postfix:/var/lib/nuntius/postfix:false"

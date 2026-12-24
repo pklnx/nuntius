@@ -389,7 +389,7 @@ The agent writes the Postfix volume on an edge and logs these on stderr with
 ## Public TLS messages
 
 On an edge, the agent fetches the certificate for mail TLS and the challenges
-from control (pklnx/nuntius#100). No service uses the certificate yet. INFO `public
+from control (pklnx/nuntius#100) and gives it to Postfix and Dovecot. INFO `public
 TLS: a new answer is accepted` shows each change. The WARN lines start with
 `public TLS:` and come once, not on every pass. None of them stops mail.
 `./nuntius tls status` on control shows what each edge reports.
@@ -400,11 +400,23 @@ TLS: a new answer is accepted` shows each change. The WARN lines start with
 | `control's answer is refused; the last one stays` | Control and agent have different releases, or the answer was changed on the way. Update both |
 | `control's answer is older than the accepted one or contradicts it (control_rollback); the last one stays` | Control's database was restored: see [Public mail TLS state](../development/public-tls.md#what-control-answers-an-edge) |
 | `the accepted answer cannot be stored; the last one stays` | The journal volume is full or read-only |
+| `control names a certificate that has expired by this server's clock; the one in use stays` | Control's database was restored, or the clock is wrong. Correct the clock and then restart the agent, because it does not look at the same answer again; or renew or import a certificate |
+| `the certificate has expired by this server's clock`, `the certificate is not valid yet by this server's clock` | It is served all the same. Correct the clock, or see [Public mail certificate](tls.md) for why there is no new one |
 | `the challenge has expired by this server's clock` | If it comes right after a new challenge, correct the clock |
 | `the challenge is refused` | The responder could not use it. Control makes a new one; if it recurs, report it |
 | `the responder's volume is missing or unsafe`, `the responder's volume cannot be written; every pass tries again` | Check that the agent mounts `edge-acme` read-write, that it belongs to 65532:65532 with mode 0700, and that only the agent writes to it |
 | `a challenge waits, and no responder answers` | Start `edge-acme` (the Compose profile `acme`), and mount its status volume for the agent |
 | `the responder's status cannot be true` | Restart `edge-acme`. If it recurs, treat the container as compromised |
+
+A new certificate does not end open sessions. Edge Dovecot can take it only when no
+session from before its last reload is open, so it can wait for days: INFO
+`dovecot: a new public certificate waits for old sessions`. That is normal.
+In the last 72 hours of the certificate in use, the agent ends those old
+sessions: WARN `the loaded set must be replaced` with the need `the loaded public
+certificate ends within 72 h and a newer one waits`. If it cannot tell which
+ones are old, it ends all sessions on this server once (ERROR `forced close`).
+Clients reconnect. To load a waiting certificate at once, restart edge Dovecot:
+that ends every session, and the next pass of the agent loads the certificate.
 
 ## Revocation messages
 
@@ -483,7 +495,8 @@ waits.
   still connected; the new set applies once it ends.
 - WARN `the loaded set must be replaced; its next reload does not wait for old
   sessions` (with `need`): the certificate edge Dovecot has loaded is revoked
-  or ends within 72 h, or a trust anchor changed. The agent kicks the sessions
+  or ends within 72 h, a trust anchor changed, or the public certificate ends within
+  72 h and a newer one waits. The agent kicks the sessions
   from before the last reload (INFO `kicked old sessions`) and reloads at
   once; those clients reconnect. Sessions opened since the last reload stay
   and go on using the replaced certificate. The store gate ends that: for a

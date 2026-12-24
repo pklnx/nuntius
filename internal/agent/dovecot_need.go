@@ -57,13 +57,19 @@ const (
 	causeCloseLost     = "edge Dovecot did not return after the forced close: check the restart policy"
 	causeCloseNoEffect = "the forced close had no effect: old sessions may still be open"
 	causeCloseSlow     = "forced closes are limited to one per hour"
+
+	// needPublic is the one need that only loads a certificate: it ends when the
+	// new set is loaded, whatever old sessions are left then.
+	needPublic = "the loaded public certificate ends within 72 h and a newer one waits"
 )
 
 // needInput is what the latest accepted G says about the edge's trust: the
-// service anchor, the store-client anchor and its revocation list.
+// service anchor, the store-client anchor and its revocation list. server is the
+// public certificate the edge holds, nil without one.
 type needInput struct {
 	service, issuer *x509.Certificate
 	list            *pki.CRL
+	server          *x509.Certificate
 }
 
 // signal returns the need signal that holds for the loaded edge set (design
@@ -89,21 +95,56 @@ func (n *needInput) signal(loaded dovecotset.Material, now time.Time) (string, e
 	case !leaf.NotAfter.After(now.Add(needExpiry)):
 		return "the loaded leaf expires within 72 h", nil
 	}
+	// The maintainer's 72-hour rule (pklnx/nuntius#101). Only a certificate that
+	// ends later and is good now is worth a session, so the need is over once it
+	// is loaded.
+	if n.server != nil && len(loaded.ServerPEM) != 0 {
+		public, err := firstCertificate(loaded.ServerPEM)
+		if err != nil {
+			return "", err
+		}
+		if n.server.NotAfter.After(public.NotAfter) && endsSoon(public, now) && !now.Before(n.server.NotBefore) && now.Before(n.server.NotAfter) {
+			return needPublic, nil
+		}
+	}
 	return "", nil
 }
 
+// endsSoon: the certificate has ended or ends within 72 h.
+func endsSoon(c *x509.Certificate, now time.Time) bool { return !c.NotAfter.After(now.Add(needExpiry)) }
+
 func lastCertificate(raw []byte) (*x509.Certificate, error) {
-	var der []byte
-	for b, rest := pem.Decode(raw); b != nil; b, rest = pem.Decode(rest) {
-		if b.Type == "CERTIFICATE" {
-			der = b.Bytes
-		}
+	certs := certificateBlocks(raw)
+	if len(certs) == 0 {
+		return nil, ErrRecovery
 	}
+	return parseCertificate(certs[len(certs)-1])
+}
+
+func firstCertificate(raw []byte) (*x509.Certificate, error) {
+	certs := certificateBlocks(raw)
+	if len(certs) == 0 {
+		return nil, ErrRecovery
+	}
+	return parseCertificate(certs[0])
+}
+
+func parseCertificate(der []byte) (*x509.Certificate, error) {
 	c, err := x509.ParseCertificate(der)
 	if err != nil {
 		return nil, ErrRecovery
 	}
 	return c, nil
+}
+
+// certificateBlocks are the DER bytes of the certificates in raw, in order.
+func certificateBlocks(raw []byte) (out [][]byte) {
+	for b, rest := pem.Decode(raw); b != nil; b, rest = pem.Decode(rest) {
+		if b.Type == "CERTIFICATE" {
+			out = append(out, b.Bytes)
+		}
+	}
+	return out
 }
 
 // needSignal judges the set Dovecot has loaded; 0 is none. A signal is logged
@@ -183,7 +224,9 @@ func (p *apply) needDecision(ctx context.Context) (decision, error) {
 		d.act, d.cause = actClose, causeAnvilRestarted
 	case st.err != nil || st.noIP:
 		d.act, d.cause = actClose, "session state unknown: "+st.cause
-	case p.mem.persistent != "" && p.mem.persistentKind == kindKick:
+	case p.mem.persistent != "" && p.mem.persistentKind == kindKick && (p.mem.need != needPublic || len(st.old) > 0):
+		// The public certificate alone asks for no close while nothing has to be
+		// kicked: a plain reload loads it.
 		d.act, d.cause = actClose, p.mem.persistent
 	}
 	return p.closeGate(d), nil
@@ -389,7 +432,7 @@ func (p *apply) loadedTarget(ctx context.Context, g dovecotapi.Greeting) error {
 		if err != nil {
 			return err
 		}
-		if need != "" {
+		if need != "" && need != needPublic {
 			d, err := p.remnants(ctx)
 			switch {
 			case err != nil || d.act == actWait:
@@ -545,7 +588,7 @@ func (p *apply) forcedClose(ctx context.Context, d decision) error {
 	if now.Sub(time.Unix(last.CloseAt, 0)) >= closeReset {
 		count = 0
 	}
-	p.rec.CloseLog = CloseLog{CloseAt: now.Unix(), CloseCount: count + 1, CloseStart: g.Start, CloseOpen: true, CloseNeed: last.CloseNeed || !d.kicks}
+	p.rec.CloseLog = CloseLog{CloseAt: now.Unix(), CloseCount: count + 1, CloseStart: g.Start, CloseOpen: true, CloseNeed: last.CloseNeed || !d.kicks && p.mem.need != needPublic}
 	p.rec.Phase, p.rec.ReloadPIDs = PhaseCloseSent, nil
 	if err := p.save(); err != nil {
 		return err

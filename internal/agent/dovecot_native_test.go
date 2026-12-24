@@ -32,6 +32,7 @@ import (
 	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/publictls"
 	"github.com/pklnx/nuntius/internal/testwait"
 )
 
@@ -257,7 +258,7 @@ func TestDovecotApplyNative(t *testing.T) {
 		}
 		n.reloads(0)
 	default:
-		if !n.configPhase(phase) && !n.revokePhase(phase) {
+		if !n.configPhase(phase) && !n.revokePhase(phase) && !n.publicPhase(phase) {
 			n.needPhase(phase)
 		}
 	}
@@ -275,6 +276,8 @@ type native struct {
 	master string
 	// needs is what the need signals are judged against; nil is none.
 	needs *needInput
+	// public is the edge's public certificate, nil without one.
+	public *publictls.Active
 	// calls are the API calls so far; before and after run around each one.
 	calls         []string
 	before, after func(command string)
@@ -435,7 +438,7 @@ func (n *native) material(v Volume, name string) (dovecotset.Material, dovecotse
 		return dovecotset.Material{Role: dovecotset.Store, CryptPrivatePEM: raw[:i], CryptPublicPEM: raw[i:]}, dovecotset.Trust{Now: now}
 	}
 	leaf := n.leaf(name)
-	c := &candidate{edgeLeaf: leaf.cert, edgeKey: leaf.key, trust: []heldTrust{{Name: "service", Anchor: n.anchor(pki.AnchorService).Cert.Raw}, {Name: "store-client", Anchor: n.anchor(pki.AnchorStoreClient).Cert.Raw, List: n.list()}}}
+	c := &candidate{edgeLeaf: leaf.cert, edgeKey: leaf.key, public: n.public, trust: []heldTrust{{Name: "service", Anchor: n.anchor(pki.AnchorService).Cert.Raw}, {Name: "store-client", Anchor: n.anchor(pki.AnchorStoreClient).Cert.Raw, List: n.list()}}}
 	must(n.t, c.buildEdgeSet(now))
 	return *c.edgeSet, c.edgeTrust
 }

@@ -204,6 +204,8 @@ type reportWorld struct {
 	cand   candidate // this G's, without the pass's own fields
 	users  string
 	files  string // Postfix's fixture file
+	// server is the edge's public certificate file, nil without one.
+	server []byte
 	// rows is the source of the next G's replica, signed is every G's bytes.
 	rows    edgereplica.Payload
 	anchor  *pki.Anchor
@@ -271,6 +273,20 @@ func (w *reportWorld) newEdgeSet() {
 	w.cand.certificates = maps.Clone(w.cand.certificates)
 	w.cand.certificates["edge-dovecot"] = leaf.Raw
 	w.cand.edgeNeeds = *w.pki.needs(w.t, w.now)
+	w.public(w.server)
+}
+
+// public gives the edge set another public certificate, at the same G.
+func (w *reportWorld) public(server []byte) {
+	w.t.Helper()
+	m := *w.cand.edgeSet
+	w.server, m.ServerPEM, w.cand.edgeNeeds.server = server, server, nil
+	if server != nil {
+		leaf, e := firstCertificate(server)
+		must(w.t, e)
+		w.cand.edgeNeeds.server = leaf
+	}
+	w.cand.edgeSet = &m
 }
 
 func (w *reportWorld) newG() {
@@ -629,10 +645,22 @@ func (m *reportModel) dovecot(v Volume, key string, healthy map[string]bool) {
 		return
 	}
 	set := filepath.Join("sets", strconv.FormatUint(ptr.Set, 10))
-	content, current := "", false
+	content, current, waits := "", false, false
 	if v == EdgeDovecot {
 		content = string(m.file(v, filepath.Join(set, "client.pem")))
 		current = content == string(w.cand.edgeSet.ClientPEM)
+		// The public certificate is not G's. A new one may wait for sessions as
+		// long as the loaded one is good for more than three days.
+		server := m.file(v, filepath.Join(set, "server.pem"))
+		content += string(server)
+		if w.server != nil && !bytes.Equal(server, w.server) {
+			waits = true
+			if len(server) != 0 {
+				loaded, e := firstCertificate(server)
+				must(w.t, e)
+				waits = loaded.NotAfter.Sub(w.now) <= 72*time.Hour
+			}
+		}
 	} else {
 		private := m.file(v, filepath.Join(set, "mail-crypt-private.pem"))
 		users, master := string(m.file(v, "users")), string(m.file(v, "master"))
@@ -659,7 +687,7 @@ func (m *reportModel) dovecot(v Volume, key string, healthy map[string]bool) {
 		m.next(key, written, applied, 0, m.digests[content])
 	}
 	// A row that says G while the volume does not is never healthy.
-	healthy[key] = shown && w.a.DovecotStatus(v).Healthy && w.banner[v] && (current || old.Written < w.g)
+	healthy[key] = shown && w.a.DovecotStatus(v).Healthy && w.banner[v] && (current || old.Written < w.g) && (!waits || !current)
 }
 
 // report compares one request.
@@ -907,11 +935,17 @@ func randomReports(t *testing.T, seed uint64, seen map[string]int) string {
 				}
 			}
 		case "same G set":
-			if v == EdgeDovecot {
-				w.newEdgeSet()
-			} else {
+			switch {
+			case v == StoreDovecot:
 				m := storeSet(t)
 				w.cand.storeSet = &m
+			case r.IntN(3) == 0:
+				w.newEdgeSet()
+			case r.IntN(4) == 0:
+				w.public(nil)
+			default:
+				end := w.now.Add([]time.Duration{60 * time.Hour, 80 * 24 * time.Hour}[r.IntN(2)])
+				w.public((&candidate{public: tlsActiveUntil(t, 1, end)}).serverPEM())
 			}
 		case "store file":
 			if w.model.dataG > 0 {
