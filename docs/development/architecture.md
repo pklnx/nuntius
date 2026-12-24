@@ -1986,7 +1986,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Port 465: connections | 15 | `submissions`, `deploy/edge/postfix/master.cf` | Further ones wait without a greeting. One client gets 10, as on port 25 |
 | Port 587: connections | 15 | `submission`, same file | As for 465 |
 | Port 465: logins of one client in a minute | 30 | `smtpd_client_auth_rate_limit`, same file | `450`, a temporary error for the login |
-| Port 587: logins of one client in a minute | 30 | As above | As for 465, counted together |
+| Port 587: logins of one client in a minute | 30 | As above | As for 465, counted separately |
 | Free disk that new mail needs | 8589934592 | `queue_minfree` in bytes, `docker-compose.yml` | 8 GiB. Below it new mail is put off (`452`) |
 | Days that mail waits in the queue | 30 | `maximal_queue_lifetime`, `docker-compose.yml` | The mail is deleted, and a sender at another server is not told ([mail](../operations/mail.md#mail-that-waits)). 7 days again with 0.3.0 (pklnx/nuntius#128) |
 | Edge gate: connections | 512 | `DefaultMaxConns`, `internal/gate/config.go`; `--max-conns` | Closed at once; the gate logs `the connection cap is reached`. IMAP and POP3 together get 476 (see "kept for mail") |

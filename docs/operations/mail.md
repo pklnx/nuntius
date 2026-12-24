@@ -100,7 +100,7 @@ The log of `edge-postfix` (`authentication failed`) and of `edge-dovecot` names 
 and the account of a failed login. `not-an-address` means that the user name was no plain
 mail address.
 
-One address may try 30 SMTP logins a minute. There are no bans yet; they come with 0.3.0.
+One address may try 30 SMTP logins a minute on each of the ports 465 and 587. There are no bans yet; they come with 0.3.0.
 
 ### Known limits
 
@@ -111,8 +111,8 @@ One address may try 30 SMTP logins a minute. There are no bans yet; they come wi
   `docker compose restart edge-postfix` ends all of them and loses no mail.
 - A broken program that sends its login without waiting for the answer to `EHLO` is
   refused with `554`, and the log of `edge-postfix` then holds the start of what it sent,
-  the password included. Usual mail programs wait. If you find such a line
-  (`improper command pipelining`), change that password.
+  the password included. Usual mail programs wait. Look for
+  `improper command pipelining` before you pass that log on, and change the password.
 
 ## Stored mail
 

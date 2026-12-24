@@ -429,7 +429,8 @@ At most 64 connections, 4 verifications at once and 4096 bytes per line. If the
 service is not running at all, `smtpd` cannot start: the connection closes, and Postfix
 tries again after 5 s (`service_throttle_time`; the default of 60 s would keep both ports
 shut for a minute after the service is back). Port 25 has no login and is not affected.
-Postfix allows one client 30 logins a minute (`smtpd_client_auth_rate_limit`).
+Postfix allows one client 30 logins a minute on each of the ports 465 and 587
+(`smtpd_client_auth_rate_limit`).
 
 ## Postfix socketmaps
 
