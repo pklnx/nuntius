@@ -93,6 +93,14 @@ func TestReceivingSettings(t *testing.T) {
 		{"main.cf", main, "      smtpd_client_ipv6_prefix_length = 64"},
 		{"main.cf", main, "      smtpd_per_request_deadline = yes"},
 		{"main.cf", main, "      smtpd_peername_lookup = no"},
+		// The login ports. TestSubmission passes without these: other settings, or
+		// OpenSSL itself, refuse the same clients.
+		{"main.cf", main, "      smtpd_tls_auth_only = yes"},
+		{"main.cf", main, "      smtpd_tls_protocols = >=TLSv1.2"},
+		{"main.cf", main, "      smtpd_tls_mandatory_protocols = >=TLSv1.2"},
+		{"main.cf", main, "      smtpd_sasl_security_options = noanonymous"},
+		// The pause of a login port after an outage of nuntius-edge.
+		{"main.cf", main, "      service_throttle_time = 5s"},
 		{"main.cf", main, "      notify_classes ="},
 	} {
 		if !strings.Contains("\n"+c.text+"\n", "\n"+c.line+"\n") {
