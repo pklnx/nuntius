@@ -449,7 +449,7 @@ func TestReportRate(t *testing.T) {
 	}
 	n := reports(5, func(int) {
 		w.edge.applied++
-		w.edge.sha = sum(fmt.Appendf(nil, `{"generation":%d}`, w.edge.applied))
+		w.edge.sha = sum(w.signed[int64(w.edge.applied)]) // #nosec G115 -- a test's small G.
 	}, ErrNotReady)
 	if n != 5 {
 		t.Fatalf("%d reports for five changes of applied", n)
@@ -459,6 +459,25 @@ func TestReportRate(t *testing.T) {
 	w.newG()
 	if n := reports(4, func(int) {}, ErrNotReady); n != 4 {
 		t.Fatalf("%d reports in four passes of a stuck gate", n)
+	}
+}
+
+// A clock that is set back does not hold back a report: control would hear
+// nothing until the old time comes again (pklnx/nuntius#42).
+func TestReportAfterClockSetBack(t *testing.T) {
+	w := upWorld(t)
+	w.now = w.now.Add(reportInterval)
+	w.pass0(nil)
+	for _, back := range []time.Duration{time.Second, 48 * time.Hour} {
+		w.now = w.now.Add(-5*time.Second - back) // pass0 went 5 s ahead
+		w.pass0(nil)
+		if n := count(w.model.got, "edge"); n != 1 {
+			t.Fatalf("%d reports after the clock went back by %s", n, back)
+		}
+		w.pass0(nil)
+		if n := count(w.model.got, "edge"); n != 0 {
+			t.Fatalf("%d reports 5 s later; the interval starts again at the new time", n)
+		}
 	}
 }
 

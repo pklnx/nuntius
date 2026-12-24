@@ -62,7 +62,7 @@ func nativeAgentState(root, phase string) error {
 	} else if s.Pending != 0 || digest == "" {
 		return fmt.Errorf("incomplete durable publication")
 	}
-	if phase == "cancel" && (partial <= 0 || partial >= 8<<20) {
+	if (phase == "cancel" || phase == "upgrade") && (partial <= 0 || partial >= 8<<20) {
 		return fmt.Errorf("cancellation did not leave bounded partial stage")
 	}
 	out, _ := json.Marshal(struct {

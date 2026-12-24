@@ -79,7 +79,7 @@ func TestReportNative(t *testing.T) {
 	const deployment = "abababababababababababababababab"
 	now := time.Now()
 	tls := os.Getenv("NUNTIUS_POSTFIX_TLS")
-	cfg := Config{Volumes: map[Volume]string{Postfix: "/var/lib/nuntius/postfix", EdgeReplica: "/var/lib/nuntius/edge-replica"},
+	cfg := Config{EdgeGateIP: "172.30.1.2", Volumes: map[Volume]string{Postfix: "/var/lib/nuntius/postfix", EdgeReplica: "/var/lib/nuntius/edge-replica"},
 		Status: map[Volume]string{EdgeReplica: "/run/nuntius-edge-status"}, PostfixSMTP: netip.MustParseAddr(os.Getenv("NUNTIUS_REPORT_SMTP"))}
 	for _, dir := range []string{"/state/staging", "/state/replicas"} {
 		if e := os.Mkdir(dir, 0o700); e != nil && !errors.Is(e, os.ErrExist) {
@@ -137,7 +137,7 @@ func TestReportNative(t *testing.T) {
 	}
 	must(t, a.clearStaging())
 	must(t, a.staging.Write("edge.json", replica, 0o600))
-	must(t, a.publishReplica(sum(replica)))
+	must(t, a.publishReplica(c))
 	must(t, a.postfixStep(c))
 	e = a.report(context.Background(), c)
 	if e != nil && !errors.Is(e, ErrNotReady) {

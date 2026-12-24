@@ -575,7 +575,7 @@ func (a *Agent) publish(ctx context.Context, c *candidate) error {
 			return e
 		}
 		if match {
-			if e := a.publishReplica(c.bundleSHA256("edge")); e != nil {
+			if e := a.publishReplica(c); e != nil {
 				return e
 			}
 		}
@@ -583,7 +583,7 @@ func (a *Agent) publish(ctx context.Context, c *candidate) error {
 			return e
 		}
 		if !match {
-			if e := a.publishReplica(c.bundleSHA256("edge")); e != nil {
+			if e := a.publishReplica(c); e != nil {
 				return e
 			}
 		}
@@ -766,15 +766,24 @@ func (a *Agent) finishWritten(v Volume) error {
 	p := s.Volumes[v]
 	p.Staged, p.Published = true, true
 	s.Volumes[v] = p
+	if v == EdgeReplica {
+		// The same update ends the write: from now on only the new replica is
+		// the baseline, and a missing or older file is a lost one.
+		if s.Revocation == nil {
+			return ErrRecovery
+		}
+		s.Revocation.Baseline, s.Revocation.PreviousKickSet = s.Revocation.Target, ""
+	}
 	return a.journal.Update(s)
 }
 
 // publishReplica writes G's replica once. While G stays pending (a crash or a
 // failure after this step), a retry finds the staged write and the same bytes
-// on the volume and changes neither the file nor its counter. want is the
-// manifest's digest: the bytes on the volume must be exactly those, because the
-// report names them.
-func (a *Agent) publishReplica(want string) error {
+// on the volume and changes neither the file nor its counter. The bytes on the
+// volume must have the manifest's digest, because the report names it. The
+// users whose sessions the change ends are durable before the file changes.
+func (a *Agent) publishReplica(c *candidate) error {
+	want := c.bundleSHA256("edge")
 	d, e := a.outputDir(EdgeReplica)
 	if e != nil {
 		return ErrRecovery
@@ -793,6 +802,9 @@ func (a *Agent) publishReplica(want string) error {
 		if current, _, readErr := d.Digest("replica.json", 8<<20, 0400); readErr == nil && current == staged && hex.EncodeToString(current[:]) == want {
 			return a.retireStage("edge.json")
 		}
+	}
+	if recordErr := a.recordRevocations(d, c, want); recordErr != nil {
+		return recordErr
 	}
 	if reserveErr := a.reserveWritten(EdgeReplica); reserveErr != nil {
 		return reserveErr

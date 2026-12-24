@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -29,13 +31,14 @@ import (
 	"github.com/pklnx/nuntius/internal/join"
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/store"
 	"github.com/pklnx/nuntius/internal/testfixtures/publicationfixture"
 	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // Native proof processes use the real API and role gates in distinct containers.
 // The actual command, its test-only observer and the read-only resource probe
-// share the 64MiB cgroup; all observation overhead is included.
+// share the 96MiB cgroup; all observation overhead is included.
 // The fixture stalls only a successful authenticated edge response after a
 // quarter-MiB body write. Connection EOF is the signal of real client timeout
 // or SIGTERM cancellation; no sleep or production agent hook is involved.
@@ -230,7 +233,7 @@ func BenchmarkAgentNativeController(b *testing.B) {
 	deadline := time.NewTimer(testwait.Limit(b))
 	defer deadline.Stop()
 	phase := 0
-	var firstG, secondG int64
+	var firstG, secondG, thirdG int64
 	var seenStarted, seenEnded int32
 	observations := 0
 	for {
@@ -242,7 +245,7 @@ func BenchmarkAgentNativeController(b *testing.B) {
 			}
 			deadline.Reset(testwait.Limit(b))
 		case <-deadline.C:
-			b.Fatal("native agent did not finish two complete maximum publications")
+			b.Fatal("native agent did not finish its complete maximum publications")
 		}
 		select {
 		case err := <-streams.failure:
@@ -252,8 +255,11 @@ func BenchmarkAgentNativeController(b *testing.B) {
 		if n := streams.started.Load(); n > seenStarted {
 			seenStarted = n
 			fmt.Printf("native-agent-stream-start mode=%d partial_bytes=262144 authenticated_edge=true\n", n)
-			if n == 2 {
+			switch n {
+			case 2:
 				fmt.Println("native-agent-cancel-ready")
+			case 3:
+				fmt.Println("native-agent-upgrade-ready")
 			}
 		}
 		if n := streams.ended.Load(); n > seenEnded {
@@ -283,6 +289,7 @@ func BenchmarkAgentNativeController(b *testing.B) {
 			fmt.Println("native-agent-first-publication")
 			deadline.Reset(testwait.Limit(b))
 			must(b, f.Store.SetDomainActive(ctx, f.Domain, false))
+			nativeRevokeAll(ctx, b, f.Store, 1)
 			_, e = publisher.Publish(ctx, now())
 			must(b, e)
 			_, _, e = writer.Reconcile(ctx)
@@ -296,6 +303,9 @@ func BenchmarkAgentNativeController(b *testing.B) {
 			b.Fatal("second publication bypassed slow timeout/retry phase")
 		}
 		if phase == 2 && (high <= secondG || streams.started.Load() != 2 || streams.ended.Load() != 2) {
+			continue
+		}
+		if phase == 3 && (high <= thirdG || streams.started.Load() != 3 || streams.ended.Load() != 3) {
 			continue
 		}
 
@@ -332,9 +342,22 @@ func BenchmarkAgentNativeController(b *testing.B) {
 			phase = 2
 			streams.arm.Store(2)
 			must(b, f.Store.SetDomainActive(ctx, f.Domain, true))
+			nativeRevokeAll(ctx, b, f.Store, 2)
 			_, e = publisher.Publish(ctx, now())
 			must(b, e)
 			fmt.Println("native-agent-second-publication")
+			continue
+		}
+		if phase == 2 {
+			// The third publication replaced a replica under a journal without
+			// a revocation record; the fourth meets a full kick set.
+			thirdG = high
+			phase = 3
+			streams.arm.Store(3)
+			nativeRevokeAll(ctx, b, f.Store, 3)
+			_, e = publisher.Publish(ctx, now())
+			must(b, e)
+			fmt.Println("native-agent-third-publication")
 			continue
 		}
 		var oldKeys, newKeys int
@@ -342,10 +365,102 @@ func BenchmarkAgentNativeController(b *testing.B) {
 		if oldKeys != 1 || newKeys != 1 {
 			b.Fatal("native agent did not renew exactly one due bootstrap key")
 		}
-		fmt.Printf("native-agent-complete first=%d second=%d restored=%d renewal_due_keys=%d renewal_new_keys=%d timeout=true cancellation=true\n", firstG, secondG, high, oldKeys, newKeys)
-		b.Logf("native agent producer: generations=%d,%d,%d mailboxes=20000 aliases=19960 edge_bytes=%d store_bytes=%d db_bytes=%d roles=3 healthy=false", firstG, secondG, high, len(raw), storeBytes, f.DBBytes)
+		fmt.Printf("native-agent-complete first=%d second=%d third=%d restored=%d renewal_due_keys=%d renewal_new_keys=%d timeout=true cancellation=true\n", firstG, secondG, thirdG, high, oldKeys, newKeys)
+		b.Logf("native agent producer: generations=%d,%d,%d,%d mailboxes=20000 aliases=19960 edge_bytes=%d store_bytes=%d db_bytes=%d roles=3 healthy=false", firstG, secondG, thirdG, high, len(raw), storeBytes, f.DBBytes)
 		return
 	}
+}
+
+// nativeRevokeAll changes every password hash, and replaces every second
+// mailbox by one with a new address (an address is immutable, so a rename is a
+// delete and a create; the three alias targets stay). All 20,000 users of the
+// replica on the volume lose their sessions.
+func nativeRevokeAll(ctx context.Context, b *testing.B, st *store.Store, round int) {
+	b.Helper()
+	hash := "{SSHA256}" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{byte(round)}, 36)) // #nosec G115 -- a test's small number.
+	for first := 1; first <= 20000; first += 250 {
+		must(b, st.PublicationTransaction(ctx, func(ctx context.Context, tx *store.PublicationTx) error {
+			if _, e := tx.Tx.Exec(ctx, `UPDATE mailboxes SET password_hash=$1 WHERE right(local_part,5)::integer BETWEEN $2 AND $3`, hash, first, first+249); e != nil {
+				return e
+			}
+			if _, e := tx.Tx.Exec(ctx, `WITH gone AS (DELETE FROM mailboxes WHERE right(local_part,5)::integer BETWEEN $2 AND $3 AND right(local_part,5)::integer%2=0 AND id>3 RETURNING *)
+				INSERT INTO mailboxes(domain_id,local_part,password_hash,quota_bytes,store_id) SELECT domain_id,'r'||$1::text||right(local_part,59),password_hash,quota_bytes,store_id FROM gone`, strconv.Itoa(round), first, first+249); e != nil {
+				return e
+			}
+			// The store's own methods do this for every change.
+			_, e := tx.Tx.Exec(ctx, `UPDATE desired_state_head SET data_revision=data_revision+1 WHERE id`)
+			return e
+		}))
+	}
+}
+
+// BenchmarkAgentNativeRevocation checks the kick set an agent phase left and
+// prepares the journal for the next one, with no agent running
+// (pklnx/nuntius#42). "strip": the record goes, as in the journal of an
+// earlier build. "bound": the set file is full, 20,000 users each in the
+// closing and the next group and two entries for each of 20,000 waiting ones.
+func BenchmarkAgentNativeRevocation(b *testing.B) {
+	if b.N != 1 || os.Getenv("NUNTIUS_AGENT_NATIVE") != "1" {
+		b.Fatal("native revocation step requires bounded dedicated invocation")
+	}
+	dir, e := privatefile.Open("/var/lib/nuntius/agent-journal")
+	must(b, e)
+	defer func() { _ = dir.Close() }()
+	raw, e := dir.Read("journal.json", MaxJournal, 0o600)
+	must(b, e)
+	s, _, e := decodeJournal(raw)
+	must(b, e)
+	r := s.Revocation
+	file, e := dir.Read(kickSetFile, maxKickSet, 0o600)
+	must(b, e)
+	set, ok := decodeKicks(file)
+	if !ok || r == nil || r.open() || sum(file) != r.KickSet || r.TargetGeneration != s.HighestGeneration {
+		b.Fatalf("the journal and the kick set do not fit: %+v", r)
+	}
+	groups, newest := map[string]int{}, 0
+	for _, k := range set {
+		groups[r.group(k.generation()).String()]++
+		if k.generation() == r.TargetGeneration && k.user() != everyUser {
+			newest++
+		}
+	}
+	mode := os.Getenv("AGENT_NATIVE_REVOCATION")
+	fmt.Printf("agent native kicks: mode=%s entries=%d bytes=%d newest=%d groups=%v journal_bytes=%d\n", mode, len(set), len(file), newest, groups, len(raw))
+	// The last G adds 10,000 users the full waiting group does not have, so
+	// that group becomes "every user" at its oldest and newest G.
+	wantSet, wantNewest := 20000, 20000
+	if mode == "check" {
+		wantSet, wantNewest = 2*maxKickUsers+2, 0
+	}
+	if len(set) != wantSet || newest != wantNewest {
+		b.Fatalf("%d entries, %d of the newest G; want %d and %d", len(set), newest, wantSet, wantNewest)
+	}
+	switch mode {
+	case "strip":
+		s.Revocation = nil
+		must(b, dir.Remove(kickSetFile, 0o600))
+	case "bound":
+		if r.TargetGeneration < 4 {
+			b.Fatal("the fixture needs four generations for its groups")
+		}
+		all := make([]kick, 0, maxKicks)
+		for _, k := range set {
+			all = append(all, newKick(k.user(), 3), newKick(k.user(), 4))
+		}
+		for i := range maxKickUsers {
+			all = append(all, newKick(edgereplica.UserKeyOf(fmt.Sprintf("closing-%d", i)), 1), newKick(edgereplica.UserKeyOf(fmt.Sprintf("next-%d", i)), 2))
+		}
+		slices.SortFunc(all, compareKicks)
+		file = encodeKicks(all)
+		must(b, dir.Write(kickSetFile, file, 0o600))
+		r.KickSet, r.ClosingThrough, r.ClosingSince, r.Pass1Through = sum(file), 1, time.Now().Unix(), 2
+	case "check":
+		return
+	}
+	must(b, validate(s))
+	raw, e = json.Marshal(s)
+	must(b, e)
+	must(b, dir.Write("journal.json", raw, 0o600))
 }
 func BenchmarkAgentNativeConsumer(b *testing.B) {
 	if b.N != 1 || os.Getenv("NUNTIUS_AGENT_NATIVE") != "1" {

@@ -7,6 +7,8 @@ import (
 	"crypto/elliptic"
 	rng "crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +32,7 @@ import (
 	"github.com/pklnx/nuntius/internal/dovecotapi"
 	"github.com/pklnx/nuntius/internal/dovecotset"
 	"github.com/pklnx/nuntius/internal/edge"
+	"github.com/pklnx/nuntius/internal/edgereplica"
 	"github.com/pklnx/nuntius/internal/gate"
 	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/pki"
@@ -101,7 +104,7 @@ var (
 	// reportStates: G complete everywhere; G pending; the edge service, a
 	// Dovecot or the Postfix volume behind G; a gate that does not answer.
 	reportStates = []string{"complete", "pending", "edge behind", "dovecot behind", "postfix behind", "gate down"}
-	reportHooks  = []string{"store-gate/gate-written", "edge-gate/gate-written", "store-dovecot/data-written", "edge-replica/reserved", "edge-replica/renamed", "store-dovecot/pointer-renamed", "edge-dovecot/pointer-renamed", "store-dovecot/observed", "edge-dovecot/observed", "postfix/reserved", "postfix/generation-written", "report/rows-journaled", "report/sent"}
+	reportHooks  = []string{"store-gate/gate-written", "edge-gate/gate-written", "store-dovecot/data-written", "edge-replica/kicks-journaled", "edge-replica/kicks-written", "edge-replica/reserved", "edge-replica/renamed", "store-dovecot/pointer-renamed", "edge-dovecot/pointer-renamed", "store-dovecot/observed", "edge-dovecot/observed", "postfix/reserved", "postfix/generation-written", "report/rows-journaled", "report/sent"}
 )
 
 // fakeEdge is nuntius-edge's status: a replica is loaded only when the test
@@ -197,10 +200,14 @@ type reportWorld struct {
 	edge *fakeEdge
 	gate map[Volume]bool
 	// banner is per volume: Postfix's SMTP, each Dovecot's LMTP.
-	banner  map[Volume]bool
-	cand    candidate // this G's, without the pass's own fields
-	users   string
-	files   string // Postfix's fixture file
+	banner map[Volume]bool
+	cand   candidate // this G's, without the pass's own fields
+	users  string
+	files  string // Postfix's fixture file
+	// rows is the source of the next G's replica, signed is every G's bytes.
+	rows    edgereplica.Payload
+	anchor  *pki.Anchor
+	signed  map[int64][]byte
 	crashAt string
 	crashed string
 	control fakeControl
@@ -232,6 +239,9 @@ func newReportWorld(t *testing.T) *reportWorld {
 	w.cand = candidate{trust: []heldTrust{}, certificates: map[string][]byte{"agent": leaf.cert.Raw, "store-gate": leaf.cert.Raw}, storeSet: &store,
 		gateBundle: &gatebundle.Bundle{Chain: []*x509.Certificate{leaf.cert, w.pki.service.cert}, Key: leaf.key, Anchors: map[pki.AnchorName]*x509.Certificate{pki.AnchorService: w.pki.service.cert}, Lists: map[pki.AnchorName][]byte{pki.AnchorService: edgePKI{client: w.pki.service, revoked: w.pki.revoked, number: new(int64)}.list(t, w.now)}}}
 	w.model = &reportModel{w: w, rows: map[string]Floor{}, content: map[string]string{}, digests: map[string]string{}, gateG: map[Volume]int64{}, gateApplied: map[Volume]int64{}, sent: map[string]modelSent{}}
+	w.rows, w.signed = replicaRows(w.cfg.EdgeGateIP), map[int64][]byte{}
+	w.anchor, e = pki.NewAnchor(pki.AnchorStoreClient, bytes.Repeat([]byte{0xab}, 16), w.now)
+	must(t, e)
 	w.newEdgeSet()
 	w.newG()
 	w.reopen()
@@ -265,6 +275,7 @@ func (w *reportWorld) newEdgeSet() {
 
 func (w *reportWorld) newG() {
 	w.g++
+	w.signed[w.g], w.cand.users = w.sign(w.g, w.rows)
 	w.cand.routes = []byte(w.routes())
 	w.cand.routeDigest = sum(w.cand.routes)
 	w.cand.materialDigest = materialDigest(w.cand.gateBundle)
@@ -272,7 +283,39 @@ func (w *reportWorld) newG() {
 		{Kind: "agent", SHA256: sum(fmt.Appendf(nil, "agent %d", w.g))}, {Kind: "edge", SHA256: sum(w.replica())},
 		{Kind: "edge-dovecot", SHA256: sum(fmt.Appendf(nil, "edge-dovecot %d", w.g))}, {Kind: "store", SHA256: sum(fmt.Appendf(nil, "store %d", w.g))}}}
 }
-func (w *reportWorld) replica() []byte { return fmt.Appendf(nil, `{"generation":%d}`, w.g) }
+func (w *reportWorld) replica() []byte { return w.signed[w.g] }
+
+// sign makes a real replica of rows, as control does, and its user index.
+func (w *reportWorld) sign(g int64, rows edgereplica.Payload) ([]byte, *edgereplica.UserIndex) {
+	w.t.Helper()
+	der, e := pki.CreateCRL(w.anchor, g, nil, w.now)
+	must(w.t, e)
+	rows.Role.StoreClientMaterial = edgereplica.Material{Generation: uint64(g), AnchorDER: base64.StdEncoding.EncodeToString(w.anchor.Cert.Raw), CRLDER: base64.StdEncoding.EncodeToString(der)} // #nosec G115 -- a test's small G.
+	id := edgereplica.Identity{DeploymentID: w.id.state.DeploymentID, EdgeServerID: 1, EdgeGateIP: w.cfg.EdgeGateIP}
+	raw, e := edgereplica.Encode(id, uint64(g), rows, w.now) // #nosec G115 -- a test's small G.
+	must(w.t, e)
+	info, e := edgereplica.Inspect(raw, id, w.now)
+	must(w.t, e)
+	return raw, info.Users
+}
+
+// replicaRows are four mailboxes of one domain on one store.
+func replicaRows(edgeGate string) edgereplica.Payload {
+	ip, port := "10.8.0.21", 20000
+	p := edgereplica.Payload{Groups: []edgereplica.Group{{ID: 1, Name: "customer"}}, Domains: []edgereplica.Domain{{ID: 1, GroupID: 1, Name: "example.test", Active: true}}, AliasDomains: []edgereplica.AliasDomain{},
+		Stores:  []edgereplica.Store{{ID: 1, ServerID: 1, GateName: "one.store.nuntius.internal", GateIPv4: &ip, EgressPort: &port, State: "active"}},
+		Aliases: []edgereplica.Alias{}, SendAs: []edgereplica.SendAs{},
+		Role: edgereplica.Role{EdgeGateIPv4: edgeGate, MasterUser: "nuntius-master", MasterPassword: base64.RawURLEncoding.EncodeToString(make([]byte, 32))}}
+	for i, local := range []string{"a", "b", "c", "d"} {
+		p.Mailboxes = append(p.Mailboxes, edgereplica.Mailbox{ID: int64(i + 1), DomainID: 1, LocalPart: local, StoreID: 1, PasswordHash: testHash(0), IMAP: true, POP3: true, SMTP: true, State: "active"})
+	}
+	return p
+}
+
+// testHash is the stored form of a synthetic password hash.
+func testHash(n int) string {
+	return "{SSHA256}" + base64.StdEncoding.EncodeToString(binary.BigEndian.AppendUint64(make([]byte, 28), uint64(n))) // #nosec G115 -- a test's small number.
+}
 func (w *reportWorld) routes() string {
 	if len(w.cand.routes) == 0 {
 		return "routes 0"
@@ -669,7 +712,7 @@ func (m *reportModel) end(e error) {
 			continue
 		}
 		all = all && want.code == ""
-		if !sent && (last.g != m.w.g || !sameComponents(last.rows, want.components, false) || m.w.now.Sub(last.at) >= 30*time.Second) {
+		if !sent && (last.g != m.w.g || !sameComponents(last.rows, want.components, false) || m.w.now.Sub(last.at) >= 30*time.Second || m.w.now.Before(last.at)) {
 			m.fail("%s did not report", kind)
 		}
 	}
@@ -791,6 +834,8 @@ func randomReports(t *testing.T, seed uint64, seen map[string]int) string {
 			case "data G":
 				if r.IntN(3) > 0 {
 					w.users = fmt.Sprintf("users %d", w.g)
+					w.rows.Mailboxes = slices.Clone(w.rows.Mailboxes)
+					w.rows.Mailboxes[r.IntN(4)].PasswordHash = testHash(int(w.g))
 				}
 			case "routes G":
 				w.cand.routes = fmt.Appendf(nil, "routes %d", w.g)

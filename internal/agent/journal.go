@@ -134,24 +134,40 @@ func (f Floor) next(row Floor) Floor {
 	return row
 }
 
-// Revocation phases (plan, design 9).
-const (
-	RevocationIdle           = "idle"
-	RevocationIndexed        = "indexed"
-	RevocationReplicaPending = "replica_pending"
-)
-
-// Revocation is the fixed-size revocation record (plan, design 9). Digests of
-// files that do not exist are empty; Pass1DoneAt is Unix seconds, 0 if not.
+// Revocation is the fixed-size revocation record (pklnx/nuntius#42). The two
+// replica digests are equal unless a write of the replica is open; the baseline
+// is "" on a first run, and unknownDigest if it was lost. The kick set's
+// digests are "" without a set; the previous one is kept only while the write
+// is open. The three G values divide the set's entries into groups
+// (Revocation.group). Times are Unix seconds, 0 if not set.
 type Revocation struct {
-	Phase            string `json:"phase"`
-	AppliedIndex     string `json:"applied_idx_sha256"`
-	NextIndex        string `json:"next_idx_sha256"`
-	KickSet          string `json:"kicks_set_sha256"`
-	TargetReplica    string `json:"target_replica_sha256"`
+	Baseline         string `json:"baseline_sha256"`
+	Target           string `json:"target_sha256"`
 	TargetGeneration int64  `json:"target_generation"`
-	FullKick         bool   `json:"full_kick"`
-	Pass1DoneAt      int64  `json:"pass1_done_at"`
+	KickSet          string `json:"kicks_sha256"`
+	PreviousKickSet  string `json:"previous_kicks_sha256"`
+	// Pass1Through: pass 1 is done for every entry up to this G.
+	Pass1Through int64 `json:"pass1_through"`
+	// ClosingThrough and ClosingSince: the group that waits for pass 2, and
+	// when its time began.
+	ClosingThrough int64 `json:"closing_through"`
+	ClosingSince   int64 `json:"closing_since"`
+	// DoneThrough: both passes are done up to this G.
+	DoneThrough int64 `json:"done_through"`
+	// WaitingSince: since when pass 1 is possible but not done.
+	WaitingSince int64 `json:"waiting_since"`
+}
+
+// open reports whether a write of the replica has begun and not ended.
+func (r Revocation) open() bool { return r.Baseline != r.Target }
+
+func validRevocation(r Revocation, highest int64) bool {
+	optional := func(d string) bool { return d == "" || digest(d) }
+	return optional(r.Baseline) && digest(r.Target) && optional(r.KickSet) && optional(r.PreviousKickSet) &&
+		(r.PreviousKickSet == "" || r.open()) &&
+		r.TargetGeneration >= 1 && r.TargetGeneration <= highest &&
+		0 <= r.DoneThrough && r.DoneThrough <= r.ClosingThrough && r.ClosingThrough <= r.Pass1Through && r.Pass1Through <= r.TargetGeneration &&
+		r.ClosingSince >= 0 && (r.ClosingSince > 0) == (r.ClosingThrough > r.DoneThrough) && r.WaitingSince >= 0
 }
 
 // State is the fixed v2 journal. Generations are logical signed-int64 values;
@@ -189,15 +205,12 @@ type stateV1 struct {
 }
 
 // journalNames is the closed name set of the journal directory: the journal,
-// its initialization marker and the revocation files (design 9), each with its
-// temporary name. Anything else refuses recovery. The session snapshot names
+// its initialization marker and the kick set, each with its temporary name. Anything else refuses recovery. The session snapshot names
 // of pklnx/nuntius#39 are gone: the login pids live in the apply record
 // (pklnx/nuntius#40, design 14).
 var journalNames = []string{
 	"journal.json", "journal.json.tmp", "initialized", "initialized.tmp",
-	"revocation-applied.idx", "revocation-applied.idx.tmp",
-	"revocation-next.idx", "revocation-next.idx.tmp",
-	"revocation-kicks.set", "revocation-kicks.set.tmp",
+	kickSetFile, kickSetFile + ".tmp",
 }
 
 // Journal owns one locked identity directory and a durable state snapshot.
@@ -377,7 +390,7 @@ func (j *Journal) Update(s State) error {
 	// Floors, Dovecot apply records and the revocation record, once written,
 	// are never dropped: their absence means "never reported" or "baseline
 	// lost" to a restart (plan, designs 6, 9 and 10).
-	if o.Revocation != nil && s.Revocation == nil {
+	if o.Revocation != nil && (s.Revocation == nil || s.Revocation.TargetGeneration < o.Revocation.TargetGeneration) {
 		return ErrRecovery
 	}
 	for v := range o.Dovecot {
@@ -489,17 +502,8 @@ func validateV2(s State) error {
 			return ErrRecovery
 		}
 	}
-	if r := s.Revocation; r != nil {
-		optional := func(d string) bool { return d == "" || digest(d) }
-		if !slices.Contains([]string{RevocationIdle, RevocationIndexed, RevocationReplicaPending}, r.Phase) || !optional(r.AppliedIndex) || !optional(r.NextIndex) || !optional(r.KickSet) || !optional(r.TargetReplica) || r.TargetGeneration < 0 || r.TargetGeneration > s.HighestGeneration || r.Pass1DoneAt < 0 {
-			return ErrRecovery
-		}
-		if r.Phase != RevocationIdle && (r.AppliedIndex == "" || r.TargetReplica == "" || r.TargetGeneration < 1) {
-			return ErrRecovery
-		}
-		if r.Phase == RevocationIndexed && r.NextIndex == "" {
-			return ErrRecovery
-		}
+	if s.Revocation != nil && !validRevocation(*s.Revocation, s.HighestGeneration) {
+		return ErrRecovery
 	}
 	return nil
 }
