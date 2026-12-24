@@ -41,7 +41,7 @@ make build   # bin/nuntius
 | `NUNTIUS_LISTEN` | `127.0.0.1:8080` | `serve` and `healthcheck`; flag `--listen` |
 | `NUNTIUS_LOG_LEVEL` | `info` | `serve` (`debug`, `info`, `warn`, `error`) |
 | `NUNTIUS_KEK_FILE` | `/var/lib/nuntius/kek/kek` | `serve`, `server`, `secrets`: the key-encryption key ([Control secrets](#control-secrets)); its `kek.new` lives next to it |
-| `NUNTIUS_ACME_RESOLVER` | none (ACME is off) | `serve`, `tls`: IP address of the validating resolver that knows the ACME issuer. Without it no worker starts and no command reaches the issuer ([Public mail TLS](public-tls.md#the-acme-client)) |
+| `NUNTIUS_ACME_RESOLVER` | none (ACME is off) | `serve`, `tls`: IP address of the validating resolver that knows the ACME issuer. The template sets it to `control-unbound`. Without it no worker starts and no command reaches the issuer ([Public mail TLS](public-tls.md#the-way-out)) |
 | `NUNTIUS_CONTROL_GATE_DIR` | `/var/lib/nuntius/control-gate` | `serve`: the control gate's material ([The control gate's bundle](#the-control-gates-bundle)) |
 
 Commands: `serve` (migrate, create or load the [control
@@ -150,8 +150,8 @@ tokens (#96 part 2), with foreign keys to `servers`.
 control answers each edge; [the operator page](../operations/tls.md) describes the
 `tls` commands. The [ACME responder](public-tls.md#the-acme-responder) (`edge-acme`)
 is in the template and waits for challenges, which
-[the agent](agent.md#public-tls-pklnxnuntius100) fetches from control. The template
-does not switch the worker on yet, and there is no public mail listener.
+[the agent](agent.md#public-tls-pklnxnuntius100) fetches from control. The worker
+waits until an operator configures ACME, and there is no public mail listener.
 
 ## Control secrets
 
@@ -815,8 +815,8 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
 
 | Role | Containers | Network (internal) |
 |---|---|---|
-| control | `nuntius`, `postgres`, `valkey`, `control-unbound` | `control-private` |
-| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-acme` | `edge-private`; `edge-postfix` also on `edge-public`, the only network with a way out; `edge-acme` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
+| control | `nuntius`, `postgres`, `valkey`, `control-unbound` | `control-private`; `nuntius` and `control-unbound` also on `control-egress`, which has a way out and is not internal |
+| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-acme` | `edge-private`; `edge-postfix` also on `edge-public`, which has a way out; `edge-acme` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
 | store | `store-dovecot` | `store-private` |
 | filter | `filter-rspamd`, `filter-clamd`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy |
 | groupware | `groupware-sogo`, `groupware-memcached` | `groupware-private` |
@@ -934,7 +934,10 @@ how, its runtime, and its sockets as seen from inside each edge container
 (test 22, [edge service](edge-service.md), "Compose service"); and the ACME
 responder: closed without a challenge and after its deadline, the CA's
 handshake answered and every other one refused (test 23,
-[`scripts/compose-acme-test.sh`](../../scripts/compose-acme-test.sh)). At its end it stops the
+[`scripts/compose-acme-test.sh`](../../scripts/compose-acme-test.sh)); and control's way
+out: who is on it, that nobody else reaches the host, and that nothing is asked
+before an operator switches ACME on (test 26,
+[`scripts/compose-egress-test.sh`](../../scripts/compose-egress-test.sh)). At its end it stops the
 running `edge-postfix`, which must exit 0 and not be OOM-killed (test
 14b); the other services keep running for test 7. It runs every test and
 names each failure; every helper run is bounded by a timeout. It still
@@ -1019,7 +1022,9 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   Postfix; [agent](agent.md#postfix-writer-pklnxnuntius41)) and the ACME client
   (`scripts/acme-test.sh`, pklnx/nuntius#98: the verified Nuntius image against
   Pebble on an internal network, with a recording of every host and name it
-  contacts; [public TLS](public-tls.md#the-acme-worker)). Then
+  contacts; [public TLS](public-tls.md#the-acme-worker)) and the firewall file for
+  control's way out (`scripts/egress-firewall-test.sh`, pklnx/nuntius#102, in a network
+  namespace of its own; [public TLS](public-tls.md#the-way-out)). Then
   `scripts/compose-test.sh` (tests 6 and 8–14), `./nuntius migrate` and `./nuntius
   migrate status` (test 7: version 1 applied), `scripts/nuntius-cli-test.sh`
   (test 7b: the [operator CLI](#operator-cli) through `./nuntius`, with a store

@@ -5,8 +5,9 @@ imports from the operator, and answers each edge what to do (pklnx/nuntius#6,
 part 1: pklnx/nuntius#97, part 2: pklnx/nuntius#98). The responder for the CA's
 validations (part 3: pklnx/nuntius#99) and the part of the agent that asks (part 4:
 pklnx/nuntius#100) and hands the certificate to Postfix and Dovecot (part 5:
-pklnx/nuntius#101) are there. The template does not switch the ACME worker on yet,
-so there is no challenge, and no port offers TLS until pklnx/nuntius#5. How to operate it:
+pklnx/nuntius#101) are there, and the template gives control [its way
+out](#the-way-out) (part 6: pklnx/nuntius#102). No port offers TLS until
+pklnx/nuntius#5. How to operate it:
 [Public mail certificate](../operations/tls.md).
 
 ## Operator commands
@@ -71,6 +72,43 @@ uses `golang.org/x/crypto/acme` for the protocol and adds the bounds:
 
 Without the variable `serve` starts no worker, and `tls terms` and
 `tls configure` in ACME mode refuse.
+
+## The way out
+
+In the template `nuntius` and `control-unbound` share the network `control-egress`
+(network 9), the only one of the control role that is not internal. No other
+container is on it, nothing is published, and neither of the two listens there.
+`NUNTIUS_ACME_RESOLVER` names `control-unbound`. That makes ACME possible, not
+active: without a profile in the mode `acme` the worker asks nobody.
+
+`control-unbound` runs the image's configuration, which refuses every name, and
+[`deploy/control/unbound.conf`](../../deploy/control/unbound.conf):
+
+- It opens the issuer's name and the names below it.
+- It checks DNSSEC with the root anchors of the Debian package in the image. A wrong
+  signature gives `SERVFAIL`.
+- It takes private, link-local and other special addresses out of every answer, also
+  IPv4 addresses written as IPv6, and asks no name server at such an address. So no
+  answer leads `nuntius` to a private network, this host or a metadata service.
+
+| Who tries what | What stops it |
+|---|---|
+| The issuer, or someone between, with a redirect or a URL to another host | The client's transport, before a name is asked |
+| Someone who controls DNS answers | DNSSEC where the zone is signed, the address filter of the resolver, and the issuer's TLS certificate |
+| Someone who has taken over `nuntius` or `control-unbound` | Only the host's firewall: Docker cannot filter by address or port. [`deploy/control/egress.nft`](../../deploy/control/egress.nft) leaves port 443 to the one and port 53 to the other, to public addresses only |
+
+The firewall file is recommended to the operator, not required, and `nuntius` cannot
+check it ([Limit control's way out](../operations/tls.md#limit-controls-way-out)).
+
+The account key and the certificates' keys are in the database, sealed under the KEK;
+only `nuntius` mounts the KEK. They are in no argument, environment variable or log.
+The agent of an assigned edge gets the certificate's key and the key of the current
+challenge, never the account's.
+
+Tests: `scripts/acme-test.sh` asks the resolver with exactly this file,
+`scripts/compose-egress-test.sh` (test 26) checks the network in the template, and
+`scripts/egress-firewall-test.sh` loads the firewall file as shipped into a network
+namespace that plays the host.
 
 ## The ACME worker
 
@@ -338,7 +376,9 @@ interface.
 
 - `edge-acme` is on `edge-public`, like Postfix. Someone who takes over the
   process could open connections to the outside, and could answer a validation
-  that they started themselves for a name that points to this edge. It holds no
+  that they started themselves for a name that points to this edge. These
+  connections leave from the edge addresses that SPF names, so it could send mail
+  that passes SPF. It holds no
   mail key, no password and no path to another role.
 - Anyone can fill the 64 connections during a challenge, and the validation then
   fails. The next try has a new challenge.
