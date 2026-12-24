@@ -74,7 +74,11 @@ the database tests skip, except in CI (`CI` set): there they fail, so CI
 never passes with them skipped. The tests of `internal/agent` that write a
 Dovecot volume need group 1000 and follow the same rule: without it they
 skip, in CI they fail. The CI job `test` adds the group with `setpriv`; in a
-container use `--group-add 1000`. Test rules: `.claude/rules/go-tests.md`.
+container use `--group-add 1000`. It also puts the tests' temporary files on
+a 2 GiB tmpfs (`TMPDIR`), because the agent tests fsync a lot, and Go's build
+files on the disk (`GOTMPDIR`; the test binaries run without it, because
+`t.TempDir` prefers it to `TMPDIR`). So a test must not need a real disk under
+`TMPDIR`. Test rules: `.claude/rules/go-tests.md`.
 
 CI runs the jobs `test` (against a `postgres:18` service), `lint` and
 `vulncheck` on every pull request and every push to `main`.
@@ -903,7 +907,7 @@ addresses on loopback.
 
 ### The docker check
 
-`ci.yml` has three jobs for the images. All run on every pull request; the
+`ci.yml` has these jobs for the images. All run on every pull request; the
 ruleset requires `docker`, `compose` and `compose (arm64)`.
 
 - **`docker-build (<image>, <arch>)`**: one row per image and platform,
@@ -927,16 +931,35 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   verifies again, saves the image and checks the saved tar (one
   `manifest.json` and one `index.json` entry per name, naming the same
   config, with that config's layers), and the job
-  uploads that tar with the build's metadata for the `compose` job
+  uploads that tar with the build's metadata for the compose jobs
   (artifact `image-<name>-<arch>`, files `image.tar` and `metadata.json`, kept 1
   day). CI never logs in to a registry and never pushes.
 - **`docker`**: fails unless every `docker-build` row succeeded (a failed or
   cancelled row turns it red rather than skipped), then runs `make
   image-pins-test image-pins`.
-- **`compose`**: fails the same way unless every `docker-build` row
-  succeeded. It pulls the upstream images by digest
-  (`scripts/ci-pull-images.sh`), downloads the six artifacts for its native architecture and
-  `docker load`s them: no second build. For each image, `-verify-built`
+- **`compose`** and **`compose (arm64)`**: small jobs that always run and
+  fail unless their architecture's call of `compose.yml` ended as `success`
+  (a failed, cancelled, skipped or missing result turns them red). The call
+  is skipped, and so the check red, when a `docker-build` row failed.
+- **`compose-tests-<arch> / <job>`** (`.github/workflows/compose.yml`,
+  called once per architecture): three jobs side by side, so the wall time is
+  that of the longest one.
+  - `reload`: the Dovecot reload measurement (about 17 minutes).
+  - `edge`: the Postfix SASL checks, the edge Dovecot matrix, workload and
+    soak, and the edge service's throughput and workload (about 17 minutes).
+  - `template`: the password interoperability, the agent and ACME tests, then
+    the Compose template and everything that needs it running, the release
+    bundle and the protection fixtures (about 16 minutes).
+
+  A new test goes into the shortest job, unless it needs the state of
+  another step; `TestComposeJobs` (`tools/check-image-pins`) lists which test
+  runs where. No job there may have an `if` or `needs`: a call with a skipped
+  job can still end as `success`.
+
+  Each job downloads the artifacts of the images it needs for its native
+  architecture and `docker load`s them: no second build. `template` also
+  pulls the upstream images by digest (`scripts/ci-pull-images.sh`). For each
+  image, `-verify-built`
   with that build's `metadata.json` checks the loaded image and puts out
   its ID; the later steps give Compose these IDs (`NUNTIUS_IMAGE`,
   `NUNTIUS_POSTFIX_IMAGE`, `NUNTIUS_UNBOUND_IMAGE`, `NUNTIUS_OLEFY_IMAGE`,
@@ -993,7 +1016,7 @@ network.
 test) are byte-identical copies of pklnx/archivum's; `scripts/ci-pull-images.sh`
 is derived from pklnx/archivum's and differs from it in one comment only (the
 name of the image variable). Change them there first. `ci-pull-images.sh` is
-used by the `compose` job.
+used by the `template` job of `compose.yml`.
 
 `scripts/next-version.sh` is byte-identical with pklnx/archivum's at
 `a5f19db` (sha256 `e030c0ac6503f5fd60e55d611e273eff8452a5fadbf71e3030a870cdea3e02fe`,
@@ -1019,7 +1042,7 @@ the first release, and `breaking` raises the minor version before 1.0),
 `build:`) and `scripts/release-notes.sh VERSION LAST DIGESTS LICENCES`.
 `tools/release-sources` (test 21 in `go test`)
 writes each row's SBOM and source list and the release's `sources.json`
-and `SOURCES.md`. The `compose` job starts the bundle with the verified
+and `SOURCES.md`. The `template` job of `compose.yml` starts the bundle with the verified
 images in its own project (test 15b).
 
 **R1, no network in RUN.** Every row also checks its Dockerfile: every
