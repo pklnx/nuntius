@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/argon2"
+
 	"github.com/pklnx/nuntius/internal/edgereplica"
 	"github.com/pklnx/nuntius/internal/password"
 	"github.com/pklnx/nuntius/internal/pki"
@@ -52,7 +54,9 @@ var freeStrategies = map[string]func(){"collect": runtime.GC, "os": debug.FreeOS
 //	                         gc (GOMEMLIMIT only)
 //	NUNTIUS_EDGE_REPLICA     target or maximum (serviceFixture)
 //
-// It fails on any refused or temporary login, a queue_full, a map, LMTP or
+// It fails on any refused or temporary login, a login slower than
+// admissionTimeout (on a slow machine: than slowRunner times one Argon2id
+// computation alone, whichever is longer), a queue_full, a map, LMTP or
 // health answer slower than 1 s, a heap that ever holds more than one
 // array beyond the workers' own, or one in more than 10 % of the samples,
 // and, under an enforced memory limit, a peak above 90 % of it or an OOM
@@ -76,6 +80,11 @@ func TestEdgeThroughput(t *testing.T) {
 	f, _ := serviceFixture(t)
 	mailboxes := len(f.p.Mailboxes)
 	f.s.passwords = newPasswordAdmission(workers, free)
+	// The test compares the slowest login with a bound that knows the machine
+	// (below), so the queue must not give up first. TestPasswordAdmissionTimeout
+	// pins the 5 s.
+	f.s.passwords.wait = testwait.Limit(t)
+	reference := argonReference()
 	// The service holds only the loaded replica; the test drops its own copy
 	// of the payload so the peak is the service's.
 	names := make([]string, 256)
@@ -174,13 +183,19 @@ func TestEdgeThroughput(t *testing.T) {
 	if bound := time.Second; mapMax > bound || lmtpMax > bound || healthMax > bound {
 		t.Fatalf("map %s, LMTP %s or health %s above %s during the saturation", mapMax, lmtpMax, healthMax, bound)
 	}
+	// Before and after: a machine can become slow during the test.
+	reference = max(reference, argonReference())
+	loginMax, loginBound := durations[len(durations)-1], max(admissionTimeout, slowRunner*reference)
 	peak := readMemoryPeak(t)
 	oomAfter := readMemoryEvents(t)
-	line := fmt.Sprintf("edge_throughput arch=%s mailboxes=%d workers=%d free=%s gomemlimit_mib=%d logins=%d clients=%d elapsed=%s logins_per_s=%.2f cpu_per_login=%s login_p50=%s login_max=%s map_max=%s lmtp_max=%s health_max=%s probes=%d heap_max_mib=%.1f piled_pct=%d peak_mib=%.1f limit_mib=%.1f oom_delta=%d",
+	line := fmt.Sprintf("edge_throughput arch=%s mailboxes=%d workers=%d free=%s gomemlimit_mib=%d logins=%d clients=%d elapsed=%s logins_per_s=%.2f cpu_per_login=%s login_p50=%s login_max=%s login_bound=%s argon2id_alone=%s map_max=%s lmtp_max=%s health_max=%s probes=%d heap_max_mib=%.1f piled_pct=%d peak_mib=%.1f limit_mib=%.1f oom_delta=%d",
 		runtime.GOARCH, mailboxes, workers, strategy, debug.SetMemoryLimit(-1)>>20, logins, clients, elapsed.Round(time.Millisecond), float64(logins)/elapsed.Seconds(),
-		(cpu / time.Duration(logins)).Round(time.Millisecond), durations[len(durations)/2].Round(time.Millisecond), durations[len(durations)-1].Round(time.Millisecond),
+		(cpu / time.Duration(logins)).Round(time.Millisecond), durations[len(durations)/2].Round(time.Millisecond), loginMax.Round(time.Millisecond), loginBound.Round(time.Millisecond), reference.Round(time.Millisecond),
 		mapMax.Round(time.Microsecond), lmtpMax.Round(time.Microsecond), healthMax.Round(time.Microsecond), probes, float64(heapMax)/(1<<20), 100*piled/probes, float64(peak)/(1<<20), float64(limit)/(1<<20), oomAfter-oomBefore)
 	t.Log(line)
+	if loginMax > loginBound {
+		t.Fatalf("login slower than its bound: %s", line)
+	}
 	// The arrays are 64 MiB each. A collection can miss one now and then;
 	// half of one is slack for the requests. With a small replica a service
 	// that frees nothing itself (gc) can stay just below that peak, but holds
@@ -191,6 +206,27 @@ func TestEdgeThroughput(t *testing.T) {
 	if limit > 0 && (peak > limit*9/10 || oomAfter != oomBefore) {
 		t.Fatalf("memory budget: %s", line)
 	}
+}
+
+// slowRunner is how many computations of argonReference a login may take under
+// saturation. With 2 workers and 10 clients it takes about 5 of them, so a
+// machine of normal speed keeps admissionTimeout as its bound.
+const slowRunner = 20
+
+// argonReference is the time of one Argon2id computation with nothing else
+// running, the median of 3. It has its own literal parameters (64 MiB, 3
+// passes, 1 thread) and does not use the service's code, so a service that
+// computes more than that does not raise its own bound.
+func argonReference() time.Duration {
+	took := make([]time.Duration, 3)
+	for i := range took {
+		began := time.Now()
+		argon2.IDKey([]byte(throughputPassword), make([]byte, 16), 3, 64<<10, 1, 32)
+		took[i] = time.Since(began)
+		runtime.GC()
+	}
+	slices.Sort(took)
+	return took[1]
 }
 
 func timed(t *testing.T, f func()) time.Duration {

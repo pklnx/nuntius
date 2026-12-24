@@ -271,6 +271,12 @@ There are two replicas (`serviceFixture`, pklnx/nuntius#119), here and in
 | `target` | 500 | 500 | 64 | must pass: the target size of 50 active mailboxes, ten times over |
 | `maximum` | 20,000 | 20,000 | 1,024 | reported only: the largest replica the service accepts (100,000 records) |
 
+The slowest login must stay within 5 s, the service's longest wait for a
+worker. On a slow machine the bound is 20 times one Argon2id computation alone
+(`argon2id_alone`, measured before and after with fixed parameters), if that is
+longer; `login_bound` in the line says which bound applied. Normally a login
+takes about 5 of them, 0.7 s.
+
 A variant that must pass prints `PASS` or `FAIL`; the others print `REPORT`
 and never stop a PR. That the service accepts the largest replica and
 refuses a larger one stays a test that must pass
