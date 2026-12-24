@@ -133,7 +133,7 @@ floors and refuse conflicting state. Existing control publication recovery and
 watcher contracts remain required. Native image/Compose tests check actual
 socket ownership, intended-only mounts, RO consumers and status polling with
 accepted/stalled forwarding sessions. Existing gate 32 MiB/GOMEMLIMIT 24 MiB/GOMAXPROCS 2/pids64
-limits stay unchanged (the edge gate has 64 MiB since pklnx/nuntius#44); the agent has 96 MiB/GOMEMLIMIT 24 MiB/GOMAXPROCS 1/pids64.
+limits stay unchanged (the edge gate has 192 MiB and the store gate 128 MiB since pklnx/nuntius#143); the agent has 96 MiB/GOMEMLIMIT 24 MiB/GOMAXPROCS 1/pids64.
 
 All five architecture security properties remain binding: no relay/nopassword
 change; no mailbox/group projection change; forwarding failures still defer

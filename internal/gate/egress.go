@@ -31,9 +31,7 @@ func (g *Gate) serveEgress(grp *group, c net.Conn) {
 	if !p.setTarget(t) {
 		return
 	}
-	_, ct := c.(*net.TCPConn)
-	_, tt := t.(*net.TCPConn)
-	in, out := pipe(p, c, t, ct && tt)
+	in, out := pipe(p, c, t)
 	args := []any{"listener", grp.spec.Name, "peer", peer, "remote", remote.String(),
 		"bytes in", in, "bytes out", out, "duration", g.clock.Now().Sub(start).String()}
 	if store != "" {

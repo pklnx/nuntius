@@ -112,9 +112,21 @@ gate_status() {
    -mode status-denied -address /status/status.sock || return 1
  fi
 }
-# gate_limit <service>: 32 MiB, and 64 MiB for the edge's, which relays both
-# legs (measured peak 41 MB).
-gate_limit() { if [ "$1" = edge-gate ]; then echo 67108864; else echo 33554432; fi; }
+# gate_limit <service>: they follow from the socket buffers and the connections
+# of each gate (docs/development/architecture.md, section 9).
+gate_limit() { case $1 in edge-gate) echo 201326592 ;; store-gate) echo 134217728 ;; *) echo 33554432 ;; esac; }
+# gate_settled <cgroup directory>: waits until the gate's memory stops growing,
+# so that connections whose reader stopped are full.
+gate_settled() {
+ local now last=0 i
+ for i in $(seq 40); do
+  now=$($sudo cat "$1/memory.current") || return 1
+  [ "$now" -gt $((last+last/100)) ] || return 0
+  last=$now
+  sleep 0.5
+ done
+ return 1
+}
 gate_mounts() {
  local s c expected got v mounted_by other modes trusted limit
  echo '---- test 18: gates and read-only mounts'
@@ -185,7 +197,7 @@ gate_matrix() {
  [[ $direct == *'a OK'* ]] || fail "test 19: direct IMAP control [$direct]"
 }
 gate_resources() {
- local role net addr c name mode count extra peak before after cg baseline probe_mode backend cpu_before cpu_after
+ local role net addr c name mode count extra sock peak before after cg baseline probe_mode backend cpu_before cpu_after
  echo '---- test 19: cgroup memory and CPU under traffic and stalled readers'
  gate_probe "${project}_store-private" -mode seed -address "$store_addr:24" || { fail 'test 19: seed bounded mail';return; }
  backend="$(jq -r '.services["store-gate"].networks.mesh.ipv4_address' <<<"$config")";backend="${backend%.*}.90"
@@ -207,11 +219,25 @@ gate_resources() {
    --user 65532:65532 --read-only --entrypoint /gate-probe -v "$gate_tmp/gate-probe:/gate-probe:ro" \
    -v "${project}_gate-test-state:/state:ro" "$helper_image" -mode "$probe_mode" -address "$addr" -count "$count" "${extra[@]}" -phase "$mode" >/dev/null
   if gate_log_wait "$name" 'READY sessions='; then
+   gate_settled "/sys/fs/cgroup$cg" || fail "test 19: $role $mode: the gate's memory did not settle, or the gate is gone"
    gate_status "$role" load || fail "test 19: $role status polling under forwarding load"
    peak=$($sudo cat "/sys/fs/cgroup$cg/memory.peak")
    cpu_after=$($sudo awk '$1=="usage_usec"{print $2}' "/sys/fs/cgroup$cg/cpu.stat")
    echo "gate CPU cumulative work usec=$((cpu_after-cpu_before)) role=$role mode=$mode arch=$(uname -m)"
    echo "gate measurement arch=$(uname -m) role=$role mode=$mode sessions=$count baseline_bytes=$baseline memory.peak=$peak incremental_KiB_per_session=$(((peak-baseline)/count/1024))"
+   sock=$($sudo awk '$1=="sock"{print $2}' "/sys/fs/cgroup$cg/memory.stat")
+   # With both directions stopped the gate holds far more than 32 KiB for a
+   # session. Less means that the kernel does not count sockets, and then this
+   # test proves nothing about the limit. OrbStack switches the counting off.
+   # In the store phase most of each mail fits into the client's own buffers.
+   if [ "$mode" = stalled ] && [ "$sock" -lt $((count*32768)) ]; then
+    if grep -Eq '(^| )cgroup\.memory=([a-z]+,)*nosocket(,| |$)' /proc/cmdline; then
+     echo "NOTE: this kernel does not count socket memory (cgroup.memory=nosocket): test 19 $role $mode says nothing about the limit"
+    else
+     fail "test 19: $role $mode: only $sock bytes of socket memory for $count stopped sessions"
+    fi
+   fi
+   echo "gate memory role=$role mode=$mode $($sudo awk '$1 ~ /^(anon|kernel|sock)$/ { printf "%s=%s ", $1, $2 }' "/sys/fs/cgroup$cg/memory.stat")"
    docker stats --no-stream --format 'gate CPU {{.Name}} {{.CPUPerc}} memory={{.MemUsage}} pids={{.PIDs}}' "$(container control-gate)" "$(container store-gate)" "$(container edge-gate)"
    [ "$peak" -lt "$(gate_limit "$role-gate")" ] || fail "test 19: $role $mode memory.peak=$peak reaches the limit"
    [ "$mode" != store ] || store_measure

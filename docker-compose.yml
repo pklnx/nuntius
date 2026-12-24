@@ -910,8 +910,9 @@ services:
     build: .
     user: "65532:65532"
     read_only: true
-    # Up to 41 MB with the edge's connections (docs/development/dovecot-reload.md).
-    mem_limit: 64m
+    # 512 connections with about 256 KiB each in socket buffers, and 24 MiB for
+    # Go (docs/development/architecture.md, section 9).
+    mem_limit: 192m
     pids_limit: 64
     environment:
       GOMEMLIMIT: 24MiB
@@ -935,7 +936,8 @@ services:
     build: .
     user: "65532:65532"
     read_only: true
-    mem_limit: 32m
+    # As for edge-gate, with 256 connections.
+    mem_limit: 128m
     pids_limit: 64
     environment:
       GOMEMLIMIT: 24MiB

@@ -397,10 +397,10 @@ control refuses `--control`. Host names and wildcard addresses are refused.
 The Compose file supplies these flags; gates never resolve DNS.
 
 The three gates run as 65532 with no capabilities, a read-only root,
-32 MiB memory (the edge gate 64 MiB), 64 pids, `GOMEMLIMIT=24MiB` and `GOMAXPROCS=2`. Connection caps
+32 MiB memory (the edge gate 192 MiB, the store gate 128 MiB), 64 pids, `GOMEMLIMIT=24MiB` and `GOMAXPROCS=2`. Connection caps
 are control 128, store 256 and edge 512. Raising a cap requires remeasuring
 traffic and stalled-reader cgroup memory against the limit; Go heap
-or RSS is insufficient because kernel socket and splice-pipe memory counts.
+or RSS is insufficient because the sockets' memory in the kernel counts.
 
 `control-gate-pki` is writable only by nuntius and read-only in control-gate.
 `store-gate-pki` and `edge-gate-pki` are read-only in their own gate; the

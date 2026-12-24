@@ -38,13 +38,13 @@ type Config struct {
 // DefaultMaxConns is each role's connection cap (G13, V1). After traffic
 // an ingress session holds about 59 KiB of live Go memory (48 KiB heap,
 // of which crypto/tls's record read buffer is about 26 KiB, and 11 KiB of
-// stacks), a passthrough about 14 KiB (BenchmarkSessionMemory). So the
+// stacks), a passthrough about 20 KiB (BenchmarkSessionMemory). So the
 // store's cap of 256 is about 15 MiB of sessions under GOMEMLIMIT=24MiB. It
 // covers all of store Dovecot's sessions (200 IMAP, 20 POP3 and 20 LMTP,
 // deploy/store/dovecot/dovecot.conf) and 16 more. IMAP and POP3 together get
 // all but deliveryReserve of the store's and the edge's cap. The edge's 512
-// covers every store's proxied sessions. Raising one goes with the 32 MiB
-// limit.
+// covers every store's proxied sessions. Raising one goes with mem_limit,
+// which also has the socket buffers of every connection (buffers.go).
 var DefaultMaxConns = map[Role]int{RoleControl: 128, RoleStore: 256, RoleEdge: 512}
 
 // maxConnsLimit bounds --max-conns.

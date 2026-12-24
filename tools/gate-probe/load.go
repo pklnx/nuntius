@@ -12,9 +12,10 @@ import (
 	"time"
 )
 
-// Every session receives a literal larger than 64KiB before it is held.
-// In the stalled case it starts a further >=1MiB transfer and deliberately
-// stops reading; memory.peak includes the gate's kernel pipes and sockets.
+// Every session receives a literal larger than 64KiB before it is held. Then
+// every session starts a further >=1MiB transfer; the first four read it, all
+// others deliberately stop reading (pklnx/nuntius#143). The gate's memory.peak
+// includes its sockets in the kernel.
 func load(ctx context.Context, s settings) error {
 	if s.count < 1 || s.count > 512 {
 		return fmt.Errorf("session count out of range")
@@ -62,10 +63,9 @@ func load(ctx context.Context, s settings) error {
 		}
 		_ = c.SetDeadline(time.Time{})
 	}
-	// A small set of simultaneous large transfers is active at the sample.
 	var wg sync.WaitGroup
-	errs := make(chan error, 4)
-	for i := 0; i < min(4, len(conns)); i++ {
+	errs := make(chan error, len(conns))
+	for i := range conns {
 		c := conns[i]
 		uid := largeUIDs[i]
 		wg.Go(func() {
@@ -92,7 +92,7 @@ func load(ctx context.Context, s settings) error {
 				errs <- fmt.Errorf("large transfer did not start: %q", line)
 				return
 			}
-			if s.phase != "stalled" {
+			if i < 4 {
 				n, e := io.CopyN(io.Discard, r, literal)
 				if e != nil || n != literal {
 					errs <- fmt.Errorf("large transfer: %d %w", n, e)
@@ -122,7 +122,7 @@ func load(ctx context.Context, s settings) error {
 			return e
 		}
 	}
-	fmt.Printf("READY sessions=%d every_fetch>65536 large_transfers=4 mode=%s\n", len(conns), s.phase)
+	fmt.Printf("READY sessions=%d every_fetch>65536 large_transfers=%d mode=%s\n", len(conns), len(largeUIDs), s.phase)
 	<-ctx.Done()
 	fmt.Println("DONE load sessions closed")
 	return nil

@@ -93,10 +93,17 @@ func rawLoad(ctx context.Context, s settings) error {
 		}
 		_ = c.SetDeadline(time.Time{})
 	}
+	// In the stalled case every session sends 1 MiB to a backend that does not
+	// read, and does not read what the backend sends without end: both
+	// directions of its connection fill up in the gate (pklnx/nuntius#143).
 	large := bytes.Repeat([]byte("x"), 1<<20)
+	transfers := min(4, len(conns))
+	if s.phase == "stalled" {
+		transfers = len(conns)
+	}
 	var wg sync.WaitGroup
-	errs := make(chan error, 4)
-	for i := 0; i < min(4, len(conns)); i++ {
+	errs := make(chan error, transfers)
+	for i := range transfers {
 		c := conns[i]
 		wg.Go(func() {
 			_ = c.SetDeadline(time.Now().Add(30 * time.Second))
@@ -107,7 +114,7 @@ func rawLoad(ctx context.Context, s settings) error {
 				return
 			}
 			var h [4]byte
-			binary.BigEndian.PutUint32(h[:], uint32(1<<20))
+			binary.BigEndian.PutUint32(h[:], stallFrame)
 			if _, e := c.Write(h[:]); e != nil {
 				errs <- e
 				return
@@ -138,10 +145,14 @@ func rawLoad(ctx context.Context, s settings) error {
 			return fmt.Errorf("over-cap session timed out instead of closing: %w", e)
 		}
 	}
-	fmt.Printf("READY sessions=%d every_direction_bytes=65537 large_transfers=4 mode=%s backend=synthetic-mesh-echo\n", len(conns), s.phase)
+	fmt.Printf("READY sessions=%d every_direction_bytes=65537 large_transfers=%d mode=%s backend=synthetic-mesh-echo\n", len(conns), transfers, s.phase)
 	<-ctx.Done()
 	return nil
 }
+
+// stallFrame in place of a length: the backend reads nothing more and sends
+// until the connection ends.
+const stallFrame = 0
 
 func echoFrames(ctx context.Context, c net.Conn) error {
 	var header [4]byte
@@ -151,7 +162,14 @@ func echoFrames(ctx context.Context, c net.Conn) error {
 			return e
 		}
 		n := binary.BigEndian.Uint32(header[:])
-		if n == 0 || n > 1<<20 {
+		if n == stallFrame {
+			for {
+				if _, e := c.Write(buf); e != nil {
+					return e
+				}
+			}
+		}
+		if n > 1<<20 {
 			return fmt.Errorf("frame exceeds1MiB")
 		}
 		if _, e := io.CopyBuffer(c, io.LimitReader(c, int64(n)), buf); e != nil {
