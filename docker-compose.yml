@@ -1076,6 +1076,9 @@ configs:
       virtual_mailbox_domains = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:domains
       virtual_mailbox_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:mailboxes
       virtual_alias_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:aliases
+      # One mail to many names of a mailbox is one delivery. With `yes`, Postfix
+      # delivers it once for each name, more than Dovecot takes for one user.
+      enable_original_recipient = no
       alias_maps =
       alias_database =
       local_recipient_maps =
