@@ -774,7 +774,8 @@ edge_started() {
 # (no-new-privileges, yes/no), run and tmp (the /run/dovecot and /tmp tmpfs
 # options, none for no tmpfs), ro (read-only root, yes/no), groups
 # (--group-add), entry (an entrypoint that runs before the start check,
-# setpriv's options), user (--user), listen (NUNTIUS_DOVECOT_LISTEN), api
+# setpriv's options), user (--user), listen (NUNTIUS_DOVECOT_LISTEN), public
+# (NUNTIUS_DOVECOT_PUBLIC, _ for a blank), api
 # (the volume of the doveadm socket directory), lmtp (the mount of the LMTP
 # proxy's temporary files, none for no mount), extra
 # (more docker run options, one per word), tiniwarn (yes: tini is not pid
@@ -784,7 +785,7 @@ edge_case() {
 	shift 3
 	local vmail="$prefix-vmail:ro,nocopy" auth="$prefix-auth:ro" agent="" caps="CHOWN KILL SETGID SETUID SYS_CHROOT" nnp=yes
 	local run="rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0755" tmp="rw,noexec,nosuid,nodev,size=8m,mode=1777"
-	local ro=yes groups="" entry="" user=0:0 listen=127.0.0.1 extra="" tiniwarn=no api="$prefix-api"
+	local ro=yes groups="" entry="" user=0:0 listen=127.0.0.1 public="127.0.0.1 ::1" extra="" tiniwarn=no api="$prefix-api"
 	local lmtp="-v $prefix-lmtp-temp:/var/lib/nuntius-lmtp-temp"
 	for kv in "$@"; do
 		k=${kv%%=*} v=${kv#*=}
@@ -798,6 +799,7 @@ edge_case() {
 		tmp) tmp=$v ;;
 		user) user=$v ;;
 		listen) listen=$v ;;
+		public) public=${v//_/ } ;;
 		api) api=$v ;;
 		lmtp) lmtp=$v ;;
 		extra) extra=$v ;;
@@ -810,7 +812,7 @@ edge_case() {
 	done
 	# shellcheck disable=SC2054 # the commas are inside mount options
 	local args=(--pull never --network none --user "$user" --cap-drop ALL --no-healthcheck --memory 256m --pids-limit 128
-		-e "NUNTIUS_DOVECOT_LISTEN=$listen"
+		-e "NUNTIUS_DOVECOT_LISTEN=$listen" -e "NUNTIUS_DOVECOT_PUBLIC=$public"
 		--mount "type=bind,src=$edge_conf/dovecot.conf,dst=/etc/dovecot/dovecot.conf,readonly"
 		--mount "type=bind,src=$edge_conf/nuntius.lua,dst=/etc/dovecot/nuntius.lua,readonly"
 		-v "${vmail%%:*}:/srv/vmail${vmail#"${vmail%%:*}"}" -v "${auth%%:*}:/run/nuntius-edge-auth${auth#"${auth%%:*}"}"
@@ -1037,7 +1039,7 @@ edge_matrix() {
 	# content.
 	out=$(timeout 60 docker run --rm --pull never --network none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add KILL \
 		--cap-add SETGID --cap-add SETUID --cap-add SYS_CHROOT --security-opt no-new-privileges:true --read-only --no-healthcheck \
-		-e NUNTIUS_DOVECOT_LISTEN=127.0.0.1 --tmpfs /run/dovecot:rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0755 \
+		-e NUNTIUS_DOVECOT_LISTEN=127.0.0.1 -e NUNTIUS_DOVECOT_PUBLIC="127.0.0.1 ::1" --tmpfs /run/dovecot:rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0755 \
 		--tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777 \
 		--mount "type=bind,src=$edge_conf/dovecot.conf,dst=/etc/dovecot/dovecot.conf,readonly" \
 		--mount "type=bind,src=$edge_conf/nuntius.lua,dst=/etc/dovecot/nuntius.lua,readonly" \

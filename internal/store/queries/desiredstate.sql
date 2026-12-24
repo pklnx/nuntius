@@ -18,3 +18,29 @@ SELECT min(p)::integer AS port FROM generate_series(20000,29996,4) p WHERE NOT E
 
 -- name: ConflictingStoreAddress :one
 SELECT EXISTS (SELECT 1 FROM stores WHERE server_id<>sqlc.arg(server_id) AND (gate_ipv4=sqlc.narg(v4)::inet OR gate_ipv6=sqlc.narg(v6)::inet));
+
+-- The rows that a publication carries (internal/desiredstate, recordCount),
+-- without the entries of the revocation lists.
+-- name: CountPublishedRows :one
+SELECT (SELECT count(*) FROM mailboxes)::bigint AS mailboxes,
+	(SELECT count(*) FROM aliases)::bigint AS aliases,
+	((SELECT count(*) FROM customer_groups) + (SELECT count(*) FROM domains) + (SELECT count(*) FROM alias_domains)
+		+ (SELECT count(*) FROM alias_targets) + (SELECT count(*) FROM send_as)
+		+ (SELECT count(*) FROM servers) + (SELECT count(*) FROM stores))::bigint AS others;
+
+-- name: CountAliasTargets :one
+SELECT count(*) FROM alias_targets WHERE alias_id = sqlc.arg(alias_id);
+
+-- name: AliasesAboveTargets :many
+SELECT a.local_part, d.name AS domain_name, count(*) AS targets
+FROM alias_targets t
+JOIN aliases a ON a.id = t.alias_id
+JOIN domains d ON d.id = a.domain_id
+GROUP BY a.id, a.local_part, d.name
+HAVING count(*) > sqlc.arg(max_targets)::bigint
+ORDER BY d.name COLLATE "C", a.local_part COLLATE "C" NULLS FIRST
+LIMIT 10;
+
+-- name: PublicationHead :one
+SELECT published_at, (generation > 0 AND data_revision = published_revision)::boolean AS current
+FROM desired_state_head WHERE id;

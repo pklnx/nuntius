@@ -184,7 +184,9 @@ func newServerListCmd(o options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "List the servers: roles, store state, joined, removed, the agent certificate's expiry and the id",
-		Args:  cobra.NoArgs,
+		Long: "Lists the servers. While a change has not been published to them, or the daily renewal is overdue, it warns on\n" +
+			"stderr and names an exceeded limit.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			e, err := openCLI(ctx, o)
@@ -197,6 +199,9 @@ func newServerListCmd(o options) *cobra.Command {
 				return err
 			}
 			warnUnexported(cmd.ErrOrStderr(), kr.Exported(), e.cfg.KEKFile)
+			if err := warnUnpublished(ctx, cmd.ErrOrStderr(), e.st, time.Now()); err != nil {
+				return err
+			}
 			servers, err := e.st.ListServers(ctx)
 			if err != nil {
 				return err
@@ -228,6 +233,29 @@ func newServerListCmd(o options) *cobra.Command {
 			return w.Flush()
 		},
 	}
+}
+
+// warnUnpublished warns while the servers do not get the current data: a
+// change waits for its publication, or the daily renewal is overdue. It names
+// the limits that the data exceeds; any other cause is only in control's log.
+func warnUnpublished(ctx context.Context, stderr io.Writer, st *store.Store, now time.Time) error {
+	p, err := st.PublicationState(ctx)
+	if err != nil {
+		return err
+	}
+	if p.Current && p.Published != nil && now.Before(p.Published.Add(pki.ReissueAge+time.Minute)) {
+		return nil
+	}
+	cause := "normal for some seconds after a change; if it stays, see the log of control (desired state not ready)"
+	if len(p.Exceeded) > 0 {
+		cause = "a limit is exceeded: " + strings.Join(p.Exceeded, "; ")
+	}
+	last := "never"
+	if p.Published != nil {
+		last = timeText(p.Published)
+	}
+	_, err = fmt.Fprintf(stderr, "warning: the servers do not have the latest changes (last publication: %s): %s\n", last, cause)
+	return err
 }
 
 func timeText(t *time.Time) string {

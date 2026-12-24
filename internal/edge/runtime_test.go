@@ -573,6 +573,12 @@ func TestRunWaitingWithoutDatabaseAndConfiguration(t *testing.T) {
 			t.Fatalf("missing replica map %q was not temporary: %q", q, got)
 		}
 	}
+	sasl := filepath.Join(filepath.Dir(cfg.MapSocket), saslSocketName)
+	login := dialSASL(t, sasl)
+	login.auth("PLAIN", plain("one@example.test", "päss"))
+	if got := login.read(); got != "closed" {
+		t.Fatalf("missing replica SMTP login was not temporary: %q", got)
+	}
 	auth := &http.Client{Timeout: testwait.Limit(t), Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", cfg.AuthSocket)
 	}}}
@@ -590,10 +596,10 @@ func TestRunWaitingWithoutDatabaseAndConfiguration(t *testing.T) {
 	if code != 200 || st.Ready || st.RefusalCode != RefusalWaiting || st.AppliedGeneration != nil || st.ReplicaSHA256 != "" || st.StoreDeadline != "" {
 		t.Fatalf("missing replica status: %d %+v", code, st)
 	}
-	if st.Counters != (Counters{AuthRequests: 2, AuthTempfail: 2}) {
+	if st.Counters != (Counters{AuthRequests: 3, AuthTempfail: 3}) {
 		t.Fatalf("status counters do not count the auth socket: %+v", st.Counters)
 	}
-	for path, mode := range map[string]uint32{cfg.AuthSocket: 0o660, cfg.MapSocket: 0o660, cfg.StatusSocket: 0o600} {
+	for path, mode := range map[string]uint32{cfg.AuthSocket: 0o660, cfg.MapSocket: 0o660, sasl: 0o660, cfg.StatusSocket: 0o600} {
 		var fs unix.Stat_t
 		if unix.Lstat(path, &fs) != nil || fs.Mode&0o7777 != mode {
 			t.Fatalf("%s mode %o want %o", path, fs.Mode&0o7777, mode)

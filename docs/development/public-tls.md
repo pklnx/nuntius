@@ -6,8 +6,7 @@ part 1: pklnx/nuntius#97, part 2: pklnx/nuntius#98). The responder for the CA's
 validations (part 3: pklnx/nuntius#99) and the part of the agent that asks (part 4:
 pklnx/nuntius#100) and hands the certificate to Postfix and Dovecot (part 5:
 pklnx/nuntius#101) are there, and the template gives control [its way
-out](#the-way-out) (part 6: pklnx/nuntius#102). No port offers TLS until part 3 of
-pklnx/nuntius#5. How to operate it:
+out](#the-way-out) (part 6: pklnx/nuntius#102). How to operate it:
 [Public mail certificate](../operations/tls.md).
 
 ## Operator commands
@@ -374,7 +373,7 @@ interface.
 
 **What remains possible:**
 
-- `edge-acme` is on `edge-public`, like Postfix. Someone who takes over the
+- `edge-acme` is on `edge-public`, like Postfix and edge Dovecot. Someone who takes over the
   process could open connections to the outside, and could answer a validation
   that they started themselves for a name that points to this edge. These
   connections leave from the edge addresses that SPF names, so it could send mail

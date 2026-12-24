@@ -7,7 +7,8 @@
 # Nuntius, Postfix and Dovecot images must be verified IDs
 # (tools/check-image-pins -verify-built); nothing is pulled. Then the same with
 # the production main.cf and master.cf, and with mail (TestReceiving,
-# pklnx/nuntius#5): no relay, the answers, delivery and the limits.
+# pklnx/nuntius#5): no relay, the answers, delivery and the limits; and the login
+# ports 465 and 587 (TestSubmission).
 set -eu
 : "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Nuntius image ID}"
 : "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified nuntius-dovecot image ID}"
@@ -26,7 +27,8 @@ export NUNTIUS_EDGE_TEST_IMAGE NUNTIUS_POSTFIX_TEST_IMAGE NUNTIUS_DOVECOT_TEST_I
 docker image inspect "$NUNTIUS_EDGE_TEST_IMAGE" "$NUNTIUS_POSTFIX_TEST_IMAGE" "$NUNTIUS_DOVECOT_TEST_IMAGE" --format '{{.Architecture}} {{.Id}}'
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
-GOMAXPROCS=2 go test -count=1 -v -timeout=10m -run '^(TestPostfixIntegration|TestReceiving)$' ./tools/edge-postfix-probe | tee "$out"
+GOMAXPROCS=2 go test -count=1 -v -timeout=10m -run '^(TestPostfixIntegration|TestReceiving|TestSubmission)$' ./tools/edge-postfix-probe | tee "$out"
 # The tests ran (no skip for a missing image).
 grep -q '^--- PASS: TestPostfixIntegration ' "$out"
 grep -q '^--- PASS: TestReceiving ' "$out"
+grep -q '^--- PASS: TestSubmission ' "$out"

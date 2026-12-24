@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 	"sync"
@@ -408,6 +409,24 @@ func argonMatches(t *testing.T, h, pw string) bool {
 // argonKey recomputes the tag of a for pw.
 func argonKey(pw string, a password.Argon2ID) []byte {
 	return argon2.IDKey([]byte(pw), a.Salt, a.Time, a.Memory, a.Threads, uint32(len(a.Key))) //nolint:gosec // at most 64
+}
+
+// Target 101 exits 1, names the limit and changes nothing.
+func TestCLIAliasTargetLimit(t *testing.T) {
+	c := newCLIDB(t)
+	seedCLI(t, c)
+	if _, err := c.conn.Exec(t.Context(), `INSERT INTO mailboxes(domain_id,local_part,password_hash,quota_bytes,store_id)
+		SELECT d.id,'u'||n,$1,0,s.id FROM domains d, stores s, generate_series(1,101) n WHERE d.name='example.org' AND s.gate_name='store-a'`, hashSSHA512); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"alias", "add", "all@example.org"}
+	for n := range 100 {
+		args = append(args, "--target", fmt.Sprintf("u%d@example.org", n+1))
+	}
+	c.ok(t, "alias all@example.org added (100 targets)\n", "", args...)
+	const text = "alias all@example.org would have 101 targets, the limit is 100"
+	c.fail(t, exitFailed, text, "", "alias", "set", "all@example.org", "--add-target", "u101@example.org")
+	c.ok(t, "alias all@example.org updated\n", "", "alias", "set", "all@example.org", "--add-target", "u101@example.org", "--remove-target", "u1@example.org")
 }
 
 // Test 10: the password input. A password never comes from argv; it is

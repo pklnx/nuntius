@@ -341,7 +341,7 @@ func measureSessions(b *testing.B, role Role) {
 	client := f.edgeDovecot(7, now)
 	ccfg := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: f.gateName,
 		Certificates: []tls.Certificate{*client.tlsCert()}}
-	n := DefaultMaxConns[role]
+	n := int((&connCap{max: int64(DefaultMaxConns[role])}).clientMax()) // all on the IMAP port
 	payload := make([]byte, 80<<10)
 	conns := make([]net.Conn, 0, n)
 	defer func() {

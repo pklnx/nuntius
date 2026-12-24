@@ -175,6 +175,27 @@ passwords, disabled users) do not arrive meanwhile, and the edge stops accepting
 logins and mail for a store when its last configuration expires
 ([edge service](../development/edge-service.md)); mail is then deferred, not refused.
 
+The same happens while control cannot publish. `./nuntius server list` on control then
+warns:
+
+```text
+warning: the servers do not have the latest changes (last publication: …): a limit is exceeded: alias all@example.com has 101 targets, the limit is 100
+```
+
+- **A limit is exceeded** (data from before control checked the limits): remove
+  targets with `./nuntius alias set <alias> --remove-target <mailbox>`.
+  This also lowers the number of records. Nuntius cannot delete mailboxes or aliases
+  yet, so nothing else can be made smaller by command. The
+  numbers: [Larger server](larger-server.md#stay-below-these-numbers).
+- **`normal for some seconds after a change`**: run the command again after a minute. If
+  the warning stays, control's log has `desired state not ready`; compare the addresses
+  of the servers and the prefixes in `.env` ("Store addresses" below).
+  In a very large installation the cause can also be its size
+  ([Larger server](larger-server.md#stay-below-these-numbers)): remove targets.
+
+Do not leave it for days: when the last configuration expires, every login fails and all
+mail is put off.
+
 Back up the four `agent-*` volumes only together, and never put back only some of
 them.
 
@@ -405,6 +426,10 @@ TLS: a new answer is accepted` shows each change. The WARN lines start with
 | `the responder's volume is missing or unsafe`, `the responder's volume cannot be written; every pass tries again` | Check that the agent mounts `edge-acme` read-write, that it belongs to 65532:65532 with mode 0700, and that only the agent writes to it |
 | `a challenge waits, and no responder answers` | Start `edge-acme` (the Compose profile `acme`), and mount its status volume for the agent |
 | `the responder's status cannot be true` | Restart `edge-acme`. If it recurs, treat the container as compromised |
+
+The first certificate is loaded at once: without one nobody can log in from
+outside. If sessions from before the last reload are still open then, the agent ends
+those (need `no public certificate is loaded and one waits`).
 
 A new certificate does not end open sessions. Edge Dovecot can take it only when no
 session from before its last reload is open, so it can wait for days: INFO

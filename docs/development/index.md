@@ -492,8 +492,20 @@ write), and the hash never appears in an audit row, an output or an error.
   A `set` needs at least one change flag. A disabled mailbox has no login
   and its mail is refused as for an unknown address (maintainer decision on
   #95 Q1; #99 implements it).
+- **Limits.** One installation has at most 20,000 mailboxes and 20,000
+  aliases, disabled ones included, an alias at most 100 targets, and all
+  records together at most 95,904 (fewer if they are large,
+  [Larger server](../operations/larger-server.md#stay-below-these-numbers)): every
+  group, domain, alias domain, mailbox, alias, alias target, send-as grant, server and store is one. A
+  command that would exceed a limit changes nothing, names the limit and
+  exits 1. For more people than one alias takes, use several aliases. A
+  change that adds no record always works, also above a limit. Targets can be
+  removed (`alias set --remove-target`); there is no command that deletes a
+  mailbox, an alias or another record, so stop before the limit. The numbers
+  are in `internal/store/limits.go`: the edges take 100,000 records, and
+  4,096 of them are kept for revoked certificates.
 - **Exit codes.** 0 success; 1 refused or failed (not found, a rule of the
-  schema, no eligible store, a lock timeout, the database); 3 already
+  schema, a limit, no eligible store, a lock timeout, the database); 3 already
   exists (so an import can be re-run); 64 (`EX_USAGE`) a usage error: an
   unknown command or flag (`mailbox delete`, `mailbox set --store`,
   `--password`), a wrong number of arguments, or an invalid value. Usage
@@ -804,30 +816,31 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
 | Role | Containers | Network (internal) |
 |---|---|---|
 | control | `nuntius`, `postgres`, `valkey`, `control-unbound` | `control-private`; `nuntius` and `control-unbound` also on `control-egress`, which has a way out and is not internal |
-| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-acme` | `edge-private`; `edge-postfix` also on `edge-public`, which has a way out; `edge-acme` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
+| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-acme` | `edge-private`; `edge-postfix` and `edge-dovecot` also on `edge-public`, which has a way out; `edge-acme` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
 | store | `store-dovecot` | `store-private` |
 | filter | `filter-rspamd`, `filter-clamd`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy |
 | groupware | `groupware-sogo`, `groupware-memcached` | `groupware-private` |
 | control, edge, store | `control-gate`, `edge-gate`, `store-gate` | the role's private network and `mesh` |
 | control, edge, store | `agent`, one for all roles of the server | `control-private`, `edge-private` and `store-private`, whatever the profiles are |
 
-- **Only ports 25 and 443 are published**, to `EDGE_IPV4` and `EDGE_IPV6`:
-  25 by `edge-postfix`, 443 by `edge-acme`, which listens there only while an
-  ACME challenge is open. Without the profile `acme`, only 25. Outbound
+- **Only the ports 25, 465, 587, 993, 995 and 443 are published**, to `EDGE_IPV4` and `EDGE_IPV6`:
+  25, 465 and 587 by `edge-postfix`, 993 and 995 by `edge-dovecot`, 443 by
+  `edge-acme`, which listens there only while an ACME challenge is open. Without the
+  profile `acme`, no 443. Outbound
   mail is SNATed to them. A wildcard there (`0.0.0.0`, `::` or another
   spelling of them) is refused by
   [`deploy/edge/check-edge-addresses.sh`](../../deploy/edge/check-edge-addresses.sh),
   in two places. On `up`, the one-shot `edge-addresses` runs it, and
-  `edge-postfix` and `edge-acme` start only after it exited 0, so a refused `up`
-  publishes nothing; it leaves `edge-postfix` Created with the wildcard
-  in its port bindings. A start that skips that dependency (`docker
+  the three start only after it exited 0, so a refused `up`
+  publishes nothing; it leaves the containers Created with the wildcard
+  in their port bindings. A start that skips that dependency (`docker
   compose restart`, `docker start`, `up --no-deps`) reaches the second
-  place, `edge-postfix`'s own entrypoint, which exits 1 before Postfix
-  runs. Docker publishes the port for that moment (and for each restart
+  place, the entrypoint of `edge-postfix` and `edge-dovecot`, which exits 1
+  before the program runs. Docker publishes the port for that moment (and for each restart
   attempt): docker-proxy can briefly accept a TCP handshake, but nothing
   in the container listens and no data is handled (measured: 8 of 6468
   probes accepted, no `220` banner). After a refusal, fix `.env`, then
-  run `docker compose rm -f edge-postfix edge-acme` and `up` again.
+  run `docker compose rm -f edge-postfix edge-dovecot edge-acme` and `up` again.
   `edge-acme`'s image has no shell; its command makes the same check on the
   addresses in `--published` and exits 64. The check is in
   Compose and not in `./nuntius`, because `./nuntius` never starts the edge role.
@@ -973,7 +986,7 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   called once per architecture): four jobs side by side, so the wall time is
   that of the longest one.
   - `reload`: the Dovecot reload measurement (about 17 minutes).
-  - `edge`: the Postfix SASL checks, the edge Dovecot matrix, workload and
+  - `edge`: the Postfix checks with its login ports, the edge Dovecot matrix, workload and
     soak, and the edge service's throughput and workload (about 17 minutes).
   - `template`: the password interoperability, the agent and ACME tests, then
     the Compose template and everything that needs it running, the release
