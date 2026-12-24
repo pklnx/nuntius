@@ -14,7 +14,7 @@ This page covers pklnx/nuntius#4: the core, the maps and the status socket
 (part 2, pklnx/nuntius#34), and the Compose service with its volumes,
 groups and workload (part 3, pklnx/nuntius#35). The agent's replica writer
 and status reader are in [agent](agent.md#reports-pklnxnuntius41); Postfix uses the
-maps since pklnx/nuntius#5, part 2; SASL comes with its part 3.
+maps since pklnx/nuntius#5, part 2, and its logins since part 3 ("SMTP logins").
 
 ## Startup and private paths
 
@@ -24,7 +24,7 @@ maps since pklnx/nuntius#5, part 2; SASL comes with its part 3.
 | `--identity-file` | `/var/lib/nuntius-edge/identity.json`: exactly `<replica-dir>/identity.json`; owner 65532, mode 0400 |
 | `--edge-gate-ip` | required: canonical IPv4 literal of this edge's private gate |
 | `--auth-socket` | `/run/nuntius-edge-auth/auth.sock`: edge RW, edge Dovecot RO |
-| `--map-socket` | `/run/nuntius-edge-maps/maps.sock`: edge RW, Postfix RO |
+| `--map-socket` | `/run/nuntius-edge-maps/maps.sock`: edge RW, Postfix RO. The SASL socket `sasl.sock` is always beside it |
 | `--status-socket` | `/run/nuntius-edge-status/status.sock`: edge RW, agent RO |
 | `--health-listen` | `127.0.0.1:8083`: a numeric loopback address only |
 
@@ -85,12 +85,9 @@ Edge Dovecot's only passdb is `deploy/edge/dovecot/nuntius.lua`. It asks
 the service over the auth socket (HTTP/1.1, a fixed authority, no
 network) and turns the answer into a passdb result. Without the service,
 its identity or a valid replica, every login and lookup is a temporary
-failure in Dovecot (IMAP `NO [UNAVAILABLE]`, LMTP RCPT `451 4.3.0`, SASL
-`FAIL` with `code=temp_fail`), never a refusal; there is no password-free
-fallback. Postfix 3.10's Dovecot SASL client does not map
-`code=temp_fail`: an SMTP client gets `535 5.7.8` without a reason, as for
-a wrong password (measured, `tools/edge-postfix-probe`). No mail is
-accepted or refused by it; a mail client may ask for the password again.
+failure in Dovecot (IMAP `NO [UNAVAILABLE]`, LMTP RCPT `451 4.3.0`), never a
+refusal; there is no password-free fallback. Postfix does not ask Dovecot
+("SMTP logins").
 
 ### Auth HTTP v1
 
@@ -136,7 +133,7 @@ The Lua adapter accepts only this contract and maps the proxy object to
 `proxy=y`, `ssl=yes`, `host`, `hostip`, `port`, `master` and `pass`. Only
 the LMTP lookup adds `password={PLAIN}<master credential>`, the nonempty
 credential a Dovecot passdb lookup requires; `nopassword` is never sent.
-`auth_failed` refuses (exit 77, `535 5.7.8`); `auth_failed` to a lookup,
+`auth_failed` refuses (exit 77); `auth_failed` to a lookup,
 `tempfail`, any non-200 answer, a transport error, a contract violation or
 a Lua error is a temporary failure. Dovecot logs each one as
 `nuntius: temporarily unavailable (<class>)`, with no user, password,
@@ -161,8 +158,8 @@ objects itself.
 `/var/lib/nuntius/edge-dovecot/nuntius.conf` (pklnx/nuntius#2) before every
 other setting and sets afterwards, in global scope, `auth_cache_size = 0`
 (a routing change takes effect at the next login),
-`ssl_client_require_valid_cert = yes`, `auth_mechanisms = plain` (the one
-mechanism the Lua passdb verifies; pklnx/nuntius#38), `auth_failure_delay =
+`ssl_client_require_valid_cert = yes`, `auth_mechanisms = plain login` (both
+give the Lua passdb the password; pklnx/nuntius#38), `auth_failure_delay =
 2 secs` (brute-force pacing) and an auth-worker `process_limit = 16`
 (below), so a `nuntius.conf` with weaker global values does not change
 them.
@@ -213,7 +210,7 @@ memory to the system. Admission is one semaphore for the
 workers and the queue, so a login that moves from the queue to a worker
 never counts twice (with a separate queue, the saturated throughput test
 refused a ninth waiter now and then). A refused queue or an expired wait is
-`tempfail` (IMAP `[UNAVAILABLE]`; SMTP see above) and the client retries. There
+`tempfail` (IMAP `[UNAVAILABLE]`, SMTP `454`) and the client retries. There
 is no per-source share: mail clients open several connections per account
 and offices share one address, so five concurrent logins from one source
 on an idle service all succeed; a single source is slowed by Dovecot's auth
@@ -395,6 +392,38 @@ the two workers and the queue of eight, so other users' logins wait up
 to 5 s or are refused at once as temporary while it lasts; maps, the
 LMTP lookup and health stay answered, and Dovecot's auth workers stay
 free for LMTP lookups (above).
+
+### Places per user
+
+A login with the right password takes a place before the service answers `ok`: 20 for
+IMAP and 5 for POP3 per mailbox, for 30 s (`internal/edge/places.go`,
+pklnx/nuntius#5). Without a free place the answer is `tempfail`. Dovecot's own limit on
+the store counts a session only after it has checked the number, so logins at the
+same moment pass it: 29 of 60 with a limit of 20 (measured). 30 s is Dovecot's
+`login_proxy_timeout`: after that the login has failed or the store counts its
+session. So nothing has to report the end of a session, and one that crashed keeps
+no place. One user can reach at most 39 IMAP sessions on purpose, of 200.
+`TestEdgeDovecotClientPorts` sends 60 IMAP and 30 POP3 logins at once.
+
+## SMTP logins
+
+Postfix's ports 465 and 587 check logins over `sasl.sock` (group 2525, the volume of
+the map socket). The service speaks Dovecot's auth protocol there
+(`internal/edge/sasl.go`), for `service=smtp` and the mechanisms PLAIN and LOGIN only.
+It is not Dovecot, because Postfix 3.10 answers `535` to every `FAIL`, also with
+`code=temp_fail`, and a mail program then asks for the password.
+
+| Verdict | Answer | What the mail program gets |
+|---|---|---|
+| `ok` | `OK` with the canonical user, nothing else | `235` |
+| `auth_failed` | `FAIL`, after 2 s | `535 5.7.8` |
+| `tempfail`, or no answer within 4 s | the connection is closed | `454 4.7.0` |
+
+At most 64 connections, 4 verifications at once and 4096 bytes per line. If the
+service is not running at all, `smtpd` cannot start: the connection closes, and Postfix
+tries again after 5 s (`service_throttle_time`; the default of 60 s would keep both ports
+shut for a minute after the service is back). Port 25 has no login and is not affected.
+Postfix allows one client 30 logins a minute (`smtpd_client_auth_rate_limit`).
 
 ## Postfix socketmaps
 
@@ -940,13 +969,19 @@ no delivery reports, a refusal from behind, 80 mails at once, the connection lim
 changed file without a reload, a stopped `nuntius-edge` and a full disk.
 `TestReceivingNumbers` in the Go suite compares numbers that stand in several files.
 
-With `nuntius-dovecot` (the verified image Compose runs) as Postfix's SASL server
-over the service's auth socket and the shipped `nuntius.lua`, it also checks
+`TestSubmission` runs the login ports 465 and 587 of the same configuration: no
+data, no certificate, the sender table, nothing without TLS and a login, wrong
+passwords, the login rate, a new certificate (also for connections that were open
+before), a stopped `nuntius-edge`, and all 70 connections with TLS.
+
+`TestPostfixIntegration` still uses `nuntius-dovecot` as Postfix's SASL server, over
+the service's auth socket and the shipped `nuntius.lua`. The template does not do this;
+the test keeps the verdicts for `smtp` through the Lua passdb covered. It checks
 on a submission-style port: SMTP SASL (`235`; `535 5.7.8` for alias,
 alias-domain, catch-all-only, disabled, inactive-domain, SMTP-off, unknown
 and wrong-password logins; without the service, its replica or past the
 store deadline Dovecot's `code=temp_fail` and Postfix's `535` without a
-reason, above), sender ownership (own address, alias-domain form and
+reason), sender ownership (own address, alias-domain form and
 send-as `250`; an alias, an unlisted name and a mailbox of another group
 `553 5.7.1`), the null sender (no relay without authentication), and an
 authenticated external recipient, deferred with `450` for the canonical and
@@ -968,7 +1003,9 @@ process, and edge Dovecot's memory and pids peak;
 split of "Privileges" under the production runtime against the real
 service and a TLS store Dovecot, with the process table, the login chroot,
 every identity replayed, kick before and after a reload, the forged
-`CONNECT` checks and a clean stop). The production-configuration tests
+`CONNECT` checks and a clean stop; `TestEdgeDovecotClientPorts`: the ports 993
+and 995 with and without a certificate, mail without one, outages, and the logins of
+one user at once). The production-configuration tests
 start `nuntius-dovecot-start edge` with the Compose runtime; the adapter
 and soak tests keep a rootless fixture configuration.
 With `NUNTIUS_EDGE_SOAK=<rounds>`

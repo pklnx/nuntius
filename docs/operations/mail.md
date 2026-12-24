@@ -9,6 +9,7 @@ and [section 8](../development/architecture.md#8-dovecot-24-constraints).
 
 Mail arrives on port 25 of `EDGE_IPV4` and `EDGE_IPV6`, for the domains and names that
 Nuntius knows. Everything else is refused. Mail to other servers comes with 0.3.0.
+Receiving needs no certificate.
 
 | What arrives | Answer to the other server |
 |---|---|
@@ -16,7 +17,7 @@ Nuntius knows. Everything else is refused. Mail to other servers comes with 0.3.
 | An address of another server | `554`: refused for good, no relay |
 | Anything, while this server is not enrolled or a part of it is away | `451`: put off; the other server tries again |
 | A mail larger than 100 MiB (about 73 MB of attachments) | `552`: refused for good |
-| Anything, while less than 5 GiB of the disk is free | `452`: put off |
+| Anything, while less than 8 GiB of the disk is free | `452`: put off |
 
 - **`name+word@example.org` arrives at `name@example.org`**, for mailboxes and aliases.
   Nobody has to set it up. A login with `+word` does not work. A word with a space, one of
@@ -25,7 +26,7 @@ Nuntius knows. Everything else is refused. Mail to other servers comes with 0.3.
 - An address without a domain, `postmaster`, is accepted, but nobody gets this mail. Create
   `postmaster@` as an alias in each of your domains.
 
-**Keep more than 5 GiB free.** Below that no new mail arrives, although all containers
+**Keep more than 8 GiB free.** Below that no new mail arrives, although all containers
 look healthy. The log of `edge-postfix` then says `Insufficient system storage`.
 
 ### Mail that waits
@@ -51,6 +52,56 @@ is the size in bytes. With 0.3.0 the 30 days become 7.
 
 If one store hangs (it accepts connections and does not answer), mail for the other
 stores can be late too. If its server is just off, they hardly notice.
+
+## Mail programs
+
+### Settings
+
+| | Server | Port | Encryption |
+|---|---|---:|---|
+| IMAP | your mail name, such as `mail.example.org` | 993 | SSL/TLS |
+| POP3 | the same | 995 | SSL/TLS |
+| Outgoing (SMTP) | the same | 465 | SSL/TLS |
+| Outgoing, if a program cannot do 465 | the same | 587 | STARTTLS |
+
+- **The user name is the whole address** of the mailbox, `name@example.org`. An alias
+  cannot log in.
+- There is no login without encryption (TLS 1.2 or later).
+- A user can send from the own address, from the same name in an alias domain, and from
+  addresses that you allow with send-as. Anything else gets `553`.
+
+### Before you open the ports
+
+1. **Free the ports.** 465, 587, 993 and 995 must be free on `EDGE_IPV4` and
+   `EDGE_IPV6`, or `edge-postfix` and `edge-dovecot` do not start after the update.
+   For `edge-postfix` that also means no incoming mail. Look with
+   `ss -ltnp | grep -E ':(465|587|993|995) '`.
+2. **Get the certificate** ([certificate](tls.md)). Until the server has one, nobody can
+   log in: 465, 993 and 995 close the connection, and 587 refuses STARTTLS.
+3. **Open the ports in the firewall** of your provider: 25, 465, 587, 993, 995, and
+   443 if Nuntius gets the certificate from Let's Encrypt.
+
+### Sending before 0.3.0
+
+Mail to mailboxes on this installation arrives. **Mail to other servers cannot be sent
+yet:** the server answers `450` for such a recipient, and the mail program keeps the
+mail and shows an error. Nothing is lost, and nothing waits on the server.
+
+### When a login fails
+
+| The mail program says | Meaning |
+|---|---|
+| Wrong password (`535`, `AUTHENTICATIONFAILED`) | The password, the address or the protocol is really not allowed. The answer comes after 2 seconds |
+| Temporary error (`454`, `450`, `UNAVAILABLE`, `SYS/TEMP`), or the connection closes | A part of the server is away, or a limit is reached. The password is not the reason; the program tries again |
+
+One address may try 30 SMTP logins a minute. There are no bans yet; they come with 0.3.0.
+
+### Known limits
+
+- Nuntius checks the sender address that the servers use, not the `From` line that
+  people see. One user of the installation can still write another name there.
+- An SMTP connection that is already open is not ended when you change a password or
+  disable a mailbox.
 
 ## Stored mail
 
@@ -112,6 +163,8 @@ A mailbox with quota 0 has no limit. For the others:
   above its quota.
 - **A mail larger than the quota plus 10 MB can never arrive**, not even in an empty
   mailbox. Set quotas well above 100 MB.
+- A user can keep up to 100 MB above the quota in the trash for good. Count 100 MB more
+  per mailbox when you plan the disk.
 
 ### Number of connections
 
@@ -121,22 +174,21 @@ The limits are made for about 50 active mailboxes on one store:
 |---|---:|
 | IMAP connections | 200 |
 | POP3 connections | 20 |
-| IMAP connections of one user from one address | 20 |
-| POP3 connections of one user from one address | 3 |
+| IMAP connections of one user, one after another | 20 |
+| POP3 connections of one user, one after another | 3 |
+| Logins of one user within 30 seconds | 20 IMAP, 5 POP3 |
+| SMTP connections of all mail programs | 15 on each of 465 and 587, 10 from one address |
+
+The limits of one user count over all devices and addresses. Somebody who
+opens many connections at the same moment on purpose can get up to 39 for IMAP, but no
+more. All others of this user then get a temporary error.
 
 A mail program opens several IMAP connections, often one per folder. Ten users with 20
 connections each use all 200. Then a further login fails after some seconds, at times
 after half a minute, with a temporary error, not with "wrong password", and works again
 when others disconnect.
 
-What the limits do not do:
-
-- **They do not stop one user who connects from many addresses.** Ten addresses are enough
-  for all 200 IMAP connections, seven for all POP3 connections, and one home connection
-  can have many IPv6 addresses. A limit per user comes with the login ports of the edge.
-- **They can delay mail.** Open connections alone do not keep mail out. But if also about
-  50 logins wait at the same moment, a delivery finds no free connection. It is
-  put off (`451`) and tried again; no mail is lost.
+Mail still arrives meanwhile.
 
 When all IMAP connections are in use, the log of `store-dovecot` says
 `service(imap): process_limit (200) reached`.

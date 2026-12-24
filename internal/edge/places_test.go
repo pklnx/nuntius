@@ -73,3 +73,23 @@ func TestLoginPlacesForgetsUsers(t *testing.T) {
 		t.Fatalf("%d users remembered", len(p.taken))
 	}
 }
+
+// Each place returns on its own time, not all of a user together.
+func TestLoginPlacesReturnOneByOne(t *testing.T) {
+	var p loginPlaces
+	start := time.Now()
+	for i := range pop3Places {
+		if !p.take("pop3", "one@example.test", start.Add(time.Duration(i)*time.Second)) {
+			t.Fatalf("login %d refused", i)
+		}
+	}
+	for i := range pop3Places {
+		at := start.Add(placeTime + time.Duration(i)*time.Second)
+		if p.take("pop3", "one@example.test", at.Add(-time.Millisecond)) {
+			t.Fatalf("place %d is free too early", i)
+		}
+		if !p.take("pop3", "one@example.test", at) {
+			t.Fatalf("place %d did not return", i)
+		}
+	}
+}

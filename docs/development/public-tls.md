@@ -374,7 +374,7 @@ interface.
 
 **What remains possible:**
 
-- `edge-acme` is on `edge-public`, like Postfix. Someone who takes over the
+- `edge-acme` is on `edge-public`, like Postfix and edge Dovecot. Someone who takes over the
   process could open connections to the outside, and could answer a validation
   that they started themselves for a name that points to this edge. These
   connections leave from the edge addresses that SPF names, so it could send mail

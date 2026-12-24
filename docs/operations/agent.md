@@ -406,6 +406,10 @@ TLS: a new answer is accepted` shows each change. The WARN lines start with
 | `a challenge waits, and no responder answers` | Start `edge-acme` (the Compose profile `acme`), and mount its status volume for the agent |
 | `the responder's status cannot be true` | Restart `edge-acme`. If it recurs, treat the container as compromised |
 
+The first certificate is loaded at once: without one nobody can log in from
+outside. If sessions from before the last reload are still open then, the agent ends
+those (need `no public certificate is loaded and one waits`).
+
 A new certificate does not end open sessions. Edge Dovecot can take it only when no
 session from before its last reload is open, so it can wait for days: INFO
 `dovecot: a new public certificate waits for old sessions`. That is normal.
