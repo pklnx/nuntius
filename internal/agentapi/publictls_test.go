@@ -100,7 +100,9 @@ func TestPublicTLSAnswers(t *testing.T) {
 		t.Fatal("not the expired certificate with its own names")
 	}
 	f.configureTLS(t, tlsNames, []int64{second}, []int64{f.sid})
-	want(one, f.sid, publictls.StateDropped, 4, false)
+	if e := want(one, f.sid, publictls.StateDropped, 4, false); e.DroppedSequence != 4 {
+		t.Fatalf("the drop has T %d, want the T it was given with", e.DroppedSequence)
+	}
 	want(two, second, publictls.StateCertificate, 4, true)
 }
 

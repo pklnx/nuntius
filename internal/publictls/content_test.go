@@ -15,7 +15,7 @@ import (
 func sampleContent() Content {
 	return Content{
 		Mode: "acme", Names: []string{"imap.example.org", "mail.example.org"},
-		Edges: []int64{1, 2}, Dropped: []int64{3},
+		Edges: []int64{1, 2}, Dropped: []int64{3}, DropSequences: []int64{2},
 		CertificateVersion: 4, Chain: []byte("synthetic leaf, synthetic issuer"),
 		Challenge: &Challenge{Epoch: 5, Expires: "2026-12-24T12:00:00Z", Certificates: []ChallengeCertificate{
 			{Name: "imap.example.org", Digest: strings.Repeat("b", 64)},
@@ -29,6 +29,7 @@ func sampleContent() Content {
 func TestContentFormulaVersion(t *testing.T) {
 	want := map[int]string{
 		1: "d76cc5cfea2efac0e00ea1ef7ddf18c8e3f2417b23af757962817451d5101926",
+		2: "4b5b18dc59df329bb4a04dcf2d2a8f3742ecdc0991eae454ae555ca587dca80b",
 	}
 	if got := sampleContent().ID(); got != want[ContentVersion] {
 		t.Fatalf("content ID of formula version %d is %s, want %s", ContentVersion, got, want[ContentVersion])
@@ -44,7 +45,8 @@ func TestContentIDCoversEveryFact(t *testing.T) {
 		// The same characters, cut at another place.
 		"name boundary":       func(c *Content) { c.Names = []string{"imap.example.orgm", "ail.example.org"} },
 		"edge":                func(c *Content) { c.Edges = []int64{1} },
-		"dropped":             func(c *Content) { c.Dropped = nil },
+		"dropped":             func(c *Content) { c.Dropped, c.DropSequences = nil, nil },
+		"dropped again":       func(c *Content) { c.DropSequences[0]++ },
 		"edge becomes drop":   func(c *Content) { c.Edges, c.Dropped = []int64{1}, []int64{2, 3} },
 		"certificate version": func(c *Content) { c.CertificateVersion++ },
 		"leaf":                func(c *Content) { c.Chain = []byte("another leaf, synthetic issuer") },
@@ -85,6 +87,10 @@ func TestEnvelopeStates(t *testing.T) {
 		return e
 	}
 	with := func(e Envelope, change func(*Envelope)) Envelope { change(&e); return e }
+	// dropped is a drop at T 5 in an answer with T 7.
+	dropped := func(change func(*Envelope)) Envelope {
+		return with(bare(StateDropped, 7), func(e *Envelope) { e.DroppedSequence = 5; change(e) })
+	}
 	for name, e := range map[string]Envelope{
 		"certificate":               envelope(m),
 		"certificate and challenge": with(envelope(m), func(e *Envelope) { e.Challenge = challenge }),
@@ -92,7 +98,8 @@ func TestEnvelopeStates(t *testing.T) {
 		"none and challenge":        with(envelope(m), func(e *Envelope) { e.State, e.Active, e.Challenge = StateNone, nil, challenge }),
 		"no profile":                bare(StateNone, 0),
 		"not assigned":              bare(StateNotAssigned, 7),
-		"dropped":                   bare(StateDropped, 7),
+		"dropped":                   dropped(func(*Envelope) {}),
+		"dropped just now":          dropped(func(e *Envelope) { e.DroppedSequence = 7 }),
 	} {
 		b, err := Validate(e)
 		if err != nil {
@@ -111,12 +118,16 @@ func TestEnvelopeStates(t *testing.T) {
 		"profile without T":          with(envelope(m), func(e *Envelope) { e.Sequence = 0 }),
 		"not assigned with a key":    with(envelope(m), func(e *Envelope) { e.State = StateNotAssigned }),
 		"dropped with a key":         with(envelope(m), func(e *Envelope) { e.State = StateDropped }),
-		"dropped with a certificate": with(bare(StateDropped, 7), func(e *Envelope) { e.Active = envelope(m).Active }),
-		"dropped with a challenge":   with(bare(StateDropped, 7), func(e *Envelope) { e.Challenge = challenge }),
-		"dropped with names":         with(bare(StateDropped, 7), func(e *Envelope) { e.Names = names }),
+		"dropped with a certificate": dropped(func(e *Envelope) { e.Active = envelope(m).Active }),
+		"dropped with a challenge":   dropped(func(e *Envelope) { e.Challenge = challenge }),
+		"dropped with names":         dropped(func(e *Envelope) { e.Names = names }),
 		"dropped without T":          bare(StateDropped, 0),
+		"dropped without its own T":  bare(StateDropped, 7),
+		"dropped in the future":      dropped(func(e *Envelope) { e.DroppedSequence = 8 }),
+		"dropped at a negative T":    dropped(func(e *Envelope) { e.DroppedSequence = -1 }),
+		"not assigned with a drop":   with(bare(StateNotAssigned, 7), func(e *Envelope) { e.DroppedSequence = 5 }),
 		"no content ID":              with(envelope(m), func(e *Envelope) { e.ContentID = "" }),
-		"null names":                 with(bare(StateDropped, 7), func(e *Envelope) { e.Names = nil }),
+		"null names":                 dropped(func(e *Envelope) { e.Names = nil }),
 	} {
 		if _, err := Validate(e); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v, want a refusal", name, err)

@@ -147,8 +147,8 @@ const (
 	// TLSRollback: the answer had a lower T, or the same T with another content
 	// ID, so the edge refused it.
 	TLSRollback = "control_rollback"
-	// TLSCertificateKept: the answer was "none" or "not_assigned", but the edge
-	// holds a certificate. Only "dropped" takes it away.
+	// TLSCertificateKept: the answer has no certificate, but the edge holds one
+	// and keeps it. Only a "dropped" that is newer than it takes it away.
 	TLSCertificateKept = "certificate_kept"
 
 	// TLSChallengeNone: no challenge to answer.
@@ -217,7 +217,7 @@ func ValidateTLSStatus(r TLSStatusRequest) error {
 			return ErrInvalid
 		}
 	case TLSCertificateKept:
-		if r.State != publictls.StateNone && r.State != publictls.StateNotAssigned {
+		if r.State == publictls.StateCertificate || r.State == TLSUnknown {
 			return ErrInvalid
 		}
 	default:

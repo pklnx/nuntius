@@ -55,10 +55,12 @@ type TLSState struct {
 	// Edges are assigned and Dropped lost their certificate by an operator's
 	// word. Removed servers are in neither.
 	Edges, Dropped []int64
-	Certificate    *TLSCertificate
-	Order          json.RawMessage
-	NextVersion    int
-	DeploymentID   []byte
+	// DropSequences has the T of each drop, in the order of Dropped.
+	DropSequences []int64
+	Certificate   *TLSCertificate
+	Order         json.RawMessage
+	NextVersion   int
+	DeploymentID  []byte
 }
 
 func readTLS(ctx context.Context, tx pgx.Tx) (TLSState, error) {
@@ -85,7 +87,10 @@ func readTLS(ctx context.Context, tx pgx.Tx) (TLSState, error) {
 	if len(edges) > publictls.MaxEdges || len(dropped) > publictls.MaxEdges {
 		return s, publictls.ErrInvalid
 	}
-	s.Edges, s.Dropped = edges, dropped
+	s.Edges = edges
+	for _, d := range dropped {
+		s.Dropped, s.DropSequences = append(s.Dropped, d.ServerID), append(s.DropSequences, d.DroppedSequence)
+	}
 	v, err := db.New(tx).PublicTLSNextVersion(ctx, "tls/edge")
 	if err != nil {
 		return s, err
@@ -136,7 +141,7 @@ func (s TLSState) Challenge() (*TLSChallenge, error) {
 
 // ContentID is the ID of everything the edges are told (publictls.Content).
 func (s TLSState) ContentID() (string, error) {
-	c := publictls.Content{Edges: s.Edges, Dropped: s.Dropped}
+	c := publictls.Content{Edges: s.Edges, Dropped: s.Dropped, DropSequences: s.DropSequences}
 	if s.Profile == nil {
 		return c.ID(), nil
 	}
@@ -317,8 +322,8 @@ func validTLSDrop(ctx context.Context, tx pgx.Tx, state TLSState, edges, drop []
 
 // ConfigureTLS atomically retains active material while superseding pending
 // work. A changed profile never dirties G or reissues internal CRLs. Edges in
-// drop lose their certificate; that is stored, and it stays until the edge is
-// assigned again.
+// drop lose their certificate; that is stored with the T it gets, and it stays
+// until the edge is assigned again. Naming a dropped edge again is a new drop.
 func (ss *SecretsSession) ConfigureTLS(ctx context.Context, expected TLSState, p TLSProfile, edges, drop []int64) error {
 	return ss.tlsWrite(ctx, expected, func(tx pgx.Tx) error {
 		if err := validTLSEdges(ctx, tx, edges); err != nil {
@@ -344,10 +349,15 @@ func (ss *SecretsSession) ConfigureTLS(ctx context.Context, expected TLSState, p
 		if _, err := tx.Exec(ctx, `DELETE FROM public_tls_edge e USING servers s WHERE s.id=e.server_id AND s.removed_at IS NOT NULL`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO public_tls_edge(server_id) SELECT unnest($1::bigint[]) ON CONFLICT(server_id) DO UPDATE SET dropped_at=NULL`, edges); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO public_tls_edge(server_id) SELECT unnest($1::bigint[]) ON CONFLICT(server_id) DO UPDATE SET dropped_at=NULL,dropped_sequence=NULL`, edges); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO public_tls_edge(server_id,dropped_at) SELECT unnest($1::bigint[]),now() ON CONFLICT(server_id) DO UPDATE SET dropped_at=COALESCE(public_tls_edge.dropped_at,excluded.dropped_at)`, drop); err != nil {
+		// A drop changes the content, so tlsWrite raises T by one after this.
+		sequence := int64(1)
+		if expected.Profile != nil {
+			sequence = expected.Profile.Sequence + 1
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO public_tls_edge(server_id,dropped_at,dropped_sequence) SELECT unnest($1::bigint[]),now(),$2 ON CONFLICT(server_id) DO UPDATE SET dropped_at=excluded.dropped_at,dropped_sequence=excluded.dropped_sequence`, drop, sequence); err != nil {
 			return err
 		}
 		return tlsAudit(ctx, tx, "tls.configure")

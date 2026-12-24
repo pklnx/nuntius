@@ -199,9 +199,10 @@ type PublicTlsCertificate struct {
 }
 
 type PublicTlsEdge struct {
-	ProfileID bool
-	ServerID  int64
-	DroppedAt pgtype.Timestamptz
+	ProfileID       bool
+	ServerID        int64
+	DroppedAt       pgtype.Timestamptz
+	DroppedSequence *int64
 }
 
 type PublicTlsProfile struct {

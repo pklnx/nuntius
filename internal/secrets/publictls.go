@@ -131,7 +131,7 @@ func ConfigureTLS(ctx context.Context, st *store.Store, c Config, cfg TLSConfigu
 	slices.Sort(drop)
 	check := before
 	check.Profile = &p
-	check.Edges, check.Dropped, check.Order = edges, nil, nil
+	check.Edges, check.Dropped, check.DropSequences, check.Order = edges, nil, nil, nil
 	p.Revision, p.Sequence, p.Epoch = 1, 1, 1
 	if before.Profile != nil {
 		p.Revision = before.Profile.Revision + 1
@@ -184,6 +184,9 @@ func tlsEnvelope(s store.TLSState, id int64, a *publictls.Active, challenge *pub
 		return e, nil
 	}
 	e.Sequence = s.Profile.Sequence
+	if i := slices.Index(s.Dropped, id); i >= 0 {
+		e.DroppedSequence = s.DropSequences[i]
+	}
 	if slices.Contains(s.Edges, id) {
 		e.Mode, e.Names, e.Active, e.Challenge = s.Profile.Mode, s.Profile.Names, a, challenge
 	}

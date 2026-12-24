@@ -85,7 +85,13 @@ func TestTLSOperatorWritesAndT(t *testing.T) {
 	if s := tlsState(t, st, c); !slices.Equal(s.Dropped, []int64{103}) || !slices.Equal(s.Edges, []int64{101}) {
 		t.Fatalf("edges %v dropped %v", s.Edges, s.Dropped)
 	}
-	step("the dropped edge assigned again", 6, nil, configure(func(*TLSConfiguration) {}))
+	// A drop named again is a new one, so an edge that kept its certificate
+	// after a restore can still be told to give it up.
+	step("the drop named again", 6, nil, configure(func(cfg *TLSConfiguration) { cfg.Edges, cfg.DropEdges = []int64{101}, []int64{103} }))
+	if s := tlsState(t, st, c); !slices.Equal(s.Dropped, []int64{103}) || !slices.Equal(s.DropSequences, []int64{6}) {
+		t.Fatalf("dropped %v at T %v", s.Dropped, s.DropSequences)
+	}
+	step("the dropped edge assigned again", 7, nil, configure(func(*TLSConfiguration) {}))
 	if s := tlsState(t, st, c); len(s.Dropped) != 0 {
 		t.Fatalf("assigned edge still dropped: %v", s.Dropped)
 	}
