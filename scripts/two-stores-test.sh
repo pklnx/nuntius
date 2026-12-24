@@ -56,7 +56,7 @@ cleanup() {
 	if [ "$rc" != 0 ]; then
 		docker compose ps -a >&2
 		store2 ps -a >&2
-		docker compose logs --no-log-prefix --tail 40 nuntius agent edge-dovecot edge-gate control-gate store-gate store-dovecot >&2
+		docker compose logs --no-log-prefix --tail 40 nuntius agent nuntius-edge edge-postfix edge-dovecot edge-gate control-gate store-gate store-dovecot >&2
 		store2 logs --no-log-prefix --tail 40 >&2
 	fi
 	# store-two first: its gate must leave the mesh before mail-one can go. With

@@ -223,9 +223,10 @@ visits() {
 	} | xargs
 }
 visits_both() { [ "$(visits "$@")" = "mail-one store-two" ]; }
-# mismatch <since> <server>: the edge has refused the certificate at its address.
+# mismatch <since> <lmtp or imap-login> <server>: that part of edge Dovecot has
+# refused the certificate at the server's address.
 mismatch() {
-	grep -q "certificate doesn't match expected host name.*$2\.store\.nuntius\.internal" \
+	grep -q " $2[(:].*certificate doesn't match expected host name $3\.store\.nuntius\.internal" \
 		<<<"$(docker compose logs --no-log-prefix --since "$1" edge-dovecot 2>&1)"
 }
 now() { date -u +%Y-%m-%dT%H:%M:%S.%NZ; }
@@ -240,7 +241,9 @@ if accept exchanged team@example.test; then
 		[[ $got == "a1 NO "* && $got != *AUTHENTICATIONFAILED* ]] && pass "wrong addresses: $m cannot log in: $got" || fail "wrong addresses: the login of $m: [$got]"
 	done
 	for s in "${stores[@]}"; do
-		until_ok 60 "wrong addresses: the edge refuses the certificate at $s's address" mismatch "$since" "$s" || true
+		for p in lmtp imap-login; do
+			until_ok 60 "wrong addresses: the edge's $p refuses the certificate at $s's address" mismatch "$since" "$p" "$s" || true
+		done
 	done
 	until_ok 60 "wrong addresses: the edge was at both stores and left without a word" visits_both "$since" 0 || true
 	got=$(visits "$since" '[1-9][0-9]*')
