@@ -15,7 +15,8 @@
 #     fails, the guard edge-addresses names the variable, and edge-postfix
 #     never runs (#61). A `docker start` of the edge-postfix left behind
 #     (the guard's bypass) must exit 1 on edge-postfix's own check, before
-#     Postfix runs. The partial start is removed again.
+#     Postfix runs. The partial start is removed again. The same for
+#     edge-dovecot.
 # 14b stop (at the very end): edge-postfix runs, and a stop of it must
 #     exit 0 and not be OOM-killed: its check must exec Postfix's
 #     launcher, so the stop signal reaches it (#66).
@@ -39,8 +40,8 @@
 #     reach rspamd, clamd, olefy or memcached, which a container on the
 #     same network can (#61); every container is on exactly its networks,
 #     with exactly its fixed addresses (nuntius-edge: network_mode none,
-#     no address); only edge-postfix publishes port 25 and edge-acme
-#     port 443, on EDGE_IPV4 and EDGE_IPV6. The line in architecture section 7
+#     no address); only edge-postfix (25, 465, 587), edge-dovecot (993, 995)
+#     and edge-acme (443) publish ports, on EDGE_IPV4 and EDGE_IPV6. The line in architecture section 7
 #     that lists the internal subnets, read from the document (one fixed
 #     form, checked before it runs) and run with no active profile, lists
 #     exactly the subnets this test checks (#66).
@@ -65,7 +66,7 @@
 #     edge-dovecot gets 451 4.3.0 and IMAP LOGIN gets NO [UNAVAILABLE];
 #     then the test-only provisioning makes nuntius-edge ready.
 # 13  edge NAT: SNAT of edge-public to EDGE_IPV4 (and EDGE_IPV6) and a DNAT
-#     of port 25 to edge-postfix, in iptables or nftables.
+#     of every mail port to its service, in iptables or nftables.
 # 15  the key-encryption key (#96, CD1): the volume nuntius-kek is mounted
 #     only into nuntius, read-write at /var/lib/nuntius/kek; serve created
 #     the KEK there, mode 0400 and uid 65532 in a 0700 directory (read by
@@ -150,7 +151,7 @@ declare -A want_networks=(
 	[nuntius-edge]="none"
 	[edge-postfix]="edge-private edge-public"
 	[edge-acme]="edge-public"
-	[edge-dovecot]="edge-private"
+	[edge-dovecot]="edge-private edge-public"
 	[edge-unbound]="edge-private"
 	[store-dovecot]="store-private"
 	[filter-rspamd]="filter-olefy filter-private"
@@ -163,6 +164,13 @@ declare -A want_networks=(
 
 # The listeners each container has (want_listen; test 8).
 . scripts/compose-listeners.sh
+
+# The ports each container publishes, on EDGE_IPV4 and EDGE_IPV6 (tests 9, 13).
+declare -A want_published=(
+	[edge-postfix]="25 465 587"
+	[edge-dovecot]="993 995"
+	[edge-acme]="443"
+)
 
 # The one-shot services: each runs once per start and must exit 0.
 oneshot_services=(edge-addresses)
@@ -224,43 +232,44 @@ tcp_open() {
 # Before the template starts: a start of edge-postfix with a wildcard edge
 # address must fail in the guard, and edge-postfix must never run; a
 # direct start of that edge-postfix must fail in its own check. Then the
-# partial start is removed.
+# partial start is removed. The same for edge-dovecot.
 # nuntius-edge's test-only probe mount and provisioning (test 12, test 22).
 . scripts/compose-edge-test.sh
 edge_prepare || die "nuntius-edge test preparation failed"
 
 echo "---- test 14: wildcard edge addresses are refused"
-for wildcard in EDGE_IPV4=0.0.0.0 EDGE_IPV6=::; do
+for pair in edge-postfix:EDGE_IPV4=0.0.0.0 edge-postfix:EDGE_IPV6=:: edge-dovecot:EDGE_IPV4=0.0.0.0 edge-dovecot:EDGE_IPV6=::; do
+	s=${pair%%:*} wildcard=${pair#*:}
 	var=${wildcard%%=*}
 	rc=0
-	out=$(env "$wildcard" timeout 120 docker compose up -d --no-build --pull never edge-postfix 2>&1) || rc=$?
-	c=$(container edge-postfix)
+	out=$(env "$wildcard" timeout 120 docker compose up -d --no-build --pull never "$s" 2>&1) || rc=$?
+	c=$(container "$s")
 	# A container that never ran keeps the zero StartedAt (0001-01-01).
 	state="no container" started=0001-
 	[ -z "$c" ] || read -r state started < <(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$c")
 	guard=$(docker compose logs --no-log-prefix edge-addresses 2>&1 || true)
 	if [ "$state" = running ] || [[ $started != 0001-* ]]; then
-		fail "test 14: $wildcard: edge-postfix was started ($state, at $started)"
+		fail "test 14: $wildcard: $s was started ($state, at $started)"
 	elif [ "$rc" != 0 ] && [[ $guard == *"nuntius: $var='${wildcard#*=}'"* ]]; then
-		pass "test 14: $wildcard refused, edge-postfix never ran ($state): $(grep -m1 "$var" <<<"$guard")"
+		pass "test 14: $wildcard refused, $s never ran ($state): $(grep -m1 "$var" <<<"$guard")"
 	else
-		fail "test 14: $wildcard: up exited $rc, edge-postfix is $state, guard: $(tr '\n' ' ' <<<"$guard" | cut -c1-300); up: $(tr '\n' ' ' <<<"$out" | tail -c 300)"
+		fail "test 14: $wildcard: up exited $rc, $s is $state, guard: $(tr '\n' ' ' <<<"$guard" | cut -c1-300); up: $(tr '\n' ' ' <<<"$out" | tail -c 300)"
 	fi
-	# The bypass: start the edge-postfix the refusal left Created directly,
+	# The bypass: start the container the refusal left Created directly,
 	# as `docker compose restart` or `docker start` would, without the
 	# dependency. Its own entrypoint check must end it with exit 1 before
-	# Postfix runs. The signal is its first "die" event, read with a
-	# timeout; a Postfix that runs gives none.
+	# the program runs. The signal is its first "die" event, read with a
+	# timeout; a program that runs gives none.
 	if [ -n "$c" ]; then
 		since=$(date +%s)
 		docker start "$c" >/dev/null 2>&1 || true
 		code=$(timeout 60 docker events --since "$since" --filter "container=$c" --filter event=die \
 			--format '{{index .Actor.Attributes "exitCode"}}' | head -n 1) || true
 		logs=$(docker logs "$c" 2>&1 || true)
-		if [ "$code" = 1 ] && [[ $logs == *"nuntius: $var='${wildcard#*=}'"* ]] && [[ $logs != *"starting the Postfix"* ]]; then
-			pass "test 14: $wildcard: a docker start of that edge-postfix exits 1 on its own check, before Postfix: $(grep -m1 "$var" <<<"$logs")"
+		if [ "$code" = 1 ] && [[ $logs == *"nuntius: $var='${wildcard#*=}'"* ]] && [[ $logs != *"starting the Postfix"* && $logs != *"Dovecot v2"* ]]; then
+			pass "test 14: $wildcard: a docker start of that $s exits 1 on its own check, before the program: $(grep -m1 "$var" <<<"$logs")"
 		else
-			fail "test 14: $wildcard: a docker start of that edge-postfix gave exit '${code:-none within 60 s}', log: $(tr '\n' ' ' <<<"$logs" | tail -c 300)"
+			fail "test 14: $wildcard: a docker start of that $s gave exit '${code:-none within 60 s}', log: $(tr '\n' ' ' <<<"$logs" | tail -c 300)"
 		fi
 	fi
 	timeout 120 docker compose down --volumes --timeout 10 2>&1 | tail -n 3 || true
@@ -702,20 +711,18 @@ for s in "${expected_services[@]}"; do
 	$ok && pass "test 9: $s on [$got] with its fixed addresses"
 	ports=$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$c" |
 		jq -r 'to_entries[]? | .key as $k | .value[] | "\(.HostIp) \(.HostPort) \($k)"' | sort | xargs)
-	if [ "$s" = edge-postfix ] || [ "$s" = edge-acme ]; then
-		port=25
-		[ "$s" = edge-postfix ] || port=443
-		want_ports="$EDGE_IPV4 $port $port/tcp"
-		if [ "$public_v6" = true ]; then
-			want_ports=$(printf '%s\n' "$want_ports" "$EDGE_IPV6 $port $port/tcp" | sort | xargs)
-		fi
+	if [ -n "${want_published[$s]:-}" ]; then
+		want_ports=$(for port in ${want_published[$s]}; do
+			echo "$EDGE_IPV4 $port $port/tcp"
+			[ "$public_v6" != true ] || echo "$EDGE_IPV6 $port $port/tcp"
+		done | sort | xargs)
 		if [ "$ports" = "$want_ports" ]; then
 			pass "test 9: $s publishes only $ports"
 		else
 			fail "test 9: $s publishes [$ports], want [$want_ports]"
 		fi
 	elif [ -n "$ports" ]; then
-		fail "test 9: $s publishes [$ports]; only edge-postfix and edge-acme may publish"
+		fail "test 9: $s publishes [$ports]; only ${!want_published[*]} may publish"
 	fi
 done
 
@@ -732,8 +739,8 @@ edge_dovecot_audit() {
 	local c=$1 ok=0 got procs bad
 	got=$(docker inspect "$c" | jq -c '.[0] | {ro: .HostConfig.ReadonlyRootfs, entry: .Config.Entrypoint, cmd: .Config.Cmd,
 		health: (.Config.Healthcheck.Test // [] | .[0:3])}')
-	if [ "$got" != '{"ro":true,"entry":["/usr/bin/tini","--"],"cmd":["/usr/local/bin/nuntius-dovecot-start","edge"],"health":["CMD","/usr/bin/setpriv","--reuid=65534"]}' ]; then
-		fail "test 10: edge-dovecot runtime $got, want a read-only root, tini, nuntius-dovecot-start edge and the probe as nobody"
+	if [ "$got" != '{"ro":true,"entry":["/usr/bin/tini","--","sh","/etc/nuntius/check-edge-addresses.sh"],"cmd":["/usr/local/bin/nuntius-dovecot-start","edge"],"health":["CMD","/usr/bin/setpriv","--reuid=65534"]}' ]; then
+		fail "test 10: edge-dovecot runtime $got, want a read-only root, tini, the edge address check, nuntius-dovecot-start edge and the probe as nobody"
 		ok=1
 	fi
 	# docker top reads the host's ps: uid, gid, supplementary groups, comm.
@@ -993,20 +1000,21 @@ rules=$({
 })
 families=4
 [ "$public_v6" = true ] && families="4 6"
-postfix=$(container edge-postfix)
-[ -n "$postfix" ] || {
-	fail "test 13: edge-postfix has no container"
-	families=""
-}
+for s in edge-postfix edge-dovecot; do
+	[ -n "$(container "$s")" ] || {
+		fail "test 13: $s has no container"
+		families=""
+	}
+done
 for fam in $families; do
 	if [ "$fam" = 4 ]; then
 		edge_ip=$EDGE_IPV4
 		subnet=$(jq -r '.networks["edge-public"].ipam.config[].subnet | select(contains(".") )' <<<"$config")
-		dest=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$public\").IPAddress}}" "$postfix")
+		field=IPAddress
 	else
 		edge_ip=$EDGE_IPV6
 		subnet=$(jq -r '.networks["edge-public"].ipam.config[].subnet | select(contains(":"))' <<<"$config")
-		dest=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$public\").GlobalIPv6Address}}" "$postfix")
+		field=GlobalIPv6Address
 	fi
 	snat=$(grep -F -- "$subnet" <<<"$rules" | grep -iE 'snat' | grep -F -- "$edge_ip" | head -1 || true)
 	if [ -n "$snat" ]; then
@@ -1014,12 +1022,17 @@ for fam in $families; do
 	else
 		fail "test 13: no IPv$fam SNAT of $subnet to $edge_ip"
 	fi
-	dnat=$(grep -F -- "$edge_ip" <<<"$rules" | grep -iE 'dnat' | grep -E 'dport 25( |$)' | grep -F -- "$dest" | head -1 || true)
-	if [ -n "$dnat" ]; then
-		pass "test 13: IPv$fam DNAT of $edge_ip:25 to edge-postfix: $(xargs <<<"$dnat")"
-	else
-		fail "test 13: no IPv$fam DNAT of $edge_ip port 25 to $dest"
-	fi
+	for s in edge-postfix edge-dovecot; do
+		dest=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$public\").$field}}" "$(container "$s")")
+		for port in ${want_published[$s]}; do
+			dnat=$(grep -F -- "$edge_ip" <<<"$rules" | grep -iE 'dnat' | grep -E "dport $port( |\$)" | grep -F -- "$dest" | head -1 || true)
+			if [ -n "$dnat" ]; then
+				pass "test 13: IPv$fam DNAT of $edge_ip:$port to $s: $(xargs <<<"$dnat")"
+			else
+				fail "test 13: no IPv$fam DNAT of $edge_ip port $port to $dest"
+			fi
+		done
+	done
 done
 [ "$families" = 4 ] && echo "note test 13: edge-public has no IPv6 here; only IPv4 checked"
 
