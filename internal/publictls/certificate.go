@@ -56,6 +56,12 @@ func SupportedKey(k any) (crypto.Signer, error) {
 // Every supplied certificate must be valid at now: only import and issuance
 // call it. Delivery never refuses a certificate because of its dates.
 func ParseBundle(bundle []byte, names []string, now time.Time) (*Material, error) {
+	if len(bundle) > MaxBundle {
+		return nil, ErrSize
+	}
+	// `cat a b` joins two boundary lines when a has no final newline. Ten dashes
+	// before BEGIN can mean nothing else: base64 has no dash.
+	bundle = bytes.ReplaceAll(bundle, []byte("----------BEGIN "), []byte("-----\n-----BEGIN "))
 	m, err := parseBundle(bundle, names)
 	if err != nil {
 		return nil, err
@@ -100,6 +106,9 @@ func parseBundle(bundle []byte, names []string) (*Material, error) {
 			return nil, refused("the bundle has text outside its PEM blocks")
 		}
 		b, rest := pem.Decode(bundle)
+		if b != nil && (b.Type == "ENCRYPTED PRIVATE KEY" || b.Headers["DEK-Info"] != "") {
+			return nil, refused("the private key is encrypted; decrypt it first")
+		}
 		// pem.Decode may otherwise skip malformed leading PEM and find a later
 		// block. Admit exactly the first BEGIN/END pair in the consumed prefix.
 		consumed := bundle[:len(bundle)-len(rest)]

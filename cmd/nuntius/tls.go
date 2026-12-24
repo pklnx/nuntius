@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
@@ -107,7 +109,14 @@ func newTLSCmd(o options) *cobra.Command {
 			return err
 		}
 		defer e.st.Close()
-		return secrets.RetryTLSConflict(func() error { return secrets.ImportTLS(cmd.Context(), e.st, e.secretsConfig(), bundle) })
+		var r secrets.TLSImported
+		if err := secrets.RetryTLSConflict(func() (err error) {
+			r, err = secrets.ImportTLSReport(cmd.Context(), e.st, e.secretsConfig(), bundle)
+			return err
+		}); err != nil {
+			return err
+		}
+		return printTLSImported(cmd, r)
 	}}
 	imp.Flags().StringVar(&file, "bundle-file", "", "private regular file containing one key and a leaf-first chain (at most 64 KiB)")
 	imp.Flags().BoolVar(&stdin, "bundle-stdin", false, "read the same bundle from a pipe on stdin")
@@ -133,6 +142,25 @@ func newTLSCmd(o options) *cobra.Command {
 }
 
 var errTLSFile = errors.New("TLS bundle file refused: require an owned private regular file of at most 64 KiB")
+
+// printTLSImported says what was imported, and warns about what is allowed but
+// often a mistake.
+func printTLSImported(cmd *cobra.Command, r secrets.TLSImported) error {
+	warn := cmd.ErrOrStderr()
+	// A single certificate is never self-signed here: ParseBundle refuses that.
+	if r.Certificates == 1 {
+		fmt.Fprintln(warn, "warning: intermediate certificate missing: mail programs may not trust this server; use fullchain.pem")
+	}
+	if r.Sooner {
+		fmt.Fprintln(warn, "warning: this certificate expires before the one it replaces")
+	}
+	if r.Same {
+		fmt.Fprintln(warn, "warning: this certificate was active already: nothing is new")
+	}
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), "imported: names %s, expires %s, certificates %d, certificate_version %d\n",
+		strings.Join(r.Names, ","), r.NotAfter.UTC().Format(time.RFC3339), r.Certificates, r.Version)
+	return err
+}
 
 // readTLSBundleStdin reads the bundle from a pipe to its end, so that the key
 // touches no file system of the container. Its errors never quote the input.
