@@ -1,7 +1,7 @@
 # Test zones of `scripts/acme-test.sh`
 
-The signed zones say where the issuer's name leads in that test: to a test front on an internal Docker network (`10.254.98.0/24`, `fd98:acde:48::/64`). They are not the real zones, and no real resolver believes them, because `root.key` is the anchor of this directory only.
+The signed zones say where the issuer's name leads in that test: to a test front on an internal Docker network (`203.0.113.0/24`, `2001:db8:48::/64`: documentation addresses, because the resolver takes private ones out of every answer). They are not the real zones, and no real resolver believes them, because `root.key` is the anchor of this directory only.
 
 - `mk.sh` made them. It signs with new keys and throws the keys away, so nothing here is secret. The signatures end on 2036-12-31.
-- `authority.conf` serves the zones, `resolver.conf` is the validating `control-unbound` in this test. Both run in the `nuntius-unbound` image.
+- `authority.conf` serves the zones, `resolver.conf` is `control-unbound` with the shipped `deploy/control/unbound.conf`. Both run in the `nuntius-unbound` image.
 - `open-transport.go` is the counter-proof of the recorder: `internal/acmeclient/transport.go` without the host check. It is built only by the test, with `go build -overlay`.

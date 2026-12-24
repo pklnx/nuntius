@@ -1256,6 +1256,13 @@ unbound)
 	if want base; then
 		docker run --rm --name "$prefix-smoke" --network none --entrypoint unbound-checkconf "$ref"
 		pass "smoke: unbound-checkconf"
+		# What control-unbound validates with (deploy/control/unbound.conf): the
+		# key that signs the root zone since 2026-10-11 (tag 38696), and the
+		# 13 root servers.
+		out=$(docker run --rm --name "$prefix-smoke" --network none --entrypoint cat "$ref" /usr/share/dns/root.key /usr/share/dns/root.hints)
+		grep -q '^\. IN DNSKEY 257 3 8 AwEAAa96jeuknZla' <<<"$out" || fail "the root anchors lack the key 38696"
+		[ "$(grep -c '^\. .* NS ' <<<"$out")" = 13 ] || fail "the root hints do not name 13 servers"
+		pass "root anchors with the key 38696, root hints with 13 servers"
 		print_packages
 		check_config 10053:10053
 		health_cycle "$prefix-health" 0000000000000000 --cap-drop ALL

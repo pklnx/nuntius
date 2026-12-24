@@ -1137,7 +1137,9 @@ internal hop"), as revised by the plan in Revision 4 to one gate per role.
     and outbound internet (outbound mail from 0.3.0, #93). On the
     filter and control it carries outbound
     internet (rspamd maps and DNSBL, freshclam, ACME) and the role's
-    `unbound`. Store and groupware have none;
+    `unbound`. Store and groupware have none. Control's is there since 0.2.0
+    (`control-egress`: only `nuntius` and `control-unbound`, for the ACME issuer;
+    [Public mail TLS](public-tls.md#the-way-out));
   - the inter-role network (`mesh`): gates only. On several servers each gate
     publishes its one port on the host's address.
 - **R-BIND-PRIVATE:** every application binds its service listeners only to
@@ -1534,10 +1536,12 @@ second counter-proof in every run.
   The last line matches only the internal subnets: networks 1, 2, 4, 5, 6
   7 and 8 of `docker-compose.yml` (`<prefix>.<n>.0/24`,
   `<prefix>:<n>::/64`). **edge-public (network 3, `172.29.3.0/24`,
-  `fd7c:3b9e:5a21:3::/64`) is the exception:** it is not internal and
-  keeps the gateway mode `nat`, because outbound mail and the published
-  ports 25 and 443 go through its gateway. So the host holds `172.29.3.1` and
-  `fd7c:3b9e:5a21:3::1` on every Engine, and the pattern leaves network 3
+  `fd7c:3b9e:5a21:3::/64`) and control-egress (network 9) are the
+  exceptions:** they are not internal and keep the gateway mode `nat`,
+  because outbound mail and the published ports 25 and 443 go through the
+  gateway of the one, and control's requests to the ACME issuer through the
+  other's. So the host holds `172.29.3.1`, `172.29.9.1` and their IPv6
+  counterparts on every Engine, and the pattern leaves networks 3 and 9
   out. With other subnets, or after a change to the networks, take the
   internal subnets from the template (`--profile '*'` reads every
   network, also without `.env` or `COMPOSE_PROFILES`):
@@ -1551,7 +1555,7 @@ second counter-proof in every run.
   `postgres` and `nuntius`, never the template, so there is no run-time
   refusal. The `template` job of `compose.yml` checks all three conditions (test 9; its
   host-address check covers the internal networks and skips
-  edge-public). Test 9 also runs the subnet line above, read from this
+  edge-public and control-egress). Test 9 also runs the subnet line above, read from this
   section, with no active profile, and compares its output with the
   subnets it checks. That line is CI input: test 9 accepts only its exact
   form, with a jq filter of letters, digits, spaces and `. [ ] | ( ) _ -`
@@ -2021,7 +2025,7 @@ out of scope for 1.0. Nothing in this design blocks them.
 | Vacation and filters through SOGo | groupware via edge ManageSieve → store | 0.5.0 |
 | rspamd with Bayes, DKIM signing per domain, ClamAV, olefy, greylisting, rate limits per domain, DNS blocklists | filter (with rspamd-proxy on the edge, Valkey on control, `unbound` per role) | 0.3.0 |
 | Quarantine with notifications | filter → control (`quarantine`): rspamd's metadata exporter posts the message through the filter's egress gate to the control gate (section 5a; predicted, 0.3.0), and control encrypts the body under a quarantine key derived from the key-encryption key; control sends the notifications via the internal submission relay (internal submission comes in 0.4.0; see section 14, Known gaps) | 0.3.0 |
-| A validating resolver | `unbound` per role (edge, filter, control) | 0.3.0 |
+| A validating resolver | `unbound` per role (edge, filter, control) | 0.2.0 (control, only for the ACME issuer) / 0.3.0 |
 | Journaling copies (BCC maps per sender and recipient, also for alias domains) to an archive over a transport map | edge socketmap | 0.6.0 |
 | MTA-STS policies per domain | edge HTTPS front publishes each domain's policy; outbound, `nuntius-edge`'s TLS-policy socketmap (`smtp_tls_policy_maps`) enforces receivers' MTA-STS policies, with no new component (M3, 6816994463) | 0.4.0 |
 | Autodiscover and autoconfig | edge HTTPS front | 0.4.0 |
@@ -2075,9 +2079,12 @@ Local public mail TLS state is described in [Public mail TLS state](public-tls.m
 Optional account/challenge/mail keys are sealed separately from the six-name
 internal PKI, with exact immutable version references and independent T/epoch.
 Control answers each edge over the agent API, and the agent asks on every pass. `serve` has
-an ACME worker that gets and renews the certificate (pklnx/nuntius#98), but the
-template does not switch it on: there is no DNS/issuer egress and no change of
-the public listeners.
+an ACME worker that gets and renews the certificate (pklnx/nuntius#98) once an operator
+has configured it. It reaches the issuer over `control-egress`, asking a
+validating resolver that knows only this name (pklnx/nuntius#102). Docker cannot limit
+where that network leads: a taken-over control process could reach the host and
+its local network, unless the operator loads `deploy/control/egress.nft`
+([Public mail certificate](../operations/tls.md#limit-controls-way-out)).
 The existing resource limits and all-role arithmetic are unchanged.
 
 ## 14. External services the architecture implies
@@ -2088,7 +2095,7 @@ the maintainer's OK):
 
 - Let's Encrypt ACME (certificates): approved for 0.2.0 (#93).
   TLS-ALPN-01 on 443. Only the ACME client on control talks to
-  `acme-v02.api.letsencrypt.org` (#102 names the egress path). CI uses a
+  `acme-v02.api.letsencrypt.org`, over `control-egress` (pklnx/nuntius#102). CI uses a
   pinned Pebble image on an internal network, without internet, and trusts
   its CA only in CI;
 - ClamAV signature updates;

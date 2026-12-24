@@ -1,4 +1,4 @@
-; File written on Thu Dec 24 01:14:49 2026
+; File written on Thu Dec 24 12:24:42 2026
 ; dnssec-signzone version 9.20.30-1~deb13u1-Debian
 org.			300	IN SOA	ns.example.net. hostmaster.example.net. (
 					1          ; serial
@@ -8,66 +8,66 @@ org.			300	IN SOA	ns.example.net. hostmaster.example.net. (
 					300        ; minimum (5 minutes)
 					)
 			300	RRSIG	SOA 13 1 300 (
-					20361231000000 20261224001449 25755 org.
-					gRm0MHq7egmJrxbVubaDI87a4L1uX0LLAqjZ
-					58KmC8Hh8WTaAs7W+DI5mt7pnZjC5HFlAQ7V
-					li7oiMiRW1QBHw== )
+					20361231000000 20261224112442 58560 org.
+					B0rbr/me3880xoPxp8NA4j9u2rQ/4pGgWsGG
+					mrX9+u7+t5+5N0w1U1AUhXmrfJY+HbbexAxI
+					3Dw7giL/xpPPNw== )
 			300	NS	ns.example.net.
 			300	RRSIG	NS 13 1 300 (
-					20361231000000 20261224001449 25755 org.
-					jSkj+r9JSV1F484IU/jG5WSr0L9gfLbBNmAK
-					JsFUKD+tzgHksIp1WhQsxMR0SNq8xJ9DvSeG
-					n4zyTiH9pulzDQ== )
+					20361231000000 20261224112442 58560 org.
+					qRRnF1v7CLupbON9wzDTeedjZD1wLoValq7p
+					Kk9wdOoMBX7WCxMtUtLXF6s2y/gxq8kgT1dI
+					ua9BrwyY3q3AKw== )
 			300	NSEC	mail.example.org. NS SOA RRSIG NSEC DNSKEY
 			300	RRSIG	NSEC 13 1 300 (
-					20361231000000 20261224001449 25755 org.
-					xx69SReDqqBK5gbi+gDs0jfg5+iz4zscDpGb
-					d8RliJ2G5ruVWTfIyZFvY6/nC0hbyT3HkcPr
-					zfjDTAkc6snwDw== )
+					20361231000000 20261224112442 58560 org.
+					TDghFi15iXYHXi7TgWppjqDLLEW/4oBFelWk
+					K0XYVOAm5J/kc2Nijj6xuZGRRfqbMONJUZ6w
+					Raa4OsSLG3GFRQ== )
 			300	DNSKEY	256 3 13 (
-					QwYSXWR1BXONLFWIGpq/S+v/mBU2LP5PscZq
-					OubAdnoy7xuILO0UwtHDDqCJqFq5A8r1jSuT
-					Tbu5Y7KApTHaMA==
-					) ; ZSK; alg = ECDSAP256SHA256 ; key id = 25755
+					WezmOK2nbFnu5TlQ3tnTMMNYEohp2jt+BJ8q
+					e577UW2f4jcFsvIx1BryCvjAVDyJmcCXDuRW
+					e5MMCZ+JN1q/cg==
+					) ; ZSK; alg = ECDSAP256SHA256 ; key id = 58560
 			300	DNSKEY	257 3 13 (
-					+Gk2W0ER4oQ5kDbHR+XYn+kYTd0cUCl/X/OK
-					GBesVaDkQk5nmjAOHudPVNLWX9ESfByc7lSP
-					uNyMI141ifcDEg==
-					) ; KSK; alg = ECDSAP256SHA256 ; key id = 6091
+					LFrT8KEyKG+ieGK6zyBqVwKj1eezZKBJvY+C
+					4Gg6KPz0AVdYsGtCK3qGOn7CWzGh8QQxlD7I
+					g/XAIxHpOhz7UQ==
+					) ; KSK; alg = ECDSAP256SHA256 ; key id = 56906
 			300	RRSIG	DNSKEY 13 1 300 (
-					20361231000000 20261224001449 6091 org.
-					N83oL1UFGmzw60OoxI2bZpNXoeDHfSSgxVp4
-					0eQM7xwrT4odvDX2lTvoHpzWy4FPUhUXX2CS
-					0XfLf3L4UFa1nA== )
+					20361231000000 20261224112442 56906 org.
+					3HCLvmFZE/kze5GvTW79fjnoXWiwJ2D/gPh8
+					aaXaocZ+lI/tbxxwlUzYFqnh1MswjDSgWwdh
+					gyPoYDEvCOmyUQ== )
 			300	RRSIG	DNSKEY 13 1 300 (
-					20361231000000 20261224001449 25755 org.
-					bNdYl4TraNanaCmmRPJ8C2WjQBNxm02QnAs2
-					SxivSU+TfMznJCNwKDC0wWDbhw4IeY/81B2h
-					lbhSjI9LcXk39Q== )
-mail.example.org.	300	IN A	10.254.98.20
+					20361231000000 20261224112442 58560 org.
+					6EAcjcaSlXcUlYLgU7/cJLzTpt3u8invFsqw
+					FTuFyACPxnMWmqNqmaTmXaWy2+URNhPVs+IW
+					eUsihQaKpRsOFg== )
+mail.example.org.	300	IN A	203.0.113.20
 			300	RRSIG	A 13 3 300 (
-					20361231000000 20261224001449 25755 org.
-					fp3ZtbBomWlgEVP6Q0eZ+0cZm3SAZgsVoLDh
-					uxDmBqZq1LqDcwRxK+HYWY47MLMK6XGg2ZQE
-					IlaVIT7Is84o8A== )
+					20361231000000 20261224112442 58560 org.
+					+t+RVhD32bMmBI4L8v+0y1Y8aXvfzOd0F6GO
+					PCCI+L9bZxzp6lEu24Fa7C5G6i07jz4usjs3
+					YcZCATOKntQX0A== )
 			300	NSEC	letsencrypt.org. A RRSIG NSEC
 			300	RRSIG	NSEC 13 3 300 (
-					20361231000000 20261224001449 25755 org.
-					ZcQflsxmAV+bqUXF0264cKXfm6ikHbupGEcR
-					AcgF1Ylbj8khDfm0uLVc0twDBYtgrkQoqfas
-					lUrcxuFO/RLbKw== )
+					20361231000000 20261224112442 58560 org.
+					p96XCPrpsFV1ztsAe1kTjgDHYWIvr/z3kQMf
+					Guh+SPUAzOw1FjgFDpDK5a8DWaY1YsvxRyt7
+					hWY/rqiRCaXupg== )
 letsencrypt.org.	300	IN NS	ns.example.net.
-			300	DS	56666 13 2 (
-					CFC8B80B89C07EF00577DFF5B8913F479DD7
-					7A99F3F0311D4C37E7546F1B6940 )
+			300	DS	22009 13 2 (
+					A56147FFFA2FDE9BF7F0250473900C717AE1
+					7AEE1EDA8F7899C8B5A1DD850617 )
 			300	RRSIG	DS 13 2 300 (
-					20361231000000 20261224001449 25755 org.
-					BhRwyrBI8Sbmi+eTrhpiiW3J5sG+f2SIKzwd
-					9f7Oa6DqqemKQWsvtD898TJYT+/7bR4diro3
-					6TKS60UNFRMnbw== )
+					20361231000000 20261224112442 58560 org.
+					PVvYM0+PMLFaPf4pqgO3RRl8R5Xc420eO6yR
+					HW7MgLQvIqD/ec33i1AdD4znvBQtF9o58u3i
+					E/E4cSx+YrgunQ== )
 			300	NSEC	org. NS DS RRSIG NSEC
 			300	RRSIG	NSEC 13 2 300 (
-					20361231000000 20261224001449 25755 org.
-					QcavYVaDYB3HLPMPOkKWMoP0HCZuqWKW7M/L
-					IVn2m0fQHraHPu2I3mw4av4qVEmPmTHNcpAU
-					53/0BNiND+pfVw== )
+					20361231000000 20261224112442 58560 org.
+					M0USXl4ToCqzj1WLCdLdSTthBu4HjNVj5mb1
+					ctru8RS9GS8nsBIV4TOOLzjTxX/bwKlwU4BH
+					F2GOOVokxV+csw== )
