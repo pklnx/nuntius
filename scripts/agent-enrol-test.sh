@@ -20,6 +20,10 @@
 #     no container restarted; the test bootstrap refuses this server.
 #  7. Postfix still defers mail from port 25 (pklnx/nuntius#5 changes this on
 #     purpose).
+#  8. An own certificate, as docs/operations/tls.md imports it: through a pipe into
+#     ./nuntius, twice. A pipe without the key, without the chain or cut off is
+#     refused and changes nothing. The key is in no output of the wrapper, not
+#     even under `sh -x`, and in no log, argument or environment.
 #
 # Only synthetic data under example.test; no mail leaves the machine.
 set -euo pipefail
@@ -45,7 +49,7 @@ tmp=$(mktemp -d)
 session=
 cleanup() {
 	[ -z "$session" ] || docker rm -f "$session" >/dev/null 2>&1 || true
-	rm -f "$tmp/token" "$tmp/logs" "$tmp/session"
+	rm -f "$tmp"/*
 	rmdir "$tmp"
 }
 trap cleanup EXIT
@@ -213,6 +217,77 @@ if grep -Eq '^4[0-9][0-9] ' <<<"$got" && ! grep -q '^250 2\.1\.5' <<<"$got"; the
 	pass "Postfix defers mail: $(grep -Em1 '^4[0-9][0-9] ' <<<"$got")"
 else
 	fail "Postfix does not defer mail: $(xargs -0 <<<"$got")"
+fi
+echo "---- 15b: an own certificate through a pipe"
+# The product refuses names under .test, so this one is under example.org.
+cat >"$tmp/openssl.cnf" <<'EOF'
+[req]
+distinguished_name = dn
+[dn]
+[ca]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign
+[leaf]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:mail.example.org
+EOF
+# certificate <file> <subject> <section> [option...]: a new key and its certificate.
+certificate() {
+	local file=$tmp/$1 subject=$2 section=$3
+	shift 3
+	(umask 077 && openssl req -x509 -config "$tmp/openssl.cnf" -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+		-days 90 -subj "/CN=$subject" -extensions "$section" -keyout "$file.key" -out "$file.pem" "$@") 2>"$tmp/openssl.log" ||
+		die "openssl: $(<"$tmp/openssl.log")"
+}
+new_certificate() { # <file>
+	certificate "$1" "synthetic mail" leaf -CA "$tmp/ca.pem" -CAkey "$tmp/ca.key"
+	cat "$tmp/ca.pem" >>"$tmp/$1.pem"
+	grep -v -- ----- "$tmp/$1.key" >>"$tmp/key-lines"
+}
+# import: the pipe on stdin into the wrapper; its trace and output go to a file.
+import() { sh -x ./nuntius tls import --bundle-stdin >>"$tmp/import" 2>&1; }
+# The empty stdin: in refused, the wrapper would else read the pipe here.
+version() { ./nuntius tls status </dev/null 2>/dev/null | sed -n 's/^certificate_version //p'; }
+refused() { # <what> <message>: the pipe on stdin is refused and changes nothing
+	local before after
+	before=$(version)
+	if sh -x ./nuntius tls import --bundle-stdin >"$tmp/last" 2>&1; then
+		fail "$1 is imported"
+	elif ! grep -q -- "$2" "$tmp/last"; then
+		fail "$1: $(tail -n 3 "$tmp/last")"
+	else
+		pass "$1 is refused: $(grep -m1 -- "$2" "$tmp/last")"
+	fi
+	cat "$tmp/last" >>"$tmp/import"
+	after=$(version)
+	[ "$before" = "$after" ] || fail "$1 changed the version from [$before] to [$after]"
+}
+certificate ca "synthetic CA" ca
+new_certificate one
+new_certificate two
+id=$(./nuntius server list 2>/dev/null | awk '$1 == "mail-one" { print $NF }')
+./nuntius tls configure --mode imported --dns-name mail.example.org --edge "$id" || die "tls configure"
+cat "$tmp/one.pem" "$tmp/one.key" | import || die "tls import: $(tail -n 3 "$tmp/import")"
+grep -q '^imported: names mail.example.org, expires .*, certificates 2, certificate_version 1$' "$tmp/import" ||
+	fail "the import does not say what it imported: $(tail -n 3 "$tmp/import")"
+grep '^warning: ' "$tmp/import" && fail "a warning about a good certificate" || true
+[ "$(version)" = 1 ] && pass "the certificate is imported" || fail "tls status: $(./nuntius tls status 2>&1)"
+refused "a pipe without the key" 'no private key' <"$tmp/two.pem"
+refused "a pipe without the chain" 'no certificate' <"$tmp/two.key"
+refused "a pipe that ends early" 'cut off' < <(cat "$tmp/two.pem" "$tmp/two.key" | head -c -40)
+refused "an empty pipe" 'is empty' </dev/null
+cat "$tmp/two.key" "$tmp/two.pem" | import || fail "the second import: $(tail -n 3 "$tmp/import")"
+./nuntius tls status --check >"$tmp/status" 2>&1 && grep -qx 'certificate_version 2' "$tmp/status" &&
+	pass "a later import replaces it" || fail "tls status: $(<"$tmp/status")"
+docker compose logs --no-log-prefix >"$tmp/logs" 2>&1
+docker inspect $(docker compose ps -aq) >>"$tmp/logs"
+grep -q 'exec -T nuntius nuntius tls import --bundle-stdin' "$tmp/import" || fail "no trace of the wrapper: $(<"$tmp/import")"
+if [ "$(wc -l <"$tmp/key-lines")" -lt 4 ] || grep -qFf "$tmp/key-lines" "$tmp/import" "$tmp/status" "$tmp/logs"; then
+	fail "a private key is in an output of the wrapper, a log, an argument or an environment"
+else
+	pass "no private key is in an output of the wrapper, a log, an argument or an environment"
 fi
 [ "$failed" = 0 ] && echo "15b passed"
 exit "$failed"
