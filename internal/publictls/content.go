@@ -23,9 +23,10 @@ type Content struct {
 	// Edges are the assigned servers and Dropped the ones an operator dropped;
 	// removed servers are in neither.
 	Edges, Dropped []int64
-	// CertificateVersion is 0 and Fingerprint empty without a certificate.
+	// CertificateVersion is 0 and Chain empty without a certificate. Chain is the
+	// whole canonical PEM: the same leaf with other issuers is another answer.
 	CertificateVersion int
-	Fingerprint        string
+	Chain              []byte
 	// Challenge is nil unless one is to be delivered. Its key is not used: the
 	// certificates bind it.
 	Challenge *Challenge
@@ -65,7 +66,7 @@ func (c Content) ID() string {
 	d.numbers(c.Edges)
 	d.numbers(c.Dropped)
 	d.number(int64(c.CertificateVersion))
-	d.text(c.Fingerprint)
+	d.text(string(c.Chain))
 	if c.Challenge == nil {
 		d.text("")
 	} else {

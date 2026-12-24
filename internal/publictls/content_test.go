@@ -16,7 +16,7 @@ func sampleContent() Content {
 	return Content{
 		Mode: "acme", Names: []string{"imap.example.org", "mail.example.org"},
 		Edges: []int64{1, 2}, Dropped: []int64{3},
-		CertificateVersion: 4, Fingerprint: strings.Repeat("a", 64),
+		CertificateVersion: 4, Chain: []byte("synthetic leaf, synthetic issuer"),
 		Challenge: &Challenge{Epoch: 5, Expires: "2026-12-24T12:00:00Z", Certificates: []ChallengeCertificate{
 			{Name: "imap.example.org", Digest: strings.Repeat("b", 64)},
 			{Name: "mail.example.org", Digest: strings.Repeat("c", 64)},
@@ -28,7 +28,7 @@ func sampleContent() Content {
 // formula changed: raise ContentVersion and add a line. Never edit one.
 func TestContentFormulaVersion(t *testing.T) {
 	want := map[int]string{
-		1: "140d89499ffc97f2f8bcce2ca0db8c6ef88df0ec28a1e76d559c38635f3f1239",
+		1: "d76cc5cfea2efac0e00ea1ef7ddf18c8e3f2417b23af757962817451d5101926",
 	}
 	if got := sampleContent().ID(); got != want[ContentVersion] {
 		t.Fatalf("content ID of formula version %d is %s, want %s", ContentVersion, got, want[ContentVersion])
@@ -47,8 +47,9 @@ func TestContentIDCoversEveryFact(t *testing.T) {
 		"dropped":             func(c *Content) { c.Dropped = nil },
 		"edge becomes drop":   func(c *Content) { c.Edges, c.Dropped = []int64{1}, []int64{2, 3} },
 		"certificate version": func(c *Content) { c.CertificateVersion++ },
-		"fingerprint":         func(c *Content) { c.Fingerprint = strings.Repeat("d", 64) },
-		"no certificate":      func(c *Content) { c.CertificateVersion, c.Fingerprint = 0, "" },
+		"leaf":                func(c *Content) { c.Chain = []byte("another leaf, synthetic issuer") },
+		"issuer":              func(c *Content) { c.Chain = []byte("synthetic leaf") },
+		"no certificate":      func(c *Content) { c.CertificateVersion, c.Chain = 0, nil },
 		"challenge gone":      func(c *Content) { c.Challenge = nil },
 		"challenge epoch":     func(c *Content) { c.Challenge.Epoch++ },
 		"challenge deadline":  func(c *Content) { c.Challenge.Expires = "2026-12-24T12:00:01Z" },

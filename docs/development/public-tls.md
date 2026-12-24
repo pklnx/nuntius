@@ -77,7 +77,7 @@ and the edge judges it by its own clock.
 
 T (`tls_sequence`) numbers what the edges are told. The content ID is a SHA-256
 over the facts of it, each with its length: mode, names, assigned and dropped
-edges, version and fingerprint of the certificate, and the ID of the challenge
+edges, version and whole chain of the certificate, and the ID of the challenge
 (epoch, deadline, names and digests). It holds no key and does not depend on how
 the answer is encoded. An edge refuses a lower T, and the same T with another
 content ID, as `control_rollback`. So the content must never change without T:

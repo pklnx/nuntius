@@ -142,7 +142,7 @@ func (s TLSState) ContentID() (string, error) {
 	}
 	c.Mode, c.Names = s.Profile.Mode, s.Profile.Names
 	if s.Certificate != nil {
-		c.CertificateVersion, c.Fingerprint = s.Certificate.Version, s.Certificate.Fingerprint
+		c.CertificateVersion, c.Chain = s.Certificate.Version, s.Certificate.Chain
 	}
 	ch, err := s.Challenge()
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +30,26 @@ func (f *fixture) configureTLS(t *testing.T, names []string, edges, drop []int64
 func (f *fixture) importTLS(t *testing.T) {
 	t.Helper()
 	must(t, secrets.ImportTLS(context.Background(), f.st, f.cfg, publictlsfixture.BundleAt(t, publictlsfixture.Key(t), tlsNames, 0, f.now())))
+}
+
+var tlsTables = []string{"control_secrets", "public_tls_certificate", "public_tls_profile", "public_tls_edge"}
+
+// backupTLS and restoreTLS stand for a restore of an older database.
+func (f *fixture) backupTLS(t *testing.T) {
+	t.Helper()
+	for _, name := range tlsTables {
+		_, err := f.sql.Exec(context.Background(), `CREATE TABLE backup_`+name+` AS TABLE `+name)
+		must(t, err)
+	}
+}
+func (f *fixture) restoreTLS(t *testing.T) {
+	t.Helper()
+	sql := `SET session_replication_role=replica;`
+	for _, name := range tlsTables {
+		sql += `DELETE FROM ` + name + `; INSERT INTO ` + name + ` SELECT * FROM backup_` + name + `;`
+	}
+	_, err := f.sql.Exec(context.Background(), sql+`RESET session_replication_role`)
+	must(t, err)
 }
 
 // publicTLS asks as an edge does and returns the answer and its ETag.
@@ -149,19 +170,32 @@ func TestPublicTLSUnreadableStateIsNoAnswer(t *testing.T) {
 	f.configureTLS(t, tlsNames, []int64{f.sid}, nil)
 	f.importTLS(t)
 	c := f.dial(t, true, f.leaf)
-	for _, damage := range []string{
-		`UPDATE control_secrets SET sealed=set_byte(sealed,20,get_byte(sealed,20)#1) WHERE name='tls/edge'`,
-		`UPDATE public_tls_certificate SET chain_pem=chain_pem||'\x00'`,
-		`DROP TABLE public_tls_edge CASCADE`,
-	} {
+	run := func(sql string) {
+		t.Helper()
 		// Past the triggers that keep these rows immutable.
-		_, err := f.sql.Exec(context.Background(), `SET session_replication_role=replica; `+damage+`; RESET session_replication_role`)
+		_, err := f.sql.Exec(context.Background(), `SET session_replication_role=replica; `+sql+`; RESET session_replication_role`)
 		must(t, err)
+	}
+	flip := `UPDATE control_secrets SET sealed=set_byte(sealed,20,get_byte(sealed,20)#1) WHERE name='tls/edge'`
+	// Each damage is alone: the one before it is repaired first.
+	for _, step := range []struct{ damage, repair string }{
+		{flip, flip},
+		{`UPDATE public_tls_certificate SET chain_pem=chain_pem||'\x00'`, `UPDATE public_tls_certificate SET chain_pem=substring(chain_pem FOR octet_length(chain_pem)-1)`},
+		// A challenge key that does not open, because it is sealed as a mail key.
+		{`INSERT INTO control_secrets(name,version,public,kek_id,sealed) SELECT 'acme/challenge',version,public,kek_id,sealed FROM control_secrets WHERE name='tls/edge';
+		  INSERT INTO acme_order(revision,epoch,status,leaf_version,challenge_version,csr,csr_sha256,deadline,attempts,challenges) VALUES(1,1,'pending',1,1,'\x01',decode(repeat('00',32),'hex'),now(),1,
+		   json_build_array(json_build_object('dns_name','mail.example.org','certificate_der_b64','AA==','sha256',encode(sha256('\x00'),'hex'))))`,
+			`DELETE FROM acme_order; DELETE FROM control_secrets WHERE name='acme/challenge'`},
+		{`DROP TABLE public_tls_edge CASCADE`, ``},
+	} {
+		c.publicTLS()
+		run(step.damage)
 		r, b := c.request("GET", tlsPath, "", "")
 		status(t, r, 503, b)
 		if r.Header.Get("ETag") != "" || !strings.Contains(string(b), "not_ready") {
 			t.Fatalf("an answer that failed carries an ETag or another code: %s", b)
 		}
+		run(step.repair)
 	}
 	if len(f.s.small) != 0 || len(f.s.db) != 0 || len(f.s.rendering) != 0 {
 		t.Fatal("a failed answer kept its lane")
@@ -205,31 +239,18 @@ func TestServerRemoveNeverRepeatsT(t *testing.T) {
 // drops it by name.
 func TestRestoredDatabaseDoesNotDropEdge(t *testing.T) {
 	f := newFixture(t)
-	ctx := context.Background()
 	second, leaf := f.joined(t, "edge-two", []string{"edge"})
 	two := f.dial(t, true, leaf)
 	f.configureTLS(t, tlsNames, []int64{f.sid}, nil)
 	f.importTLS(t)
-	tables := []string{"control_secrets", "public_tls_certificate", "public_tls_profile", "public_tls_edge"}
-	for _, name := range tables {
-		_, err := f.sql.Exec(ctx, `CREATE TABLE backup_`+name+` AS TABLE `+name)
-		must(t, err)
-	}
+	f.backupTLS(t)
 	f.configureTLS(t, tlsNames, []int64{f.sid, second}, nil)
 	f.importTLS(t)
 	last, _, _ := two.publicTLS()
 	if last.State != publictls.StateCertificate {
 		t.Fatalf("the second edge got %q before the restore", last.State)
 	}
-	// The restore.
-	_, err := f.sql.Exec(ctx, `SET session_replication_role=replica; DELETE FROM public_tls_edge; DELETE FROM public_tls_profile; DELETE FROM public_tls_certificate; DELETE FROM control_secrets`)
-	must(t, err)
-	for _, name := range tables {
-		_, err := f.sql.Exec(ctx, `INSERT INTO `+name+` SELECT * FROM backup_`+name)
-		must(t, err)
-	}
-	_, err = f.sql.Exec(ctx, `RESET session_replication_role`)
-	must(t, err)
+	f.restoreTLS(t)
 	check := func() int64 {
 		t.Helper()
 		e, b, _ := two.publicTLS()
@@ -250,6 +271,72 @@ func TestRestoredDatabaseDoesNotDropEdge(t *testing.T) {
 	f.configureTLS(t, tlsNames, []int64{f.sid}, []int64{second})
 	if e, _, _ := two.publicTLS(); e.State != publictls.StateDropped {
 		t.Fatalf("the edge dropped by name got %q", e.State)
+	}
+}
+
+// After a restore T can repeat. The same leaf with its corrected chain must then
+// still be another content, or the edge would keep the incomplete one.
+func TestCorrectedChainIsNewContent(t *testing.T) {
+	f := newFixture(t)
+	c := f.dial(t, true, f.leaf)
+	f.configureTLS(t, tlsNames, []int64{f.sid}, nil)
+	f.backupTLS(t)
+	full := publictlsfixture.BundleAt(t, publictlsfixture.Key(t), tlsNames, 0, f.now())
+	// Key and leaf, without the issuer.
+	short := full[:bytes.LastIndex(full, []byte("-----BEGIN CERTIFICATE-----"))]
+	must(t, secrets.ImportTLS(context.Background(), f.st, f.cfg, short))
+	before, _, tag := c.publicTLS()
+	f.restoreTLS(t)
+	must(t, secrets.ImportTLS(context.Background(), f.st, f.cfg, full))
+	r, b := c.request("GET", tlsPath, "", "If-None-Match: "+tag+"\r\n")
+	status(t, r, 200, b)
+	after, err := publictls.Decode(b)
+	must(t, err)
+	if after.Sequence != before.Sequence || after.Active.Fingerprint != before.Active.Fingerprint || len(after.Active.Chain) <= len(before.Active.Chain) {
+		t.Fatal("fixture: not the same T and leaf with a longer chain")
+	}
+	if after.ContentID == before.ContentID {
+		t.Fatal("one T and one content ID for two chains")
+	}
+}
+
+// One answer at a time for each edge; another edge does not wait for it.
+func TestPublicTLSLanePerServer(t *testing.T) {
+	f := newFixture(t)
+	second, leaf := f.joined(t, "edge-two", []string{"edge"})
+	f.configureTLS(t, tlsNames, []int64{f.sid, second}, nil)
+	one, two := f.dial(t, true, f.leaf), f.dial(t, true, leaf)
+	if !f.s.claim(f.sid) {
+		t.Fatal("first server claim")
+	}
+	r, b := one.request("GET", tlsPath, "", "")
+	status(t, r, 503, b)
+	if !strings.Contains(string(b), "busy") {
+		t.Fatalf("not busy: %s", b)
+	}
+	two.publicTLS()
+	f.s.release(f.sid)
+	var free atomic.Bool
+	f.s.afterSelect = func() { free.Store(f.s.claim(f.sid)) }
+	one.publicTLS()
+	if free.Load() {
+		t.Fatal("the edge's lane was free while its answer was made")
+	}
+}
+
+// An edge removed after its request was authorized gets no key any more.
+func TestPublicTLSRemovedAfterAuthorization(t *testing.T) {
+	f := newFixture(t)
+	second, leaf := f.joined(t, "edge-two", []string{"edge"})
+	f.configureTLS(t, tlsNames, []int64{f.sid, second}, nil)
+	f.importTLS(t)
+	f.s.afterSelect = func() {
+		_, err := pki.RevokeServer(context.Background(), f.st, f.keys, "edge-two", f.now())
+		must(t, err)
+	}
+	e, b, _ := f.dial(t, true, leaf).publicTLS()
+	if e.State != publictls.StateNotAssigned || bytes.Contains(b, []byte("PRIVATE KEY")) {
+		t.Fatalf("the removed edge got %q", e.State)
 	}
 }
 

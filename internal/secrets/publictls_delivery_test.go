@@ -150,8 +150,12 @@ func TestTLSDeliveryExpiredRenamedChallenge(t *testing.T) {
 	ss.Close(ctx)
 	m, err := publictls.ParseBundle(publictlsfixture.Bundle(t, publictlsfixture.Key(t), renamed.Names, 0), renamed.Names, publictlsfixture.Now)
 	tlsMust(t, err)
-	for _, name := range []string{"tls/edge", "acme/challenge"} {
-		_, err = db.Exec(ctx, `INSERT INTO control_secrets(name,version,public,kek_id,sealed) VALUES($1,9,$2,$3,$4)`, name, m.PublicDER, sl.id[:], sl.seal(name, 9, m.PublicDER, m.KeyDER))
+	// The staged mail key has the same version as the challenge key. It must
+	// never travel in the challenge: that key goes to the public responder.
+	staged, err := publictls.ParseBundle(publictlsfixture.Bundle(t, publictlsfixture.Key(t), renamed.Names, 0), renamed.Names, publictlsfixture.Now)
+	tlsMust(t, err)
+	for name, k := range map[string]*publictls.Material{"tls/edge": staged, "acme/challenge": m} {
+		_, err = db.Exec(ctx, `INSERT INTO control_secrets(name,version,public,kek_id,sealed) VALUES($1,9,$2,$3,$4)`, name, k.PublicDER, sl.id[:], sl.seal(name, 9, k.PublicDER, k.KeyDER))
 		tlsMust(t, err)
 	}
 	der := []byte("synthetic challenge certificate")
