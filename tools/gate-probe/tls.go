@@ -132,20 +132,14 @@ func tlsIdentity(ctx context.Context, s settings, address, identity string, cont
 		if version != tls.VersionTLS13 {
 			return fmt.Errorf("%s %s lacks TLS1.3 handshake: %w", address, identity, e)
 		}
+		prefix := "* OK"
 		if pop {
-			// The POP backend is intentionally absent. A successful TLS handshake
-			// followed by EOF is distinct from an authentication alert or timeout.
-			if line != "" || !errors.Is(e, io.EOF) {
-				return fmt.Errorf("%s POP lacks backend close: %q %w", address, line, e)
-			}
-		} else {
-			prefix := "* OK"
-			if lmtp {
-				prefix = "220"
-			}
-			if e != nil || !strings.HasPrefix(line, prefix) {
-				return fmt.Errorf("%s %s lacks greeting: %q %w", address, identity, line, e)
-			}
+			prefix = "+OK"
+		} else if lmtp {
+			prefix = "220"
+		}
+		if e != nil || !strings.HasPrefix(line, prefix) {
+			return fmt.Errorf("%s %s lacks greeting: %q %w", address, identity, line, e)
 		}
 	} else if line != "" || !remoteIdentityRefusal(e) {
 		return fmt.Errorf("%s %s lacks remote identity refusal: %q %w", address, identity, line, e)

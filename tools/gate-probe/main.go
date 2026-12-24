@@ -15,11 +15,12 @@ import (
 type settings struct {
 	mode, state, store, edge, control, address, network, matrix, phase string
 	count                                                              int
+	pop3, lmtp, spare                                                  int
 }
 
 func main() {
 	var s settings
-	flag.StringVar(&s.mode, "mode", "", "init, publish, matrix, tls, hold, load, protocol")
+	flag.StringVar(&s.mode, "mode", "", "init, publish, matrix, tls, hold, load, protocol, store")
 	flag.StringVar(&s.state, "state", "/state", "synthetic fixture directory")
 	flag.StringVar(&s.store, "store", "/store", "store material directory")
 	flag.StringVar(&s.edge, "edge", "/edge", "edge material directory")
@@ -28,7 +29,10 @@ func main() {
 	flag.StringVar(&s.network, "network", "", "probe network")
 	flag.StringVar(&s.matrix, "matrix", "", "JSON network matrix")
 	flag.StringVar(&s.phase, "phase", "1", "generation, protocol, or load mode")
-	flag.IntVar(&s.count, "count", 192, "load session count")
+	flag.IntVar(&s.count, "count", 200, "load session count (IMAP)")
+	flag.IntVar(&s.pop3, "pop3", 0, "load: further POP3 sessions")
+	flag.IntVar(&s.lmtp, "lmtp", 0, "load: further LMTP sessions")
+	flag.IntVar(&s.spare, "spare", 0, "load: further connections that do not log in")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -62,6 +66,8 @@ func main() {
 		err = checkTLS(ctx, s)
 	case "seed":
 		err = seed(ctx, s)
+	case "store":
+		err = storeProbe(ctx, s)
 	case "protocol":
 		err = protocol(ctx, s)
 	default:

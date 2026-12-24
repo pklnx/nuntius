@@ -4,8 +4,10 @@ Control keeps the certificate for mail TLS, gets it from the ACME issuer or take
 imports from the operator, and answers each edge what to do (pklnx/nuntius#6,
 part 1: pklnx/nuntius#97, part 2: pklnx/nuntius#98). The responder for the CA's
 validations (part 3: pklnx/nuntius#99) and the part of the agent that asks (part 4:
-pklnx/nuntius#100) are there, and the template gives control [its way
-out](#the-way-out) (part 6: pklnx/nuntius#102). How to operate it:
+pklnx/nuntius#100) and hands the certificate to Postfix and Dovecot (part 5:
+pklnx/nuntius#101) are there, and the template gives control [its way
+out](#the-way-out) (part 6: pklnx/nuntius#102). No port offers TLS until
+pklnx/nuntius#5. How to operate it:
 [Public mail certificate](../operations/tls.md).
 
 ## Operator commands
@@ -194,7 +196,8 @@ passed the last T it saw. Each change raises T by one, for example a `tls import
 Delivery has no clock. An expired certificate, or one with the names from before
 a configuration, is still delivered: the challenge that replaces it travels in
 the same answer. Only an import checks dates. A challenge carries its deadline
-and the edge judges it by its own clock.
+and the edge judges it by its own clock. The edge does not let an expired
+certificate replace one that is good by that clock.
 
 ## T and the content ID
 
@@ -220,8 +223,8 @@ the start of `serve`.
 
 An edge reports with `POST /agent/v1/tls-status` what it last accepted, a
 conflict, the state of the challenge and the certificate version that Postfix
-and Dovecot have loaded. A certificate that only reached the edge is not
-reported as applied. Reports change nothing in control.
+and Dovecot have ([agent](agent.md#public-tls-pklnxnuntius100)). A certificate that
+only reached the edge is not reported as applied. Reports change nothing in control.
 
 ## Sealing, transactions and compatibility
 

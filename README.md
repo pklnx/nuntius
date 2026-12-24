@@ -25,6 +25,9 @@ Moving the reference installation from mailcow to Nuntius:
 [docs/operations/mailcow-migration.md](docs/operations/mailcow-migration.md)
 (a skeleton that grows with the milestones).
 
+What is encrypted, quotas and connection limits of stored mail:
+[docs/operations/mail.md](docs/operations/mail.md).
+
 ## Security
 
 Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).

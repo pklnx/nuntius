@@ -33,6 +33,9 @@ type Pointer struct {
 	Set    uint64
 	APIKey string
 	Marker string
+	// server: the set has a server.pem, and nuntius.conf names it. WritePointer
+	// and Digest take it from the set, never from the caller.
+	server bool
 }
 
 // NewAPIKey returns a fresh doveadm API key: 256 random bits in hex. It is
@@ -85,8 +88,10 @@ func (p Pointer) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, p.String
 // render emits the closed template of the role (plan, design 2): global keys
 // only, no filter block, no passdb or userdb; the store's one fixed
 // crypt_global_private_key block. set and marker are rendered as given, so
-// the digest can render them as fixed placeholders.
-func render(r Role, set, key, marker string) []byte {
+// the digest can render them as fixed placeholders. server adds the edge's two
+// lines for the public certificate; whether a port offers TLS at all is
+// dovecot.conf's decision.
+func render(r Role, set, key, marker string, server bool) []byte {
 	dir := Mount(r) + "/sets/" + set + "/"
 	var b bytes.Buffer
 	b.WriteString("# Written by nuntius agent. Closed template; never edit.\n")
@@ -94,6 +99,10 @@ func render(r Role, set, key, marker string) []byte {
 		b.WriteString("ssl_client_cert_file = " + dir + "client.pem\n")
 		b.WriteString("ssl_client_key_file = " + dir + "client.pem\n")
 		b.WriteString("ssl_client_ca_file = " + dir + "trust.pem\n")
+		if server {
+			b.WriteString("ssl_server_cert_file = " + dir + serverName + "\n")
+			b.WriteString("ssl_server_key_file = " + dir + serverName + "\n")
+		}
 	}
 	b.WriteString("doveadm_api_key = " + key + "\n")
 	b.WriteString("login_greeting = Nuntius ready " + marker + " %{env:NUNTIUS_START}\n")
@@ -111,7 +120,7 @@ func (p Pointer) Render() ([]byte, error) {
 	if !p.valid() {
 		return nil, ErrInvalid
 	}
-	return render(p.Role, setName(p.Set), p.APIKey, p.Marker), nil
+	return render(p.Role, setName(p.Set), p.APIKey, p.Marker, p.server), nil
 }
 
 // maxPointer bounds nuntius.conf.
@@ -155,6 +164,7 @@ func ParsePointer(r Role, raw []byte) (Pointer, error) {
 		return Pointer{}, ErrInvalid
 	}
 	p.Set = n
+	p.server = r == Edge && value("ssl_server_cert_file = ") != ""
 	want, err := p.Render()
 	if err != nil || !bytes.Equal(want, raw) {
 		return Pointer{}, ErrInvalid
@@ -194,6 +204,6 @@ func Digest(m Material, p Pointer) (string, error) {
 		field([]byte(f.name))
 		field(f.data)
 	}
-	field(render(p.Role, "0", digestKey, strings.Repeat("0", 32)))
+	field(render(p.Role, "0", digestKey, strings.Repeat("0", 32), len(m.ServerPEM) != 0))
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

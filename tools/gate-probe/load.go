@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -106,20 +105,21 @@ func load(ctx context.Context, s settings) error {
 	for e := range errs {
 		return e
 	}
-	// At the store's configured cap, an extra handshake must be closed.
 	if s.phase == "store" {
-		c, e := connectTLS(ctx, s, s.address, "good", storeTLS)
-		if e == nil {
-			defer c.Close()
-			var b [1]byte
-			n, e := c.Read(b[:])
-			if n > 0 || e == nil {
-				return fmt.Errorf("connection above cap served")
-			}
-			var ne net.Error
-			if errors.As(e, &ne) && ne.Timeout() {
-				return fmt.Errorf("over-cap session timed out instead of closing: %w", e)
-			}
+		// The limits of store Dovecot and the cap of the gate: with every IMAP
+		// session in use a login is refused as temporary and mail still
+		// arrives; then the other services and the last connections of the cap
+		// are taken, and one more is closed.
+		if e := imapFull(ctx, s); e != nil {
+			return e
+		}
+		more, e := fillStore(ctx, s)
+		conns = append(conns, more...)
+		if e != nil {
+			return e
+		}
+		if e := aboveCap(ctx, s); e != nil {
+			return e
 		}
 	}
 	fmt.Printf("READY sessions=%d every_fetch>65536 large_transfers=4 mode=%s\n", len(conns), s.phase)

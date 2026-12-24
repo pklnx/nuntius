@@ -195,34 +195,40 @@ func (v *Volume) WriteSet(seq uint64, m Material, t Trust) error {
 }
 
 // checkSet requires set seq to be complete: exactly its role's files, owned,
-// mode 0440, no temporary file.
-func (v *Volume) checkSet(seq uint64) error {
+// mode 0440, no temporary file. It tells whether the optional server.pem is there.
+func (v *Volume) checkSet(seq uint64) (server bool, _ error) {
 	d, err := v.sets(false)
 	if err != nil {
-		return refused("sets", err)
+		return false, refused("sets", err)
 	}
 	defer func() { _ = d.Close() }()
 	s, err := d.Sub(setName(seq))
 	if err != nil {
-		return refused("set "+setName(seq), err)
+		return false, refused("set "+setName(seq), err)
 	}
 	defer func() { _ = s.Close() }()
 	names := setNames(v.role)
 	if err := s.CheckNames(names); err != nil {
-		return refused("set "+setName(seq)+" entries", err)
+		return false, refused("set "+setName(seq)+" entries", err)
 	}
 	for _, n := range names {
-		if err := s.Check(n, fileMode); err != nil {
-			return refused("set "+setName(seq)+"/"+n, err)
+		err := s.Check(n, fileMode)
+		if n == serverName && errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
+		if err != nil {
+			return false, refused("set "+setName(seq)+"/"+n, err)
+		}
+		server = server || n == serverName
 	}
-	return nil
+	return server, nil
 }
 
 // ReadSet returns the material of a complete set, for the digest of a set
 // already on the volume (rollback, restart).
 func (v *Volume) ReadSet(seq uint64) (Material, error) {
-	if err := v.checkSet(seq); err != nil {
+	server, err := v.checkSet(seq)
+	if err != nil {
 		return Material{}, err
 	}
 	d, err := v.sets(false)
@@ -236,12 +242,12 @@ func (v *Volume) ReadSet(seq uint64) (Material, error) {
 	}
 	defer func() { _ = s.Close() }()
 	m := Material{Role: v.role}
-	out := []*[]byte{&m.ClientPEM, &m.TrustPEM}
-	if v.role == Store {
-		out = []*[]byte{&m.CryptPrivatePEM, &m.CryptPublicPEM}
-	}
+	out := m.fields()
 	for i, n := range setNames(v.role) {
-		b, err := s.Read(n, maxFile, fileMode)
+		if n == serverName && !server {
+			continue
+		}
+		b, err := s.Read(n, fileLimit(n), fileMode)
 		if err != nil {
 			return Material{}, refused("read "+setName(seq)+"/"+n, err)
 		}
@@ -251,16 +257,21 @@ func (v *Volume) ReadSet(seq uint64) (Material, error) {
 }
 
 // WritePointer writes nuntius.conf last (temporary file, fsync, rename,
-// directory fsync), only for a complete set. The rename is the commit point.
+// directory fsync), only for a complete set, and names server.pem if the set has
+// it. The rename is the commit point.
 func (v *Volume) WritePointer(p Pointer) error {
 	if p.Role != v.role {
 		return ErrInvalid
 	}
-	raw, err := p.Render()
-	if err != nil {
+	if !p.valid() {
+		return ErrInvalid
+	}
+	var err error
+	if p.server, err = v.checkSet(p.Set); err != nil {
 		return err
 	}
-	if err := v.checkSet(p.Set); err != nil {
+	raw, err := p.Render()
+	if err != nil {
 		return err
 	}
 	if err := v.dir.Write("nuntius.conf", raw, fileMode); err != nil {

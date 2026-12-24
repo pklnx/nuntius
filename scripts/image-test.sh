@@ -859,7 +859,7 @@ edge_matrix() {
 	marker=nuntius-49-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
 	# Synthetic agent files: doveconf -x reads every referenced file; the
 	# proxy, which would parse them, is not used here.
-	printf 'ssl_client_ca_file = /var/lib/nuntius/edge-dovecot/ca.pem\nssl_client_key_file = /var/lib/nuntius/edge-dovecot/client.key\nssl_client_cert_file = /var/lib/nuntius/edge-dovecot/ca.pem\n' >"$edge_fixture/nuntius.conf"
+	printf 'ssl_client_ca_file = /var/lib/nuntius/edge-dovecot/ca.pem\nssl_client_key_file = /var/lib/nuntius/edge-dovecot/client.key\nssl_client_cert_file = /var/lib/nuntius/edge-dovecot/ca.pem\nssl_server_cert_file = /var/lib/nuntius/edge-dovecot/ca.pem\nssl_server_key_file = /var/lib/nuntius/edge-dovecot/client.key\n' >"$edge_fixture/nuntius.conf"
 	printf 'fixture trust anchor %s\n' "$marker" >"$edge_fixture/ca.pem"
 	printf 'fixture client material %s\n' "$marker" >"$edge_fixture/client.key"
 	echo x >"$edge_fixture/stray"
@@ -967,9 +967,9 @@ edge_matrix() {
 	edge_case 'nuntius.conf present, agent directory 0700' refuse 'agent: agent directory not searchable by the config identity' "agent=$prefix-agent-closed:ro"
 	edge_case 'nuntius.conf unreadable' refuse 'agent: ' "agent=$prefix-agent-noconf:ro"
 	edge_case 'a referenced file unreadable (the CA)' refuse 'agent: doveconf: ' "agent=$prefix-agent-noca:ro"
-	edge_case 'nuntius.conf with a service block' refuse 'agent: nuntius.conf line 4: not a template key' "agent=$prefix-agent-block:ro"
-	edge_case 'nuntius.conf with an include' refuse 'agent: nuntius.conf line 4: not a template key' "agent=$prefix-agent-include:ro"
-	edge_case 'nuntius.conf with another global key' refuse 'agent: nuntius.conf line 4: not a template key' "agent=$prefix-agent-key:ro"
+	edge_case 'nuntius.conf with a service block' refuse 'agent: nuntius.conf line 6: not a template key' "agent=$prefix-agent-block:ro"
+	edge_case 'nuntius.conf with an include' refuse 'agent: nuntius.conf line 6: not a template key' "agent=$prefix-agent-include:ro"
+	edge_case 'nuntius.conf with another global key' refuse 'agent: nuntius.conf line 6: not a template key' "agent=$prefix-agent-key:ro"
 	edge_case 'nuntius.conf with NUL bytes in a comment' refuse 'agent: nuntius.conf contains a NUL byte' "agent=$prefix-agent-nul:ro"
 	edge_case 'nuntius.conf padded past 64 KiB with NUL bytes' refuse 'agent: nuntius.conf larger than 64 KiB' "agent=$prefix-agent-nulpad:ro"
 	# Check 6 sees the agent directory with the config identity: mounted at
