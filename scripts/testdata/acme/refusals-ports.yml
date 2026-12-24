@@ -1,0 +1,7 @@
+# Test 23 only (scripts/compose-acme-test.sh, acme_refusals): Docker picks a
+# free high host port for edge-acme. !override replaces the template's ports.
+services:
+  edge-acme:
+    ports: !override
+      - "${EDGE_IPV4}::443"
+      - "[${EDGE_IPV6}]::443"
