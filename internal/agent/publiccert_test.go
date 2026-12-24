@@ -307,7 +307,8 @@ func TestPublicCertificate72Hours(t *testing.T) {
 }
 
 // Without a later certificate, or with one that is no better now, no session
-// ends: neither before nor after the loaded one expired.
+// ends: neither before nor after the loaded one expired. One that has ended
+// too was good while the agent was off.
 func TestPublicCertificateNothingBetter(t *testing.T) {
 	for name, wanted := range map[string]func(t *testing.T, end time.Time) *publictls.Active{
 		"none":            func(*testing.T, time.Time) *publictls.Active { return nil },
@@ -316,12 +317,19 @@ func TestPublicCertificateNothingBetter(t *testing.T) {
 		"one not yet good": func(t *testing.T, end time.Time) *publictls.Active {
 			return tlsActiveUntil(t, 3, end.Add(400*24*time.Hour))
 		},
+		"one that has ended": func(t *testing.T, end time.Time) *publictls.Active {
+			return tlsActiveUntil(t, 3, end.Add(24*time.Hour))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, pki, _ := publicFixture(t)
 			end := f.now
 			m := f.public(pki, f.loadedEdge, wanted(t, end))
-			for _, at := range []time.Duration{-needExpiry, -time.Hour, time.Hour, 5 * 24 * time.Hour} {
+			looks := []time.Duration{-needExpiry, -time.Hour, time.Hour, 5 * 24 * time.Hour}
+			if name == "one that has ended" {
+				looks = looks[3:] // before its end it is better
+			}
+			for _, at := range looks {
 				f.now = end.Add(at)
 				f.needs.list = pki.needs(t, f.now).list
 				must(t, f.run(m, f.loadedTrust))
@@ -387,6 +395,57 @@ func TestPublicCertificateKickRefusedNoOld(t *testing.T) {
 		if want := map[bool]int{false: 0, true: 1}[old]; f.dc.stops != want || f.dc.reloads != 2-want || len(f.dc.Users()) != 1-want {
 			t.Fatalf("old=%t: stops %d, reloads %d, sessions %v", old, f.dc.stops, f.dc.reloads, f.dc.Users())
 		}
+	}
+}
+
+// The need is over once the certificate is loaded: when anvil restarts right after
+// that reload, nobody knows whether an old session is left, and none is ended for
+// it. Any other need closes all sessions then.
+func TestPublicCertificateNoCloseAfterLoad(t *testing.T) {
+	f, pki, renewed := publicFixture(t)
+	f.now = f.now.Add(-needExpiry)
+	f.once("reload", f.dc.RestartAnvil)
+	must(t, f.run(renewed, f.loadedTrust))
+	f.requireObserved("the renewal")
+	if f.dc.reloads != 2 || !bytes.Equal(f.loadedServer(), renewed.ServerPEM) {
+		t.Fatalf("reloads %d, %+v", f.dc.reloads, f.status())
+	}
+	f.requireStops(pki, renewed, 0)
+}
+
+// A close that had no effect is not made up for once a later kick and reload have
+// loaded the certificate.
+func TestPublicCertificateLostCloseNotRepeated(t *testing.T) {
+	f, pki, renewed := publicFixture(t)
+	f.now = f.now.Add(-needExpiry)
+	f.dc.whoErr, f.dc.stopLost = dovecotapi.ErrTooLarge, true
+	must(t, f.run(renewed, f.loadedTrust))
+	if f.dc.stops != 1 || bytes.Equal(f.loadedServer(), renewed.ServerPEM) {
+		t.Fatalf("fixture: stops %d, %+v", f.dc.stops, f.status())
+	}
+	f.dc.whoErr, f.dc.stopLost = nil, false
+	f.now = f.now.Add(2 * closeSpacing)
+	must(t, f.run(renewed, f.loadedTrust))
+	f.requireObserved("the renewal by kick and reload")
+	if !bytes.Equal(f.loadedServer(), renewed.ServerPEM) {
+		t.Fatalf("not loaded: %+v", f.status())
+	}
+	f.requireStops(pki, renewed, 1)
+}
+
+// requireStops: no more than n forced closes, now and in the next 60 hours.
+func (f *applyFixture) requireStops(pki edgePKI, m dovecotset.Material, n int) {
+	f.t.Helper()
+	for range 30 {
+		if f.dc.stops != n {
+			f.t.Fatalf("%d forced closes, want %d", f.dc.stops, n)
+		}
+		f.now = f.now.Add(2 * time.Hour)
+		f.needs.list = pki.needs(f.t, f.now).list
+		must(f.t, f.run(m, f.loadedTrust))
+	}
+	if f.dc.stops != n {
+		f.t.Fatalf("%d forced closes, want %d", f.dc.stops, n)
 	}
 }
 
@@ -480,5 +539,68 @@ func TestPublicCertificateWaitingHealth(t *testing.T) {
 	w.pass0(nil)
 	if c := w.row("edge-dovecot", "dovecot"); !c.Healthy || c.SHA256 == first.SHA256 || len(w.dc[EdgeDovecot].Users()) != 0 {
 		t.Fatalf("loaded: %+v", c)
+	}
+}
+
+// publicCandidate is a publication's candidate of an edge that holds public.
+func publicCandidate(t *testing.T, now time.Time, public *publictls.Active) *candidate {
+	t.Helper()
+	pki := newEdgePKI(t, now)
+	leaf := issueTest(t, "edge-dovecot", pki.client, now)
+	return &candidate{edgeLeaf: leaf.cert, edgeKey: leaf.key, public: public, routes: []byte("{}"),
+		trust: []heldTrust{{Name: "service", Anchor: pki.service.cert.Raw}, {Name: "store-client", Anchor: pki.client.cert.Raw, List: pki.list(t, now)}}}
+}
+
+// The 72-hour rule judges the leaf of the certificate that the edge holds. The
+// other tests of the rule set the need input by hand; this one shows that a real
+// candidate carries it.
+func TestPublicCertificateInNeedInput(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	public := tlsActiveUntil(t, 1, now.Add(30*24*time.Hour))
+	c := publicCandidate(t, now, public)
+	must(t, c.buildEdgeSet(now))
+	if string(c.edgeSet.ServerPEM) != public.Key+public.Chain {
+		t.Fatal("server.pem is not the key, then the chain")
+	}
+	if s := c.edgeNeeds.server; s == nil || sum(s.Raw) != public.Fingerprint {
+		t.Fatal("the need input does not name the leaf of the public certificate")
+	}
+	c = publicCandidate(t, now, nil)
+	must(t, c.buildEdgeSet(now))
+	if c.edgeNeeds.server != nil || len(c.edgeSet.ServerPEM) != 0 {
+		t.Fatal("a public certificate from nowhere")
+	}
+}
+
+// The largest certificate that control delivers fits into every file of the edge:
+// a smaller limit in one of them would refuse the whole publication.
+func TestPublicCertificateLargest(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	var public *publictls.Active
+	for padding := 23500; public == nil && padding > 20000; padding -= 100 {
+		m, e := publictls.ParseBundle(publictlsfixture.BundleWithLeaf(t, publictlsfixture.Key(t), tlsTestNames, padding, now, nil), tlsTestNames, now)
+		if e != nil {
+			continue
+		}
+		if a := publictls.NewActive(m, 1); a.Check() == nil {
+			public = a
+		}
+	}
+	if public == nil || len(public.Chain) < publictls.MaxChain-512 {
+		t.Fatal("fixture: no certificate near the limit")
+	}
+	c := publicCandidate(t, now, public)
+	must(t, c.buildEdgeSet(now))
+	f := newApplyFixture(t, EdgeDovecot)
+	f.now = now
+	f.first(*c.edgeSet, c.edgeTrust)
+	if got := f.loadedServer(); string(got) != public.Key+public.Chain {
+		t.Fatalf("server.pem reads back with %d bytes", len(got))
+	}
+	must(t, (&Agent{postfixFiles: postfixFiles}).buildPostfixSet(c))
+	raw, e := json.Marshal(tlsRecord{Version: 1, DeploymentID: strings.Repeat("ab", 16), ServerID: 1, Sequence: 1, State: publictls.StateCertificate, Certificate: public, CertificateSequence: 1})
+	must(t, e)
+	if len(c.postfixSet) != 1 || len(raw) > maxPublicTLSFile {
+		t.Fatalf("%d Postfix files, a record of %d bytes", len(c.postfixSet), len(raw))
 	}
 }
