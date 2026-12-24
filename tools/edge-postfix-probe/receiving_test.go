@@ -27,7 +27,7 @@ type receiving struct {
 	prefix, net4, net6              string
 	probe, fixture                  string
 	nuntius, postfix                string
-	mainCF, masterCF                string
+	mainCF, masterCF, tls           string
 	edge, post, dove, client, other string
 }
 
@@ -68,7 +68,7 @@ func (r *receiving) startPostfix(name, spool string) {
 	args := []string{"create", "--pull", "never", "--name", name, "--network", r.prefix + "-private", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "SETUID", "--cap-add", "SETGID", "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "512",
 		"--tmpfs", "/var/spool/postfix:rw,nosuid,size=" + spool, "-v", r.mainCF + ":/etc/postfix/main.cf:ro", "-v", r.masterCF + ":/etc/postfix/master.cf:ro",
-		"-v", r.probe + ":/probe:ro", "-v", r.prefix + "-maps:/run/nuntius-edge-maps:ro", "-e", "NUNTIUS_HEALTH_ADDR=" + r.net4 + ".2.10"}
+		"-v", r.probe + ":/probe:ro", "-v", r.prefix + "-maps:/run/nuntius-edge-maps:ro", "-v", r.tls + ":/var/lib/nuntius/postfix:ro", "-e", "NUNTIUS_HEALTH_ADDR=" + r.net4 + ".2.10"}
 	args = append(args, "--ip", r.net4+".2.10", "--ip6", r.net6+":2::10", r.postfix)
 	r.must(args...)
 	r.remove(name)
@@ -179,6 +179,10 @@ func newReceiving(t *testing.T) *receiving {
 	if err := os.Chmod(dir, 0o755); err != nil { // #nosec G302 -- public configuration
 		t.Fatal(err)
 	}
+	r.tls = filepath.Join(dir, "tls")
+	if err := os.Mkdir(r.tls, 0o755); err != nil { // #nosec G301 -- the test's own certificate
+		t.Fatal(err)
+	}
 	r.productionConfig(dir)
 
 	for i, name := range []string{"-private", "-public"} {
@@ -210,7 +214,7 @@ func newReceiving(t *testing.T) *receiving {
 		"--user", "65532:65532", "--group-add", "2525", "--group-add", "2526", "-v", edge+":/nuntius:ro", "-v", r.fixture+":/fixture-probe:ro", "-v", r.prefix+"-replica:/var/lib/nuntius-edge:ro",
 		"-v", r.prefix+"-auth:/run/nuntius-edge-auth", "-v", r.prefix+"-maps:/run/nuntius-edge-maps", "-v", r.prefix+"-status:/run/nuntius-edge-status", "--entrypoint", "/nuntius", r.nuntius, "edge", "--edge-gate-ip", "172.30.1.2")
 	r.remove(r.edge)
-	r.startPostfix(r.post, "6g")
+	r.startPostfix(r.post, "10g")
 	return r
 }
 
@@ -256,7 +260,7 @@ func TestReceiving(t *testing.T) {
 	})
 	step("a full disk", func(t *testing.T) {
 		r.must("rm", "-f", "-v", r.post)
-		for spool, want := range map[string]string{"4g": "452 4.3.1 ", "6g": "250 2.1.0 "} {
+		for spool, want := range map[string]string{"7g": "452 4.3.1 ", "10g": "250 2.1.0 "} {
 			name := r.post + "-" + spool
 			r.startPostfix(name, spool)
 			if got := last(r.talk(r.client, addresses[0], []string{"EHLO client.example.test", "MAIL FROM:<outside@sender.test>"})[0]); !strings.HasPrefix(got, want) {
@@ -460,9 +464,9 @@ func (r *receiving) burst() {
 }
 
 // holder keeps n connections of one container open; the returned function ends them.
-func (r *receiving) holder(client, address string, n int) (greetings []string, release func()) {
+func (r *receiving) holder(client, address string, n int, more ...string) (greetings []string, release func()) {
 	r.t.Helper()
-	cmd := exec.Command("docker", "exec", "-i", client, "/probe", "-mode", "hold", "-addr", address, "-n", strconv.Itoa(n))
+	cmd := exec.Command("docker", append([]string{"exec", "-i", client, "/probe", "-mode", "hold", "-addr", address, "-n", strconv.Itoa(n)}, more...)...) // #nosec G204 -- the test's own arguments
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		r.t.Fatal(err)

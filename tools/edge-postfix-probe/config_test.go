@@ -35,7 +35,7 @@ func number(t *testing.T, text, pattern string) int {
 // than one file and must fit together (pklnx/nuntius#5).
 func TestReceivingNumbers(t *testing.T) {
 	compose, master := file(t, "docker-compose.yml"), file(t, "deploy/edge/postfix/master.cf")
-	connections := number(t, master, `(?m)^smtp +inet .* (\d+) +smtpd$`)
+	connections := number(t, master, `(?m)^smtp +inet .* (\d+) +smtpd$`) + number(t, master, `(?m)^submissions +inet .* (\d+) +smtpd$`) + number(t, master, `(?m)^submission +inet .* (\d+) +smtpd$`)
 	deliveries := number(t, master, `(?m)^lmtp +unix .* (\d+) +lmtp$`)
 	if n := number(t, compose, `(?m)^ +lmtp_destination_concurrency_limit = (\d+)$`); n != deliveries {
 		t.Errorf("main.cf allows %d deliveries at once, master.cf %d", n, deliveries)

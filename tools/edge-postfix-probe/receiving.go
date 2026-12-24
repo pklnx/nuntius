@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,14 +16,16 @@ import (
 	"time"
 )
 
-// The two modes of the receiving test (receiving_test.go), which runs the
-// production main.cf and master.cf. Both use only the test's own networks.
+// The modes of the tests with the production main.cf and master.cf
+// (receiving_test.go, submission_test.go). They use only the test's networks.
 
 // talk runs SMTP sessions one after another: sessions is a JSON list of lists of
 // commands. It prints a JSON list with the replies of each session, the greeting
 // first; a reply is "code text", lines joined by "|". A command "=<n>" writes n
-// bytes of text without reading a reply. A closed connection ends a session with
-// the reply "closed".
+// bytes of text without reading a reply, and "?<file>" waits until the file is
+// there. A closed connection ends a session with
+// the reply "closed". After STARTTLS, and before the greeting of port 465, there
+// is one more reply, "tls <serial number>" of the server's certificate.
 func talk(ctx context.Context, address, sessions string) error {
 	var in [][]string
 	if err := json.Unmarshal([]byte(sessions), &in); err != nil {
@@ -38,6 +41,16 @@ func talk(ctx context.Context, address, sessions string) error {
 			_ = c.SetDeadline(d)
 		}
 		r := textproto.NewReader(bufio.NewReader(io.LimitReader(c, 64<<10)))
+		secure := func() bool {
+			t := tls.Client(c, &tls.Config{InsecureSkipVerify: true}) // #nosec G402 -- the test compares the serial number
+			if t.HandshakeContext(ctx) != nil {
+				out[i] = append(out[i], "closed")
+				return false
+			}
+			c, r = t, textproto.NewReader(bufio.NewReader(io.LimitReader(t, 64<<10)))
+			out[i] = append(out[i], "tls "+t.ConnectionState().PeerCertificates[0].SerialNumber.String())
+			return true
+		}
 		read := func() bool {
 			code, msg, err := r.ReadResponse(0)
 			if err != nil && code == 0 {
@@ -47,7 +60,8 @@ func talk(ctx context.Context, address, sessions string) error {
 			out[i] = append(out[i], fmt.Sprintf("%d %s", code, strings.ReplaceAll(msg, "\n", "|")))
 			return true
 		}
-		ok := read()
+		ok := !strings.HasSuffix(address, ":465") || secure()
+		ok = ok && read()
 		for _, line := range commands {
 			if !ok {
 				break
@@ -57,10 +71,22 @@ func talk(ctx context.Context, address, sessions string) error {
 				_, _ = io.WriteString(c, "Subject: test\r\n\r\n"+strings.Repeat(strings.Repeat("x", 70)+"\r\n", n/72+1))
 				continue
 			}
+			if file, wait := strings.CutPrefix(line, "?"); wait {
+				for ctx.Err() == nil {
+					if _, err := os.Stat(file); err == nil {
+						break
+					}
+					time.Sleep(50 * time.Millisecond)
+				}
+				continue
+			}
 			if _, err := io.WriteString(c, line+"\r\n"); err != nil {
 				break
 			}
 			ok = read()
+			if line == "STARTTLS" && ok && strings.HasPrefix(out[i][len(out[i])-1], "220 ") {
+				ok = secure()
+			}
 		}
 		_ = c.Close()
 	}
@@ -68,8 +94,8 @@ func talk(ctx context.Context, address, sessions string) error {
 }
 
 // hold opens n connections, prints one line per greeting ("-" without one after
-// the wait) and keeps them open until its input ends.
-func hold(address string, n int, wait time.Duration) error {
+// the wait) and keeps them open until its input ends. With secure each has TLS.
+func hold(address string, n int, wait time.Duration, secure bool) error {
 	for range n {
 		c, err := net.DialTimeout("tcp", address, 5*time.Second)
 		if err != nil {
@@ -77,9 +103,28 @@ func hold(address string, n int, wait time.Duration) error {
 		}
 		defer func() { _ = c.Close() }()
 		_ = c.SetReadDeadline(time.Now().Add(wait))
-		line, err := bufio.NewReader(c).ReadString('\n')
+		peer := tls.Client(c, &tls.Config{InsecureSkipVerify: true}) // #nosec G402 -- only holds a connection
+		if strings.HasSuffix(address, ":465") {
+			c = peer
+		}
+		r := bufio.NewReader(c)
+		line, err := r.ReadString('\n')
 		if err != nil {
 			line = "-"
+		} else if secure && c != peer {
+			_, _ = io.WriteString(c, "EHLO client.example.test\r\n")
+			for more := "250-"; strings.HasPrefix(more, "250-"); {
+				if more, err = r.ReadString('\n'); err != nil {
+					return err
+				}
+			}
+			_, _ = io.WriteString(c, "STARTTLS\r\n")
+			if _, err = r.ReadString('\n'); err != nil {
+				return err
+			}
+			if err = peer.HandshakeContext(context.Background()); err != nil {
+				return err
+			}
 		}
 		fmt.Println(strings.TrimSpace(line))
 	}

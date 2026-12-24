@@ -14,10 +14,9 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 # Fixed ids, created before the package would pick its own (Debian picked
 # uid 100; coordinator decision C7): postfix 10025, postdrop 10026, and
 # 2525 (named nuntius-auth for history), the group of nuntius-edge's map
-# socket, which only Postfix gets (pklnx/nuntius#35). Edge Dovecot's auth
-# socket has its own group 2526 (nuntius-edge-auth, held there only by the
-# auth workers, pklnx/nuntius#49); a socket between Dovecot and Postfix
-# (pklnx/nuntius#5) must not reuse 2525, or edge Dovecot would reach the maps.
+# and SASL sockets, which only Postfix gets (pklnx/nuntius#35, #5). Edge
+# Dovecot's auth socket has its own group 2526 (nuntius-edge-auth, held there
+# only by the auth workers, pklnx/nuntius#49).
 RUN --network=none groupadd --system --gid 2525 nuntius-auth \
  && groupadd --system --gid 10025 postfix \
  && groupadd --system --gid 10026 postdrop \

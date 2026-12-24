@@ -33,11 +33,12 @@ func main() {
 	address := flag.String("addr", "", "address and port of the modes talk, hold and lmtp")
 	count := flag.Int("n", 1, "connections of the mode hold")
 	wait := flag.Duration("wait", 10*time.Second, "longest wait for a greeting in the mode hold")
+	secure := flag.Bool("tls", false, "the mode hold: with TLS")
 	flag.Parse()
 	var err error
 	switch *mode {
 	case "hold":
-		err = hold(*address, *count, *wait)
+		err = hold(*address, *count, *wait, *secure)
 	case "lmtp":
 		err = lmtp(context.Background(), *address)
 	case "talk":
