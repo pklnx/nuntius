@@ -614,6 +614,12 @@ auth-client burst without and with a warm-up, and auth-worker
   it by about 14–20 MB per generation), so the figures err high. Once the generation is old,
   every login process it keeps must hold a session (`who`) and it must keep
   at least 10 (g0 keeps 10–11); either miss fails the step.
+- **The load is not repeated with the agent** (pklnx/nuntius#45). Part 8 of the plan
+  asks for M2 and M2-CPU again with reloads that the agent drives. The probe already
+  sends the agent's sequence (kick, then reload) under the full load of 512 sessions,
+  and the agent adds no load of its own to Dovecot. `scripts/dovecot-apply-test.sh`
+  checks instead that after the agent's own reloads both Dovecots stay at or below
+  90 % of their memory and pids limits, with no out-of-memory and no pids event.
 - **Wrong and missing key** are checked for an HTTP 401, not for any non-200
   outcome: a timeout is not a refusal. The `Connection: close` variants run
   last in M4, before the restart, because they block the API.

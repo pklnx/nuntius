@@ -102,7 +102,7 @@ if grep -Eq '^(panic: |fatal error: |goroutine [0-9]+ \[)' <<<"$out"; then
 fi
 
 # 4. Dovecot reads nuntius's hash, and nuntius takes Dovecot's.
-docker compose exec -T store-dovecot doveadm pw -l | grep -qw ARGON2ID ||
+grep -qw ARGON2ID <<<"$(docker compose exec -T store-dovecot doveadm pw -l)" ||
 	fail "doveadm pw -l lists no ARGON2ID in the store's Dovecot"
 hash=$(psql_q "SELECT m.password_hash FROM mailboxes m JOIN domains d ON d.id = m.domain_id
 	WHERE d.name = 'example.org' AND m.local_part = 'alice'")
