@@ -517,10 +517,11 @@ type TLSReporter struct {
 // tlsAhead is the server whose report this database cannot explain, if any: it
 // has seen a higher T, or other content under the same T. Only an older copy of
 // the database makes that possible. The report and T are of one snapshot, so a
-// write after s was read is no such case.
+// write after s was read is no such case. With assigned only the edges that this
+// database gives the certificate count.
 func tlsAhead(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
-}, s TLSState) (r TLSReporter, _ error) {
+}, s TLSState, assigned bool) (r TLSReporter, _ error) {
 	if s.Profile == nil {
 		return r, nil
 	}
@@ -530,7 +531,8 @@ func tlsAhead(ctx context.Context, q interface {
 	}
 	err = q.QueryRow(ctx, `SELECT s.server_id,v.name,s.tls_sequence FROM public_tls_profile p CROSS JOIN public_tls_status s JOIN servers v ON v.id=s.server_id
  WHERE v.removed_at IS NULL AND (s.tls_sequence>p.tls_sequence OR s.tls_sequence=p.tls_sequence AND p.tls_sequence=$1 AND s.content_id<>$2)
- ORDER BY s.tls_sequence DESC,s.server_id LIMIT 1`, s.Profile.Sequence, content).Scan(&r.ID, &r.Name, &r.Sequence)
+ AND (NOT $3 OR EXISTS(SELECT 1 FROM public_tls_edge e WHERE e.server_id=v.id AND e.dropped_at IS NULL))
+ ORDER BY s.tls_sequence DESC,s.server_id LIMIT 1`, s.Profile.Sequence, content, assigned).Scan(&r.ID, &r.Name, &r.Sequence)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, nil
 	}
@@ -540,7 +542,7 @@ func tlsAhead(ctx context.Context, q interface {
 // TLSAhead is the server with the highest report that this database cannot
 // explain, if any. RaiseTLSAfterRestore ends it.
 func (ss *SecretsSession) TLSAhead(ctx context.Context, s TLSState) (TLSReporter, error) {
-	return tlsAhead(ctx, ss.conn, s)
+	return tlsAhead(ctx, ss.conn, s, false)
 }
 
 // RaiseTLSAfterRestore sets T above every T that an edge has reported, if one is
@@ -553,7 +555,7 @@ func (ss *SecretsSession) RaiseTLSAfterRestore(ctx context.Context, expected TLS
 			return publictls.ErrInvalid
 		}
 		r.From, r.To = expected.Profile.Sequence, expected.Profile.Sequence
-		edge, err := tlsAhead(ctx, tx, expected)
+		edge, err := tlsAhead(ctx, tx, expected, false)
 		if err != nil || edge.ID == 0 {
 			return err
 		}

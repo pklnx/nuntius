@@ -3,7 +3,10 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"errors"
+	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,10 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pklnx/nuntius/internal/acmeclient"
 	"github.com/pklnx/nuntius/internal/publictls"
 	"github.com/pklnx/nuntius/internal/secrets"
 	"github.com/pklnx/nuntius/internal/store"
 	"github.com/pklnx/nuntius/internal/testfixtures/publictlsfixture"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // everyTable runs do for each table of control's database in one transaction,
@@ -330,5 +335,213 @@ func TestPublicTLSVersionNamesOneCertificate(t *testing.T) {
 		if strings.Join(got, " ") != step.want {
 			t.Fatalf("answer %d: versions %v, want %s", i+1, got, step.want)
 		}
+	}
+}
+
+// oldIssuer is the ACME issuer of a restored control. An order is a signal, and it
+// gets no further.
+type oldIssuer struct {
+	secrets.TLSIssuer
+	orders chan struct{}
+}
+
+func (oldIssuer) Terms(context.Context) (string, error) { return "https://terms.example.test/v1", nil }
+func (oldIssuer) Register(context.Context, *ecdsa.PrivateKey, string, string) (string, error) {
+	return "https://acme-v02.api.letsencrypt.org/acme/acct/1", nil
+}
+func (i oldIssuer) NewOrder(ctx context.Context, _ acmeclient.Account, _ []string) (*acmeclient.Order, string, error) {
+	select {
+	case i.orders <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return nil, "", ctx.Err()
+}
+
+// lineSignal gives each line that holds text to found.
+type lineSignal struct {
+	text  string
+	found chan string
+}
+
+func (l lineSignal) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(l.text)) {
+		select {
+		case l.found <- string(p):
+		default:
+		}
+	}
+	return len(p), nil
+}
+
+// An old copy of control in the mode acme, with its worker running and a
+// certificate that is due, which nobody gave a word: T stays, and the services keep
+// the newer certificate. After the word the worker starts.
+func TestPublicTLSOldCopyWithWorker(t *testing.T) {
+	f := newProducerFixture(t)
+	f.cfg.Volumes[EdgeACME] = ownDir(t)
+	f.provision()
+	issuer := oldIssuer{orders: make(chan struct{}, 1)}
+	f.sec.Issuer = issuer
+	configure := func(mode string) {
+		t.Helper()
+		c := secrets.TLSConfiguration{Mode: mode, Names: tlsTestNames, Edges: []int64{f.a.id.state.ServerID}}
+		if mode == "acme" {
+			c.AgreeTerms, _ = issuer.Terms(f.ctx)
+		}
+		must(t, secrets.ConfigureTLS(f.ctx, f.st, f.sec, c))
+	}
+	imported := func() {
+		t.Helper()
+		must(t, secrets.ImportTLS(f.ctx, f.st, f.sec, publictlsfixture.BundleAt(t, publictlsfixture.Key(t), tlsTestNames, 0, f.clock.Now())))
+	}
+	pass := func() {
+		t.Helper()
+		if e := f.a.Reconcile(f.ctx); e != nil && !errors.Is(e, ErrNotReady) && !errors.Is(e, ErrControlRollback) {
+			t.Fatal(e)
+		}
+	}
+	served := func() string {
+		t.Helper()
+		raw, e := os.ReadFile(filepath.Join(f.cfg.Volumes[Postfix], "tls.pem"))
+		must(t, e)
+		return sum(raw)
+	}
+	sequence := func() int64 {
+		t.Helper()
+		d, e := f.st.TLSDelivery(f.ctx, f.a.id.state.ServerID)
+		must(t, e)
+		return d.State.Profile.Sequence
+	}
+	// work runs the worker until one of its signals.
+	work := func(found chan string) (line string, ordered bool) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(f.ctx)
+		done := make(chan struct{})
+		w := &secrets.TLSWorker{Store: f.st, Keyring: f.kr, Issuer: issuer, Log: slog.New(slog.NewTextHandler(lineSignal{"not renewed until", found}, nil))}
+		go func() { defer close(done); w.Run(ctx) }()
+		defer func() { cancel(); <-done }()
+		select {
+		case line = <-found:
+		case <-issuer.orders:
+			ordered = true
+		case <-time.After(testwait.Limit(t)):
+			t.Fatal("the worker does nothing")
+		}
+		return line, ordered
+	}
+	configure("imported")
+	imported()
+	pass()
+	configure("acme")
+	pass()
+	f.backup()
+	imported()
+	for i := range 3 {
+		_, e := f.st.CreateGroup(f.ctx, "lost-"+strconv.Itoa(i))
+		must(t, e)
+		f.publish()
+	}
+	pass()
+	newer := served()
+	f.restore()
+	_, e := f.p.Publish(f.ctx, f.clock.Now())
+	must(t, e)
+	before := sequence()
+	pass() // the edge reports that it is ahead
+	if line, ordered := work(make(chan string, 1)); ordered || !strings.Contains(line, "refuses this control") {
+		t.Fatalf("the old copy orders a certificate: %q", line)
+	}
+	pass()
+	if sequence() != before || served() != newer {
+		t.Fatalf("T went from %d to %d, services changed: %t", before, sequence(), served() != newer)
+	}
+	_, e = secrets.RaiseTLSAfterRestore(f.ctx, f.st, f.sec)
+	must(t, e)
+	if line, ordered := work(make(chan string, 1)); !ordered {
+		t.Fatalf("the worker does not go on after the operator's word: %q", line)
+	}
+	pass()
+	if served() == newer {
+		t.Fatal("the edge does not follow after the operator's word")
+	}
+}
+
+// When the certificate may go to the services without a publication, and when not.
+func TestHeldCertificateStepGuards(t *testing.T) {
+	f := newProducerFixture(t)
+	f.cfg.Volumes[EdgeACME] = ownDir(t)
+	f.provision()
+	f.dc[EdgeDovecot].Start()
+	must(t, secrets.ConfigureTLS(f.ctx, f.st, f.sec, secrets.TLSConfiguration{Mode: "imported", Names: tlsTestNames, Edges: []int64{f.a.id.state.ServerID}}))
+	imported := func() {
+		t.Helper()
+		must(t, secrets.ImportTLS(f.ctx, f.st, f.sec, publictlsfixture.BundleAt(t, publictlsfixture.Key(t), tlsTestNames, 0, f.clock.Now())))
+	}
+	// files are the certificates that Postfix and Dovecot read, "" for none.
+	files := func() (out [2]string) {
+		t.Helper()
+		set := strconv.FormatUint(f.a.journal.State().Dovecot[EdgeDovecot].Set, 10)
+		for i, path := range []string{filepath.Join(f.cfg.Volumes[Postfix], "tls.pem"), filepath.Join(f.cfg.Volumes[EdgeDovecot], "sets", set, "server.pem")} {
+			if raw, e := os.ReadFile(path); e == nil {
+				out[i] = sum(raw)
+			} else if !errors.Is(e, os.ErrNotExist) {
+				t.Fatal(e)
+			}
+		}
+		return out
+	}
+	imported()
+	for range 3 {
+		if e := f.a.Reconcile(f.ctx); e != nil && !errors.Is(e, ErrNotReady) {
+			t.Fatal(e)
+		}
+		f.clock.seconds.Add(120)
+	}
+	old := files()
+	imported()
+	must(t, f.a.publicTLSPass(f.ctx)) // the edge holds the new one, the services do not
+	want := sum((&candidate{public: f.a.tls.record.Certificate}).serverPEM())
+	if old[0] == "" || old[0] != old[1] || old[0] == want {
+		t.Fatalf("fixture: services have %v, the edge holds %s", old, want)
+	}
+	a, step := f.a, func() error { return f.a.heldCertificateStep(f.ctx) }
+	pass := func() error { return a.Reconcile(f.ctx) }
+	record, state, roles, trust, dial := a.tls.record, a.journal.state, a.cfg.Roles, a.id.state.Trust, a.transport.dial
+	for _, c := range []struct {
+		name string
+		set  func()
+		run  func() error
+		want error
+	}{
+		{"no answer yet", func() { a.tls.record = tlsRecord{} }, step, nil},
+		{"open publication", func() { a.journal.state.PendingGeneration = state.HighestGeneration + 1 }, step, nil},
+		{"no publication yet", func() { a.journal.state.HighestGeneration = 0 }, step, nil},
+		{"control not reached", func() {
+			a.transport.dial = func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("down") }
+		}, pass, errTransport},
+		{"another recovery error", func() { a.id.state.Trust = []heldTrust{{Name: "service"}} }, pass, ErrRecovery},
+		{"not an edge", func() { a.cfg.Roles = []string{"store"} }, step, nil},
+	} {
+		c.set()
+		e := c.run()
+		a.tls.record, a.journal.state, a.cfg.Roles, a.id.state.Trust, a.transport.dial = record, state, roles, trust, dial
+		if !errors.Is(e, c.want) || errors.Is(e, ErrControlRollback) {
+			t.Errorf("%s: %v, want %v", c.name, e, c.want)
+		}
+		if got := files(); got != old {
+			t.Fatalf("%s: the services have %v, want %v", c.name, got, old)
+		}
+	}
+	// Nothing in the way but a foreign file in Postfix's volume: Dovecot takes it.
+	a.journal.state.HighestGeneration += 100
+	foreign := filepath.Join(f.cfg.Volumes[Postfix], "foreign")
+	must(t, os.WriteFile(foreign, nil, 0o400))
+	if e := pass(); !errors.Is(e, ErrControlRollback) || files() != [2]string{old[0], want} {
+		t.Fatalf("with a foreign file: %v, services have %v", e, files())
+	}
+	must(t, os.Remove(foreign))
+	if e := pass(); !errors.Is(e, ErrControlRollback) || files() != [2]string{want, want} {
+		t.Fatalf("without: %v, services have %v", e, files())
 	}
 }

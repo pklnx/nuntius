@@ -248,7 +248,7 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 		return e
 	}
 	e := a.publicationPass(ctx)
-	if errors.Is(e, ErrControlRollback) && slices.Contains(a.cfg.Roles, "edge") {
+	if errors.Is(e, ErrControlRollback) {
 		// Still the end of this agent; the next start goes on.
 		e = errors.Join(e, a.heldCertificateStep(ctx))
 	}

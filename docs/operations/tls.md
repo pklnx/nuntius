@@ -148,7 +148,8 @@ certificate, and `serve` logs nothing about it.
 `attention edge …` names an edge that refuses this control. After a restore, see
 [Restore a backup](#restore-a-backup). Without a restore, an old copy of control is
 running, or the report of that server is false: then `nuntius server remove` with its
-name ends it.
+name ends it. As long as such an edge is in `edges`, nuntius orders no certificate, and
+an open order rests. It goes on within a minute after that.
 
 `edge … waiting: certificate_version … is not in use yet in: …` says that Postfix or
 Dovecot of this edge still has another certificate. That is normal for a few minutes
@@ -267,7 +268,9 @@ no renewal works. `./nuntius tls status` then begins with a line `attention edge
 refuses this control`, and `--check` exits 1. To end it:
 
 1. Make sure that this control is the one you want. The refusal protects the edges
-   from an old copy that was started by mistake.
+   from an old copy that was started by mistake. Such a copy orders no certificate as
+   long as an edge is ahead. But a command on it, such as `tls configure`, `tls import`
+   or step 5, can make the edges follow it: do not run one there.
 2. A server that you removed since the backup is in the list again, and as an edge it
    would get the key. Remove it again now, with `./nuntius server
    remove` and its name.
@@ -282,7 +285,7 @@ refuses this control`, and `--check` exits 1. To end it:
      step 5. Do steps 5 and 6 without a pause, then run `./nuntius tls renew --new-key`
      at once. The edges use the old key until the new certificate is there. If they
      must not, close the mail ports in the firewall before step 5, but not port 443,
-     and open them when step 8 is done.
+     and open them again only when step 8 is done for every edge.
 
    **Has the key leaked that the edges use now?** Import a new certificate, or use
    `--new-key` after step 5, in the same way.
@@ -301,11 +304,13 @@ refuses this control`, and `--check` exits 1. To end it:
    `--drop-edge`. A `--drop-edge` before step 5 has no effect on an edge that is ahead.
 7. With Let's Encrypt, a try that failed in the meantime can make the worker wait for
    up to a day (`retry_at`). `./nuntius tls renew` makes the next try due now.
-8. Wait until `./nuntius tls status` shows no line `edge … waiting` any more. **Until
+8. Wait until `./nuntius tls status` shows no line `edge … waiting` for any edge. **Until
    then, the services named there still use another certificate and its key.** It takes
    a few minutes, because an agent that logs `control_rollback` restarts for every try.
    Dovecot also waits until its old sessions have ended, which can take days. To have
-   it at once, restart edge Dovecot; that ends every session.
+   it at once, restart edge Dovecot; that ends every session. If you closed the mail
+   ports in step 4, open them only when the line is gone for **every** edge and
+   `certificate_version` is that of the new certificate.
 
 The numbers in `postfix_version` and `dovecot_version` count again from the backup.
 As long as an edge shows a `conflict`, its numbers are those from before the restore,

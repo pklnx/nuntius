@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/pklnx/nuntius/internal/agentprotocol"
@@ -19,6 +20,9 @@ import (
 // certificate and the trust anchor stay those of the loaded set, and the revoked
 // serials are those of the lists that the edge holds.
 func (a *Agent) heldCertificateStep(ctx context.Context) error {
+	if !slices.Contains(a.cfg.Roles, "edge") {
+		return nil
+	}
 	s := a.journal.State()
 	// Without an answer nothing says that there is no certificate.
 	if a.tls.record.ContentID == "" || s.HighestGeneration == 0 || s.PendingGeneration != 0 {

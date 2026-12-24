@@ -270,13 +270,15 @@ func (x *tlsWorld) state() store.TLSState { x.t.Helper(); return tlsState(x.t, x
 // answer lets the edges report that they serve the open challenge.
 func (x *tlsWorld) answer() {
 	x.t.Helper()
+	_, err := x.db.Exec(x.t.Context(), `UPDATE public_tls_status SET observed_at=$1 WHERE server_id=ANY($2)`, x.clock, x.edges)
+	tlsMust(x.t, err)
 	ch, err := x.state().Challenge()
 	tlsMust(x.t, err)
 	if ch == nil {
 		return
 	}
 	for _, id := range x.edges {
-		_, err := x.db.Exec(x.t.Context(), `INSERT INTO public_tls_status(server_id,tls_sequence,state,conflict,challenge,challenge_epoch,challenge_id,observed_at) VALUES($1,0,'unknown','','ready',$2,$3,now()) ON CONFLICT(server_id) DO UPDATE SET challenge='ready',challenge_epoch=excluded.challenge_epoch,challenge_id=excluded.challenge_id`, id, ch.Epoch, ch.ID())
+		_, err := x.db.Exec(x.t.Context(), `INSERT INTO public_tls_status(server_id,tls_sequence,state,conflict,challenge,challenge_epoch,challenge_id,observed_at) VALUES($1,0,'unknown','','ready',$2,$3,$4) ON CONFLICT(server_id) DO UPDATE SET challenge='ready',challenge_epoch=excluded.challenge_epoch,challenge_id=excluded.challenge_id`, id, ch.Epoch, ch.ID(), x.clock)
 		tlsMust(x.t, err)
 	}
 }
@@ -941,6 +943,94 @@ func TestCheckTLS(t *testing.T) {
 	tlsMust(t, err)
 	check(ErrTLSUnhealthy)
 	check(ErrTLSBehind)
+}
+
+// An old copy of control does not raise T by itself: while an assigned edge is
+// ahead, no order starts and an open one rests, over the whole renewal time and
+// past the end of the certificate. After the operator's word it goes on at once.
+func TestTLSWorkerRestsBehindAnEdge(t *testing.T) {
+	report := func(x *tlsWorld, id, sequence int64) {
+		t.Helper()
+		_, err := x.db.Exec(t.Context(), `INSERT INTO public_tls_status(server_id,tls_sequence,content_id,state,conflict,challenge,observed_at) VALUES($1,$2,repeat('a',64),'certificate','control_rollback','none',$3)
+			ON CONFLICT(server_id) DO UPDATE SET tls_sequence=excluded.tls_sequence,content_id=excluded.content_id,challenge='none',challenge_epoch=NULL,challenge_id=NULL,observed_at=excluded.observed_at`, id, sequence, x.clock)
+		tlsMust(t, err)
+	}
+	for _, open := range []bool{false, true} {
+		for _, end := range []string{"after-restore", "server remove"} {
+			t.Run(fmt.Sprintf("open=%t/%s", open, end), func(t *testing.T) {
+				x := newTLSWorld(t)
+				_, err := x.db.Exec(t.Context(), `INSERT INTO servers(id,name,roles,joined_at) OVERRIDING SYSTEM VALUE VALUES(104,'tls-false','{edge}',now())`)
+				tlsMust(t, err)
+				cfg := acmeConfig()
+				cfg.Edges = []int64{101, 104}
+				x.edges = cfg.Edges
+				tlsMust(t, ConfigureTLS(t.Context(), x.st, x.c, cfg))
+				x.until(time.Hour, func() bool { return x.active() == 1 })
+				if open {
+					x.edges = nil // the edges report, but do not answer the challenge
+					x.clock = *x.state().Profile.NextDue
+					_, err := x.db.Exec(t.Context(), `UPDATE public_tls_status SET observed_at=$1`, x.clock)
+					tlsMust(t, err)
+					x.until(time.Minute, func() bool { ch, _ := x.state().Challenge(); return ch != nil })
+				}
+				before, calls := x.state(), x.ca.calls
+				report(x, 104, before.Profile.Sequence+3)
+				x.edges = nil
+				last := before.Certificate.NotAfter.Add(day)
+				for n := 0; x.clock.Before(last); n++ {
+					tlsMust(t, x.step(t.Context()))
+					if n%5 == 0 { // more minutes of the same day add nothing
+						x.clock = x.clock.Add(6 * time.Hour)
+						report(x, 104, before.Profile.Sequence+3)
+					}
+				}
+				after := x.state()
+				if after.Profile.Sequence != before.Profile.Sequence || x.ca.calls != calls || (after.Order != nil) != open || after.Profile.RetryAt != nil {
+					t.Fatalf("T went from %d to %d, %d requests, order %t, retry %v", before.Profile.Sequence, after.Profile.Sequence, x.ca.calls-calls, after.Order != nil, after.Profile.RetryAt)
+				}
+				if n := strings.Count(x.log.String(), "not renewed until this is solved"); n != 1 || !strings.Contains(x.log.String(), "edge 104 (tls-false) refuses this control") {
+					t.Fatalf("%d lines say why the worker rests:\n%s", n, x.log.String())
+				}
+				x.edges = []int64{101, 104}
+				if end == "after-restore" {
+					_, err := RaiseTLSAfterRestore(t.Context(), x.st, x.c)
+					tlsMust(t, err)
+				} else {
+					x.edges = []int64{101}
+					_, err := x.db.Exec(t.Context(), `DELETE FROM public_tls_edge WHERE server_id=104`)
+					tlsMust(t, err)
+					_, err = x.db.Exec(t.Context(), `UPDATE servers SET removed_at=now() WHERE id=104`)
+					tlsMust(t, err)
+				}
+				x.until(time.Hour, func() bool { return x.active() == 2 })
+			})
+		}
+	}
+}
+
+// A server that gets no certificate cannot stop the renewal with its report.
+func TestTLSWorkerIgnoresOtherReports(t *testing.T) {
+	x := newTLSWorld(t)
+	_, err := x.db.Exec(t.Context(), `INSERT INTO servers(id,name,roles,joined_at) OVERRIDING SYSTEM VALUE VALUES(104,'tls-false','{edge}',now())`)
+	tlsMust(t, err)
+	_, err = x.db.Exec(t.Context(), `INSERT INTO public_tls_status(server_id,tls_sequence,content_id,state,conflict,challenge,observed_at) VALUES(104,900,repeat('a',64),'unknown','','none',now())`)
+	tlsMust(t, err)
+	x.until(time.Hour, func() bool { return x.active() == 1 })
+}
+
+// A copy of control that no edge reaches any more does not raise T either.
+func TestTLSWorkerSilentEdges(t *testing.T) {
+	x := newTLSWorld(t)
+	x.until(time.Hour, func() bool { return x.active() == 1 })
+	before := x.state().Profile.Sequence
+	x.edges = nil
+	x.until(80*day, func() bool { return x.clock.After(x.state().Certificate.NotAfter.Add(-15 * day)) })
+	p := x.state().Profile
+	if p.Sequence != before || p.LastError == nil || *p.LastError != "challenge_not_ready" {
+		t.Fatalf("T went from %d to %d, last error %v", before, p.Sequence, p.LastError)
+	}
+	x.edges = []int64{101}
+	x.until(2*day, func() bool { return x.active() == 2 })
 }
 
 // One worker at a time, and Run ends with its context.

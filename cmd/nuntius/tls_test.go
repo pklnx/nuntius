@@ -106,10 +106,10 @@ func TestTLSActualCLI(t *testing.T) {
 	if out, e := run("tls", "after-restore"); e != nil || !strings.HasPrefix(out, "nothing changed: ") {
 		t.Fatal("after-restore without a newer report", e, out)
 	}
-	if _, e := db.Exec(ctx, `INSERT INTO public_tls_status(server_id,tls_sequence,content_id,state,conflict,challenge,observed_at) VALUES(102,40,repeat('a',64),'unknown','control_rollback','none',now())`); e != nil {
+	if _, e := db.Exec(ctx, `INSERT INTO public_tls_status(server_id,tls_sequence,content_id,state,conflict,challenge,postfix_version,dovecot_version,observed_at) VALUES(102,40,repeat('a',64),'certificate','','none',1,1,now())`); e != nil {
 		t.Fatal(e)
 	}
-	if out, e := run("tls", "status", "--check"); !errors.Is(e, secrets.ErrTLSBehind) || errors.Is(e, secrets.ErrTLSUnhealthy) || !strings.HasPrefix(out, "attention edge 102 (cli-second) refuses this control: ") || !strings.Contains(out, "`server remove cli-second`") {
+	if out, e := run("tls", "status", "--check"); !errors.Is(e, secrets.ErrTLSBehind) || errors.Is(e, secrets.ErrTLSUnhealthy) || !strings.HasPrefix(out, "attention edge 102 (cli-second) refuses this control: ") || !strings.Contains(out, "`server remove cli-second`") || !strings.Contains(out, "edge 102 waiting: ") {
 		t.Fatal("status does not say that an edge is ahead", e, out)
 	}
 	// Another writer is faster: the command reads again, and does not fail.

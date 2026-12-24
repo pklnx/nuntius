@@ -928,7 +928,9 @@ agent, but first brings the held certificate to both services
 (`heldCertificateStep`). It takes nothing from the refused publication: G is the
 journal's, and Dovecot's set is the loaded one with only `server.pem` changed, checked
 against the trust that the edge holds. The rules for old sessions stay the same. The
-certificate has its own protection, T: an old copy of control does not get past it. The
+certificate has its own protection, T. An old copy of control gets past it only when
+an operator changes something on it: its ACME worker does not raise T while an edge is
+ahead ([public TLS](public-tls.md#the-acme-worker)). The
 step is left out while an interrupted publication is open (`PendingGeneration`).
 It helps only as long as the edge reaches control: once the held revocation lists have
 run out (7 days), a control whose lists have lower numbers is refused as well.

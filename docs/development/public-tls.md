@@ -151,6 +151,14 @@ result is dropped.
 - **Edges**: the issuer may ask any edge, so all must report the challenge as
   ready, for up to 10 minutes. If no certificate is valid, or less than a quarter
   of its lifetime is left, the ready edges are enough, once in 24 hours.
+- **An edge that is ahead** ([T](#t-and-the-content-id)) stops all of this. Each try
+  puts a challenge out and takes it back, which raises T twice, so an old copy of
+  control would pass the edges' T by itself within days. While an assigned edge is
+  ahead, no order starts, an open one rests, and one WARN says why. No wait is set, so
+  the worker goes on within a minute after `tls after-restore`, `server remove` or a
+  drop. Servers that get no certificate from this control do not count. For the same
+  reason no challenge goes out when assigned edges have reported before, but none in
+  the last 10 minutes: that is `challenge_not_ready`.
 - **A refused chain** (it does not match the key, the names or a limit) is dropped
   and downloaded again every hour. After the 56 hours a new order is allowed, so no
   operator is needed. A chain that is not valid *yet* is kept until it is.
@@ -218,6 +226,9 @@ says it ([Restore a backup](../operations/tls.md#restore-a-backup)). Only then
 assign or drop edges: a drop made before stays without effect on an edge whose
 certificate has a higher T. An import before it is fine: the edge then goes straight
 to that certificate.
+
+Without an operator, T rises only through the ACME worker, which rests while an edge is
+ahead, and by one when `serve` starts with a new version of the content ID's formula.
 
 Control does say it: `tls status` begins with `attention edge …` and `--check` fails
 while a server that is not removed is ahead in this sense.
