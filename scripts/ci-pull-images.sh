@@ -8,7 +8,8 @@
 # - the Dockerfile's `# syntax=` frontend and its FROM images (flags such as
 #   --platform and the AS name dropped; a FROM that names an earlier stage,
 #   such as `FROM build AS test`, is skipped);
-# - every `image:` in docker-compose.yml without a variable (an image with a
+# - every `image:` in docker-compose.yml and in tools/acme-probe/docker-compose.yml
+#   (Pebble, a test image) without a variable (an image with a
 #   variable, ${MAIL_ARCHIVE_IMAGE:-…}, is the one Compose builds).
 # It fails when it finds no image or a FROM it cannot read (a variable, a line
 # continuation), so a new Dockerfile form does not slip by silently.
@@ -70,7 +71,7 @@ compose_images() {
 			gsub(/["\047]/, "", image)
 			if (image != "" && image !~ /\$/) print image
 		}
-	' "$repo/docker-compose.yml"
+	' "$repo/docker-compose.yml" "$repo/tools/acme-probe/docker-compose.yml"
 }
 
 # Separate substitutions, so a failing parse stops the script (set -e).
@@ -78,7 +79,7 @@ from_dockerfile=$(dockerfile_images)
 from_compose=$(compose_images)
 images=$(printf '%s\n%s\n' "$from_dockerfile" "$from_compose" | awk 'NF && !seen[$0]++')
 if [ -z "$images" ]; then
-	echo "no images found in the Dockerfile and docker-compose.yml" >&2
+	echo "no images found in the Dockerfile and the Compose files" >&2
 	exit 1
 fi
 

@@ -145,9 +145,15 @@ func (g *Gate) Status() Status {
 	return s
 }
 
-// StatusHandler has a separate two-request admission budget. The Unix server
-// supplies the raw connection cap and absolute deadlines.
+// StatusHandler answers with the gate's Status.
 func (g *Gate) StatusHandler() http.Handler {
+	return StatusHandler(func() any { return g.Status() })
+}
+
+// StatusHandler answers GET /status with status() as JSON, and nothing else. It
+// has a separate two-request admission budget. The Unix server supplies the raw
+// connection cap and absolute deadlines.
+func StatusHandler(status func() any) http.Handler {
 	active := make(chan struct{}, 2)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -163,7 +169,7 @@ func (g *Gate) StatusHandler() http.Handler {
 			http.Error(w, "busy", http.StatusServiceUnavailable)
 			return
 		}
-		b, err := json.Marshal(g.Status())
+		b, err := json.Marshal(status())
 		if err != nil || len(b) > MaxStatusBytes {
 			http.Error(w, "status_refused", http.StatusServiceUnavailable)
 			return

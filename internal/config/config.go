@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strconv"
 )
 
@@ -30,6 +31,10 @@ const (
 	// CD34), default DefaultControlGateDir: serve writes bundle.pem and
 	// generation there.
 	EnvControlGateDir = "NUNTIUS_CONTROL_GATE_DIR"
+	// EnvACMEResolver is the IP address of the validating resolver that knows
+	// the ACME issuer (pklnx/nuntius#98). Without it ACME is off: serve starts
+	// no worker, and no command reaches the issuer.
+	EnvACMEResolver = "NUNTIUS_ACME_RESOLVER"
 )
 
 // Defaults.
@@ -54,6 +59,7 @@ type Config struct {
 	ControlGateDir      string
 	MeshPrefixes        string
 	EdgePrivatePrefixes string
+	ACMEResolver        string
 }
 
 // Load reads the configuration with getenv (os.Getenv outside tests) and
@@ -70,6 +76,7 @@ func Load(getenv func(string) string) Config {
 		ControlGateDir:      getenv(EnvControlGateDir),
 		MeshPrefixes:        getenv("NUNTIUS_MESH_PREFIXES"),
 		EdgePrivatePrefixes: getenv("NUNTIUS_EDGE_PRIVATE_PREFIXES"),
+		ACMEResolver:        getenv(EnvACMEResolver),
 	}
 	if c.KEKFile == "" {
 		c.KEKFile = DefaultKEKFile
@@ -93,6 +100,19 @@ func (c Config) RequireDatabaseURL() (string, error) {
 		return "", errors.New(EnvDatabaseURL + " is not set: it must hold the PostgreSQL URL")
 	}
 	return c.DatabaseURL, nil
+}
+
+// ACMEResolverAddress is the parsed EnvACMEResolver, the zero address when it is
+// not set.
+func (c Config) ACMEResolverAddress() (netip.Addr, error) {
+	if c.ACMEResolver == "" {
+		return netip.Addr{}, nil
+	}
+	a, err := netip.ParseAddr(c.ACMEResolver)
+	if err != nil {
+		return netip.Addr{}, errors.New(EnvACMEResolver + " must be an IP address")
+	}
+	return a, nil
 }
 
 // CheckListen checks that addr is a host:port listen address with a

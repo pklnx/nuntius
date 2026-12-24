@@ -34,8 +34,9 @@ RUN --network=none CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
       /out/lib/agent-token /out/lib/agent-proof /out/lib/edge-replica \
       /out/lib/store-gate /out/lib/edge-gate /out/lib/postfix \
       /out/lib/store-gate-status /out/lib/edge-gate-status \
+      /out/lib/edge-acme \
       /out/dovecot/store-dovecot /out/dovecot/edge-dovecot \
- && mkdir -p /out/edge-replica /out/edge-auth /out/edge-maps /out/edge-status
+ && mkdir -p /out/edge-replica /out/edge-auth /out/edge-maps /out/edge-status /out/acme-status
 
 # distroless static, nonroot (65532): no shell, no package manager.
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
@@ -63,6 +64,9 @@ COPY --from=build --chown=65532:65532 --chmod=0700 /out/edge-replica /var/lib/nu
 COPY --from=build --chown=65532:2526 --chmod=0750 /out/edge-auth /run/nuntius-edge-auth
 COPY --from=build --chown=65532:2525 --chmod=0750 /out/edge-maps /run/nuntius-edge-maps
 COPY --from=build --chown=65532:65532 --chmod=0700 /out/edge-status /run/nuntius-edge-status
+# The ACME responder's status socket (public-tls.md): 65532 0700, like the
+# challenge's volume /var/lib/nuntius/edge-acme above.
+COPY --from=build --chown=65532:65532 --chmod=0700 /out/acme-status /run/nuntius-acme-status
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/nuntius"]
 CMD ["serve"]

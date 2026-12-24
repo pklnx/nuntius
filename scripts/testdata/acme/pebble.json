@@ -1,0 +1,12 @@
+{
+  "pebble": {
+    "listenAddress": "0.0.0.0:14000",
+    "managementListenAddress": "127.0.0.1:15000",
+    "certificate": "/w/pebble.pem",
+    "privateKey": "/w/pebble.key",
+    "httpPort": 80,
+    "tlsPort": 443,
+    "keyAlgorithm": "ecdsa",
+    "profiles": {"default": {"description": "90 days", "validityPeriod": 7776000}}
+  }
+}

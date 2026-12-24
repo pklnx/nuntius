@@ -1,0 +1,2 @@
+. 3600000 NS ns.example.net.
+ns.example.net. 3600000 A 10.254.98.53

@@ -1,0 +1,586 @@
+package acmeresponder
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/publictls"
+	"github.com/pklnx/nuntius/internal/testfixtures/acmefixture"
+	"github.com/pklnx/nuntius/internal/testwait"
+)
+
+const mail = "mail.example.org"
+
+// harness runs a responder whose clock, looks and listeners the test drives.
+type harness struct {
+	t      *testing.T
+	r      *Responder
+	dir    string
+	status string
+	looks  chan time.Time
+	log    bytes.Buffer // read only after stop
+	stop   func()
+
+	mu     sync.Mutex
+	now    time.Time
+	asked  []string
+	addrs  []string
+	bind   func(address string) error
+	number uint64
+
+	active, most int
+	changed      testwait.Signal
+}
+
+func privateDir(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("", "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(d) })
+	return d
+}
+
+// start runs a responder that gives a connection an hour, so that only what a
+// test does ends one.
+func start(t *testing.T) *harness { t.Helper(); return startWith(t, time.Hour) }
+
+func startWith(t *testing.T, timeout time.Duration) *harness {
+	t.Helper()
+	h := &harness{t: t, dir: privateDir(t), status: privateDir(t), looks: make(chan time.Time), now: time.Date(2026, 12, 24, 11, 0, 0, 0, time.UTC)}
+	cfg := Config{
+		Listen:    []netip.Addr{netip.MustParseAddr("172.29.3.20"), netip.MustParseAddr("fd7c:3b9e:5a21:3::20")},
+		Published: []netip.Addr{netip.MustParseAddr("192.0.2.10")},
+		Dir:       h.dir, StatusDir: h.status,
+	}
+	r, err := New(cfg, Options{Log: slog.New(slog.NewTextHandler(&h.log, nil)), Now: h.clock, Looks: h.looks, Listen: h.listen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.timeout = timeout
+	h.r = r
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	h.stop = sync.OnceFunc(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Run: %v", err)
+			}
+		case <-time.After(testwait.Limit(t)):
+			t.Error("Run does not end")
+		}
+	})
+	t.Cleanup(h.stop)
+	h.look()
+	return h
+}
+
+func (h *harness) clock() time.Time { h.mu.Lock(); defer h.mu.Unlock(); return h.now }
+func (h *harness) set(now time.Time) {
+	h.mu.Lock()
+	h.now = now
+	h.mu.Unlock()
+}
+
+// listen opens a loopback port in place of the address asked for.
+func (h *harness) listen(ctx context.Context, address string) (net.Listener, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.asked = append(h.asked, address)
+	if h.bind != nil {
+		if err := h.bind(address); err != nil {
+			return nil, err
+		}
+	}
+	l, err := new(net.ListenConfig).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	h.addrs = append(h.addrs, l.Addr().String())
+	return countedListener{l, h}, nil
+}
+
+// look makes the responder look and returns after that look: Run takes the
+// second value only when the first is done.
+func (h *harness) look() Status {
+	h.t.Helper()
+	for range 2 {
+		select {
+		case h.looks <- time.Time{}:
+		case <-time.After(testwait.Limit(h.t)):
+			h.t.Fatal("the responder does not look")
+		}
+	}
+	return h.r.Status()
+}
+
+func (h *harness) want(listening bool, refusal string) Status {
+	h.t.Helper()
+	s := h.look()
+	if s.Listening != listening || s.RefusalCode != refusal {
+		h.t.Fatalf("status %+v, want listening=%v, refusal %q", s, listening, refusal)
+	}
+	for i, a := range h.open() {
+		c, err := net.DialTimeout("tcp", a, testwait.Limit(h.t))
+		if err == nil {
+			_ = c.Close()
+		}
+		if latest := i >= len(h.open())-2; (err == nil) != (listening && latest) {
+			h.t.Fatalf("port %s: %v, want open=%v", a, err, listening && latest)
+		}
+	}
+	return s
+}
+
+func (h *harness) open() []string { h.mu.Lock(); defer h.mu.Unlock(); return slices.Clone(h.addrs) }
+
+func (h *harness) address() string { a := h.open(); return a[len(a)-1] }
+
+// write publishes as the agent does: the challenge first, generation last.
+// A nil challenge removes the file.
+func (h *harness) write(b []byte) {
+	h.t.Helper()
+	d, err := privatefile.Open(h.dir)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+	if b == nil {
+		err = d.Remove(publictls.ChallengeFile, 0o400)
+	} else {
+		err = d.Write(publictls.ChallengeFile, b, 0o400)
+	}
+	h.number++
+	if err == nil {
+		err = d.Write(gatebundle.GenerationFile, []byte(strconv.FormatUint(h.number, 10)+"\n"), 0o444)
+	}
+	if err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *harness) challenge(epoch int64, expires time.Time, names ...string) ([]byte, string) {
+	h.t.Helper()
+	c, err := acmefixture.Challenge(names, epoch, expires)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	b, err := publictls.EncodeChallenge(c)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return b, c.ID()
+}
+
+// dial does one handshake. cert says whether the server sent a certificate.
+func (h *harness) dial(name string, protocols ...string) (state tls.ConnectionState, cert bool, err error) {
+	h.t.Helper()
+	d := &net.Dialer{Timeout: testwait.Limit(h.t)}
+	c, err := tls.DialWithDialer(d, "tcp", h.address(), &tls.Config{ServerName: name, NextProtos: protocols, InsecureSkipVerify: true, //nolint:gosec // the certificate itself is compared
+		VerifyConnection: func(tls.ConnectionState) error { cert = true; return nil }})
+	if err != nil {
+		return state, cert, err
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(testwait.Limit(h.t)))
+	if n, err := c.Read(make([]byte, 1)); n != 0 || err == nil {
+		h.t.Fatalf("the responder sent application data (%d, %v)", n, err)
+	}
+	return c.ConnectionState(), cert, nil
+}
+
+// Without a challenge nothing listens, and every way a challenge ends closes
+// the port again.
+func TestListensOnlyWithChallenge(t *testing.T) {
+	h := start(t)
+	expires := h.clock().Add(50 * time.Minute)
+	if s := h.want(false, RefusalWaiting); s.Epoch != 0 || s.ChallengeID != "" {
+		t.Fatalf("empty volume: %+v", s)
+	}
+	if len(h.asked) != 0 {
+		t.Fatalf("listened on %v without a challenge", h.asked)
+	}
+	b, id := h.challenge(3, expires, mail)
+	h.write(b)
+	s := h.want(true, "")
+	if s.Epoch != 3 || s.ChallengeID != id || s.ExpiresAt != expires.Format(time.RFC3339) {
+		t.Fatalf("status %+v, want epoch 3 and challenge %s", s, id)
+	}
+	if want := []string{"172.29.3.20:443", "[fd7c:3b9e:5a21:3::20]:443"}; !slices.Equal(h.asked, want) {
+		t.Fatalf("listens on %v, want exactly %v", h.asked, want)
+	}
+	// The same challenge again does not interrupt a validation.
+	h.write(b)
+	h.want(true, "")
+	if len(h.asked) != 2 {
+		t.Fatal("the same challenge opened the port again")
+	}
+	// Removed by the agent.
+	h.write(nil)
+	h.want(false, RefusalWaiting)
+	// Another challenge, then a wiped volume.
+	b, id = h.challenge(4, expires, mail)
+	h.write(b)
+	if s := h.want(true, ""); s.ChallengeID != id {
+		t.Fatalf("status names %s, want %s", s.ChallengeID, id)
+	}
+	for _, f := range []string{publictls.ChallengeFile, gatebundle.GenerationFile} {
+		if err := os.Remove(filepath.Join(h.dir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.want(false, RefusalWaiting)
+	// The end of the process.
+	h.write(b)
+	h.want(true, "")
+	h.stop()
+	if s := h.r.Status(); s.Listening || s.RefusalCode != RefusalStopped {
+		t.Fatalf("after the end: %+v", s)
+	}
+	if c, err := net.Dial("tcp", h.address()); err == nil {
+		_ = c.Close()
+		t.Fatal("the port is open after the end")
+	}
+}
+
+func TestDeadline(t *testing.T) {
+	h := start(t)
+	begin := h.clock()
+	expires := begin.Add(50 * time.Minute)
+	b, id := h.challenge(1, expires, mail)
+	h.write(b)
+	h.want(true, "")
+	if _, _, err := h.dial(mail, publictls.ACMEProtocol); err != nil {
+		t.Fatal(err)
+	}
+	// Past the deadline and before the next look: already refused.
+	h.set(expires)
+	if _, cert, err := h.dial(mail, publictls.ACMEProtocol); err == nil || cert {
+		t.Fatal("answered after the deadline")
+	}
+	if s := h.want(false, RefusalExpired); s.ChallengeID != id {
+		t.Fatalf("the expired challenge is not named: %+v", s)
+	}
+	// A clock that is behind does not keep the port open for longer than an hour.
+	h.set(begin)
+	b, _ = h.challenge(2, begin.Add(5*time.Hour), mail)
+	h.write(b)
+	h.want(true, "")
+	h.set(begin.Add(MaxOpen - time.Second))
+	h.want(true, "")
+	h.set(begin.Add(MaxOpen))
+	h.want(false, RefusalExpired)
+	// The same challenge under a new generation is not younger.
+	h.write(b)
+	h.want(false, RefusalExpired)
+}
+
+func TestVolumeRefusals(t *testing.T) {
+	h := start(t)
+	good, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
+	path := filepath.Join(h.dir, publictls.ChallengeFile)
+	for _, c := range []struct {
+		name          string
+		spoil, repair func() error
+	}{
+		{"garbage", func() error { h.write([]byte("{}")); return nil }, func() error { return nil }},
+		{"readable by others", func() error { h.write(good); return os.Chmod(path, 0o444) }, func() error { return os.Chmod(path, 0o400) }},
+		{"a symlink", func() error {
+			h.write(good)
+			return errors.Join(os.Rename(path, path+".real"), os.Symlink(path+".real", path))
+		}, func() error { return os.Rename(path+".real", path) }},
+		{"open directory", func() error { h.write(good); return os.Chmod(h.dir, 0o755) }, func() error { return os.Chmod(h.dir, 0o700) }},
+		{"no generation number", func() error {
+			g := filepath.Join(h.dir, gatebundle.GenerationFile)
+			return errors.Join(os.Remove(g), os.WriteFile(g, []byte("x\n"), 0o444), os.Chmod(g, 0o444))
+		}, func() error { return nil }},
+	} {
+		// From a good challenge, so that the refusal has to close the port.
+		b, _ := h.challenge(int64(h.number)+1, h.clock().Add(time.Minute), mail)
+		h.write(b)
+		h.want(true, "")
+		if err := c.spoil(); err != nil {
+			t.Fatal(err)
+		}
+		if s := h.look(); s.Listening || s.RefusalCode != RefusalChallenge || s.ChallengeID != "" {
+			t.Errorf("%s: %+v", c.name, s)
+		}
+		if err := c.repair(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Nothing but a validation gets a certificate.
+func TestHandshakes(t *testing.T) {
+	h := start(t)
+	b, _ := h.challenge(1, h.clock().Add(time.Minute), "imap.example.org", mail)
+	h.write(b)
+	h.want(true, "")
+	c, _, err := publictls.DecodeChallenge(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.look() // the port probes of want are done or counted later
+	for _, v := range c.Certificates {
+		for _, name := range []string{v.Name, strings.ToUpper(v.Name)} {
+			state, _, err := h.dial(name, publictls.ACMEProtocol)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			got := acmefixture.Certificate(v.Name, state.PeerCertificates[0].Raw)
+			if state.NegotiatedProtocol != publictls.ACMEProtocol || len(state.PeerCertificates) != 1 || got != v {
+				t.Fatalf("%s: protocol %q, %d certificates, or not its own", name, state.NegotiatedProtocol, len(state.PeerCertificates))
+			}
+		}
+	}
+	for what, a := range map[string]struct {
+		name      string
+		protocols []string
+	}{
+		"no ALPN":                   {mail, nil},
+		"h2":                        {mail, []string{"h2"}},
+		"h2 and http/1.1":           {mail, []string{"h2", "http/1.1"}},
+		"acme-tls/1 and h2":         {mail, []string{publictls.ACMEProtocol, "h2"}},
+		"h2 and acme-tls/1":         {mail, []string{"h2", publictls.ACMEProtocol}},
+		"acme-tls/1 twice":          {mail, []string{publictls.ACMEProtocol, publictls.ACMEProtocol}},
+		"a name without challenge":  {"smtp.example.org", []string{publictls.ACMEProtocol}},
+		"a name under the name":     {"a." + mail, []string{publictls.ACMEProtocol}},
+		"no name (an address)":      {"192.0.2.10", []string{publictls.ACMEProtocol}},
+		"no name and no ALPN":       {"192.0.2.10", nil},
+		"other name, two protocols": {"smtp.example.org", []string{publictls.ACMEProtocol, "h2"}},
+	} {
+		if _, cert, err := h.dial(a.name, a.protocols...); err == nil || cert {
+			t.Errorf("%s: certificate %v, error %v; want a refusal without a certificate", what, cert, err)
+		}
+	}
+	h.stop()
+	if s := h.r.Status(); s.Counters.Answered != 4 || s.Counters.Refused < 11 {
+		t.Errorf("counters %+v, want 4 answered and at least 11 refused", s.Counters)
+	}
+	// One line for the opened port and one for the end, none for a connection.
+	log := h.log.String()
+	if n := strings.Count(log, "\n"); n != 2 || strings.Contains(log, "PRIVATE") || strings.Contains(log, "127.0.0.1") {
+		t.Errorf("want two lines and nothing of a connection, got %d:\n%s", n, log)
+	}
+}
+
+// countedListener counts the connections that are accepted and not closed.
+type countedListener struct {
+	net.Listener
+	h *harness
+}
+
+type countedConn struct {
+	net.Conn
+	closed func()
+}
+
+func (c *countedConn) Close() error { defer c.closed(); return c.Conn.Close() }
+
+func (l countedListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	add := func(n int) {
+		l.h.mu.Lock()
+		l.h.active += n
+		l.h.most = max(l.h.most, l.h.active)
+		l.h.mu.Unlock()
+		l.h.changed.Notify()
+	}
+	add(1)
+	return &countedConn{Conn: c, closed: sync.OnceFunc(func() { add(-1) })}, nil
+}
+
+// At most 64 connections are open at once; the others wait. The end of the
+// challenge closes them all.
+func TestConnectionBounds(t *testing.T) {
+	h := start(t)
+	b, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
+	h.write(b)
+	h.look()
+	var conns []net.Conn
+	for range maxConns + 8 {
+		c, err := net.Dial("tcp", h.address())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		conns = append(conns, c)
+	}
+	active := func(n int) func() bool {
+		return func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.active == n }
+	}
+	// The other address holds one place while it waits for a connection.
+	testwait.Until(t, &h.changed, "63 open connections", active(maxConns-1))
+	h.write(nil)
+	h.want(false, RefusalWaiting)
+	testwait.Until(t, &h.changed, "no open connection", active(0))
+	for i, c := range conns {
+		_ = c.SetReadDeadline(time.Now().Add(testwait.Limit(t)))
+		if _, err := io.ReadAll(c); errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("connection %d is open after the challenge", i)
+		}
+	}
+	h.stop()
+	if h.most > maxConns {
+		t.Fatalf("%d connections were open at once, more than %d", h.most, maxConns)
+	}
+}
+
+// A silent client is cut off by the connection's own deadline.
+func TestSilentClientIsClosed(t *testing.T) {
+	h := startWith(t, connTimeout)
+	b, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
+	h.write(b)
+	h.look()
+	c, err := net.Dial("tcp", h.address())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetReadDeadline(time.Now().Add(testwait.Limit(t)))
+	if n, err := io.Copy(io.Discard, c); n != 0 || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a silent client got %d bytes, %v", n, err)
+	}
+}
+
+// All addresses or none, retried at every look, and only then unhealthy.
+func TestBindFailureAndHealth(t *testing.T) {
+	h := start(t)
+	check := func(want bool) {
+		t.Helper()
+		if err := CheckHealth(t.Context(), h.status); (err == nil) != want {
+			t.Fatalf("health: %v, want healthy=%v", err, want)
+		}
+	}
+	h.want(false, RefusalWaiting)
+	check(true)
+	h.mu.Lock()
+	h.bind = func(a string) error {
+		if strings.HasPrefix(a, "[") {
+			return errors.New("no IPv6")
+		}
+		return nil
+	}
+	h.mu.Unlock()
+	b, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
+	h.write(b)
+	if s := h.look(); s.Listening || s.RefusalCode != RefusalNotListening {
+		t.Fatalf("status %+v", s)
+	}
+	for _, a := range h.open() {
+		if c, err := net.Dial("tcp", a); err == nil {
+			_ = c.Close()
+			t.Fatal("one address listens alone")
+		}
+	}
+	check(false)
+	h.mu.Lock()
+	h.bind = nil
+	h.mu.Unlock()
+	h.want(true, "")
+	check(true)
+	h.stop()
+	check(false)
+}
+
+func TestStatusIsClosedAndHasNoKey(t *testing.T) {
+	h := start(t)
+	b, id := h.challenge(9, h.clock().Add(time.Minute), mail)
+	h.write(b)
+	h.look()
+	got, err := json.Marshal(h.r.Status())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"schema":1,"listening":true,"order_epoch":9,"challenge_id":"` + id + `","expires_at":"2026-12-24T11:01:00Z","refusal_code":"","counters":{"answered":0,"refused":0}}`
+	if string(got) != want {
+		t.Fatalf("status %s\nwant   %s", got, want)
+	}
+}
+
+func TestAddresses(t *testing.T) {
+	for _, bad := range [][]string{
+		nil, {""}, {"edge.example.org"}, {"192.0.2.10:443"},
+		{"0.0.0.0"}, {"0.1.2.3"}, {"::"}, {"0:0::0"}, {"::1"}, {"::ffff:0.0.0.0"}, {"::ffff:192.0.2.10"}, {"::0.0.0.0"},
+		{"255.255.255.255"}, {"224.0.0.1"}, {"ff02::1"}, {"fe80::1%eth0"},
+		{"192.0.2.10", "192.0.2.11"}, {"2001:db8::1", "2001:db8::2"}, {"192.0.2.10", "::"},
+	} {
+		if _, err := ParseAddrs("listen", bad); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+	addrs, err := ParseAddrs("listen", []string{"192.0.2.10", "2001:db8::10"})
+	if err != nil || len(addrs) != 2 {
+		t.Fatal(addrs, err)
+	}
+	good := Config{Listen: addrs, Published: addrs, Dir: "/a", StatusDir: "/b"}
+	if err := good.Check(); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*Config){
+		"no listen address":    func(c *Config) { c.Listen = nil },
+		"no published address": func(c *Config) { c.Published = nil },
+		"published wildcard":   func(c *Config) { c.Published = []netip.Addr{netip.IPv4Unspecified()} },
+		"listen wildcard":      func(c *Config) { c.Listen = []netip.Addr{netip.IPv6Unspecified()} },
+		"zero address":         func(c *Config) { c.Listen = []netip.Addr{{}} },
+		"relative directory":   func(c *Config) { c.Dir = "a" },
+		"one directory":        func(c *Config) { c.StatusDir = c.Dir },
+	} {
+		c := good
+		change(&c)
+		if _, err := New(c, Options{}); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+// A challenge that replaces an open one is answered at once, and the old one
+// no longer.
+func TestReplacedChallenge(t *testing.T) {
+	h := start(t)
+	expires := h.clock().Add(50 * time.Minute)
+	b, _ := h.challenge(1, expires, "imap.example.org", mail)
+	h.write(b)
+	h.want(true, "")
+	b, id := h.challenge(2, expires, mail)
+	h.write(b)
+	if s := h.want(true, ""); s.ChallengeID != id {
+		t.Fatalf("status names %s, want %s", s.ChallengeID, id)
+	}
+	c, _, err := publictls.DecodeChallenge(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, _, err := h.dial(mail, publictls.ACMEProtocol)
+	if err != nil || acmefixture.Certificate(mail, state.PeerCertificates[0].Raw) != c.Certificates[0] {
+		t.Fatalf("the new challenge is not answered: %v", err)
+	}
+	if _, cert, err := h.dial("imap.example.org", publictls.ACMEProtocol); err == nil || cert {
+		t.Fatal("the replaced challenge is still answered")
+	}
+}

@@ -1,9 +1,12 @@
 # Public mail TLS state
 
-Control keeps the certificate for mail TLS, takes imports from the operator and
-answers each edge what to do (pklnx/nuntius#6, part 1: pklnx/nuntius#97). There
-is no ACME worker yet, no part of the agent that asks, and no listener that uses
-the certificate; those are later parts of pklnx/nuntius#6.
+Control keeps the certificate for mail TLS, gets it from the ACME issuer or takes
+imports from the operator, and answers each edge what to do (pklnx/nuntius#6,
+part 1: pklnx/nuntius#97, part 2: pklnx/nuntius#98). The responder for the CA's
+validations (part 3: pklnx/nuntius#99) is there and has no challenge yet. The
+template does not switch the ACME worker on yet, no part of the agent asks, and no
+listener uses the certificate; those are later parts of pklnx/nuntius#6. How to
+operate it: [Public mail certificate](../operations/tls.md).
 
 ## Operator commands
 
@@ -32,21 +35,95 @@ locally. An omitted terminal root is allowed. Operators remain responsible for
 client trust and supplying needed intermediates; import installs no trust root
 and performs no AIA, OCSP, DNS or other network lookup.
 
-Import persists `mode=imported`; no scheduler may overwrite it. Explicit
-configuration reselects the requested mode, increments configuration revision
-and epoch, and cancels the superseded pending order. The old selected
+Import persists `mode=imported`; the worker never overwrites it. Explicit
+configuration reselects the requested mode and increments the configuration
+revision. Another mode or other names also raise the epoch and cancel the pending
+order. The old selected
 certificate stays and is still delivered, under its own names; status marks
 changed names as a pending replacement. Status includes public identity, expiry,
 schedule, T, the content ID and the edges' reports, never keys or raw upstream
 errors.
 
-ACME mode requires explicit terms agreement. The CLI has no trusted current terms
-of the issuer yet, so `tls configure --agree-terms` returns `current issuer terms
-metadata unavailable; ACME configuration refused` before any state mutation.
-There is no operator-controlled terms URL or directory URL and no automatic
-document fetching. The stored agreement is the URL and the time: the URL carries
-the document's version. It is display metadata and is independent of the future
-ACME transport's exact-origin network allowlist.
+ACME mode requires explicit terms agreement: `--agree-terms` must be exactly the
+URL that the issuer names now, else nothing changes. There is no
+operator-controlled directory URL, and nuntius never fetches the document. The
+stored agreement is the URL and the time: the URL carries the document's version.
+
+## The ACME client
+
+`internal/acmeclient` is the only code that talks to the issuer, Let's Encrypt. It
+uses `golang.org/x/crypto/acme` for the protocol and adds the bounds:
+
+- Every request goes to `https://acme-v02.api.letsencrypt.org`, port 443. The
+  transport refuses any other scheme, host, port or user info, whether it comes
+  from a redirect or from a URL in an answer. No proxy variable is read.
+- The name is asked only at `NUNTIUS_ACME_RESOLVER`, never at the system's resolver.
+- The roots come only from the image's `/etc/ssl/certs/ca-certificates.crt`, read
+  by path, so `SSL_CERT_FILE` and `SSL_CERT_DIR` add none. The minimum is TLS 1.2.
+- A request ends after 30 seconds and an answer after 1 MiB. Only a refused nonce
+  is repeated at once, at most three times. The worker decides about everything
+  else. `Retry-After` counts up to 24 hours.
+- An error gives a fixed code and the type of the problem document. Its free text
+  is neither stored nor logged.
+
+Without the variable `serve` starts no worker, and `tls terms` and
+`tls configure` in ACME mode refuse.
+
+## The ACME worker
+
+`serve` runs one worker on one database connection of its own. It holds the
+session lock 9802, which it only tries, so a second `serve` has no second worker.
+It looks at the state at least once a minute and does one step at a time. No
+transaction is open during a network call. Everything a step needs is stored
+before the step, so after a crash the worker goes on from `acme_order.status`:
+
+| Status | Stored | Next step |
+|---|---|---|
+| `staged` | Mail key, challenge key and the signed request (CSR) | Order the names |
+| `pending` | Order URL, later the challenge with its deadline | Deliver the challenge, wait for the edges, ask for the validation |
+| `processing` | All names are authorized | Send the stored request, again after a crash |
+| `valid` | The issuer has issued, or does not find the order any more; `last_issued_at` | Download, check, select |
+
+The certificate that is active stays until the selection, which is one
+transaction. Every write of the worker compares mode, epoch and order with what
+it read: an import or a new configuration in between wins, and the worker's
+result is dropped.
+
+- **When**: a third of the lifetime before the end (half for less than ten days),
+  and up to a thirtieth earlier at random. At once without a valid certificate,
+  or when its names are not the configured ones.
+- **Issuance budget**: 56 hours lie between two certificates for the same names,
+  so at most 3 in 7 days, where Let's Encrypt allows 5. `tls renew` keeps it;
+  `tls renew --new-key` does not. A clock that was ahead cannot stretch it: a
+  time of issue in the future becomes now.
+- **Failures**: the waits are 1, 10 and 100 minutes and then 24 hours, plus up to a
+  tenth, or longer when the issuer asks for it. An order that the issuer has
+  refused, or lost before the request for the certificate, starts again as `staged`
+  with the same keys.
+- **A 404 after that request** proves nothing: the issuer may have issued and not
+  find it yet. The order then counts as issued, also for the budget, and the
+  download is tried again with the waits above. Only when the 56 hours are over
+  does a 404 allow a new order.
+- **Edges**: the issuer may ask any edge, so all must report the challenge as
+  ready, for up to 10 minutes. If no certificate is valid, or less than a quarter
+  of its lifetime is left, the ready edges are enough, once in 24 hours.
+- **A refused chain** (it does not match the key, the names or a limit) is dropped
+  and downloaded again every hour. After the 56 hours a new order is allowed, so no
+  operator is needed. A chain that is not valid *yet* is kept until it is.
+- **Keys**: each certificate gets a new key. An order that ended without a
+  certificate leaves its key to the next one.
+- **Configuration**: `tls configure` clears the wait and the failures, so a
+  corrected configuration is tried at once. Other names or another mode also end
+  the open order and clear the due time; otherwise the order goes on.
+
+The contact address goes to the issuer once and is not stored. The worker and its
+client add no container and stay within `nuntius`'s limits; they hold a few keys
+and one answer of at most 1 MiB, one connection to the database and one to the
+issuer.
+
+`scripts/acme-test.sh` runs the production image against Pebble, Let's Encrypt's
+test server, on an internal network, and records every host and name that
+`nuntius` and its resolver contact. No test reaches Let's Encrypt.
 
 ## What control answers an edge
 
@@ -183,3 +260,73 @@ It observes the import's real SQL lock contention, selected T/version, operator
 latencies, CPU and peak memory/OOM state. Local functional results do not certify
 native cgroup capacity. Native amd64/arm64 acceptance, infrastructure negative
 proofs, two independent implementation reviews and exact-head CI remain gates.
+
+## The ACME responder
+
+Let's Encrypt validates a name with TLS-ALPN-01 (RFC 8737): it connects to port
+443 of the name's address, and the edge must answer with a certificate that
+control made for this one validation. `nuntius acme-responder` does that in the
+container `edge-acme`, behind the Compose profile `acme`. A server that only
+imports certificates leaves the profile out and publishes no port 443.
+
+The agent (pklnx/nuntius#100) puts the challenge into the volume `edge-acme`,
+which the responder mounts read-only: `challenge.json` (0400) first, then
+`generation` (0444). Both are in a directory of uid 65532 with mode 0700. To end
+a challenge, the agent removes `challenge.json` and raises `generation`. The
+responder looks once a second.
+
+**Port 443 is closed unless a valid challenge is there.** The process then has no
+listening socket at all. It opens the port on its two fixed addresses, both or
+neither, and closes it when the challenge is removed or replaced by something it
+refuses, at the challenge's deadline, and at the latest one hour after it read
+it, so a host clock that is behind does not keep it open. Closing the port also
+closes the open connections.
+
+It accepts a challenge only if all of this is true; otherwise the port stays
+closed and the status says `challenge_refused`:
+
+- one P-256 key, and one to ten certificates of at most 4096 bytes for it;
+- each certificate has exactly one name, its own, and is no CA;
+- each has the critical `acmeIdentifier` extension with 32 bytes, and no other
+  critical extension that Go does not know.
+
+The responder does not know the configured names. Control and the agent compare
+the challenge's names with them.
+
+**What the port answers:** a handshake goes on only if the client offers exactly
+one protocol, `acme-tls/1`, and a name that has a challenge. This is checked
+before a certificate is chosen, so every other client gets a TLS alert and no
+certificate. After the handshake the connection is closed; no application data is
+read. There are at most 64 connections at once, each for at most five seconds.
+Connections are counted in the status and never logged.
+
+**Status:** `GET /status` on `/run/nuntius-acme-status/status.sock` (0600 in a
+0700 volume, `edge-acme-status`) gives one JSON object with exactly these fields:
+
+| Field | Content |
+|---|---|
+| `schema` | 1 |
+| `listening` | whether port 443 is open |
+| `order_epoch`, `challenge_id`, `expires_at` | the challenge it holds, 0 and empty without one; `challenge_id` is the digest that the agent reports to control |
+| `refusal_code` | why it does not listen: `waiting` (no challenge), `challenge_refused`, `expired`, `not_listening` (the port cannot be opened; tried again every second), `stopped`; empty while it listens |
+| `counters` | `answered` and `refused` connections since the start |
+
+**Health:** `nuntius healthcheck --acme-status-dir /run/nuntius-acme-status` is
+green when the status socket answers, also with port 443 closed, which is the
+normal state. It is red when there is no answer, and on `not_listening`.
+
+**Addresses:** `--listen` takes the container's own addresses and `--published`
+the host addresses that Docker publishes the port to. The command refuses a
+wildcard in either (exit 64), because Docker would then publish 443 on every
+interface.
+
+**What remains possible:**
+
+- `edge-acme` is on `edge-public`, like Postfix. Someone who takes over the
+  process could open connections to the outside, and could answer a validation
+  that they started themselves for a name that points to this edge. It holds no
+  mail key, no password and no path to another role.
+- Anyone can fill the 64 connections during a challenge, and the validation then
+  fails. The next try has a new challenge.
+- From 0.4.0 the HTTPS front needs port 443 of the same addresses. It then has to
+  pass `acme-tls/1` handshakes on to this responder.

@@ -329,7 +329,7 @@ jobs:
     # addresses, put on the runner's loopback by compose-test.sh; the
     # database password exists only for this run.
     env:
-      COMPOSE_PROFILES: control,edge,store,filter,groupware
+      COMPOSE_PROFILES: control,edge,acme,store,filter,groupware
       NUNTIUS_POSTGRES_PASSWORD: compose-ci-only
       EDGE_IPV4: 192.0.2.10
       EDGE_IPV6: 2001:db8::10
@@ -348,7 +348,7 @@ jobs:
           go-version-file: go.mod
       - run: sh scripts/ci-docker-mirror.sh
       # The upstream images by digest (scripts/ci-pull-images.sh reads the
-      # image: lines of docker-compose.yml), with retries.
+      # image: lines of the Compose files), with retries.
       - run: sh scripts/ci-pull-images.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -474,6 +474,19 @@ jobs:
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: bash scripts/agent-postfix-test.sh
+      # The ACME client and worker (pklnx/nuntius#98) of the verified Nuntius
+      # image against Pebble on an internal network: tls terms, configure,
+      # renew and status --check, a killed nuntius within an order, and a
+      # recording of everything nuntius and its resolver contact. No contact
+      # with Let's Encrypt.
+      - name: ACME client against Pebble
+        env:
+          NUNTIUS_ACME_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
+          NUNTIUS_ACME_UNBOUND_TEST_IMAGE: ${{ steps.unbound.outputs.image }}
+          GOENV: "off"
+          GOFLAGS: -mod=readonly
+          GOWORK: "off"
+        run: bash scripts/acme-test.sh
       - name: Compose template (tests 6, 8-14, 22)
         env:
           NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}

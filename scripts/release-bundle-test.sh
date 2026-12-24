@@ -43,7 +43,7 @@ echo "# Sources of Nuntius 99.0.0" > "$tmp/SOURCES.md"
 compose_config() {
 	d=$1
 	shift
-	COMPOSE_PROFILES=control,edge,store,filter,groupware NUNTIUS_POSTGRES_PASSWORD=x \
+	COMPOSE_PROFILES=control,edge,acme,store,filter,groupware NUNTIUS_POSTGRES_PASSWORD=x \
 		docker compose --project-directory "$d" -f "$d/docker-compose.yml" --env-file "$d/.env.example" config "$@"
 }
 
@@ -70,7 +70,7 @@ for n in $names; do
 	*) fail "image $n" "not pinned: $images" ;;
 	esac
 done
-upstream=$(COMPOSE_PROFILES=control,edge,store,filter,groupware NUNTIUS_POSTGRES_PASSWORD=x \
+upstream=$(COMPOSE_PROFILES=control,edge,acme,store,filter,groupware NUNTIUS_POSTGRES_PASSWORD=x \
 	docker compose --project-directory "$repo" -f "$repo/docker-compose.yml" --env-file "$repo/.env.example" config --images | grep '@sha256:' | sort -u)
 own=$(printf '%s\n' "$images" | grep -c '^ghcr.io/pklnx/nuntius')
 if [ "$(printf '%s\n' "$images" | grep -v '^ghcr.io/pklnx/nuntius' | sort -u)" = "$upstream" ] && [ "$own" -eq 6 ]; then
