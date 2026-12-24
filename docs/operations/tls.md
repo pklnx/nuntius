@@ -84,27 +84,35 @@ You need `nft` (package `nftables`), also when Docker itself uses iptables.
    ```
 
 5. Load it before the containers start. If they run already, restart the two
-   afterwards, because connections that are open stay open:
+   afterwards, because open connections to this host stay open:
    `docker compose restart nuntius control-unbound`.
 
-**Check that it works**, now and after a change of `.env` or of the file. The first
-command tries to reach the host from the network, and must fail. The second one
-must then show more than 0 packets:
+**Check that it works**, now and after every change of `.env` or of the file, with
+the containers running. This loads the file again, which sets its counters to 0, and
+then tries to reach the host from the network:
 
 ```sh
-docker compose exec control-unbound timeout 3 bash -c '</dev/tcp/172.29.9.1/22'
+sudo systemctl restart nuntius-egress
+net=$(sed -n 's/^NUNTIUS_SUBNET4=//p' .env)
+docker compose exec control-unbound timeout 3 bash -c "</dev/tcp/${net:-172.29}.9.1/22"; echo "result $?"
 sudo nft list table inet nuntius_egress | grep 'jump host'
 ```
 
-If it shows `packets 0`, the bridge name in the file is not the one in `.env`. If
-`./nuntius tls terms` gets no answer with the file and gets one without it
+It works only if **both** are true: after 3 seconds the third command prints
+`result 124` and no other message, and the last one shows more than 0 packets.
+Take anything else as **not protected**, also "Connection refused": then the host
+has answered. Most likely the bridge name in the file is not the one in
+`.env`.
+
+If `./nuntius tls terms` gets no answer with the file and gets one without it
 (`sudo nft delete table inet nuntius_egress`), the addresses differ.
 
 The file is a table of its own for this one bridge. It does not touch mail, logins,
 your access to the host or Docker's own rules, and you can load it as often as you
 like. **Never use `nft flush ruleset`** while Docker runs: it also deletes
-Docker's rules, and mail stops. On Debian, restarting or reloading the service
-`nftables` does the same. Afterwards run
+Docker's rules, and mail stops. On Debian, starting, restarting or reloading the
+service `nftables` does the same, and `nuntius-egress` can still show "active".
+Afterwards run
 `sudo systemctl restart nuntius-egress docker`.
 
 What it does not cover:
