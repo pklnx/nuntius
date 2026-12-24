@@ -321,7 +321,7 @@ func TestRaiseTLSAfterRestore(t *testing.T) {
 	rest := func() string {
 		t.Helper()
 		var s string
-		must(t, d.conn.QueryRow(ctx, `SELECT (SELECT (to_jsonb(p)-'tls_sequence')::text FROM public_tls_profile p)||(SELECT jsonb_agg(e ORDER BY server_id)::text FROM public_tls_edge e)||(SELECT count(*) FROM control_secrets)`).Scan(&s))
+		must(t, d.conn.QueryRow(ctx, `SELECT (SELECT (to_jsonb(p)-'tls_sequence')::text FROM public_tls_profile p)||(SELECT jsonb_agg(e ORDER BY server_id)::text FROM public_tls_edge e)||(SELECT count(*) FROM control_secrets)||(SELECT to_jsonb(h)::text FROM desired_state_head h)`).Scan(&s))
 		return s
 	}
 	own, other := readTLSMark(t, d, ss).id, strings.Repeat("a", 64)
