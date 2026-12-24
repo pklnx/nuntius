@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"slices"
 	"strconv"
 
 	"github.com/pklnx/nuntius/internal/gatebundle"
@@ -32,16 +33,19 @@ const (
 	postfixFilesOther = "the files are not the journaled ones"
 )
 
+// postfixTLSFile holds the public mail certificate for smtpd_tls_chain_files: the
+// key, then the chain, in one file, so that the two are always one pair.
+const postfixTLSFile = "tls.pem"
+
 // postfixFile is one file of the compiled list. Its content comes from the
-// validated candidate, its name never does.
+// validated candidate, its name never does. Without content there is no file.
 type postfixFile struct {
 	name    string
 	content func(*candidate) ([]byte, error)
 }
 
-// postfixFiles is the compiled list, in write and digest order. It is empty
-// until pklnx/nuntius#6 adds tls.pem.
-var postfixFiles []postfixFile
+// postfixFiles is the compiled list, in write and digest order.
+var postfixFiles = []postfixFile{{postfixTLSFile, func(c *candidate) ([]byte, error) { return c.serverPEM(), nil }}}
 
 type postfixContent struct {
 	name string
@@ -56,10 +60,11 @@ type postfixMemory struct {
 	complete bool
 }
 
-// postfixVolume is what the volume holds. generation 0 is a missing file;
-// digest is empty while a file of the list is missing.
+// postfixVolume is what the volume holds. generation 0 is a missing file; names
+// are the files of the list that are there, and digest is theirs.
 type postfixVolume struct {
 	generation uint64
+	names      []string
 	digest     string
 }
 
@@ -95,7 +100,9 @@ func (a *Agent) buildPostfixSet(c *candidate) error {
 		if e != nil || len(data) > postfixFileLimit {
 			return ErrPublication
 		}
-		c.postfixSet = append(c.postfixSet, postfixContent{f.name, data})
+		if len(data) > 0 {
+			c.postfixSet = append(c.postfixSet, postfixContent{f.name, data})
+		}
 	}
 	return nil
 }
@@ -121,21 +128,18 @@ func (a *Agent) inspectPostfix(d *privatefile.Dir) (postfixVolume, error) {
 		return v, ErrRecovery
 	}
 	v.generation = n
-	names, hashes, missing := []string{}, [][32]byte{}, false
+	hashes := [][32]byte{}
 	for _, f := range a.postfixFiles {
 		hash, _, e := d.Digest(f.name, postfixFileLimit, 0o400)
 		if errors.Is(e, fs.ErrNotExist) {
-			missing = true
 			continue
 		}
 		if e != nil {
 			return v, ErrRecovery
 		}
-		names, hashes = append(names, f.name), append(hashes, hash)
+		v.names, hashes = append(v.names, f.name), append(hashes, hash)
 	}
-	if !missing {
-		v.digest = postfixDigest(names, hashes)
-	}
+	v.digest = postfixDigest(v.names, hashes)
 	return v, nil
 }
 
@@ -221,6 +225,16 @@ func (a *Agent) postfixStep(c *candidate) error {
 		}
 		if failed = d.Write(f.name, f.data, 0o400); failed == nil {
 			if e := a.step(Postfix, "file-written"); e != nil {
+				return e
+			}
+		}
+	}
+	for _, name := range v.names {
+		if failed != nil || slices.ContainsFunc(c.postfixSet, func(f postfixContent) bool { return f.name == name }) {
+			continue
+		}
+		if failed = d.Remove(name, 0o400); failed == nil {
+			if e := a.step(Postfix, "file-removed"); e != nil {
 				return e
 			}
 		}

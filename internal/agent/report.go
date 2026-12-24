@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -362,6 +363,8 @@ func (a *Agent) postfixRow(ctx context.Context, s State) component {
 type dovecotDisk struct {
 	marker, set, digest string
 	files               [][32]byte
+	// server is the public certificate of the edge's set, nil without one.
+	server []byte
 }
 
 // readDovecot reads a Dovecot volume. The edge's reported digest is the set's;
@@ -384,7 +387,7 @@ func (a *Agent) readDovecot(v Volume) (dovecotDisk, error) {
 	if out.set, e = dovecotset.Digest(m, ptr); e != nil {
 		return out, e
 	}
-	out.marker, out.digest = ptr.Marker, out.set
+	out.marker, out.digest, out.server = ptr.Marker, out.set, m.ServerPEM
 	if v == EdgeDovecot {
 		return out, nil
 	}
@@ -417,6 +420,8 @@ func (a *Agent) readDovecot(v Volume) (dovecotDisk, error) {
 // and the digest describes what is on disk. If the row already says G but the
 // volume holds something else (another set wanted at the same G, a file changed
 // from outside), written and applied cannot go back: the component is unhealthy.
+// The public certificate does not belong to G, so a set that differs only in
+// server.pem is G's; publicWaits says when that makes the component unhealthy.
 func (a *Agent) dovecotRow(ctx context.Context, c *candidate, s State, v Volume, kind string) component {
 	out, g := component{name: "dovecot"}, c.manifest.Generation
 	floor := s.Floors[kind+"/dovecot"]
@@ -439,7 +444,9 @@ func (a *Agent) dovecotRow(ctx context.Context, c *candidate, s State, v Volume,
 		out.cause = "the volume cannot be read"
 		return out
 	}
-	want, e := dovecotset.Digest(*material, dovecotset.Pointer{Role: dovecotRole(v), Set: 1, APIKey: zeroMarker + zeroMarker, Marker: zeroMarker})
+	core := *material
+	core.ServerPEM = disk.server
+	want, e := dovecotset.Digest(core, dovecotset.Pointer{Role: dovecotRole(v), Set: 1, APIKey: zeroMarker + zeroMarker, Marker: zeroMarker})
 	if e != nil {
 		out.cause = "the volume cannot be read"
 		return out
@@ -455,6 +462,7 @@ func (a *Agent) dovecotRow(ctx context.Context, c *candidate, s State, v Volume,
 		if floor.Applied < g && shown() {
 			out.row.Applied = g
 		}
+		out.cause = a.publicWaits(v, material.ServerPEM, disk.server)
 	case floor.Written == g:
 		out.cause = "the volume does not hold the files of the current generation"
 	}
@@ -471,3 +479,29 @@ func (a *Agent) dovecotRow(ctx context.Context, c *candidate, s State, v Volume,
 	}
 	return out
 }
+
+// publicWaits looks at a set on the volume that has another public certificate
+// than the one the edge holds: the normal reload waits for old sessions, or the
+// set was refused. That may take long and is no fault while the loaded certificate
+// is good, so it gives a cause only when that one ends soon, or there is none and
+// the TLS ports offer no login.
+func (a *Agent) publicWaits(v Volume, want, loaded []byte) (cause string) {
+	mem, logged := a.memory(v), ""
+	switch {
+	case bytes.Equal(want, loaded):
+	case len(want) == 0:
+		logged = "the public certificate was taken away; it leaves Dovecot with the next reload, which waits for old sessions"
+	default:
+		logged = causePublicWaits
+		if c, e := firstCertificate(loaded); e != nil || endsSoon(c, a.now()) {
+			cause = causePublicWaits
+		}
+	}
+	if logged != "" && logged != mem.publicWaits {
+		a.log().Info("dovecot: "+logged, "volume", v)
+	}
+	mem.publicWaits = logged
+	return cause
+}
+
+const causePublicWaits = "a new public certificate waits for old sessions"

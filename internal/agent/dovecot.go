@@ -88,8 +88,9 @@ type dovecotMemory struct {
 	persistentKind persistentKind
 	probedS        string
 	anvilS         string
-	// need is the last need signal logged.
-	need string
+	// need is the need signal of the loaded set, publicWaits what was logged about
+	// a public certificate that waits for a reload.
+	need, publicWaits string
 	// closeRefusedAt and closeRefusedS: a refused stop is tried again after
 	// an hour or under a new S.
 	closeRefusedAt time.Time

@@ -300,7 +300,7 @@ if [ "$seen" = present ]; then
 		esac
 		key=${line%% = *}
 		case $key in
-		ssl_client_cert_file | ssl_client_key_file | ssl_client_ca_file | doveadm_api_key | login_greeting)
+		ssl_client_cert_file | ssl_client_key_file | ssl_client_ca_file | ssl_server_cert_file | ssl_server_key_file | doveadm_api_key | login_greeting)
 			[ "$key = ${line#* = }" = "$line" ] || refuse agent "nuntius.conf line $n: not a template key"
 			;;
 		*) refuse agent "nuntius.conf line $n: not a template key" ;;

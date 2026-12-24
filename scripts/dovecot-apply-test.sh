@@ -45,6 +45,11 @@
 #   N10    the loaded leaf is revoked: a waiting renewal kicks the old
 #          generation's (user, IP) pairs and reloads at once; other sessions
 #          survive;
+#   public (pklnx/nuntius#101) the edge's public certificate, with ssl = yes
+#          and STARTTLS: an open session survives a renewal; a renewal that
+#          waits for one ends only the old sessions in the certificate's last
+#          72 h, or once all of them after an anvil restart; new connections
+#          get the new certificate; the login processes cannot read the key;
 #   N6     SIGKILL of the agent at the crash table's points, by the agent
 #          process itself, then a new agent finishes the apply;
 #   N12    a need while an anvil restart hides the old sessions: one forced
@@ -581,6 +586,23 @@ phase late-reload "the restored pointer loads under the same S; nothing else cha
 
 echo '---- N10: need reload'
 phase need "a waiting renewal becomes a need: the old pairs are kicked right before the reload, the others survive"
+
+echo '---- public certificate'
+phase public-first "server.pem loads next to the production ssl = no; no TLS yet"
+edge_conf static 's/^ssl = no$/ssl = yes/'
+edge_restart
+phase public "a TLS session survives a renewal, new connections get the new certificate; in the last 72 h only the old session ends"
+phase public-close "anvil restarts in the last 72 h: one container restart, the new certificate, no second one"
+# The login processes serve the certificate from memory; none can read the key.
+if docker exec --user dovenull "$p-edge" sh -c 'cat /var/lib/nuntius/edge-dovecot/sets/*/server.pem' >/dev/null 2>&1; then
+	fail "public: dovenull reads server.pem"
+else
+	pass "public: dovenull cannot read server.pem"
+fi
+logged=$(docker logs "$p-edge" 2>&1 | grep -c 'PRIVATE KEY' || :)
+[ "$logged" = 0 ] && pass "public: no key in Dovecot's log" || fail "public: a key in Dovecot's log"
+edge_conf static
+edge_restart
 
 echo '---- N6: SIGKILL of the agent in a need reload'
 for point in partial-set set-written journal-set-written pointer-renamed journal-pointer-written kicked \

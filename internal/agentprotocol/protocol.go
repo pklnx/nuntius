@@ -165,8 +165,9 @@ const (
 
 // TLSStatusRequest is an edge's report on public TLS. TLSSequence and ContentID
 // are those of the last accepted answer, 0 and null without one. The versions
-// are those of the certificate each service has loaded, null for none: a
-// certificate that only reached the edge is reported by null, never as applied.
+// are those of the certificate each service has, null for none or while that
+// is not known: one that only reached the edge is never reported as applied.
+// Postfix is a watcher, so its version is the one handed over for the reload.
 type TLSStatusRequest struct {
 	Version        int     `json:"version"`
 	TLSSequence    int64   `json:"tls_sequence"`
