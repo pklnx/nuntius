@@ -1,0 +1,23 @@
+# Test only (pklnx/nuntius#7): the counter-proof of architecture section 5a, a
+# third file after compose.yml. Store Dovecot is also on an ordinary network and
+# listens on every address, so a neighbour there reaches it past its gate.
+# nuntius-dovecot-start refuses that listen address, so this starts Dovecot itself.
+
+services:
+  store-dovecot:
+    command: ["dovecot", "-F"]
+    environment:
+      NUNTIUS_START: counter-proof
+    networks:
+      ordinary:
+
+networks:
+  ordinary:
+    ipam:
+      config:
+        - subnet: ${NUNTIUS_SUBNET4:?}.99.0/24
+
+configs:
+  store-dovecot-listen:
+    content: |
+      listen = *
