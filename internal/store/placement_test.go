@@ -439,7 +439,7 @@ func TestPlacementHashLock(t *testing.T) {
 	if err == nil || err.Error() != "another nuntius command is hashing a password; try again" {
 		t.Errorf("the message: %v", err)
 	}
-	m, err := add(p.short, "imported", "")
+	m, err := add(p.st, "imported", "")
 	wantPlaced(t, "an imported hash while the hash lock is held", m, err, "store-a")
 	if n := mailboxCount(t, p.testDB); n != 1 {
 		t.Errorf("%d mailboxes, want only the imported one", n)
@@ -448,7 +448,7 @@ func TestPlacementHashLock(t *testing.T) {
 	// Once the lock is free, the password add stores an Argon2id hash of
 	// the section-3 format; the audit row has the scheme, never the hash.
 	release()
-	m, err = p.short.AddMailbox(context.Background(), store.AddMailboxRequest{
+	m, err = p.st.AddMailbox(context.Background(), store.AddMailboxRequest{
 		Address: store.Address{LocalPart: "new", Domain: "example.org"}, Password: "testtesttesttest1", QuotaBytes: gib,
 	})
 	wantPlaced(t, "the password add after the release", m, err, "store-a")
