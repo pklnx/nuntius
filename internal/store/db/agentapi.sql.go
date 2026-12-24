@@ -80,3 +80,53 @@ func (q *Queries) AgentCurrentCertificate(ctx context.Context, arg AgentCurrentC
 	err := row.Scan(&der)
 	return der, err
 }
+
+const serverStoreJoining = `-- name: ServerStoreJoining :one
+SELECT EXISTS (SELECT 1 FROM stores WHERE server_id = $1 AND state = 'joining')
+`
+
+func (q *Queries) ServerStoreJoining(ctx context.Context, serverID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, serverStoreJoining, serverID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const storeActivationEvidence = `-- name: StoreActivationEvidence :one
+SELECT h.generation,
+ (h.generation > 0 AND h.data_revision = h.published_revision)::boolean AS current,
+ EXISTS (SELECT 1 FROM agent_status a
+  WHERE a.server_id = $1 AND a.role = 'store'
+   AND a.healthy AND a.error_code = '' AND a.generation = h.generation) AS healthy,
+ (SELECT count(*) FROM agent_component_status c
+  WHERE c.server_id = $1 AND c.role = 'store' AND c.component IN ('store-gate', 'dovecot')
+   AND c.healthy AND c.written_generation = h.generation AND c.applied_generation = h.generation) AS components,
+ (SELECT count(*) FROM stores s JOIN servers sv ON sv.id = s.server_id
+  WHERE s.state = 'active' AND sv.removed_at IS NULL) AS active_stores
+FROM desired_state_head h WHERE h.id
+`
+
+type StoreActivationEvidenceRow struct {
+	Generation   int64
+	Current      bool
+	Healthy      bool
+	Components   int64
+	ActiveStores int64
+}
+
+// StoreActivationEvidence reads everything an activation relies on in one
+// statement, so in one snapshot. applied_generation counts only in a component
+// row that is healthy itself. Active stores are counted as the publication
+// counts them: those of removed servers do not matter.
+func (q *Queries) StoreActivationEvidence(ctx context.Context, serverID int64) (StoreActivationEvidenceRow, error) {
+	row := q.db.QueryRow(ctx, storeActivationEvidence, serverID)
+	var i StoreActivationEvidenceRow
+	err := row.Scan(
+		&i.Generation,
+		&i.Current,
+		&i.Healthy,
+		&i.Components,
+		&i.ActiveStores,
+	)
+	return i, err
+}

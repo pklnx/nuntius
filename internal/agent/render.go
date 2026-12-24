@@ -266,6 +266,7 @@ func (a *Agent) validateRole(c *candidate, b agentprotocol.Bundle, raw []byte) e
 		if e = a.acceptTrust(c, []desiredstate.Trust{tr}); e != nil {
 			return e
 		}
+		a.warnRoutes(info.Stores)
 		c.routes, e = renderRoutes(info.Stores, a.cfg.Mesh)
 		if e != nil {
 			return e
