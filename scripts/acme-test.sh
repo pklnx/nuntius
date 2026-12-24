@@ -60,12 +60,12 @@ cleanup() {
 	local rc=$? c
 	set +e
 	if [ "$rc" != 0 ]; then
-		for c in nuntius edge front pebble resolver authority record-nuntius record-resolver; do
+		for c in nuntius edge front pebble resolver authority record-nuntius record-resolver last-nuntius last-resolver; do
 			echo "---- last log lines of $p-$c"
 			docker logs "$p-$c" 2>&1 | tail -n 25
 		done
 	fi
-	for c in run record-nuntius record-resolver nuntius holder edge front pebble resolver authority database; do docker rm -f -v "$p-$c" >/dev/null 2>&1; done
+	for c in run record-nuntius record-resolver last-nuntius last-resolver nuntius holder edge front pebble resolver authority database; do docker rm -f -v "$p-$c" >/dev/null 2>&1; done
 	for c in "${volumes[@]}"; do docker volume rm "$c" >/dev/null || rc=1; done
 	[ -z "$network" ] || docker network rm "$network" >/dev/null || rc=1
 	rm -r "$tmp" || rc=1
@@ -106,18 +106,26 @@ record_start() {
 	done
 	for c in nuntius resolver; do wait_log "record-$c" 'MARK start'; done
 }
+# record_next <name>: as record_stop, but the next recording runs before this one
+# ends, so nothing goes unrecorded in between.
+record_next() {
+	local c
+	for c in nuntius resolver; do docker rename "$p-record-$c" "$p-last-$c"; done
+	record_start
+	record_stop "$1" last
+}
 # record_stop <name>: ends both recordings, checks that they are whole, and adds
 # them to $tmp/<name>.<container>.
 record_stop() {
-	local c log
+	local c log which=${2:-record}
 	for c in nuntius resolver; do
-		docker stop -t 30 "$p-record-$c" >/dev/null
-		log=$(docker logs "$p-record-$c" 2>&1)
+		docker stop -t 30 "$p-$which-$c" >/dev/null
+		log=$(docker logs "$p-$which-$c" 2>&1)
 		has "$log" 'MARK start'
 		has "$log" 'MARK end'
 		has "$log" 'COMPLETE'
 		grep -v '^MARK \|^COMPLETE$' <<<"$log" >>"$tmp/$1.$c" || :
-		docker rm "$p-record-$c" >/dev/null
+		docker rm "$p-$which-$c" >/dev/null
 	done
 }
 # closed <file> <line>...: the record holds nothing but these lines.
@@ -188,7 +196,7 @@ docker run -d --name "$p-nuntius" "${locked[@]}" --read-only --memory 256m --pid
 wait_log nuntius 'msg=listening'
 wait_log nuntius 'ACME worker started'
 docker exec "$p-database" psql -qU postgres -c "INSERT INTO servers(id,name,roles,joined_at) OVERRIDING SYSTEM VALUE VALUES(1,'acme-edge','{edge}',now())"
-record_stop start
+record_next start
 closed "$tmp/start.nuntius" "OUT tcp $n4.5 5432"
 has "$(cat "$tmp/start.nuntius")" "OUT tcp $n4.5 5432"
 closed "$tmp/start.resolver"
@@ -213,7 +221,6 @@ answers() {
 }
 for name in other.example.net letsencrypt.org api.letsencrypt.org front.example.net; do answers REFUSED "$name"; done
 out=$(upstream) && [ -z "$out" ] || fail "the resolver has asked for a refused name: $out"
-record_start
 answers "NOERROR $n4.10" "$issuer"
 answers "NOERROR ${n6}:10" "$issuer" -6
 answers "NOERROR $n4.10" "good.$issuer"
@@ -229,7 +236,8 @@ done
 # Its only name server has a private address: nobody asks there.
 answers SERVFAIL "x.inside.$issuer"
 [ -n "$(upstream)" ] || fail "the list of asked servers stays empty after questions"
-record_stop names
+record_next names
+closed "$tmp/names.nuntius" "OUT tcp $n4.5 5432"
 out=$(grep '^OUT' "$tmp/names.resolver" | grep -v "^OUT udp $n4\.53 53\$\|^OUT dns-answer $n4\.\|^OUT icmp-error $n4\." || :)
 [ -z "$out" ] || fail "the resolver has contacted: $out"
 echo "PASS the resolver knows only the issuer's name, checks signatures and leads to no private address (${SECONDS}s)"
@@ -237,7 +245,6 @@ echo "PASS the resolver knows only the issuer's name, checks signatures and lead
 # ---- the first certificate, with a killed nuntius in the middle ----
 # The record below must hold the question for the issuer, not a cached answer.
 docker exec "$p-resolver" unbound-control flush_zone . >/dev/null
-record_start
 [ "$(nuntius tls terms)" = "$terms" ] || fail "tls terms does not print the issuer's terms"
 configure=(tls configure --dns-name mail.example.org --edge 1 --contact-email postmaster@example.test)
 if nuntius "${configure[@]}" >/dev/null 2>&1; then fail "configured without agreement to the terms"; fi
@@ -275,6 +282,8 @@ wait_log nuntius 'public certificate issued' 2
 has "$(nuntius tls status --check)" 'certificate_version 2'
 [ "$(issued)" = 2 ] || fail "$(issued) certificates after --new-key"
 echo "PASS --new-key orders at once (${SECONDS}s)"
+# nuntius ends within the recording; what follows uses clients of its own.
+docker stop "$p-nuntius" >/dev/null
 record_stop main
 # late: an answer that comes after its socket is closed gives an ICMP error, to
 # the server that answered or, from the own kernel, to the own address.
