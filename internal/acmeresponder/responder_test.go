@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -79,6 +80,7 @@ func startWith(t *testing.T, timeout time.Duration) *harness {
 	}
 	r.timeout = timeout
 	h.r = r
+	before := r.status.Load()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
@@ -94,7 +96,7 @@ func startWith(t *testing.T, timeout time.Duration) *harness {
 		}
 	})
 	t.Cleanup(h.stop)
-	h.look()
+	h.looked(before) // Run's own first look
 	return h
 }
 
@@ -124,18 +126,29 @@ func (h *harness) listen(ctx context.Context, address string) (net.Listener, err
 	return countedListener{l, h}, nil
 }
 
-// look makes the responder look and returns after that look: Run takes the
-// second value only when the first is done.
+// look makes the responder look once and returns when that look is done, so no
+// look runs while the test changes the volume.
 func (h *harness) look() Status {
 	h.t.Helper()
-	for range 2 {
-		select {
-		case h.looks <- time.Time{}:
-		case <-time.After(testwait.Limit(h.t)):
-			h.t.Fatal("the responder does not look")
+	before := h.r.status.Load()
+	select {
+	case h.looks <- time.Time{}:
+	case <-time.After(testwait.Limit(h.t)):
+		h.t.Fatal("the responder does not look")
+	}
+	h.looked(before)
+	return h.r.Status()
+}
+
+// looked returns once a look has replaced the status before, which it does after
+// its last access to the volume and the ports. Nothing signals that, so it polls.
+func (h *harness) looked(before *Status) {
+	h.t.Helper()
+	for deadline := time.Now().Add(testwait.Limit(h.t)); h.r.status.Load() == before; runtime.Gosched() {
+		if time.Now().After(deadline) {
+			h.t.Fatal("the look does not end")
 		}
 	}
-	return h.r.Status()
 }
 
 func (h *harness) want(listening bool, refusal string) Status {
@@ -525,16 +538,13 @@ func TestBindFailureAndHealth(t *testing.T) {
 	check(true)
 	h.mu.Lock()
 	// Each attempt opens the IPv4 port, is refused the IPv6 one and must close
-	// the first again. look returns while its second look may still run, with
-	// that port open for a moment, so the test counts the open ports where no
-	// look can be under way: when the next attempt begins.
-	var attempts, left int
+	// the first again.
+	attempts := 0
 	h.bind = func(a string) error {
 		if strings.HasPrefix(a, "[") {
 			return errors.New("no IPv6")
 		}
 		attempts++
-		left = max(left, len(h.live))
 		return nil
 	}
 	h.mu.Unlock()
@@ -544,12 +554,15 @@ func TestBindFailureAndHealth(t *testing.T) {
 		if s := h.look(); s.Listening || s.RefusalCode != RefusalNotListening {
 			t.Fatalf("status %+v", s)
 		}
+		if open := h.open(); len(open) != 0 {
+			t.Fatalf("ports %v are open: one address listens alone", open)
+		}
 	}
 	h.mu.Lock()
-	n, alone := attempts, left
+	n := attempts
 	h.mu.Unlock()
-	if n < 3 || alone != 0 {
-		t.Fatalf("%d attempts, up to %d ports open after one: one address listens alone", n, alone)
+	if n != 2 {
+		t.Fatalf("%d attempts in two looks", n)
 	}
 	check(false)
 	h.mu.Lock()
