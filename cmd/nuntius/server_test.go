@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -128,13 +129,26 @@ func TestServerListShowsStoreState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]string{}
+	got, ids := map[string]string{}, map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		fields := strings.Fields(line)
 		got[fields[0]] = fields[2]
+		ids[fields[0]] = fields[len(fields)-1]
 	}
 	if want := map[string]string{"NAME": "STORE", "bare": "-", "edge": "-", "joins": "joining", "runs": "active", "gone": "-"}; !maps.Equal(got, want) {
 		t.Errorf("store states %v, want %v in\n%s", got, want, out)
+	}
+	// The last column is the id that tls configure --edge takes.
+	servers, err := st.ListServers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"NAME": "ID"}
+	for _, s := range servers {
+		want[s.Name] = strconv.FormatInt(s.ID, 10)
+	}
+	if !maps.Equal(ids, want) {
+		t.Errorf("ids %v, want %v in\n%s", ids, want, out)
 	}
 }
 
