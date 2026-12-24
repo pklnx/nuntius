@@ -205,8 +205,11 @@ func TestSecretsCommands(t *testing.T) {
 // listens again.
 func TestServeWritesTheGateBundleBeforeReady(t *testing.T) {
 	gate := deployment(t)
-	if g, err := gatebundle.ReadGeneration(gate); err != nil || g != 1 {
-		t.Fatalf("after the first start: generation %d, %v", g, err)
+	// The writer may write once more after ready, when the publisher issued new
+	// lists. So the numbers are compared, not fixed.
+	first, err := gatebundle.ReadGeneration(gate)
+	if err != nil || first == 0 {
+		t.Fatalf("after the first start: generation %d, %v", first, err)
 	}
 	if _, err := gatebundle.Read(gate); err != nil {
 		t.Fatal(err)
@@ -223,7 +226,7 @@ func TestServeWritesTheGateBundleBeforeReady(t *testing.T) {
 	if seen != nil {
 		t.Errorf("the bundle when serve was ready: %v", seen)
 	}
-	if g, err := gatebundle.ReadGeneration(gate); err != nil || g != 2 {
-		t.Errorf("generation %d, %v, want 2", g, err)
+	if g, err := gatebundle.ReadGeneration(gate); err != nil || g <= first {
+		t.Errorf("generation %d, %v, want above %d", g, err, first)
 	}
 }
