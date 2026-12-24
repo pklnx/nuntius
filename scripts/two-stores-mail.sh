@@ -3,6 +3,8 @@
 # outside, through the published port 25, on both stores. The numbers in brackets
 # are the assertions of the plan.
 #
+# First a public certificate for the edge, which the logins below need.
+#
 #  1. A mailbox, name+word, an alias, an alias domain and a catch-all reach the
 #     right store [2]; unknown and disabled names get 550 [3].
 #  2. A full mailbox keeps its mail waiting, not that of others [14].
@@ -96,6 +98,31 @@ retried() { until_ok 300 "$1 is delivered to $3 on another try" again "$2" "$3" 
 queue_empty() { local q; q=$(docker compose exec -T edge-postfix postqueue -j) && [ -z "$q" ]; }
 in_force_now() { until_ok 300 "$1" in_force || die "$(./nuntius server list 2>/dev/null)"; }
 
+echo "---- 29: a certificate for the login ports"
+# After the listeners, before all logins. Without a certificate each connection to 993,
+# such as that of the listener test, can leave a login process of edge Dovecot that
+# answers every login with UNAVAILABLE (docs/development/flaky-tests.md).
+. scripts/mail-client.sh
+certificate ca "synthetic CA" ca
+new_certificate one
+id=$(./nuntius server list 2>/dev/null | awk '$1 == "mail-one" { print $NF }')
+{
+	./nuntius tls configure --mode imported --dns-name mail.example.org --edge "$id" &&
+		cat "$tmp/one.pem" "$tmp/one.key" | ./nuntius tls import --bundle-stdin
+} >/dev/null || die "certificate"
+in_force_now "both servers know the certificate"
+# smtp <port> <user> <password> <line...>
+smtp() { submit "$1" "EHLO probe.example.test" "AUTH PLAIN $(plain "$2@example.test" "$3")" "${@:4}" QUIT; }
+smtp_login() { grep -q '^235 ' <<<"$(smtp "$1" alice "$password")"; }
+# read_imap <user>, read_pop3 <user> [number of the mail]
+read_imap() { program 993 "a LOGIN $1@example.test $password" "b SELECT INBOX" "c FETCH * BODY.PEEK[]" "d LOGOUT"; }
+read_pop3() { program 995 "USER $1@example.test" "PASS $password" STAT "RETR ${2:-1}" QUIT; }
+imap_login() { grep -q '^a OK' <<<"$(read_imap "$1")"; }
+pop3_login() { grep -q '^+OK Logged in' <<<"$(read_pop3 "$1")"; }
+for port in 465 587; do until_ok 180 "alice can log in on $port" smtp_login "$port" || fail "$(<"$tmp/openssl.log")"; done
+until_ok 180 "alice can log in on 993" imap_login alice || die "$(read_imap alice)"
+until_ok 60 "alice can log in on 995" pop3_login alice || die "$(read_pop3 alice)"
+
 echo "---- 29: mail from outside [2]"
 {
 	./nuntius domain add catch.test --group ci && ./nuntius alias-domain add alias.test --domain example.test &&
@@ -103,7 +130,9 @@ echo "---- 29: mail from outside [2]"
 		./nuntius alias add @catch.test --target alice@example.test --target bob@example.test &&
 		./nuntius mailbox add frank@example.test --quota 1GiB --store store-two.store.nuntius.internal --password-stdin <<<"$password" &&
 		./nuntius mailbox set frank@example.test --state disabled &&
-		./nuntius mailbox add gina@example.test --quota 1MiB --store store-two.store.nuntius.internal --password-stdin <<<"$password"
+		./nuntius mailbox add gina@example.test --quota 1MiB --store store-two.store.nuntius.internal --password-stdin <<<"$password" &&
+		./nuntius group add other && ./nuntius domain add other.test --group other &&
+		./nuntius mailbox add mallory@other.test --quota 1GiB --store mail-one.store.nuntius.internal --password-stdin <<<"$password"
 } >/dev/null || die "addresses for the mail tests"
 in_force_now "both servers know the new addresses"
 n=0
@@ -230,28 +259,21 @@ mismatch() {
 	grep -q " $2[(:].*certificate doesn't match expected host name $3\.store\.nuntius\.internal" \
 		<<<"$(docker compose logs --no-log-prefix --since "$1" edge-dovecot 2>&1)"
 }
-# login_mismatch <since> <server> <user>: the same for a login. A login can fail for
-# another passing reason first, so it is tried again.
-login_mismatch() {
-	mismatch "$1" imap-login "$2" && return
-	imap_once "$3" >/dev/null || true
-	mismatch "$1" imap-login "$2"
-}
 now() { date -u +%Y-%m-%dT%H:%M:%S.%NZ; }
 exchange "$address2" "$address1"
 in_force_now "both servers run the publication with the wrong addresses"
-since=$(now)
+since=$(now) failed_before=$failed failed=0
 if accept exchanged team@example.test; then
 	waiting=$id
 	for m in alice bob; do waits "wrong addresses: the mail to both" "$waiting" "$m"; done
 	for m in alice bob; do
 		got=$(imap_once "$m" | grep '^a1 ' || true)
-		[[ $got == "a1 NO "* && $got != *AUTHENTICATIONFAILED* ]] && pass "wrong addresses: $m cannot log in: $got" || fail "wrong addresses: the login of $m: [$got]"
+		[[ $got == "a1 NO [SERVERBUG] "* ]] && pass "wrong addresses: $m cannot log in: $got" || fail "wrong addresses: the login of $m: [$got]"
 	done
-	for p in "${both[@]}"; do
-		read -r s m <<<"$p"
-		until_ok 60 "wrong addresses: the edge's lmtp refuses the certificate at $s's address" mismatch "$since" lmtp "$s" || true
-		until_ok 60 "wrong addresses: the edge's imap-login refuses the certificate at $s's address" login_mismatch "$since" "$s" "$m" || true
+	for s in "${stores[@]}"; do
+		for p in lmtp imap-login; do
+			until_ok 60 "wrong addresses: the edge's $p refuses the certificate at $s's address" mismatch "$since" "$p" "$s" || true
+		done
 	done
 	until_ok 60 "wrong addresses: the edge was at both stores and left without a word" visits_both "$since" 0 || true
 	got=$(visits "$since" '[1-9][0-9]*')
@@ -261,6 +283,12 @@ if accept exchanged team@example.test; then
 	for m in alice bob; do retried "right addresses: the mail to both" "$waiting" "$m"; done
 	lies "right addresses: the mail to both" exchanged "${both[@]}"
 	until_ok 60 "right addresses: the edge speaks to both stores" visits_both "$since" '[1-9][0-9]*' || true
+fi
+if [ "$failed" = 0 ]; then
+	failed=$failed_before
+else
+	echo "edge Dovecot's log since the exchange:"
+	docker compose logs --no-log-prefix --since "$since" edge-dovecot 2>&1
 fi
 
 . scripts/two-stores-login.sh

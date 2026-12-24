@@ -1933,7 +1933,7 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   | `edge-dovecot` | 200 | 24 MiB | 66 MiB | 67 MiB | 0.21 MiB | 16, 18 |
   | `edge-gate` | 200 | 4 MiB | 7 MiB | 7 MiB | 0.02 MiB | 7, 7 |
   | `store-gate`, each | 100 | 5 MiB | 10 MiB | 10 MiB | 0.06 MiB | 7, 7 |
-  | `store-dovecot`, each | 100 | 6 MiB | 209 MiB | 235 MiB | 2.1 MiB | 8, 108 |
+  | `store-dovecot`, each | 100 | 6 MiB | 209 MiB | 235 MiB | 2.0 MiB | 8, 108 |
 
   `nuntius-edge` checks the login and holds nothing for a session. Its highest value,
   196 MiB of 384 MiB, comes from two password checks at once. No limit was reached and
