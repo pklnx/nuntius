@@ -58,7 +58,7 @@ var freeStrategies = map[string]func(){"collect": runtime.GC, "os": debug.FreeOS
 // admissionTimeout (on a slow machine: than slowRunner times one Argon2id
 // computation alone, whichever is longer), a queue_full, a map, LMTP or
 // health answer slower than 1 s, a heap that ever holds more than one
-// array beyond the workers' own, or one in more than 10 % of the samples,
+// array beyond the workers' own, or one in more than 5 % of the samples,
 // and, under an enforced memory limit, a peak above 90 % of it or an OOM
 // event.
 func TestEdgeThroughput(t *testing.T) {
@@ -160,7 +160,7 @@ func TestEdgeThroughput(t *testing.T) {
 		}))
 		heap := heapObjects()
 		heapMax = max(heapMax, heap)
-		if heap > heapBefore+uint64(workers)<<26+1<<25 {
+		if heap > heapBefore+uint64(workers+1)<<26 {
 			piled++
 		}
 		probes++
@@ -199,8 +199,8 @@ func TestEdgeThroughput(t *testing.T) {
 	// The arrays are 64 MiB each. A collection can miss one now and then;
 	// half of one is slack for the requests. With a small replica a service
 	// that frees nothing itself (gc) can stay just below that peak, but holds
-	// a third array in 20 % of the samples and more; the service's in 0-2 %.
-	if heapMax > heapBefore+uint64(workers+1)<<26+1<<25 || piled*10 > probes {
+	// a third whole array in 9 % of the samples and more; the service in none.
+	if heapMax > heapBefore+uint64(workers+1)<<26+1<<25 || piled*20 > probes {
 		t.Fatalf("finished arrays pile up in the heap: %s", line)
 	}
 	if limit > 0 && (peak > limit*9/10 || oomAfter != oomBefore) {
