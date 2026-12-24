@@ -13,8 +13,8 @@ This page covers pklnx/nuntius#4: the core, the maps and the status socket
 (part 1, pklnx/nuntius#33), Dovecot authentication over the Lua passdb
 (part 2, pklnx/nuntius#34), and the Compose service with its volumes,
 groups and workload (part 3, pklnx/nuntius#35). The agent's replica writer
-and status reader are in [agent](agent.md#reports-pklnxnuntius41); production Postfix map and SASL
-wiring is pklnx/nuntius#5.
+and status reader are in [agent](agent.md#reports-pklnxnuntius41); Postfix uses the
+maps since pklnx/nuntius#5, part 2; SASL comes with its part 3.
 
 ## Startup and private paths
 
@@ -485,7 +485,8 @@ Compose group, the command `/usr/local/bin/nuntius-dovecot-start edge` after
 tini, the listen address in `NUNTIUS_DOVECOT_LISTEN` (`listen =
 $ENV:NUNTIUS_DOVECOT_LISTEN` with `import_environment`, so a reload keeps
 it), tmpfs `/run/dovecot` (0:0 0755, `nosuid,nodev,noexec`, 32 MiB, about
-2.2 MB per configuration generation) and `/tmp` (8 MiB), `edge-vmail` and
+2.2 MB per configuration generation) and `/tmp` (8 MiB), the volume
+`edge-lmtp-temp` (1000:1000 0700, on disk) for the LMTP proxy's temporary files, `edge-vmail` and
 `edge-auth-http` read-only, the agent's `edge-dovecot` read-only, the tmpfs volume `edge-dovecot-api` for the agent's
 doveadm socket (0:2528 0750, `nosuid,nodev,noexec`, pklnx/nuntius#44), and the two
 `configs:` (`dovecot.conf`, `nuntius.lua`) only. The health probe drops to nobody (`setpriv
@@ -567,7 +568,9 @@ nodes, so `--device` is refused); pid 1 other than tini or
 a parent other than pid 1, so a pid namespace not the container's own,
 where KILL would reach other processes (`pid-namespace`);
 `edge-vmail` not 1000:1000 without group or
-other write, or not empty for vmail (`vmail`); the auth directory not
+other write, or not empty for vmail (`vmail`); `/var/lib/nuntius-lmtp-temp`
+not mounted, in memory, read-only or not 1000:1000 0700 (`mounts`; a file left
+in it is fine, because it must not stop the edge); the auth directory not
 65532:2526 0750 (`auth-socket`); with the agent directory
 `/var/lib/nuntius/edge-dovecot` present for the config identity (groups 0
 and vmail; the root shell cannot see into `/var/lib/nuntius`; a presence
@@ -928,6 +931,14 @@ NUNTIUS_POSTFIX_TEST_IMAGE=sha256:<verified postfix image ID> \
 NUNTIUS_DOVECOT_TEST_IMAGE=sha256:<verified nuntius-dovecot image ID> \
   sh scripts/edge-postfix-test.sh
 ```
+
+The script also runs `TestReceiving` (pklnx/nuntius#5): the production `main.cf`, as
+Compose renders it, and `master.cf`, with clients on a network like `edge-public`
+over IPv4 and IPv6, and an LMTP server in the place of edge Dovecot. It checks the
+answers, about 40 forms of foreign addresses (no relay), delivery to the canonical name,
+no delivery reports, a refusal from behind, 80 mails at once, the connection limits, a
+changed file without a reload, a stopped `nuntius-edge` and a full disk.
+`TestReceivingNumbers` in the Go suite compares numbers that stand in several files.
 
 With `nuntius-dovecot` (the verified image Compose runs) as Postfix's SASL server
 over the service's auth socket and the shipped `nuntius.lua`, it also checks

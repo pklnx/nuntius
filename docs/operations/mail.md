@@ -1,9 +1,60 @@
-# Stored mail
+# Mail
 
-How a server with the role store keeps mail. How it works inside:
-[architecture, section 8](../development/architecture.md#8-dovecot-24-constraints).
+How a server with the role edge receives mail, and how one with the role store keeps
+it. How it works inside: architecture,
+[section 3](../development/architecture.md#3-lookups-go-service-local-to-each-edge)
+and [section 8](../development/architecture.md#8-dovecot-24-constraints).
 
-## What is encrypted, and what is not
+## Receiving mail
+
+Mail arrives on port 25 of `EDGE_IPV4` and `EDGE_IPV6`, for the domains and names that
+Nuntius knows. Everything else is refused. Mail to other servers comes with 0.3.0.
+
+| What arrives | Answer to the other server |
+|---|---|
+| A name that does not exist, or a disabled mailbox | `550`: refused for good |
+| An address of another server | `554`: refused for good, no relay |
+| Anything, while this server is not enrolled or a part of it is away | `451`: put off; the other server tries again |
+| A mail larger than 100 MiB (about 73 MB of attachments) | `552`: refused for good |
+| Anything, while less than 5 GiB of the disk is free | `452`: put off |
+
+- **`name+word@example.org` arrives at `name@example.org`**, for mailboxes and aliases.
+  Nobody has to set it up. A login with `+word` does not work. A word with a space, one of
+  `( ) < > [ ] : ; @ \ , "`, a dot at the end or two dots in a row is refused.
+- One other server can have 10 connections at once, all together 40. More have to wait.
+- An address without a domain, `postmaster`, is accepted, but nobody gets this mail. Create
+  `postmaster@` as an alias in each of your domains.
+
+**Keep more than 5 GiB free.** Below that no new mail arrives, although all containers
+look healthy. The log of `edge-postfix` then says `Insufficient system storage`.
+
+### Mail that waits
+
+If a mailbox is full or its store is away, the mail waits on the edge, in the volume
+`postfix-spool`. Nuntius tries again after 5 minutes, later about every hour, for
+**30 days**. Then the mail is deleted. Until 0.3.0 a sender at another server is
+not told about that, so look at the queue when something was away:
+
+```sh
+docker compose exec edge-postfix postqueue -p          # all waiting mail, with size and reason
+docker compose exec edge-postfix postqueue -f          # try all of it now
+docker compose exec edge-postfix postqueue -i <ID>     # try one mail now
+docker compose exec edge-postfix postsuper -d <ID>     # delete one mail for good
+```
+
+The queue and the log of `edge-postfix` show the mailbox that a mail goes to, not the
+alias or `name+word@` that the sender wrote. One mail to several names of a mailbox
+arrives once.
+
+Large mail in the queue needs space on the disk; the second column of `postqueue -p`
+is the size in bytes. With 0.3.0 the 30 days become 7.
+
+If one store hangs (it accepts connections and does not answer), mail for the other
+stores can be late too. If its server is just off, they hardly notice.
+
+## Stored mail
+
+### What is encrypted, and what is not
 
 - **The mails themselves are encrypted** on the volume `store-mail`, with one mail key
   for the whole installation. Without that key nobody can read them, you neither: run
@@ -31,7 +82,7 @@ How a server with the role store keeps mail. How it works inside:
 mail key, which is on the same server. Treat a backup of `store-index`
 as confidential, or leave it out: Dovecot builds the index again from the mails.
 
-### An index from elsewhere
+#### An index from elsewhere
 
 An index that Dovecot wrote with other settings, for example one that you bring from
 mailcow, can hold the first words of mails. They stay until you delete the cache files once:
@@ -43,7 +94,7 @@ docker compose exec store-dovecot find /var/lib/dovecot -name dovecot.index.cach
 This touches no mail, no flags and no numbering; Dovecot fills the cache again while mail
 programs use it. Nuntius 0.1.x stored no mail, so its index needs nothing.
 
-## Quota
+### Quota
 
 A mailbox with quota 0 has no limit. For the others:
 
@@ -62,7 +113,7 @@ A mailbox with quota 0 has no limit. For the others:
 - **A mail larger than the quota plus 10 MB can never arrive**, not even in an empty
   mailbox. Set quotas well above 100 MB.
 
-## Number of connections
+### Number of connections
 
 The limits are made for about 50 active mailboxes on one store:
 
@@ -92,7 +143,7 @@ When all IMAP connections are in use, the log of `store-dovecot` says
 
 For more than about 50 active mailboxes see [Larger server](larger-server.md).
 
-## When something is missing
+### When something is missing
 
 | What happened | What Nuntius does |
 |---|---|

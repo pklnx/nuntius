@@ -15,12 +15,13 @@ import (
 )
 
 const (
-	compose   = "docker-compose.yml"
-	edgeConf  = "deploy/edge/dovecot/dovecot.conf"
-	storeConf = "deploy/store/dovecot/dovecot.conf"
-	replica   = "internal/edgereplica/format.go"
-	admission = "internal/edge/admission.go"
-	gate      = "internal/gate/config.go"
+	compose         = "docker-compose.yml"
+	edgeConf        = "deploy/edge/dovecot/dovecot.conf"
+	storeConf       = "deploy/store/dovecot/dovecot.conf"
+	replica         = "internal/edgereplica/format.go"
+	admission       = "internal/edge/admission.go"
+	gate            = "internal/gate/config.go"
+	postfixServices = "deploy/edge/postfix/master.cf"
 )
 
 // constant is a Go constant or a setting at the start of a line.
@@ -66,6 +67,13 @@ var sources = map[string]struct{ file, expr string }{
 	"Store: deliveries":                                 {storeConf, processes("lmtp")},
 	"Store: IMAP sessions of one user from one address": {storeConf, `(?m)^mail_max_userip_connections = (\d+)$`},
 	"Store: POP3 sessions of one user from one address": {storeConf, `(?m)^protocol pop3 \{\n  mail_max_userip_connections = (\d+)$`},
+	"Port 25: connections":                              {postfixServices, `(?m)^smtp +inet .* (\d+) +smtpd$`},
+	"Port 25: connections of one client":                {compose, constant("smtpd_client_connection_count_limit")},
+	"Port 25: slowest sender":                           {postfixServices, `(?m)^  -o smtpd_min_data_rate=(\d+)$`},
+	"Postfix: deliveries to edge Dovecot":               {postfixServices, `(?m)^lmtp +unix .* (\d+) +lmtp$`},
+	"Free disk that new mail needs":                     {compose, constant("queue_minfree")},
+	"Days that mail waits in the queue":                 {compose, `(?m)^\s*maximal_queue_lifetime = (\d+)d$`},
+	"Mail size":                                         {compose, constant("message_size_limit")},
 	"Attachment that ClamAV scans":                      {"deploy/filter/rspamd/local.d/antivirus.conf", constant("max_size")},
 	"Attachment that olefy scans":                       {"deploy/filter/rspamd/local.d/external_services.conf", constant("max_size")},
 }
@@ -80,7 +88,7 @@ func read(t *testing.T, name string) string {
 }
 
 func TestTableOfLimits(t *testing.T) {
-	want := map[string]string{"Mail size": "not set"}
+	want := map[string]string{}
 	for row, source := range sources {
 		found := regexp.MustCompile(source.expr).FindAllStringSubmatch(read(t, source.file), -1)
 		if len(found) != 1 {
@@ -100,9 +108,6 @@ func TestTableOfLimits(t *testing.T) {
 	text := read(t, compose)
 	if err := yaml.Unmarshal([]byte(text), &template); err != nil {
 		t.Fatal(err)
-	}
-	if found := regexp.MustCompile(`(?m)^\s*message_size_limit\s*=\s*(\d+)`).FindStringSubmatch(text); found != nil {
-		want["Mail size"] = found[1]
 	}
 	if strings.Contains(text, "--max-conns") {
 		t.Error("docker-compose.yml sets --max-conns: the table has the gates' defaults")

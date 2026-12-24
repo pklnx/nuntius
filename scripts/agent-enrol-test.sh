@@ -18,8 +18,11 @@
 #     change nothing.
 #  6. The token and the password are in no log, no argument and no environment;
 #     no container restarted; the test bootstrap refuses this server.
-#  7. Postfix still defers mail from port 25 (pklnx/nuntius#5 changes this on
-#     purpose).
+#  7. Mail from outside through the published port 25 (pklnx/nuntius#5): put off
+#     (451) before the enrolment; then name+word@ arrives at name@, an unknown
+#     name gets 550 and another server's address 554. Eight mails of 50 MB at
+#     once arrive, go through the disk and not through memory, and leave no
+#     temporary file.
 #  8. An own certificate, as docs/operations/tls.md imports it: through a pipe into
 #     ./nuntius, twice. A pipe without the key, without the chain or cut off is
 #     refused and changes nothing. The key is in no output of the wrapper, not
@@ -128,6 +131,22 @@ start_key_is() { # <status> <when>
 }
 healthy() { [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q "$1")")" = healthy ]; }
 
+# mail25 <recipient> <subject> [bytes]: one mail from the host's network to the
+# published port 25; prints the replies.
+mail25() {
+	timeout 300 docker run --rm --pull never --network host --cap-drop ALL \
+		--security-opt no-new-privileges:true --user 65534:65534 --read-only --entrypoint bash "$helper_image" -c '
+		exec 3<>"/dev/tcp/$1/25" || exit 0
+		reply() { while IFS= read -r -t 120 l <&3; do echo "${l%$'"'\r'"'}"; [[ $l =~ ^[0-9]{3}\  ]] && return; done; exit 0; }
+		reply; for c in "EHLO probe.example.test" "MAIL FROM:<sender@example.test>" "RCPT TO:<$2>" DATA; do printf "%s\r\n" "$c" >&3; reply; done
+		[[ $l == 354* ]] || exit 0
+		printf "Subject: %s\r\n\r\nplain text of %s\r\n" "$3" "$3" >&3
+		yes "$(printf "%070d\r" 0)" | head -n $(($4 / 72)) >&3
+		printf ".\r\n" >&3; reply' _ "${EDGE_IPV4:?}" "$1" "$2" "${3:-0}" 2>&1 || true
+}
+accepted() { grep -q '^250 2\.0\.0 Ok: queued' <<<"$(mail25 "$@")"; }
+queue_empty() { [ -z "$(docker compose exec -T edge-postfix postqueue -j)" ]; }
+
 echo "---- 15b: start, not enrolled"
 ./nuntius migrate
 docker compose up -d --no-build --pull never
@@ -137,6 +156,9 @@ grep -q '^451 4\.3\.0' <<<"$got" && pass "not enrolled: $(grep -m1 '^451' <<<"$g
 for r in edge store; do # the store's Dovecot starts last
 	until_ok 60 "before the first set the start key opens the $r API" start_key_opens "$r" || start_key "$r"
 done
+
+got=$(mail25 alice@example.test early)
+grep -q '^451 4\.3\.' <<<"$got" && pass "not enrolled: port 25 puts mail off: $(grep -m1 '^451' <<<"$got")" || fail "not enrolled: port 25 answers $(xargs -0 <<<"$got")"
 
 echo "---- 15b: enrol"
 (umask 077 && ./nuntius server add mail-one --roles control,edge,store >"$tmp/token") || die "server add"
@@ -194,6 +216,29 @@ delivered third && reads third && pass "mail and logins go on without the agent"
 docker compose start agent
 until_ok 90 "the agent is healthy again" healthy agent || true
 
+echo "---- 15b: mail from outside"
+accepted alice+news@example.test outside && until_ok 60 "mail to name+word on port 25 arrives" reads outside || fail "mail from outside: $(mail25 alice@example.test again)"
+got=$(mail25 nobody@example.test unknown)
+grep -q '^550 5\.1\.1' <<<"$got" && pass "an unknown name: $(grep -m1 '^550' <<<"$got")" || fail "an unknown name: $(xargs -0 <<<"$got")"
+got=$(mail25 someone@foreign.test relay)
+grep -q '^554 5\.7\.1' <<<"$got" && pass "no relay: $(grep -m1 '^554' <<<"$got")" || fail "relay: $(xargs -0 <<<"$got")"
+./nuntius mailbox add large@example.test --quota 1GiB --password-stdin <<<"$password" || die "mailbox add"
+until_ok 120 "a new mailbox gets mail" accepted large@example.test new || die "$(mail25 large@example.test again)"
+pids=()
+for n in 1 2 3 4 5 6 7 8; do
+	accepted large@example.test "large$n" 50000000 &
+	pids+=($!)
+done
+for n in "${pids[@]}"; do wait "$n" || fail "a mail of 50 MB is not accepted"; done
+until_ok 180 "eight mails of 50 MB leave the queue" queue_empty || fail "$(docker compose exec -T edge-postfix postqueue -p)"
+got=$(docker compose exec -T -u 1000:1000 store-dovecot sh -c 'find /srv/vmail/example.test/large -path "*/Maildir/new/*" -type f | wc -l' 2>&1)
+[ "$got" = 9 ] && pass "all of them are on the store, once" || fail "the store has $got mails of large@, want 9"
+got=$(docker compose exec -T -u 1000:1000 edge-dovecot sh -c 'for f in /var/lib/nuntius-lmtp-temp/* /var/lib/nuntius-lmtp-temp/.[!.]*; do [ ! -e "$f" ] || echo "$f"; done' 2>&1)
+[ -z "$got" ] && pass "no temporary file is left on the edge" || fail "temporary files on the edge: $got"
+log=$(docker compose logs --no-log-prefix edge-dovecot 2>&1) || fail "no log of edge Dovecot"
+got=$(grep -Em3 'iostream-temp|safe_mkstemp|killed with signal|Out of memory' <<<"$log" || true)
+[ -z "$got" ] && pass "edge Dovecot kept no mail in memory and lost no process" || fail "edge Dovecot: $got"
+
 echo "---- 15b: secrets, restarts and the edge"
 docker compose logs --no-log-prefix >"$tmp/logs" 2>&1
 docker inspect $(docker compose ps -aq) | jq '.[] | [.Config, .Args, .HostConfig]' >>"$tmp/logs"
@@ -212,12 +257,6 @@ else
 	fail "the test bootstrap: $(tail -c 300 <<<"$got")"
 fi
 reads first && pass "the replica is still the agent's" || fail "login after the test bootstrap: $(imap)"
-got=$(talk "$(addr edge-postfix edge-private)" 25 "EHLO probe.example.test" "MAIL FROM:<sender@example.test>" "RCPT TO:<alice@example.test>" QUIT)
-if grep -Eq '^4[0-9][0-9] ' <<<"$got" && ! grep -q '^250 2\.1\.5' <<<"$got"; then
-	pass "Postfix defers mail: $(grep -Em1 '^4[0-9][0-9] ' <<<"$got")"
-else
-	fail "Postfix does not defer mail: $(xargs -0 <<<"$got")"
-fi
 echo "---- 15b: an own certificate through a pipe"
 # The product refuses names under .test, so this one is under example.org.
 cat >"$tmp/openssl.cnf" <<'EOF'
