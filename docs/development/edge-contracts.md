@@ -85,7 +85,7 @@ domains are lowercase A-labels with at least two valid labels, at most 253
 characters and not only digits/dots. Gate names allow one or more labels.
 Local parts are 1–64 characters of `[a-z0-9._-]`, start/end alphanumeric,
 and contain no `..`; full addresses are at most 254 bytes. There is no
-SMTPUTF8, plus-address stripping or Unicode normalization.
+SMTPUTF8 or Unicode normalization, and no plus in a name (next section).
 
 Group names, domain/alias-domain names, gate names, egress blocks,
 mailbox/explicit-alias addresses and send-as grants obey their schema
@@ -230,6 +230,11 @@ Recipient lookup normalizes ASCII case and recognizes active alias-domain
 equivalents. Inactive source/canonical domains refuse new recipients.
 Resolution order is exact mailbox, active exact alias, active catch-all:
 
+- `name+word@` is looked up as `name@` (maintainer, 2026-12-24). A mailbox or alias
+  with the plus in its own name would come first; no such name is valid today. The
+  word is any visible ASCII text, or empty; `+word@` without a name is absent.
+  `Aliases` answers with the name, because the LMTP lookup knows only names. Logins
+  and `SenderLogins` know no plus.
 - A disabled exact mailbox stops; a catch-all never rescues it.
 - An inactive exact alias is absent and may fall through to a catch-all.
 - An active exact alias with only disabled/inactive targets ends absent;
