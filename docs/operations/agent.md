@@ -209,7 +209,9 @@ about public TLS (pklnx/nuntius#100): an older image does not know the file
 `control_rollback: agent journal recovery required` identifies a lower control G,
 conflicting content at an accepted G, or a signed list that regresses or conflicts
 with accepted history. The agent stops and records `control_rollback` locally in
-its journal, preserving every accepted floor, counter and published file. If that
+its journal, preserving every accepted floor, counter and published file. Only the
+public mail certificate, which has its own protection, still reaches Postfix and
+Dovecot ([Restore a backup](tls.md#restore-a-backup)). If that
 diagnostic cannot be written, the terminal error also says persistence failed;
 publication remains refused and diagnostic durability is not claimed. This does not
 depend on the restored controller accepting a status report at the held G.

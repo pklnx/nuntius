@@ -145,6 +145,16 @@ In the mode `acme`, `serve` also logs an ERROR when a try for a new certificate 
 while less than a quarter is left, at most once a day. Nothing renews an imported
 certificate, and `serve` logs nothing about it.
 
+`attention edge …` names an edge that refuses this control. After a restore, see
+[Restore a backup](#restore-a-backup). Without a restore, an old copy of control is
+running, or the report of that server is false: then `nuntius server remove` with its
+name ends it.
+
+`edge … waiting: certificate_version … is not in use yet in: …` says that Postfix or
+Dovecot of this edge still has another certificate. That is normal for a few minutes
+after a change, and for Dovecot as long as old sessions are open. `--check` does not
+fail because of it.
+
 An edge goes on with an expired certificate when it has no other. The agent logs one
 WARN (`the certificate has expired by this server's clock`), and `edge-dovecot`
 stays healthy: its health says that the certificate the edge holds is loaded, not
@@ -246,8 +256,10 @@ An import ends the mode `acme`. Go back with `tls configure --agree-terms`.
 
 This is only about the certificate. If an agent's log says `control_rollback: agent
 journal recovery required`, the accounts and routes of the restored database are
-older too: see [agent](agent.md). A complete restore of control is planned for 0.6.0
-and has no guide yet.
+older too, and the edge does not take them: see [agent](agent.md). That can last for
+weeks, because it ends only when control has published more often than before the
+restore. The certificate does not have to wait for it, if you follow the steps below
+within a week. A complete restore of control is planned for 0.6.0 and has no guide yet.
 
 After an older database was restored, every edge that has seen newer answers refuses
 those of control. It keeps its certificate, but takes no new one and no challenge, so
@@ -264,10 +276,16 @@ refuses this control`, and `--check` exits 1. To end it:
 4. **Did you replace the certificate since the backup because its key had leaked?**
    The old key is back in the database, and step 5 gives it to the edges.
    - Imported certificate: import the new one again now, before step 5. The edges then
-     never take the old one.
+     never take the old one. Until step 5, Postfix and Dovecot keep the certificate
+     they had before the restore.
    - Let's Encrypt: this cannot be avoided, because the edges take no challenge before
      step 5. Do steps 5 and 6 without a pause, then run `./nuntius tls renew --new-key`
-     at once. The edges use the old key until the new certificate is there.
+     at once. The edges use the old key until the new certificate is there. If they
+     must not, close the mail ports in the firewall before step 5, but not port 443,
+     and open them when step 8 is done.
+
+   **Has the key leaked that the edges use now?** Import a new certificate, or use
+   `--new-key` after step 5, in the same way.
 5. Let the edges follow this database:
 
    ```sh
@@ -283,5 +301,25 @@ refuses this control`, and `--check` exits 1. To end it:
    `--drop-edge`. A `--drop-edge` before step 5 has no effect on an edge that is ahead.
 7. With Let's Encrypt, a try that failed in the meantime can make the worker wait for
    up to a day (`retry_at`). `./nuntius tls renew` makes the next try due now.
+8. Wait until `./nuntius tls status` shows no line `edge … waiting` any more. **Until
+   then, the services named there still use another certificate and its key.** It takes
+   a few minutes, because an agent that logs `control_rollback` restarts for every try.
+   Dovecot also waits until its old sessions have ended, which can take days. To have
+   it at once, restart edge Dovecot; that ends every session.
+
+The numbers in `postfix_version` and `dovecot_version` count again from the backup.
+As long as an edge shows a `conflict`, its numbers are those from before the restore,
+and the same number can be another certificate.
+
+After a leak, a new certificate protects your own servers only. Whoever has the old
+key can still pretend to be your server elsewhere until the old certificate runs out,
+unless its issuer revokes it. nuntius does not revoke it.
+
+**Do this within a week.** While its agent logs `control_rollback`, an edge can ask
+control only until its internal revocation lists run out, at most 7 days after the last
+publication it took. After that no new certificate reaches it, also not after step 5,
+until control has published more often than before the restore; `observed_at` in the
+status then stays old. If the key on such an edge must not be used any more, stop
+its Postfix and Dovecot.
 
 If an edge was off in step 3, repeat step 5 when it is back.

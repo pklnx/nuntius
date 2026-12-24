@@ -347,8 +347,8 @@ func TestRaiseTLSAfterRestore(t *testing.T) {
 		must(t, err)
 		ahead, err := ss.TLSAhead(ctx, state)
 		must(t, err)
-		if wantAhead := step.edge != 0 || step.err != nil; (ahead != 0) != wantAhead {
-			t.Errorf("%s: ahead is %d", step.name, ahead)
+		if wantAhead := step.edge != 0 || step.err != nil; (ahead.ID != 0) != wantAhead {
+			t.Errorf("%s: ahead is %+v", step.name, ahead)
 		}
 		r, err := ss.RaiseTLSAfterRestore(ctx, state)
 		if !errors.Is(err, step.err) {
@@ -365,11 +365,33 @@ func TestRaiseTLSAfterRestore(t *testing.T) {
 		if audits != audited {
 			t.Errorf("%s: %d audit entries, want %d", step.name, audits, audited)
 		}
-		if got := readTLSMark(t, d, ss).t; got != want || err == nil && (r.To != want || r.From != 20 || r.Edge != step.edge) {
+		if got := readTLSMark(t, d, ss).t; got != want || err == nil && (r.To != want || r.From != 20 || r.Edge.ID != step.edge) {
 			t.Errorf("%s: T %d, result %+v, want T %d above edge %d", step.name, got, r, want, step.edge)
 		}
 		if got := rest(); got != before {
 			t.Errorf("%s: more than T changed:\n%s\n%s", step.name, before, got)
 		}
+	}
+}
+
+// What the caller read must still hold: a T that was raised meanwhile is never
+// set back, and an edge that took it is not ahead of the state read before.
+func TestRaiseTLSAfterRestoreWithAnOldState(t *testing.T) {
+	d, ss := tlsStoreFixture(t)
+	ctx := context.Background()
+	old, err := ss.TLSState(ctx)
+	must(t, err)
+	exec(t, d.conn, `UPDATE public_tls_profile SET names='{"new.example.org"}',tls_sequence=tls_sequence+1`)
+	now := readTLSMark(t, d, ss)
+	exec(t, d.conn, `INSERT INTO public_tls_status(server_id,tls_sequence,content_id,state,conflict,challenge,observed_at) VALUES(11,$1,$2,'certificate','','none',now())`, now.t, now.id)
+	if ahead, err := ss.TLSAhead(ctx, old); err != nil || ahead.ID != 0 {
+		t.Fatalf("an edge with control's newest state is ahead: %+v, %v", ahead, err)
+	}
+	exec(t, d.conn, `UPDATE public_tls_status SET tls_sequence=tls_sequence+5`)
+	if _, err := ss.RaiseTLSAfterRestore(ctx, old); !errors.Is(err, store.ErrTLSConflict) {
+		t.Fatal("a stale state is taken", err)
+	}
+	if got := readTLSMark(t, d, ss); got != now {
+		t.Fatalf("the refused raise changed %+v to %+v", now, got)
 	}
 }

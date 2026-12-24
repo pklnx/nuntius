@@ -109,11 +109,44 @@ func TestTLSActualCLI(t *testing.T) {
 	if _, e := db.Exec(ctx, `INSERT INTO public_tls_status(server_id,tls_sequence,content_id,state,conflict,challenge,observed_at) VALUES(102,40,repeat('a',64),'unknown','control_rollback','none',now())`); e != nil {
 		t.Fatal(e)
 	}
-	if out, e := run("tls", "status", "--check"); !errors.Is(e, secrets.ErrTLSBehind) || errors.Is(e, secrets.ErrTLSUnhealthy) || !strings.HasPrefix(out, "attention edge 102 refuses this control: ") {
+	if out, e := run("tls", "status", "--check"); !errors.Is(e, secrets.ErrTLSBehind) || errors.Is(e, secrets.ErrTLSUnhealthy) || !strings.HasPrefix(out, "attention edge 102 (cli-second) refuses this control: ") || !strings.Contains(out, "`server remove cli-second`") {
 		t.Fatal("status does not say that an edge is ahead", e, out)
 	}
-	if out, e := run("tls", "after-restore"); e != nil || !strings.HasSuffix(out, " to 41, above the report of edge 102\n") {
-		t.Fatal("after-restore", e, out)
+	// Another writer is faster: the command reads again, and does not fail.
+	obs, e := pgx.Connect(ctx, u)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = obs.Close(ctx) }()
+	other, e := db.Begin(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = other.Exec(ctx, `SELECT pg_advisory_xact_lock($1::int,0)`, store.LockClassDesiredState); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = other.Exec(ctx, `UPDATE public_tls_profile SET tls_sequence=tls_sequence+1`); e != nil {
+		t.Fatal(e)
+	}
+	done := make(chan error, 1)
+	go func() {
+		out, e := run("tls", "after-restore")
+		if e == nil && !strings.HasSuffix(out, " to 41, above the report of edge 102 (cli-second)\n") {
+			e = errors.New(out)
+		}
+		done <- e
+	}()
+	storetest.WaitFor(t, obs, done, "after-restore to wait for the other writer", storetest.AdvisoryWaitQuery, store.LockClassDesiredState)
+	if e := other.Commit(ctx); e != nil {
+		t.Fatal(e)
+	}
+	select {
+	case e := <-done:
+		if e != nil {
+			t.Fatal("after-restore", e)
+		}
+	case <-ctx.Done():
+		t.Fatal("after-restore does not end")
 	}
 	if out, e := run("tls", "status", "--check"); e != nil || strings.Contains(out, "attention") || !strings.Contains(out, "\ntls_sequence 41\n") {
 		t.Fatal("T after a restore", e, out)

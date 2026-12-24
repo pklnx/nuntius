@@ -46,7 +46,7 @@ var (
 	ErrTLSUnhealthy = errors.New("no valid public certificate is active, or less than a quarter of its lifetime is left")
 	// ErrTLSBehind is the other failed check: no edge that is ahead takes a
 	// renewal, long before the certificate runs out.
-	ErrTLSBehind = errors.New("this database is older than what an edge has seen; if you restored it, see \"Restore a backup\" in docs/operations/tls.md (tls after-restore), else find out why an old copy runs")
+	ErrTLSBehind = errors.New("it has seen a newer state than this database")
 )
 
 func newP256() (*ecdsa.PrivateKey, []byte, []byte, error) {
@@ -241,8 +241,8 @@ func CheckTLS(ctx context.Context, st *store.Store, c Config) error {
 		return err
 	}
 	var bad []error
-	if ahead != 0 {
-		bad = append(bad, ErrTLSBehind)
+	if ahead.ID != 0 {
+		bad = append(bad, tlsBehind(ahead))
 	}
 	if s.Profile == nil || urgentTLS(s, c.now()) {
 		bad = append(bad, ErrTLSUnhealthy)

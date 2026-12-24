@@ -502,36 +502,45 @@ const maxTLSRaise = 1_000_000
 
 // TLSRaise is what RaiseTLSAfterRestore did: from T to T, and the edge with the
 // highest report. From and To are equal if no edge is ahead.
-type TLSRaise struct{ From, To, Edge int64 }
+type TLSRaise struct {
+	From, To int64
+	Edge     TLSReporter
+}
 
-// tlsAhead is the server whose report this database cannot explain, 0 for none: it
+// TLSReporter is a server and the T that it reports; ID 0 is none.
+type TLSReporter struct {
+	ID       int64
+	Name     string
+	Sequence int64
+}
+
+// tlsAhead is the server whose report this database cannot explain, if any: it
 // has seen a higher T, or other content under the same T. Only an older copy of
 // the database makes that possible. The report and T are of one snapshot, so a
 // write after s was read is no such case.
 func tlsAhead(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
-}, s TLSState) (edge, seen int64, err error) {
+}, s TLSState) (r TLSReporter, _ error) {
 	if s.Profile == nil {
-		return 0, 0, nil
+		return r, nil
 	}
 	content, err := s.ContentID()
 	if err != nil {
-		return 0, 0, err
+		return r, err
 	}
-	err = q.QueryRow(ctx, `SELECT s.server_id,s.tls_sequence FROM public_tls_profile p CROSS JOIN public_tls_status s JOIN servers v ON v.id=s.server_id
+	err = q.QueryRow(ctx, `SELECT s.server_id,v.name,s.tls_sequence FROM public_tls_profile p CROSS JOIN public_tls_status s JOIN servers v ON v.id=s.server_id
  WHERE v.removed_at IS NULL AND (s.tls_sequence>p.tls_sequence OR s.tls_sequence=p.tls_sequence AND p.tls_sequence=$1 AND s.content_id<>$2)
- ORDER BY s.tls_sequence DESC,s.server_id LIMIT 1`, s.Profile.Sequence, content).Scan(&edge, &seen)
+ ORDER BY s.tls_sequence DESC,s.server_id LIMIT 1`, s.Profile.Sequence, content).Scan(&r.ID, &r.Name, &r.Sequence)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, 0, nil
+		return r, nil
 	}
-	return edge, seen, err
+	return r, err
 }
 
 // TLSAhead is the server with the highest report that this database cannot
-// explain, 0 for none. RaiseTLSAfterRestore ends it.
-func (ss *SecretsSession) TLSAhead(ctx context.Context, s TLSState) (int64, error) {
-	edge, _, err := tlsAhead(ctx, ss.conn, s)
-	return edge, err
+// explain, if any. RaiseTLSAfterRestore ends it.
+func (ss *SecretsSession) TLSAhead(ctx context.Context, s TLSState) (TLSReporter, error) {
+	return tlsAhead(ctx, ss.conn, s)
 }
 
 // RaiseTLSAfterRestore sets T above every T that an edge has reported, if one is
@@ -544,15 +553,15 @@ func (ss *SecretsSession) RaiseTLSAfterRestore(ctx context.Context, expected TLS
 			return publictls.ErrInvalid
 		}
 		r.From, r.To = expected.Profile.Sequence, expected.Profile.Sequence
-		edge, seen, err := tlsAhead(ctx, tx, expected)
-		if err != nil || edge == 0 {
+		edge, err := tlsAhead(ctx, tx, expected)
+		if err != nil || edge.ID == 0 {
 			return err
 		}
 		r.Edge = edge
-		if seen-r.From > maxTLSRaise {
-			return fmt.Errorf("server %d, T %d: %w", r.Edge, seen, ErrTLSReport)
+		if edge.Sequence-r.From > maxTLSRaise {
+			return fmt.Errorf("server %s, tls_sequence %d: %w", edge.Name, edge.Sequence, ErrTLSReport)
 		}
-		r.To = seen + 1
+		r.To = edge.Sequence + 1
 		if _, err := tx.Exec(ctx, `UPDATE public_tls_profile SET tls_sequence=$1`, r.To); err != nil {
 			return err
 		}
@@ -664,12 +673,18 @@ func (t *AgentTx) ObserveTLS(ctx context.Context, o TLSObservation) error {
 // are neither but reported.
 const maxTLSObservations = 3 * publictls.MaxEdges
 
+// tlsPublicationLate is ten reports of an agent that takes the publications.
+const tlsPublicationLate = 5 * time.Minute
+
 // TLSObservations reads the bounded current reports, never arbitrary agent log
 // text: assigned edges first, then dropped ones, then others that reported.
-// Status owns no state transition.
+// Status owns no state transition. An assigned edge whose services do not have the
+// active certificate yet gets a second line, which also says since when the edge
+// has not reported a publication: that is so while its G is above control's.
 func (ss *SecretsSession) TLSObservations(ctx context.Context) (string, error) {
 	rows, err := ss.conn.Query(ctx, `SELECT v.id,CASE WHEN e.server_id IS NULL THEN 'not_assigned' WHEN e.dropped_at IS NULL THEN 'assigned' ELSE 'dropped' END AS role,
- s.tls_sequence,s.state,s.conflict,s.challenge,s.postfix_version,s.dovecot_version,s.observed_at
+ s.tls_sequence,s.state,s.conflict,s.challenge,s.postfix_version,s.dovecot_version,s.observed_at,
+ (SELECT active_version FROM public_tls_profile),COALESCE(s.conflict<>'' OR s.tls_sequence>(SELECT tls_sequence FROM public_tls_profile),false),(SELECT max(received_at) FROM agent_status WHERE server_id=v.id AND role='edge')
  FROM servers v LEFT JOIN public_tls_edge e ON e.server_id=v.id LEFT JOIN public_tls_status s ON s.server_id=v.id
  WHERE v.removed_at IS NULL AND (e.server_id IS NOT NULL OR s.server_id IS NOT NULL)
  ORDER BY e.server_id IS NULL,e.dropped_at IS NOT NULL,v.id LIMIT $1`, maxTLSObservations+1)
@@ -693,9 +708,10 @@ func (ss *SecretsSession) TLSObservations(ctx context.Context) (string, error) {
 		var role string
 		var seq *int64
 		var state, conflict, challenge *string
-		var postfix, dovecot *int32
-		var at *time.Time
-		if err := rows.Scan(&id, &role, &seq, &state, &conflict, &challenge, &postfix, &dovecot, &at); err != nil {
+		var postfix, dovecot, active *int32
+		var at, published *time.Time
+		var refuses bool
+		if err := rows.Scan(&id, &role, &seq, &state, &conflict, &challenge, &postfix, &dovecot, &at, &active, &refuses, &published); err != nil {
 			return "", err
 		}
 		fmt.Fprintf(&b, "edge %d %s", id, role)
@@ -707,6 +723,30 @@ func (ss *SecretsSession) TLSObservations(ctx context.Context) (string, error) {
 			*conflict = "none"
 		}
 		fmt.Fprintf(&b, " observed_T %d state %s conflict %s challenge %s postfix_version %s dovecot_version %s observed_at %s\n", *seq, *state, *conflict, *challenge, version(postfix), version(dovecot), at.UTC().Format(time.RFC3339))
+		if role != "assigned" || active == nil {
+			continue
+		}
+		// The version numbers of an edge that does not follow this database are its
+		// own: the same number can be another certificate.
+		var behind []string
+		for _, service := range []struct {
+			name string
+			has  *int32
+		}{{"Postfix", postfix}, {"Dovecot", dovecot}} {
+			if refuses || service.has == nil || *service.has != *active {
+				behind = append(behind, service.name)
+			}
+		}
+		if len(behind) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "edge %d waiting: certificate_version %d is not in use yet in: %s", id, *active, strings.Join(behind, ", "))
+		if published == nil {
+			b.WriteString("; the edge has not reported a publication yet")
+		} else if at.Sub(*published) > tlsPublicationLate {
+			fmt.Fprintf(&b, "; the edge has reported no publication since %s, after a restore because its generation is higher than control's (control_rollback in the agent's log)", published.UTC().Format(time.RFC3339))
+		}
+		b.WriteByte('\n')
 	}
 	rows.Close()
 	return b.String(), rows.Err()

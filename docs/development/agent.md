@@ -917,14 +917,28 @@ open session does not check the certificate again.
 sessions.
 
 Both steps need a pass with a usable publication, as every write to these volumes.
-An edge that has none for a while loads a renewal later.
+An edge that has none for a while loads a renewal later. There is one exception:
+
+**While control's publication is refused as `control_rollback`**, which after a restore
+can last for weeks, a leaked key must not stay in use. The pass then still ends the
+agent, but first brings the held certificate to both services
+(`heldCertificateStep`). It takes nothing from the refused publication: G is the
+journal's, and Dovecot's set is the loaded one with only `server.pem` changed, checked
+against the trust that the edge holds. The rules for old sessions stay the same. The
+certificate has its own protection, T: an old copy of control does not get past it. The
+step is left out while an interrupted publication is open (`PendingGeneration`).
+It helps only as long as the edge reaches control: once the held revocation lists have
+run out (7 days), a control whose lists have lower numbers is refused as well.
 
 **What is reported.** `dovecot_version` is the version of the certificate in the set
 whose marker Dovecot has shown. `postfix_version` is that of the last complete
 write: Postfix is a watcher, so it is handed over, not proven to be loaded. Both
 come from the files and the journal. `null` means none, a change that is under
 way, or a certificate that is not among the last nine: the file keeps the
-version and fingerprint of the last eight replaced ones. The report runs before the
+version and fingerprint of the last eight replaced ones. A restored control
+gives numbers a second time. When a certificate comes, the file therefore forgets
+every other one with the same or a higher number, so that a number never names two;
+a service that still has such a one reports `null`. The report runs before the
 steps, so it shows a change on the next pass. In the role report, a set that differs
 from the wanted one only in `server.pem` counts as G's. A renewal that waits is
 one INFO line and no fault, unless the loaded certificate has 72 h or less, or

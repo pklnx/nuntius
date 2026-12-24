@@ -144,7 +144,7 @@ func newTLSCmd(o options) *cobra.Command {
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "nothing changed: no edge reports a newer state than tls_sequence %d\n", r.From)
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "tls_sequence raised from %d to %d, above the report of edge %d\n", r.From, r.To, r.Edge)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "tls_sequence raised from %d to %d, above the report of edge %d (%s)\n", r.From, r.To, r.Edge.ID, r.Edge.Name)
 			return err
 		}}
 	var check bool

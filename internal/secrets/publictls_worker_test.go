@@ -935,6 +935,12 @@ func TestCheckTLS(t *testing.T) {
 	if x.active() != 1 {
 		t.Error("the expired certificate was taken away")
 	}
+	// An edge that is ahead does not hide the certificate that has run out.
+	_, err := x.db.Exec(t.Context(), `INSERT INTO public_tls_status(server_id,tls_sequence,content_id,state,conflict,challenge,observed_at) SELECT server_id,1000,repeat('a',64),'unknown','control_rollback','none',now() FROM public_tls_edge LIMIT 1
+		ON CONFLICT(server_id) DO UPDATE SET tls_sequence=excluded.tls_sequence,content_id=excluded.content_id`)
+	tlsMust(t, err)
+	check(ErrTLSUnhealthy)
+	check(ErrTLSBehind)
 }
 
 // One worker at a time, and Run ends with its context.

@@ -201,6 +201,15 @@ same T. It changes nothing else: not the content, the T of a drop, the order or 
 worker's waits. It refuses a report more than 1,000,000 ahead, which no history of
 one deployment can reach, so an edge that lies cannot use T up.
 
+The restored database also gives certificate versions again, and imports before the
+command already use them. So a version is not unique over a restore, and nobody
+compares it with one from before: the edge forgets the numbers that come again
+([agent](agent.md#public-tls-pklnxnuntius100)), and `tls status` does not count the
+versions of an edge that shows a conflict or a higher T. Such an edge, like every
+assigned edge whose services have another version than the active one, gets a line
+`waiting`. If `agent_status` has had no report of the role `edge` for five minutes, the
+line says so: an agent that refuses G sends none.
+
 **Control never does this by itself.** The refusal is what protects the edges from an
 old copy of control that somebody starts by mistake: it would hand out an old
 certificate, perhaps with a key that has leaked. Control cannot tell such a copy from

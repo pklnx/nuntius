@@ -330,6 +330,12 @@ func RaiseTLSAfterRestore(ctx context.Context, st *store.Store, c Config) (store
 	return ss.RaiseTLSAfterRestore(ctx, before)
 }
 
+// tlsBehind says what an edge that is ahead means, and the way out of each cause.
+func tlsBehind(edge store.TLSReporter) error {
+	return fmt.Errorf("edge %d (%s) refuses this control: %w. After a restore see \"Restore a backup\" in docs/operations/tls.md (tls after-restore). "+
+		"Without one, an old copy of control is running, or the report of this server is false: then `server remove %s` ends it", edge.ID, edge.Name, ErrTLSBehind, edge.Name)
+}
+
 // TLSStatus returns sanitized public state only. It neither allocates T nor
 // mutates observation, scheduler, core publication or certificate rows.
 func TLSStatus(ctx context.Context, st *store.Store, c Config) (string, error) {
@@ -355,8 +361,8 @@ func TLSStatus(ctx context.Context, st *store.Store, c Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if ahead != 0 {
-		fmt.Fprintf(&b, "attention edge %d refuses this control: %v\n", ahead, ErrTLSBehind)
+	if ahead.ID != 0 {
+		fmt.Fprintf(&b, "attention %v\n", tlsBehind(ahead))
 	}
 	content, err := s.ContentID()
 	if err != nil {
