@@ -15,6 +15,7 @@ import (
 	"github.com/pklnx/nuntius/internal/config"
 	"github.com/pklnx/nuntius/internal/publictls"
 	"github.com/pklnx/nuntius/internal/secrets"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // tlsIssuer is the way to the ACME issuer, nil when ACME is not active here.
@@ -120,6 +121,31 @@ func newTLSCmd(o options) *cobra.Command {
 	}}
 	imp.Flags().StringVar(&file, "bundle-file", "", "private regular file containing one key and a leaf-first chain (at most 64 KiB)")
 	imp.Flags().BoolVar(&stdin, "bundle-stdin", false, "read the same bundle from a pipe on stdin")
+	restored := &cobra.Command{Use: "after-restore", Args: cobra.NoArgs, Short: "Let the edges take the answers of a restored database",
+		Long: "After an older database was restored, every edge refuses control's answers about public TLS, because it has\n" +
+			"seen newer ones. This command raises tls_sequence once above what the edges report. The edges then follow this\n" +
+			"database, also where it is older: its certificate replaces theirs, unless it has expired. Nothing else changes.\n" +
+			"First let every edge report (`tls status`: conflict control_rollback).",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			e, err := openCLI(cmd.Context(), o)
+			if err != nil {
+				return err
+			}
+			defer e.st.Close()
+			var r store.TLSRaise
+			if err := secrets.RetryTLSConflict(func() (err error) {
+				r, err = secrets.RaiseTLSAfterRestore(cmd.Context(), e.st, e.secretsConfig())
+				return err
+			}); err != nil {
+				return err
+			}
+			if r.To == r.From {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "nothing changed: no edge reports a newer state than tls_sequence %d\n", r.From)
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "tls_sequence raised from %d to %d, above the report of edge %d\n", r.From, r.To, r.Edge)
+			return err
+		}}
 	var check bool
 	status := &cobra.Command{Use: "status", Args: cobra.NoArgs, Short: "Show public TLS state and observations without secret values", RunE: func(cmd *cobra.Command, _ []string) error {
 		e, err := openCLI(cmd.Context(), o)
@@ -137,7 +163,7 @@ func newTLSCmd(o options) *cobra.Command {
 		return secrets.CheckTLS(cmd.Context(), e.st, e.secretsConfig())
 	}}
 	status.Flags().BoolVar(&check, "check", false, "exit 1 when no valid certificate is active or less than a quarter of its lifetime is left")
-	root.AddCommand(terms, configure, renew, imp, status)
+	root.AddCommand(terms, configure, renew, imp, restored, status)
 	return root
 }
 

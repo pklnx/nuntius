@@ -492,6 +492,55 @@ func (ss *SecretsSession) ImportTLS(ctx context.Context, expected TLSState, c TL
 	})
 }
 
+// ErrTLSReport refuses to follow an edge's report to a T that no history of this
+// deployment can have: T would be used up, and with it every later change.
+var ErrTLSReport = errors.New("the T that this server reports cannot be true; remove it with server remove, or correct it, then repeat")
+
+// maxTLSRaise is how far a restored T may be behind. A certificate and its
+// challenge take a few steps every some weeks.
+const maxTLSRaise = 1_000_000
+
+// TLSRaise is what RaiseTLSAfterRestore did: from T to T, and the edge with the
+// highest report. From and To are equal if no edge is ahead.
+type TLSRaise struct{ From, To, Edge int64 }
+
+// RaiseTLSAfterRestore sets T above every T that an edge has reported, if one is
+// ahead of this database or has seen other content under the same T. Only a
+// restored database makes that possible. The content, a drop's own T, the order
+// and the worker's waits stay as they are.
+func (ss *SecretsSession) RaiseTLSAfterRestore(ctx context.Context, expected TLSState) (TLSRaise, error) {
+	var r TLSRaise
+	err := ss.tlsWrite(ctx, expected, func(tx pgx.Tx) error {
+		if expected.Profile == nil {
+			return publictls.ErrInvalid
+		}
+		r.From, r.To = expected.Profile.Sequence, expected.Profile.Sequence
+		content, err := expected.ContentID()
+		if err != nil {
+			return err
+		}
+		var seen int64
+		err = tx.QueryRow(ctx, `SELECT s.server_id,s.tls_sequence FROM public_tls_status s JOIN servers v ON v.id=s.server_id
+ WHERE v.removed_at IS NULL AND (s.tls_sequence>$1 OR s.tls_sequence=$1 AND s.content_id<>$2)
+ ORDER BY s.tls_sequence DESC,s.server_id LIMIT 1`, r.From, content).Scan(&r.Edge, &seen)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if seen-r.From > maxTLSRaise {
+			return fmt.Errorf("server %d, T %d: %w", r.Edge, seen, ErrTLSReport)
+		}
+		r.To = seen + 1
+		if _, err := tx.Exec(ctx, `UPDATE public_tls_profile SET tls_sequence=$1`, r.To); err != nil {
+			return err
+		}
+		return tlsAudit(ctx, tx, "cli", "tls.after-restore")
+	})
+	return r, err
+}
+
 // AlignTLSContent raises T once when the stored state was last numbered by
 // another version of the content ID's formula: the same T with the new ID would
 // be a conflict on every edge. serve calls it before the agent API listens.

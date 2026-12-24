@@ -311,6 +311,25 @@ func candidateTLS(before store.TLSState, mode string, m *publictls.Material, v i
 	return c, preflightTLS(after, publictls.NewActive(m, v))
 }
 
+// RaiseTLSAfterRestore lets the edges take the answers of a restored database. It
+// is an operator's word and never automatic: an edge refuses a lower T so that an
+// old copy of control, started by mistake, changes nothing on it.
+func RaiseTLSAfterRestore(ctx context.Context, st *store.Store, c Config) (store.TLSRaise, error) {
+	ss, _, err := tlsSession(ctx, st, c)
+	if err != nil {
+		return store.TLSRaise{}, err
+	}
+	defer ss.Close(ctx)
+	before, err := ss.TLSState(ctx)
+	if err != nil {
+		return store.TLSRaise{}, err
+	}
+	if before.Profile == nil {
+		return store.TLSRaise{}, fmt.Errorf("%w: run tls configure first", publictls.ErrInvalid)
+	}
+	return ss.RaiseTLSAfterRestore(ctx, before)
+}
+
 // TLSStatus returns sanitized public state only. It neither allocates T nor
 // mutates observation, scheduler, core publication or certificate rows.
 func TLSStatus(ctx context.Context, st *store.Store, c Config) (string, error) {

@@ -144,7 +144,10 @@ result is dropped.
 - **A 404 after that request** proves nothing: the issuer may have issued and not
   find it yet. The order then counts as issued, also for the budget, and the
   download is tried again with the waits above. Only when the 56 hours are over
-  does a 404 allow a new order.
+  does a 404 allow a new order. A 404 while the order is `processing` counts as
+  issued, even if the finalize request was never sent.
+- **After an order that the issuer lost**, a new one comes after about four days (56
+  hours plus the daily tries); `tls renew --new-key` passes the wait.
 - **Edges**: the issuer may ask any edge, so all must report the challenge as
   ready, for up to 10 minutes. If no certificate is valid, or less than a quarter
   of its lifetime is left, the ready edges are enough, once in 24 hours.
@@ -189,11 +192,22 @@ names, key or challenge.
 The restored database can also hold a drop that the operator had taken back. So a
 drop is stored with its own T, and `dropped` carries it as `dropped_sequence`. The
 edge obeys only if that T is higher than the T of the last answer that gave it a
-certificate. After a restore, an edge first refuses every answer until T has
-passed the last T it saw. Each change raises T by one, for example a `tls import`.
-`tls status` shows T and what the edges report, so it takes `observed_T` minus
-`tls_sequence` plus one changes. Then assign the edge, or name it with
-`--drop-edge` again: a drop from before that point stays without effect.
+certificate.
+
+After a restore, an edge refuses every answer, a challenge too, until T has passed
+the last T it saw. `tls after-restore` raises T once, to one above the highest that
+an existing edge reports, if an edge is ahead or has seen other content under the
+same T. It changes nothing else: not the content, the T of a drop, the order or the
+worker's waits. It refuses a report more than 1,000,000 ahead, which no history of
+one deployment can reach, so an edge that lies cannot use T up.
+
+**Control never does this by itself.** The refusal is what protects the edges from an
+old copy of control that somebody starts by mistake: it would hand out an old
+certificate, perhaps with a key that has leaked. Control cannot tell such a copy from
+a restore that is meant, and an edge can only tell that T went back. So an operator
+says it ([Restore a backup](../operations/tls.md#restore-a-backup)). Only then
+assign or drop edges: a drop made before stays without effect on an edge whose
+certificate has a higher T.
 
 Delivery has no clock. An expired certificate, or one with the names from before
 a configuration, is still delivered: the challenge that replaces it travels in

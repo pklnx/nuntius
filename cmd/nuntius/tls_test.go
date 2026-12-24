@@ -71,6 +71,9 @@ func TestTLSActualCLI(t *testing.T) {
 	if _, e := run("tls", "status", "--check"); !errors.Is(e, secrets.ErrTLSUnhealthy) {
 		t.Fatal("no certificate passes the check", e)
 	}
+	if _, e := run("tls", "after-restore"); e == nil || !strings.Contains(e.Error(), "run tls configure first") {
+		t.Fatal("after-restore without a profile", e)
+	}
 	if _, e := run("tls", "configure", "--dns-name", "mail.example.org", "--edge", "101", "--mode", "imported"); e != nil {
 		t.Fatal(e)
 	}
@@ -99,6 +102,18 @@ func TestTLSActualCLI(t *testing.T) {
 	}
 	if out, e := run("tls", "status", "--check"); e != nil || !strings.Contains(out, "\nedges [102]\ndropped_edges [101]\n") {
 		t.Fatal("drop not in the status", e, out)
+	}
+	if out, e := run("tls", "after-restore"); e != nil || !strings.HasPrefix(out, "nothing changed: ") {
+		t.Fatal("after-restore without a newer report", e, out)
+	}
+	if _, e := db.Exec(ctx, `INSERT INTO public_tls_status(server_id,tls_sequence,content_id,state,conflict,challenge,observed_at) VALUES(102,40,repeat('a',64),'unknown','control_rollback','none',now())`); e != nil {
+		t.Fatal(e)
+	}
+	if out, e := run("tls", "after-restore"); e != nil || !strings.HasSuffix(out, " to 41, above the report of edge 102\n") {
+		t.Fatal("after-restore", e, out)
+	}
+	if out, e := run("tls", "status"); e != nil || !strings.Contains(out, "\ntls_sequence 41\n") {
+		t.Fatal("T after a restore", e, out)
 	}
 	if _, e := run("tls", "import", "--bundle-file", file, "extra"); e == nil {
 		t.Fatal("extra CLI argument")

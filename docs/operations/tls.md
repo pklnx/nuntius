@@ -243,5 +243,34 @@ An import ends the mode `acme`. Go back with `tls configure --agree-terms`.
 
 ## Restore a backup
 
-A restored database may not know the newest certificate. The edges keep the one
-they have, and the worker orders again when the restored state says it is due.
+This is only about the certificate. If an agent's log says `control_rollback: agent
+journal recovery required`, the accounts and routes of the restored database are
+older too: see [agent](agent.md). A complete restore of control is planned for 0.6.0
+and has no guide yet.
+
+After an older database was restored, every edge that has seen newer answers refuses
+those of control. It keeps its certificate, but takes no new one and no challenge, so
+no renewal works. Nothing repairs this by itself:
+
+1. Make sure that this control is the one you want. The refusal protects the edges
+   from an old copy that was started by mistake.
+2. Wait until every edge has reported: `./nuntius tls status` shows `conflict
+   control_rollback` and a new `observed_at` for each.
+3. Let the edges follow this database:
+
+   ```sh
+   ./nuntius tls after-restore
+   ```
+
+   It says `tls_sequence raised` or, if no edge is ahead, `nothing changed`. The
+   edges then take the certificate of the restored database, also if theirs is newer,
+   unless the restored one has expired and theirs has not.
+4. Compare `mode`, `names`, `edges` and `dropped_edges` in the status with what you
+   want, and correct them with `tls configure`. An edge that is `not_assigned` or
+   shows `certificate_kept` keeps its certificate until you name it with `--edge` or
+   `--drop-edge`. Do this only after step 3.
+5. If you had replaced the certificate since the backup because its key had leaked,
+   the old key is back: run `./nuntius tls renew --new-key`, or import the new
+   certificate again.
+
+If an edge was off in step 2, repeat step 3 when it is back.
