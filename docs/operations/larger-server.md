@@ -21,11 +21,13 @@ Raise a limit only when you see that it is reached. Look on the server with the 
 | Connections of a gate | Log of `store-gate`, `edge-gate` or `control-gate`: `connection refused: the connection cap is reached` |
 | Memory and processes of a container | `docker stats --no-stream`: columns `MEM USAGE / LIMIT` and `PIDS` |
 | A container that ran out of memory | `docker inspect`, below: `true`, or a number of restarts that grows |
+| Mailboxes, aliases, targets of an alias, records | Log of `nuntius` (role control): `desired state not ready`, again and again, about every second. The line has other causes too. See "Stay below these numbers" |
 | Password checks | No log line. Many users get temporary login errors at the same time, and `nuntius-edge` uses much CPU in `docker stats` |
 
 ```sh
 docker compose logs --since 24h store-dovecot edge-dovecot | grep process_limit
 docker compose logs --since 24h store-gate edge-gate control-gate | grep 'cap is reached'
+docker compose logs --since 1h nuntius | grep 'desired state not ready' | tail -3
 docker stats --no-stream
 docker inspect -f '{{.Name}} {{.State.OOMKilled}} {{.RestartCount}}' $(docker compose ps -q)
 ```
@@ -67,11 +69,27 @@ connections each). Together that is 1024 connections, **and more is not possible
 the agent can list only 1024. With more, each change of a user's access could end all
 connections of the edge ([agent](agent.md#revocation-messages)).
 
+Leave the 16 auth workers of `edge-dovecot` too, also when the log says that they are
+full. More of them do not make logins faster, because only two passwords are checked at
+once. Above 32 requests at once `nuntius-edge` refuses the rest.
+
 ## Make the change
 
 The values are in files of the release: `docker-compose.yml` and
 `deploy/store/dovecot/dovecot.conf`. **An update replaces these files.** Write your values
 down and set them again after each update, before you start the containers.
+
+Only for `mem_limit` and `pids_limit` there is another way: put them into a file of your
+own, `docker-compose.override.yml`, next to `docker-compose.yml`. Compose reads it by
+itself, and an update keeps it. For `agent` and `nuntius-edge` set `memswap_limit` to the
+same value as `mem_limit`. All other values must be set again in the files of the release.
+
+```yaml
+services:
+  store-dovecot:
+    mem_limit: 2g
+    pids_limit: 1024
+```
 
 Compose does not notice a change in `dovecot.conf`, so make the containers new. This ends
 all connections once; mail programs connect again:
@@ -88,10 +106,42 @@ After a change on the edge, the same with `edge-dovecot edge-gate`.
 
 - **Two password checks at once, and eight that wait.** They are part of the program, not
   a setting. Each check takes up to 64 MiB and a full CPU for a moment. On GitHub's
-  servers that gave 11 to 14 logins per second, now up to a tenth less. More vCPU does not change the number two.
+  servers that gave 11 to 14 logins per second, now up to a tenth less. More vCPU does not
+  change the number two.
 - **How passwords are stored** (Argon2id, 64 MiB, 3 passes). A cheaper setting would make
   stolen password hashes easier to guess.
-- **20,000 mailboxes, 20,000 aliases and 64 active stores** in one installation.
+- **64 active stores** in one installation. A further one does not become active.
+- **The numbers of the next section.**
+
+### Stay below these numbers
+
+| In one installation | At most |
+|---|---:|
+| Mailboxes, disabled ones too | 20,000 |
+| Aliases, disabled ones too | 20,000 |
+| **Targets of one alias** | **100** |
+| All records together: groups, domains, alias domains, mailboxes, aliases, each target of an alias, send-as addresses, servers, stores, revoked certificates | 100,000 |
+
+**No command refuses a change that goes above them, and one such change stops all
+updates for the whole installation.** An alias for all staff with more than 100 mailboxes
+is enough. Then:
+
+- **At once** no change reaches the edges any more: no new mailbox, no new password. A
+  mailbox that you disable still works there.
+- **After 5 to 6 days every login fails and all mail is put off**, for all users.
+- **How you see it:** control logs `desired state not ready` about every second.
+- **How it ends:** go below the limit again; the line then stops, and logins and mail work
+  again when the edges have the new state. For an alias, remove targets:
+
+```sh
+./nuntius alias list
+./nuntius alias set <alias> --remove-target <mailbox>
+```
+
+For more than 100 people use several aliases with up to 100 mailboxes each. An alias
+cannot have another alias as a target. **For mailboxes and aliases there is no way back
+by command:** Nuntius cannot delete them yet, and disabled ones count. Stop before the
+limit.
 
 A second server with the role store would have its own connection limits, while the limits
 of the edge count for all stores together. The template alone does not support a separate
