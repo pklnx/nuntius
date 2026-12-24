@@ -52,6 +52,14 @@ After you have repaired something, `nuntius tls renew` makes the next try due no
 It still keeps 56 hours between two certificates for the same names
 (`no_new_order_before`), because Let's Encrypt allows only five in a week.
 
+Two waits show no error:
+
+- If this server's clock was ahead for a while, `retry_at` can lie far in the
+  future. `--check` fails in time; after you have set the clock, `nuntius tls renew`
+  ends the wait.
+- `order processing` can stay for hours when Let's Encrypt is slow. nuntius asks
+  once a minute, and starts again by itself when Let's Encrypt gives the order up.
+
 ## A leaked key
 
 ```sh

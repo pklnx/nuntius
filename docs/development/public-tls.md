@@ -81,7 +81,7 @@ before the step, so after a crash the worker goes on from `acme_order.status`:
 | `staged` | Mail key, challenge key and the signed request (CSR) | Order the names |
 | `pending` | Order URL, later the challenge with its deadline | Deliver the challenge, wait for the edges, ask for the validation |
 | `processing` | All names are authorized | Send the stored request, again after a crash |
-| `valid` | The issuer has issued; `last_issued_at` | Download, check, select |
+| `valid` | The issuer has issued, or does not find the order any more; `last_issued_at` | Download, check, select |
 
 The certificate that is active stays until the selection, which is one
 transaction. Every write of the worker compares mode, epoch and order with what
@@ -97,7 +97,12 @@ result is dropped.
   time of issue in the future becomes now.
 - **Failures**: the waits are 1, 10 and 100 minutes and then 24 hours, plus up to a
   tenth, or longer when the issuer asks for it. An order that the issuer has
-  closed or lost starts again as `staged` with the same keys.
+  refused, or lost before the request for the certificate, starts again as `staged`
+  with the same keys.
+- **A 404 after that request** proves nothing: the issuer may have issued and not
+  find it yet. The order then counts as issued, also for the budget, and the
+  download is tried again with the waits above. Only when the 56 hours are over
+  does a 404 allow a new order.
 - **Edges**: the issuer may ask any edge, so all must report the challenge as
   ready, for up to 10 minutes. If no certificate is valid, or less than a quarter
   of its lifetime is left, the ready edges are enough, once in 24 hours.
