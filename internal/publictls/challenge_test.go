@@ -113,6 +113,9 @@ func TestChallengeCertificateRefusals(t *testing.T) {
 		"identifier of 31 bytes": func(c *x509.Certificate) {
 			c.ExtraExtensions = identifier(true, append([]byte{4, 31}, make([]byte, 31)...))
 		},
+		"identifier with a trailing byte": func(c *x509.Certificate) {
+			c.ExtraExtensions = identifier(true, append(append([]byte{}, good...), 0))
+		},
 		"identifier not an octet string": func(c *x509.Certificate) {
 			c.ExtraExtensions = identifier(true, append([]byte{12, 32}, make([]byte, 32)...))
 		},

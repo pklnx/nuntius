@@ -59,7 +59,11 @@ func privateDir(t *testing.T) string {
 	return d
 }
 
-func start(t *testing.T) *harness {
+// start runs a responder that gives a connection an hour, so that only what a
+// test does ends one.
+func start(t *testing.T) *harness { t.Helper(); return startWith(t, time.Hour) }
+
+func startWith(t *testing.T, timeout time.Duration) *harness {
 	t.Helper()
 	h := &harness{t: t, dir: privateDir(t), status: privateDir(t), looks: make(chan time.Time), now: time.Date(2026, 12, 24, 11, 0, 0, 0, time.UTC)}
 	cfg := Config{
@@ -71,6 +75,7 @@ func start(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.timeout = timeout
 	h.r = r
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -448,7 +453,7 @@ func TestConnectionBounds(t *testing.T) {
 
 // A silent client is cut off by the connection's own deadline.
 func TestSilentClientIsClosed(t *testing.T) {
-	h := start(t)
+	h := startWith(t, connTimeout)
 	b, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
 	h.write(b)
 	h.look()

@@ -77,6 +77,7 @@ type Responder struct {
 	status            atomic.Pointer[Status]
 	answered, refused atomic.Uint64
 	slots             chan struct{}
+	timeout           time.Duration // connTimeout, except in a test
 	wg                sync.WaitGroup
 }
 
@@ -96,7 +97,7 @@ func New(cfg Config, opt Options) (*Responder, error) {
 			return new(net.ListenConfig).Listen(ctx, "tcp", address)
 		}
 	}
-	r := &Responder{cfg: cfg, opt: opt, slots: make(chan struct{}, maxConns)}
+	r := &Responder{cfg: cfg, opt: opt, slots: make(chan struct{}, maxConns), timeout: connTimeout}
 	r.status.Store(&Status{Schema: StatusSchema, RefusalCode: RefusalWaiting})
 	return r, nil
 }
@@ -287,7 +288,7 @@ func (r *Responder) accept(ctx context.Context, l net.Listener, config *tls.Conf
 // serve does the handshake and closes the connection.
 func (r *Responder) serve(ctx context.Context, conn net.Conn, config *tls.Config) {
 	defer func() { _ = conn.Close() }()
-	ctx, cancel := context.WithTimeout(ctx, connTimeout)
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	t := tls.Server(conn, config)
 	if t.HandshakeContext(ctx) != nil {
