@@ -5,7 +5,7 @@
 #
 #   database   the template's PostgreSQL image
 #   authority  signed test zones (scripts/testdata/acme) in the Unbound image
-#   resolver   control-unbound's image, validating, with one opened name
+#   resolver   control-unbound: its image and the shipped deploy/control/unbound.conf
 #   pebble     the ACME test server (tools/acme-probe/docker-compose.yml)
 #   front      ends TLS for the issuer's name in front of Pebble (acme-probe)
 #   edge       takes and serves the challenge as agent and responder will
@@ -13,9 +13,10 @@
 #
 # Shown: `tls terms`, `configure`, `renew` and `status --check`; an order that
 # survives a killed nuntius; one certificate for it; a second one only with
-# --new-key; no contact with any host or name outside of a closed list, over all
-# recordings. A recording counts only if it holds a marker packet from its start
-# and from its end, and lost no packet.
+# --new-key; the resolver opens the issuer's name only, refuses a forged
+# signature, and leads to no private address (proof 3); no contact with any host
+# or name outside of a closed list, over all recordings. A recording counts only
+# if it holds a marker packet from its start and from its end, and lost no packet.
 #
 # Counter-proofs: the same client without its host check, redirected to another
 # name and to an address, is in the record; without the test's CA file the image
@@ -41,8 +42,8 @@ postgres=$(sed -n 's/^  \(.*postgres:.*\)/\1/p' <<<"$images")
 [ -n "$pebble" ] && [ -n "$postgres" ] || { echo "no Pebble or PostgreSQL image found" >&2; exit 1; }
 
 p="${NUNTIUS_TEST_PREFIX:-nuntius-acme}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
-n4=10.254.98
-n6=fd98:acde:48:
+n4=203.0.113
+n6=2001:db8:48:
 issuer=acme-v02.api.letsencrypt.org
 terms=https://terms.example.test/v1
 zones=$PWD/scripts/testdata/acme
@@ -157,10 +158,12 @@ docker run --rm --name "$p-run" "${locked[@]}" --network none --user "$(id -u):$
 
 docker run -d --name "$p-database" --pull never --network "$network" --ip $n4.5 --tmpfs /var/lib/postgresql \
 	-e POSTGRES_PASSWORD=acme-test-only "$postgres" >/dev/null
-for c in authority:53 resolver:54; do
-	docker run -d --name "$p-${c%:*}" "${locked[@]}" --network "$network" --ip "$n4.${c#*:}" -v "$zones:/z:ro" \
-		"$uimg" unbound -d -p -c "/z/${c%:*}.conf" >/dev/null
-done
+docker run -d --name "$p-authority" "${locked[@]}" --network "$network" --ip $n4.53 -v "$zones:/z:ro" \
+	"$uimg" unbound -d -p -c /z/authority.conf >/dev/null
+docker run -d --name "$p-resolver" "${locked[@]}" --network "$network" --ip $n4.54 \
+	-v "$zones/resolver.conf:/etc/nuntius/unbound.conf:ro" -v "$PWD/deploy/control/unbound.conf:/etc/nuntius/control.conf:ro" \
+	-v "$zones/root.key:/usr/share/dns/root.key:ro" -v "$zones/root.hints:/usr/share/dns/root.hints:ro" \
+	"$uimg" unbound -d -p -c /etc/nuntius/unbound.conf >/dev/null
 docker run -d --name "$p-pebble" "${locked[@]}" --network "$network" --ip $n4.11 -e PEBBLE_VA_NOSLEEP=1 \
 	-v "$zones:/z:ro" -v "$tmp/w:/w:ro" "$pebble" -config /z/pebble.json -strict -dnsserver $n4.53:53 >/dev/null
 front
@@ -178,7 +181,49 @@ wait_log nuntius 'msg=listening'
 wait_log nuntius 'ACME worker started'
 docker exec "$p-database" psql -qU postgres -c "INSERT INTO servers(id,name,roles,joined_at) OVERRIDING SYSTEM VALUE VALUES(1,'acme-edge','{edge}',now())"
 
+# ---- the resolver of the template ----
+# upstream: the servers that the resolver has turned to. Without a question,
+# none: the template contacts nobody until an operator switches ACME on.
+upstream() { docker exec "$p-resolver" unbound-control dump_infra; }
+out=$(upstream) && [ -z "$out" ] || fail "the resolver has asked before the first question: $out"
+# ask <name> [-6]: the resolver's answer.
+ask() {
+	docker run --rm --name "$p-run" "${locked[@]}" --network "$network" -v "$p-bin:/probe:ro" --entrypoint /probe/acme-probe \
+		"$nimg" -mode ask -resolver $n4.54 -name "$@"
+}
+# answers <want> <name> [-6]
+answers() {
+	local want=$1
+	shift
+	out=$(ask "$@") || fail "no answer for $*"
+	[ "$out" = "$want" ] || fail "the resolver answers $* with '$out', want '$want'"
+}
+for name in other.example.net letsencrypt.org api.letsencrypt.org front.example.net; do answers REFUSED "$name"; done
+out=$(upstream) && [ -z "$out" ] || fail "the resolver has asked for a refused name: $out"
+record_start
+answers "NOERROR $n4.10" "$issuer"
+answers "NOERROR ${n6}:10" "$issuer" -6
+answers "NOERROR $n4.10" "good.$issuer"
+answers "NOERROR ${n6}:10" "good.$issuer" -6
+answers SERVFAIL "forged.$issuer"
+# The zone signs these addresses, but none of them may be an answer.
+for name in private metadata "private -6" "mapped -6"; do
+	# shellcheck disable=SC2086 # a name and its flag
+	set -- $name
+	out=$(ask "$1.$issuer" ${2:+"$2"}) || fail "no answer for $name"
+	[[ $out =~ ^(NOERROR|SERVFAIL)$ ]] || fail "the resolver leads to a private address: $name is '$out'"
+done
+# Its only name server has a private address: nobody asks there.
+answers SERVFAIL "x.inside.$issuer"
+[ -n "$(upstream)" ] || fail "the list of asked servers stays empty after questions"
+record_stop names
+out=$(grep '^OUT' "$tmp/names.resolver" | grep -v "^OUT udp $n4\.53 53\$\|^OUT dns-answer $n4\." || :)
+[ -z "$out" ] || fail "the resolver has contacted: $out"
+echo "PASS the resolver knows only the issuer's name, checks signatures and leads to no private address (${SECONDS}s)"
+
 # ---- the first certificate, with a killed nuntius in the middle ----
+# The record below must hold the question for the issuer, not a cached answer.
+docker exec "$p-resolver" unbound-control flush_zone . >/dev/null
 record_start
 [ "$(nuntius tls terms)" = "$terms" ] || fail "tls terms does not print the issuer's terms"
 configure=(tls configure --dns-name mail.example.org --edge 1 --contact-email postmaster@example.test)
@@ -221,12 +266,13 @@ has "$(nuntius tls status --check)" 'certificate_version 2'
 echo "PASS --new-key orders at once (${SECONDS}s)"
 record_stop main
 # What nuntius may reach: its database, its resolver, the issuer.
-allowed=("OUT tcp $n4.5 5432" "OUT udp $n4.54 53" "DNS $issuer." "OUT tcp $n4.10 443")
+allowed=("OUT tcp $n4.5 5432" "OUT udp $n4.54 53" "DNS $issuer." "OUT tcp $n4.10 443" "OUT tcp ${n6}:10 443")
 closed "$tmp/main.nuntius" "${allowed[@]}"
-for line in "${allowed[@]}"; do has "$(cat "$tmp/main.nuntius")" "$line"; done
+for line in "${allowed[@]:0:3}"; do has "$(cat "$tmp/main.nuntius")" "$line"; done
+grep -Fxq -e "${allowed[3]}" -e "${allowed[4]}" "$tmp/main.nuntius" || fail "the record does not hold the issuer"
 # The resolver asks for the issuer's name, where its CNAME leads, the zones and
-# their keys on the way, and reports its trust anchor (_ta-e1d5, RFC 8145).
-closed "$tmp/main.resolver" "OUT udp $n4.53 53" "OUT dns-answer $n4.60" 'DNS .' 'DNS _ta-e1d5.' 'DNS org.' 'DNS letsencrypt.org.' \
+# their keys on the way, and reports its trust anchor (_ta-4e54, RFC 8145).
+closed "$tmp/main.resolver" "OUT udp $n4.53 53" "OUT dns-answer $n4.60" 'DNS .' 'DNS _ta-4e54.' 'DNS org.' 'DNS letsencrypt.org.' \
 	'DNS api.letsencrypt.org.' "DNS $issuer." 'DNS net.' 'DNS example.net.' 'DNS ns.example.net.' 'DNS front.example.net.'
 has "$(cat "$tmp/main.resolver")" "DNS $issuer."
 echo "PASS the records of nuntius and its resolver hold nothing outside of the closed list"
@@ -239,7 +285,7 @@ redirect() { # redirect <record name> <target> <binary>
 		-v "$p-bin:/probe:ro" --entrypoint "$3" "$nimg" tls terms 2>&1); then fail "$3 followed a redirect to $2: $out"; fi
 	record_stop "$1"
 }
-for target in https://other.example.test/x https://203.0.113.7/x; do
+for target in https://other.example.test/x https://198.51.100.7/x; do
 	redirect real "$target" /usr/local/bin/nuntius
 	grep -Fq 'another host than the issuer refused' <<<"$out" || fail "another refusal than the host check: $out"
 	redirect open "$target" /probe/open-nuntius
@@ -247,7 +293,7 @@ done
 closed "$tmp/real.nuntius" "${allowed[@]}"
 echo "PASS the client refuses redirects to another name and to an address"
 has "$(cat "$tmp/open.nuntius")" 'DNS other.example.test.'
-has "$(cat "$tmp/open.nuntius")" 'OUT tcp 203.0.113.7 443'
+has "$(cat "$tmp/open.nuntius")" 'OUT tcp 198.51.100.7 443'
 echo "PASS counter-proof: without the host check both are in the record"
 
 # ---- the CA file is all that makes the front trusted ----

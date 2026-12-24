@@ -8,7 +8,7 @@ Every report says what the agent observed, per component
 ([Reports](#reports-pklnxnuntius41)). A healthy report of the role
 `store` makes a joining store active
 ([Store activation](agent-api.md#store-activation)). Complete mail policy and flow
-remain #100 and #101. No rehash or ACME operation is added.
+remain pklnx/nuntius#5. No rehash or ACME operation is added.
 
 ## Bootstrap and local identity
 

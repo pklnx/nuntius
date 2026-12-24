@@ -4,15 +4,19 @@
 takes one that you import. How it works inside: [Public mail TLS
 state](../development/public-tls.md).
 
-The template does not switch ACME on yet (pklnx/nuntius#102): without
-`NUNTIUS_ACME_RESOLVER` no worker starts, and `tls terms` and `tls configure` in the
-mode `acme` answer that the variable is not set. Import works.
+ACME is off until you switch it on with the steps below. Until then `nuntius`
+contacts neither Let's Encrypt nor a name server.
 
 ## Get a certificate
 
 1. Point the names' A and AAAA records at your edges, and only there. Let's
-   Encrypt asks one of these addresses on port 443.
-2. Print the URL of the terms, and read them:
+   Encrypt asks one of these addresses on port 443. So each of these servers needs
+   the profile `acme` in `COMPOSE_PROFILES`, port 443 open from the Internet, and
+   an [enrolled agent](agent.md#enrol-a-server). Without the profile, or without
+   the agent, no try is made that Let's Encrypt would count: the status shows
+   `challenge_not_ready`.
+2. Best before the first contact: [limit control's way out](#limit-controls-way-out).
+   Then print the URL of the terms, and read them:
 
    ```sh
    nuntius tls terms
@@ -32,6 +36,105 @@ mode `acme` answer that the variable is not set. Import works.
    account can get a certificate for these names, not even at Let's Encrypt. After
    a change of the account (`caa_record` shows another number) change them too.
 
+## Limit control's way out
+
+To reach Let's Encrypt, `nuntius` and its resolver `control-unbound` have a network
+with a way out, `control-egress`. Docker keeps it apart from your other containers,
+but it cannot limit where it leads. Someone who has taken over the control process
+could also reach **this host and its local network** through it. The firewall file
+`deploy/control/egress.nft` prevents that: only port 443 for `nuntius` and port 53
+for `control-unbound` stay open, and only to public addresses. It is recommended,
+also if you only import certificates: the network is there in any case. `nuntius`
+cannot check whether it is loaded.
+
+You need `nft` (package `nftables`), also when Docker itself uses iptables.
+
+1. Copy the file, because an upgrade replaces the one in `deploy/`:
+
+   ```sh
+   sudo install -m 0644 deploy/control/egress.nft /etc/nuntius-egress.nft
+   ```
+
+2. Compare the `define` lines at its top with your `.env`. If you have changed
+   `NUNTIUS_EGRESS_BRIDGE`, `NUNTIUS_SUBNET4` or `NUNTIUS_SUBNET6`, change them here
+   too. With another bridge name the file limits **nothing**; with other addresses it
+   blocks everything and no certificate comes.
+3. If your local network has public addresses, add them to `blocked4` or `blocked6`
+   in the file. The private ranges are in it already.
+4. Load it at every start of the host, before Docker. Write
+   `/etc/systemd/system/nuntius-egress.service`:
+
+   ```ini
+   [Unit]
+   Description=Limit the way out of Nuntius's control role
+   After=nftables.service
+   PartOf=nftables.service
+   ReloadPropagatedFrom=nftables.service
+   Before=docker.service
+
+   [Service]
+   Type=oneshot
+   RemainAfterExit=yes
+   ExecStart=/usr/sbin/nft -f /etc/nuntius-egress.nft
+   ExecReload=/usr/sbin/nft -f /etc/nuntius-egress.nft
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   ```sh
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now nuntius-egress.service
+   systemctl status nuntius-egress.service
+   ```
+
+   The status must say "active". If the unit fails, for example after a typing
+   mistake in the file, **Docker starts all the same and nothing is limited**. So look
+   at it after every edit.
+
+5. The containers can go on running when you load it. Connections that the file
+   forbids end at once, also those that were open before.
+
+**Check that it works**, now and after every change of `.env` or of the file, with
+the containers running. Apply a change of `.env` first: `docker compose down`, then
+`docker compose up -d --no-build`. Mail pauses for that moment; an `up` alone can
+fail when a network changes. The check loads the file again, which sets its counters
+to 0, and then tries to reach the host from the network:
+
+```sh
+sudo systemctl restart nuntius-egress
+net=$(sed -n 's/^NUNTIUS_SUBNET4=//p' .env)
+docker compose exec control-unbound timeout 3 bash -c "</dev/tcp/${net:-172.29}.9.1/22"; echo "result $?"
+sudo nft list table inet nuntius_egress | grep 'jump host'
+```
+
+It works only if **both** are true: after 3 seconds the third command prints
+`result 124` and no other message, and the last one shows more than 0 packets.
+Take anything else as **not protected**, also "Connection refused": then the host
+has answered. Most likely the bridge name in the file is not the one in
+`.env`.
+
+If `./nuntius tls terms` gets no answer with the file and gets one without it
+(`sudo nft delete table inet nuntius_egress`), the addresses differ.
+
+The file is a table of its own for this one bridge. It does not touch mail, logins,
+your access to the host or Docker's own rules, and you can load it as often as you
+like. **Never use `nft flush ruleset`** while Docker runs: it also deletes
+Docker's rules, and mail stops. On Debian, starting, restarting or reloading the
+service `nftables` does the same, and `nuntius-egress` can still show "active".
+Afterwards run
+`sudo systemctl restart nuntius-egress docker`.
+
+What it does not cover:
+
+- **Any public address on these two ports.** A taken-over control process can still
+  send data out.
+- The network of the edge. Postfix must reach other mail servers, and `edge-acme`
+  shares its network: connections that a taken-over `edge-acme` opens leave from the
+  edge addresses that your SPF record names, so it could send mail that passes SPF.
+- Rootless Docker and Docker Desktop: there the bridge is not in the host's network,
+  and the file does nothing.
+
 ## Monitor it
 
 `nuntius tls status --check` prints the status and exits 1 when no valid certificate
@@ -48,7 +151,7 @@ that it is still valid.
 
 | `last_error` | Meaning, and what to do |
 |---|---|
-| `dns_unavailable`, `issuer_unavailable` | No answer from the resolver or Let's Encrypt. Nothing to do if it passes |
+| `dns_unavailable`, `issuer_unavailable` | No answer from the resolver or Let's Encrypt. Nothing to do if it passes. If it stays: does the host reach the Internet on ports 53 (UDP and TCP) and 443, and do the addresses in the [firewall file](#limit-controls-way-out) fit? |
 | `issuer_rate_limited` | Let's Encrypt asks for a pause; `retry_at` keeps it |
 | `authorization_failed` | Let's Encrypt did not reach an edge for `last_error_name`: check the A, AAAA and CAA records and port 443 |
 | `policy_refused` | Let's Encrypt refuses the names or the request: check the names |

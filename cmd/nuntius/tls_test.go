@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -139,8 +140,7 @@ func (cliIssuer) Register(context.Context, *ecdsa.PrivateKey, string, string) (s
 	return "https://acme-v02.api.letsencrypt.org/acme/acct/1", nil
 }
 
-// Without the resolver variable no ACME worker starts; the template does not set
-// it. A value that is no address stops serve instead of leaving ACME off.
+// Without the resolver variable no ACME worker starts. A value that is no address stops serve instead of leaving ACME off.
 func TestServeStartsTheACMEWorker(t *testing.T) {
 	t.Setenv(config.EnvDatabaseURL, storetest.NewUnmigrated(t))
 	t.Setenv(config.EnvKEKFile, filepath.Join(t.TempDir(), "kek"))
@@ -163,24 +163,37 @@ func TestServeStartsTheACMEWorker(t *testing.T) {
 	}
 }
 
-// serve raises T once for a new formula of the content ID, before any edge can
-// ask: here the profile is one that migration 00008 found.
-// ACME stays off in the template until pklnx/nuntius#102 gives it a way out, and
-// nothing replaces the roots that the image trusts.
-func TestTemplateLeavesACMEOff(t *testing.T) {
+// The template gives ACME a resolver, but only the operator agrees to the
+// issuer's terms, which switches it on: no service may do it. That the running
+// template has no profile and has asked no name server is test 26
+// (scripts/compose-egress-test.sh). Nothing replaces the roots that the image
+// trusts.
+func TestTemplateLeavesACMEToTheOperator(t *testing.T) {
 	for _, file := range []string{"../../docker-compose.yml", "../../.env.example"} {
 		b, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, forbidden := range []string{config.EnvACMEResolver, "/etc/ssl", "SSL_CERT"} {
+		for _, forbidden := range []string{"agree-terms", "/etc/ssl", "SSL_CERT"} {
 			if strings.Contains(string(b), forbidden) {
 				t.Errorf("%s contains %s", file, forbidden)
 			}
 		}
 	}
+	b, err := os.ReadFile("../../docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, resolver, _ := strings.Cut(string(b), "\n  control-unbound:\n")
+	address := regexp.MustCompile(`(?m)^      control-private:\n        ipv4_address: (.+)$`).FindStringSubmatch(resolver)
+	set := regexp.MustCompile(config.EnvACMEResolver+`.*`).FindAllString(string(b), -1)
+	if address == nil || len(set) != 1 || set[0] != config.EnvACMEResolver+": "+address[1] {
+		t.Errorf("the template sets %q, want only control-unbound's address on control-private %q", set, address)
+	}
 }
 
+// serve raises T once for a new formula of the content ID, before any edge can
+// ask: here the profile is one that migration 00008 found.
 func TestServeAlignsTLSContent(t *testing.T) {
 	dbURL := storetest.NewUnmigrated(t)
 	t.Setenv(config.EnvDatabaseURL, dbURL)
