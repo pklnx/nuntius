@@ -92,6 +92,9 @@ func runServe(ctx context.Context, cfg config.Config, logw io.Writer, o options)
 	writerDone := make(chan struct{})
 	close(writerDone)
 	if kr != nil {
+		if err := st.AlignTLSContent(ctx); err != nil {
+			return fmt.Errorf("public TLS: %w", err)
+		}
 		w := &controlgate.Writer{Store: st, Anchors: kr, Dir: cfg.ControlGateDir, Log: log}
 		if err := w.Start(ctx); err != nil {
 			return err

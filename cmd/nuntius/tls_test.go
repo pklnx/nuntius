@@ -76,11 +76,54 @@ func TestTLSActualCLI(t *testing.T) {
 	if e != nil || !strings.Contains(out, "mode imported") || !strings.Contains(out, "certificate_version 1") || strings.Contains(out, "PRIVATE KEY") {
 		t.Fatal("CLI status", e, out)
 	}
+	if _, e := db.Exec(ctx, `INSERT INTO servers(id,name,roles,joined_at) OVERRIDING SYSTEM VALUE VALUES(102,'cli-second','{edge}',now())`); e != nil {
+		t.Fatal(e)
+	}
+	replace := []string{"tls", "configure", "--dns-name", "mail.example.org", "--mode", "imported", "--edge", "102"}
+	if out, e := run(replace...); !errors.Is(e, store.ErrTLSDropEdge) || !strings.Contains(e.Error(), "--drop-edge: [101]") {
+		t.Fatal("an assigned edge left out without a word", e, out)
+	}
+	if _, e := run(append(replace, "--drop-edge", "101")...); e != nil {
+		t.Fatal(e)
+	}
+	if out, e := run("tls", "status"); e != nil || !strings.Contains(out, "\nedges [102]\ndropped_edges [101]\n") {
+		t.Fatal("drop not in the status", e, out)
+	}
 	if _, e := run("tls", "import", "--bundle-file", file, "extra"); e == nil {
 		t.Fatal("extra CLI argument")
 	}
 	if _, e := run("tls", "configure", "--directory-url", "https://invalid.example.org"); e == nil {
 		t.Fatal("arbitrary endpoint")
+	}
+}
+
+// serve raises T once for a new formula of the content ID, before any edge can
+// ask: here the profile is one that migration 00008 found.
+func TestServeAlignsTLSContent(t *testing.T) {
+	dbURL := storetest.NewUnmigrated(t)
+	t.Setenv(config.EnvDatabaseURL, dbURL)
+	t.Setenv(config.EnvKEKFile, filepath.Join(t.TempDir(), "kek"))
+	_, stop := startServe(t)
+	if e := stop(); e != nil {
+		t.Fatal(e)
+	}
+	db, e := pgx.Connect(t.Context(), dbURL)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = db.Close(context.Background()) }()
+	if _, e := db.Exec(t.Context(), `INSERT INTO public_tls_profile(mode,revision,epoch,tls_sequence,names) VALUES('imported',1,1,5,'{mail.example.org}')`); e != nil {
+		t.Fatal(e)
+	}
+	for range 2 {
+		_, stop := startServe(t)
+		var sequence int64
+		if e := db.QueryRow(t.Context(), `SELECT tls_sequence FROM public_tls_profile`).Scan(&sequence); e != nil || sequence != 6 {
+			t.Errorf("T is %d while serve listens, want 6: %v", sequence, e)
+		}
+		if e := stop(); e != nil {
+			t.Fatal(e)
+		}
 	}
 }
 func TestTLSBundleFileBoundaries(t *testing.T) {

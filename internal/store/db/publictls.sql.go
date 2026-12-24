@@ -9,10 +9,39 @@ import (
 	"context"
 )
 
-const publicTLSEdges = `-- name: PublicTLSEdges :many
-SELECT e.server_id FROM public_tls_edge e ORDER BY e.server_id LIMIT 65
+const publicTLSDroppedEdges = `-- name: PublicTLSDroppedEdges :many
+SELECT e.server_id FROM public_tls_edge e JOIN servers s ON s.id = e.server_id
+WHERE e.dropped_at IS NOT NULL AND s.removed_at IS NULL ORDER BY e.server_id LIMIT 65
 `
 
+// The edges whose certificate an operator took away.
+func (q *Queries) PublicTLSDroppedEdges(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.Query(ctx, publicTLSDroppedEdges)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var server_id int64
+		if err := rows.Scan(&server_id); err != nil {
+			return nil, err
+		}
+		items = append(items, server_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const publicTLSEdges = `-- name: PublicTLSEdges :many
+SELECT e.server_id FROM public_tls_edge e JOIN servers s ON s.id = e.server_id
+WHERE e.dropped_at IS NULL AND s.removed_at IS NULL ORDER BY e.server_id LIMIT 65
+`
+
+// The assigned edges. A removed server keeps its row but is no recipient, or
+// every later import would be refused.
 func (q *Queries) PublicTLSEdges(ctx context.Context) ([]int64, error) {
 	rows, err := q.db.Query(ctx, publicTLSEdges)
 	if err != nil {
@@ -74,4 +103,30 @@ func (q *Queries) PublicTLSSecret(ctx context.Context, arg PublicTLSSecretParams
 		&i.Sealed,
 	)
 	return i, err
+}
+
+const raisePublicTLS = `-- name: RaisePublicTLS :exec
+UPDATE public_tls_profile SET tls_sequence = tls_sequence + 1, content_version = $1
+WHERE tls_sequence < 9223372036854775807
+`
+
+// tlsWrite refuses an exhausted T before it writes anything; serve's start must
+// not fail on one.
+func (q *Queries) RaisePublicTLS(ctx context.Context, contentVersion int32) error {
+	_, err := q.db.Exec(ctx, raisePublicTLS, contentVersion)
+	return err
+}
+
+const raisePublicTLSForRemovedServer = `-- name: RaisePublicTLSForRemovedServer :exec
+UPDATE public_tls_profile SET tls_sequence = tls_sequence + 1
+WHERE tls_sequence < 9223372036854775807
+AND EXISTS (SELECT 1 FROM public_tls_edge WHERE server_id = $1)
+`
+
+// `server remove` changes the two lists above outside tlsWrite, so it raises T
+// itself. It holds the source lock, as every writer of this state does. An
+// exhausted T never holds back a removal.
+func (q *Queries) RaisePublicTLSForRemovedServer(ctx context.Context, serverID int64) error {
+	_, err := q.db.Exec(ctx, raisePublicTLSForRemovedServer, serverID)
+	return err
 }

@@ -143,6 +143,10 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request, agent bool) {
 			s.certificate(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/agent/v1/status" && r.URL.RawQuery == "":
 			s.status(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == "/agent/v1/tls" && r.URL.RawQuery == "":
+			s.publicTLS(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/agent/v1/tls-status" && r.URL.RawQuery == "":
+			s.publicTLSStatus(w, r)
 		default:
 			fixed(w, 404, "not_found")
 		}
@@ -176,17 +180,34 @@ func jsonBytes(v any, limit int) ([]byte, error) {
 	return b, nil
 }
 func output(w http.ResponseWriter, r *http.Request, b []byte, etag bool) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
+	tag := ""
 	if etag {
 		sum := sha256.Sum256(b)
-		tag := `"` + hex.EncodeToString(sum[:]) + `"`
-		w.Header().Set("ETag", tag)
-		if r.Header.Get("If-None-Match") == tag {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
+		tag = `"` + hex.EncodeToString(sum[:]) + `"`
 	}
+	if !unchanged(w, r, tag) {
+		write(w, b)
+	}
+}
+
+// unchanged answers a conditional request that already has tag. An empty tag is
+// none.
+func unchanged(w http.ResponseWriter, r *http.Request, tag string) bool {
+	if tag == "" {
+		return false
+	}
+	w.Header().Set("ETag", tag)
+	if r.Header.Get("If-None-Match") != tag {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusNotModified)
+	return true
+}
+func write(w http.ResponseWriter, b []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 	w.WriteHeader(200)
 	_, _ = io.CopyN(w, bytes.NewReader(b), int64(len(b)))

@@ -36,6 +36,7 @@ type AcmeOrder struct {
 	LeaseUntil       pgtype.Timestamptz
 	RetryAt          pgtype.Timestamptz
 	Attempts         int32
+	ChainPem         []byte
 }
 
 type AgentComponentStatus struct {
@@ -200,34 +201,43 @@ type PublicTlsCertificate struct {
 type PublicTlsEdge struct {
 	ProfileID bool
 	ServerID  int64
+	DroppedAt pgtype.Timestamptz
 }
 
 type PublicTlsProfile struct {
-	ID            bool
-	Mode          string
-	Revision      int64
-	Epoch         int64
-	TlsSequence   int64
-	Names         []string
-	TermsUrl      *string
-	TermsSha256   *string
-	AgreedAt      pgtype.Timestamptz
-	ActiveVersion *int32
-	NextDue       pgtype.Timestamptz
-	RetryAt       pgtype.Timestamptz
-	AttemptedAt   pgtype.Timestamptz
-	LastError     *string
+	ID              bool
+	Mode            string
+	Revision        int64
+	Epoch           int64
+	TlsSequence     int64
+	Names           []string
+	TermsUrl        *string
+	AgreedAt        pgtype.Timestamptz
+	ActiveVersion   *int32
+	NextDue         pgtype.Timestamptz
+	RetryAt         pgtype.Timestamptz
+	AttemptedAt     pgtype.Timestamptz
+	LastError       *string
+	ContentVersion  int32
+	Failures        int32
+	LastErrorName   *string
+	LastProblem     *string
+	LastIssuedAt    pgtype.Timestamptz
+	LastIssuedNames []string
 }
 
 type PublicTlsStatus struct {
-	ServerID        int64
-	TlsSequence     int64
-	ResponseSha256  string
-	OrderEpoch      *int64
-	ChallengeSha256 *string
-	MailSha256      *string
-	Outcome         string
-	ObservedAt      pgtype.Timestamptz
+	ServerID       int64
+	TlsSequence    int64
+	ContentID      *string
+	State          string
+	Conflict       string
+	Challenge      string
+	ChallengeEpoch *int64
+	ChallengeID    *string
+	PostfixVersion *int32
+	DovecotVersion *int32
+	ObservedAt     pgtype.Timestamptz
 }
 
 type SecretKeyring struct {
