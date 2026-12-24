@@ -230,7 +230,9 @@ about public TLS (pklnx/nuntius#100): an older image does not know the file
 `control_rollback: agent journal recovery required` identifies a lower control G,
 conflicting content at an accepted G, or a signed list that regresses or conflicts
 with accepted history. The agent stops and records `control_rollback` locally in
-its journal, preserving every accepted floor, counter and published file. If that
+its journal, preserving every accepted floor, counter and published file. Only the
+public mail certificate, which has its own protection, still reaches Postfix and
+Dovecot ([Restore a backup](tls.md#restore-a-backup)). If that
 diagnostic cannot be written, the terminal error also says persistence failed;
 publication remains refused and diagnostic durability is not claimed. This does not
 depend on the restored controller accepting a status report at the held G.
@@ -417,7 +419,7 @@ TLS: a new answer is accepted` shows each change. The WARN lines start with
 | --- | --- |
 | `control gives no answer; the last one stays` | Normal while control is down. If it stays, look at control's log |
 | `control's answer is refused; the last one stays` | Control and agent have different releases, or the answer was changed on the way. Update both |
-| `control's answer is older than the accepted one or contradicts it (control_rollback); the last one stays` | Control's database was restored: see [Public mail TLS state](../development/public-tls.md#what-control-answers-an-edge) |
+| `control's answer is older than the accepted one or contradicts it (control_rollback); the last one stays` | Control's database was restored: see [Restore a backup](tls.md#restore-a-backup). If nobody restored it, find out which control answers |
 | `the accepted answer cannot be stored; the last one stays` | The journal volume is full or read-only |
 | `control names a certificate that has expired by this server's clock; the one in use stays` | Control's database was restored, or the clock is wrong. Correct the clock and then restart the agent, because it does not look at the same answer again; or renew or import a certificate |
 | `the certificate has expired by this server's clock`, `the certificate is not valid yet by this server's clock` | It is served all the same. Correct the clock, or see [Public mail certificate](tls.md) for why there is no new one |

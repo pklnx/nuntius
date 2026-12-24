@@ -243,6 +243,19 @@ func (w *TLSWorkerSession) ReadyEdges(ctx context.Context, c *publictls.Challeng
 	return readyEdges(ctx, w.conn, c)
 }
 
+// Ahead is the assigned edge with the highest report that this database cannot
+// explain, if any (tlsAhead). Another server cannot hold the worker up: a T that
+// moves takes nothing away from a server that gets no certificate from here.
+func (w *TLSWorkerSession) Ahead(ctx context.Context, s TLSState) (TLSReporter, error) {
+	return tlsAhead(ctx, w.conn, s, true)
+}
+
+// Silent says that assigned edges have reported, but none of them since the time.
+func (w *TLSWorkerSession) Silent(ctx context.Context, since time.Time) (silent bool, err error) {
+	err = w.conn.QueryRow(ctx, `SELECT COALESCE(max(s.observed_at)<$1,false) FROM public_tls_status s JOIN public_tls_edge e USING(server_id) WHERE e.dropped_at IS NULL`, since).Scan(&silent)
+	return silent, err
+}
+
 // ReadyEdges is the same for the status command.
 func (ss *SecretsSession) ReadyEdges(ctx context.Context, c *publictls.Challenge) ([]int64, error) {
 	return readyEdges(ctx, ss.conn, c)

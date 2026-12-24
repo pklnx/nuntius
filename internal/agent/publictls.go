@@ -88,11 +88,17 @@ func (r tlsRecord) version(leaf []byte) *int64 {
 	return nil
 }
 
-// replace changes the certificate and remembers the one before.
+// replace changes the certificate and remembers the one before. A restored control
+// gives numbers again: what the edge knows under the new number or a higher one is
+// of the time that was lost, and is forgotten, so that a version names one
+// certificate only. A service that still has it then reports none.
 func (r *tlsRecord) replace(c *publictls.Active) {
 	if old := r.Certificate; old != nil && (c == nil || c.Fingerprint != old.Fingerprint) {
 		before := slices.DeleteFunc(slices.Clone(r.Replaced), func(o replacedCertificate) bool { return o.SHA256 == old.Fingerprint })
 		r.Replaced = append([]replacedCertificate{{old.CertificateVersion, old.Fingerprint}}, before[:min(len(before), maxReplaced-1)]...)
+	}
+	if c != nil {
+		r.Replaced = slices.DeleteFunc(slices.Clone(r.Replaced), func(o replacedCertificate) bool { return o.Version >= c.CertificateVersion })
 	}
 	r.Certificate = c
 }

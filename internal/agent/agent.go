@@ -247,6 +247,16 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 	if e := a.publicTLSPass(ctx); e != nil {
 		return e
 	}
+	e := a.publicationPass(ctx)
+	if errors.Is(e, ErrControlRollback) {
+		// Still the end of this agent; the next start goes on.
+		e = errors.Join(e, a.heldCertificateStep(ctx))
+	}
+	return e
+}
+
+// publicationPass is the part of a pass that needs control's publication.
+func (a *Agent) publicationPass(ctx context.Context) error {
 	if e := a.recoverExpired(ctx); e != nil {
 		return e
 	}
