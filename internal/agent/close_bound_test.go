@@ -415,6 +415,54 @@ func TestNoEffectFailedSetLoaded(t *testing.T) {
 	w.wantOpen("nothing ended", "a")
 }
 
+// TestNeedCloseWithoutEffect: a need reload closes, the stop has no effect, and
+// anvil is still the one of the baseline. If an earlier reload loads the new
+// set, no need signal is left, but the old session is open: the role stays
+// unhealthy, also after an agent restart, and the close is repeated under the
+// bound until S changes. If the old set stays loaded, its need signal asks
+// again, and kicks that work end it without another close.
+func TestNeedCloseWithoutEffect(t *testing.T) {
+	for _, name := range []string{"closed again", "restarted by hand", "kicked"} {
+		t.Run(name, func(t *testing.T) {
+			f, pki := needFixture(t)
+			f.dc.OpenOld("old@example.test", "192.0.2.1")
+			f.dc.stopLost = true
+			if name != "kicked" {
+				f.once("stop", func() { f.dc.loadConf(f.pointer()) })
+			}
+			m, tr, err := f.needClose(pki)
+			must(t, err)
+			for i := range 3 {
+				if i > 0 {
+					must(t, f.run(m, tr))
+				}
+				if f.dc.stops != 1 || f.status().Healthy || len(f.dc.sessions) == 0 {
+					t.Fatalf("pass %d: %d stops, %+v, %d sessions", i, f.dc.stops, f.status(), len(f.dc.sessions))
+				}
+				f.reopen()
+				if name == "kicked" {
+					break
+				}
+			}
+			stops := 1
+			f.dc.stopLost = false
+			switch name {
+			case "closed again":
+				f.now, stops = f.now.Add(closeSpacing), 2
+			case "restarted by hand":
+				f.dc.Start()
+			}
+			for range 2 {
+				must(t, f.run(m, tr))
+				if r := f.requireObserved(name); f.dc.stops != stops || !f.status().Healthy || r.CloseNeed || len(f.dc.sessions) != 0 {
+					t.Fatalf("%d stops, %+v, %+v, %d sessions", f.dc.stops, f.status(), r, len(f.dc.sessions))
+				}
+				f.now = f.now.Add(2 * closeSlowSpacing)
+			}
+		})
+	}
+}
+
 // TestUndoneCloseKeepsFailedSet: a refused set's reload is late. A stop without
 // effect in between puts the pointer back and must not forget that set: when it
 // loads after all, the next stop without effect commits it forward.

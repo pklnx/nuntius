@@ -856,6 +856,7 @@ func (p *apply) deferredBack() error {
 		return err
 	}
 	if p.rec.Set != p.rec.Previous {
+		p.rec.CloseNeed = false // the set to replace is loaded: its need signal asks again
 		p.rec.FailedSet, p.rec.FailedMarker = 0, ""
 	}
 	p.rec.Set, p.rec.Marker, p.rec.SetSHA256 = p.rec.Previous, p.rec.PreviousMarker, d
@@ -905,7 +906,7 @@ func (p *apply) seeStart(start string) {
 	if !p.rec.CloseOpen {
 		p.rec.CloseCount = 0
 	}
-	p.rec.Start, p.rec.CloseOpen = start, false
+	p.rec.Start, p.rec.CloseOpen, p.rec.CloseNeed = start, false, false
 }
 
 // observed is step 10.

@@ -336,7 +336,7 @@ func TestJournalV2MembersMonotone(t *testing.T) {
 	if !reflect.DeepEqual(got.Dovecot[EdgeDovecot], s.Dovecot[EdgeDovecot]) || got.Floors["edge-dovecot/dovecot"] != s.Floors["edge-dovecot/dovecot"] || *got.Revocation != *s.Revocation {
 		t.Fatalf("v2 members lost: %+v", got)
 	}
-	for _, kind := range []string{"floor-written", "floor-applied", "floor-counter", "floor-same-counter-digest", "floor-removed", "floor-name", "floor-watcher-applied", "floor-non-watcher-null", "floor-above-highest", "dovecot-volume", "dovecot-phase", "dovecot-marker", "dovecot-start", "dovecot-previous", "dovecot-failed-is-target", "dovecot-failed-marker", "dovecot-anvil", "dovecot-reload-pids", "dovecot-reload-pid-zero", "dovecot-close-at", "dovecot-close-without-time", "dovecot-close-count", "dovecot-close-count-without-time", "dovecot-close-start", "dovecot-close-not-open", "dovecot-close-without-previous", "dovecot-target", "revocation-digest", "revocation-unknown-target", "revocation-target-generation-zero", "revocation-target-generation-above-highest", "revocation-target-generation-lower", "revocation-previous-set-when-closed", "revocation-pass1-above-target", "revocation-closing-above-pass1", "revocation-done-above-closing", "revocation-done-negative", "revocation-closing-without-time", "revocation-time-without-closing", "revocation-waiting-negative"} {
+	for _, kind := range []string{"floor-written", "floor-applied", "floor-counter", "floor-same-counter-digest", "floor-removed", "floor-name", "floor-watcher-applied", "floor-non-watcher-null", "floor-above-highest", "dovecot-volume", "dovecot-phase", "dovecot-marker", "dovecot-start", "dovecot-previous", "dovecot-failed-is-target", "dovecot-failed-marker", "dovecot-anvil", "dovecot-reload-pids", "dovecot-reload-pid-zero", "dovecot-close-at", "dovecot-close-without-time", "dovecot-close-count", "dovecot-close-count-without-time", "dovecot-close-start", "dovecot-close-not-open", "dovecot-close-need-not-open", "dovecot-close-without-previous", "dovecot-target", "revocation-digest", "revocation-unknown-target", "revocation-target-generation-zero", "revocation-target-generation-above-highest", "revocation-target-generation-lower", "revocation-previous-set-when-closed", "revocation-pass1-above-target", "revocation-closing-above-pass1", "revocation-done-above-closing", "revocation-done-negative", "revocation-closing-without-time", "revocation-time-without-closing", "revocation-waiting-negative"} {
 		t.Run(kind, func(t *testing.T) {
 			s := j.State()
 			f := s.Floors["edge-dovecot/dovecot"]
@@ -396,6 +396,8 @@ func TestJournalV2MembersMonotone(t *testing.T) {
 				d.CloseStart = "x"
 			case "dovecot-close-not-open":
 				d.Phase, d.CloseOpen = PhaseCloseSent, false
+			case "dovecot-close-need-not-open":
+				d.CloseNeed, d.CloseOpen = true, false
 			case "dovecot-close-without-previous":
 				d.Phase, d.Previous, d.PreviousMarker = PhaseCloseSent, 0, ""
 			case "dovecot-target":

@@ -149,6 +149,7 @@ type decision struct {
 	state sessionState
 	start string
 	cause string
+	kicks bool // a forced close for revoked sessions, not for a need reload
 }
 
 // needDecision is the need reload's decision of steps 1 and 7 (design 6 as
@@ -397,6 +398,7 @@ func (p *apply) loadedTarget(ctx context.Context, g dovecotapi.Greeting) error {
 			case d.act == actClose:
 				return p.closeLoaded(ctx, d)
 			}
+			p.rec.CloseNeed = false // the kicks and the reload did what an earlier close did not
 		}
 	}
 	return p.observed(g, newStart)
@@ -489,14 +491,25 @@ func (p *apply) closeLoaded(ctx context.Context, d decision) error {
 	return p.forcedClose(ctx, d)
 }
 
-// closeAgain repeats a closeLoaded without effect, also one that never ran
-// because the agent ended before the stop. No need signal is left for it, so
-// nothing else would. It lasts while anvil is not the one of the baseline.
+// closeAgain repeats a forced close without effect once its set is loaded, also
+// one that never ran because the agent ended before the stop. No need signal is
+// left for it, so nothing else would. The close of a need reload is repeated
+// until S changes; one for revoked sessions only while anvil is not the one of
+// the baseline, because the kick pass repeats it itself. Until then the role is
+// unhealthy.
 func (p *apply) closeAgain(ctx context.Context) error {
-	if !p.rec.CloseOpen || p.rec.Marker != p.rec.PreviousMarker || p.mem.anvilS == "" || p.mem.anvilS != p.rec.Start {
+	d := decision{act: actClose, start: p.rec.Start, cause: causeAnvilRestarted}
+	switch {
+	case !p.rec.CloseOpen:
+		return nil
+	case p.rec.Marker == p.rec.PreviousMarker && p.mem.anvilS != "" && p.mem.anvilS == p.rec.Start:
+		d.kicks = !p.rec.CloseNeed
+	case p.rec.CloseNeed:
+		d.cause = causeCloseNoEffect
+	default:
 		return nil
 	}
-	d := p.closeGate(decision{act: actClose, start: p.rec.Start, cause: causeAnvilRestarted})
+	d = p.closeGate(d)
 	if d.act != actClose {
 		return nil
 	}
@@ -530,7 +543,7 @@ func (p *apply) forcedClose(ctx context.Context, d decision) error {
 	if now.Sub(time.Unix(last.CloseAt, 0)) >= closeReset {
 		count = 0
 	}
-	p.rec.CloseLog = CloseLog{CloseAt: now.Unix(), CloseCount: count + 1, CloseStart: g.Start, CloseOpen: true}
+	p.rec.CloseLog = CloseLog{CloseAt: now.Unix(), CloseCount: count + 1, CloseStart: g.Start, CloseOpen: true, CloseNeed: last.CloseNeed || !d.kicks}
 	p.rec.Phase, p.rec.ReloadPIDs = PhaseCloseSent, nil
 	if err := p.save(); err != nil {
 		return err
@@ -688,7 +701,7 @@ func (p *apply) closed(ctx context.Context, g dovecotapi.Greeting, gerr error) e
 	o := p.classify(g, gerr)
 	p.seeStart(g.Start)
 	if gerr == nil {
-		p.rec.CloseOpen = false // also if S repeats
+		p.rec.CloseOpen, p.rec.CloseNeed = false, false // also if S repeats
 	}
 	if o == outTarget {
 		return p.observed(g, true)

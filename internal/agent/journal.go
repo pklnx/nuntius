@@ -120,6 +120,10 @@ type CloseLog struct {
 	// CloseOpen: no new S was seen since the last stop. The first one belongs
 	// to that stop, every other one is a foreign restart.
 	CloseOpen bool `json:"close_open,omitempty"`
+	// CloseNeed: the open stop is one of a need reload, and the set it was for
+	// may be loaded without it. No need signal is left then, so closeAgain
+	// repeats the stop.
+	CloseNeed bool `json:"close_need,omitempty"`
 }
 
 // Floor is the last journaled report row of one component, so reports stay
@@ -547,7 +551,7 @@ func validDovecot(p DovecotProgress, highest int64) error {
 		return ErrRecovery
 	}
 	// A forced close replaces a loaded configuration: it has a previous one.
-	if p.CloseAt < 0 || p.CloseCount < 0 || (p.CloseStart != "" && !hexToken(p.CloseStart)) || (p.CloseAt == 0 && p.CloseLog != (CloseLog{})) {
+	if p.CloseAt < 0 || p.CloseCount < 0 || (p.CloseStart != "" && !hexToken(p.CloseStart)) || (p.CloseAt == 0 && p.CloseLog != (CloseLog{})) || (p.CloseNeed && !p.CloseOpen) {
 		return ErrRecovery
 	}
 	if p.Phase == PhaseCloseSent && (p.CloseCount == 0 || !p.CloseOpen || p.Previous == 0) {

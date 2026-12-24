@@ -248,8 +248,9 @@ S, `previous_set`/`previous_marker` (the last observed configuration),
 `failed_set`/`failed_marker`, `anvil_pid` (the baseline under S),
 `reload_pids` (at most 32), the phase, and the fields of the forced close:
 `close_at` (the time of the last one), `close_count` (how many count for the
-bound), `close_start` (S right before it; missing if there was no greeting) and
-`close_open` (no new S seen since). A new set keeps these four. A journal
+bound), `close_start` (S right before it; missing if there was no greeting),
+`close_open` (no new S seen since) and `close_need` (the open close is one of a
+need reload). A new set keeps these five. A journal
 without the last three opens: an open close in it counts as the first.
 
 | Greeting (probe after the pointer write) | Same S | New S |
@@ -395,8 +396,12 @@ marker under the old S is no proof either: a delayed reload can load the set.
 | not ended, a marker the agent does not know | recovery is refused |
 | unreachable | `close_sent` stays; ERROR after 70 s, "check the restart policy" |
 
-A close after the reload that had no effect is tried again under the bound while
-anvil differs from the baseline, since no need is left that would ask for it.
+The close of a need reload that had no effect although its set is loaded (an
+earlier reload loaded it) leaves no need that would ask for another one.
+`close_need` keeps it: the role stays unhealthy, also after an agent restart, and
+the close is tried again under the bound until S changes. If the old set is still
+loaded, its need asks again. A close for revoked sessions is repeated by the kick
+pass, and here only while anvil differs from the baseline.
 A refused `stop` does not count. Without a greeting it also leaves the record in
 `pointer_written`. Otherwise it puts the pointer back byte for byte without a reload, observed
 at the previous set, unhealthy; the next try is under a new S or an hour later.
