@@ -84,7 +84,7 @@ services:
   nuntius:
     <<: *service
     profiles: [control]
-    # NUNTIUS_IMAGE replaces the name with an image ID: the CI compose job
+    # NUNTIUS_IMAGE replaces the name with an image ID: the CI job `template`
     # sets the verified ID of the loaded image (.claude/rules/docker.md).
     image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
     # The definition `make images` builds (docker-bake.hcl); this file is

@@ -860,7 +860,7 @@ replica with `scripts/edge-bootstrap-test.sh`
 - **Own image names:** `${NUNTIUS_<NAME>_IMAGE:-${NUNTIUS_REGISTRY}/nuntius-<name>:${NUNTIUS_VERSION}}`
   (`NUNTIUS_IMAGE` for Nuntius). The registry name is the tag `make images`
   gives; the variable in front replaces it with an image ID, which the
-  `compose` job uses. An own image is never pinned by digest here, or
+  `template` job of `compose.yml` uses. An own image is never pinned by digest here, or
   `./nuntius` would pull it. Each also names its `build:` definition (the same as
   `docker-bake.hcl`'s), but the template is only used with `--no-build`.
 - **No IPv6 on the host** (such as the agents' sandbox): the networks and

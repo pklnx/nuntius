@@ -1,7 +1,7 @@
 #!/bin/bash
 # Tests the Compose template "all roles on one server" (docker-compose.yml;
 # #5 plan, tests 6 and 8-13; #61, test 14; #66, the checks marked so
-# below). The CI compose job runs it after loading the verified images;
+# below). The CI job `template` runs it after loading the verified images;
 # ./nuntius migrate (test 7) runs in the job's next steps.
 #
 # It starts every service with `docker compose up -d --wait --no-build
