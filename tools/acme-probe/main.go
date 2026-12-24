@@ -7,6 +7,7 @@
 //	edge    stands in for one edge: it takes the challenge with the code that
 //	        answers the agent, and serves it on 443
 //	record  records what leaves the network namespace it runs in
+//	ask     asks a resolver for the addresses of a name
 package main
 
 import (
@@ -51,11 +52,14 @@ const (
 )
 
 func main() {
-	mode := flag.String("mode", "", "certs, front, edge or record")
+	mode := flag.String("mode", "", "certs, front, edge, record or ask")
 	dir := flag.String("dir", "/w", "certs, front: directory of the certificates")
 	pebble := flag.String("pebble", "", "front: Pebble's address")
 	redirect := flag.String("redirect", "", "front: answer every request with a redirect to this URL")
 	server := flag.Int64("server", 0, "edge: server id")
+	resolver := flag.String("resolver", "", "ask: address of the resolver")
+	name := flag.String("name", "", "ask: the name")
+	v6 := flag.Bool("6", false, "ask: for IPv6 addresses")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -69,6 +73,8 @@ func main() {
 		err = edge(ctx, *server)
 	case "record":
 		err = record(ctx, os.Stdout)
+	case "ask":
+		err = ask(ctx, os.Stdout, *resolver, *name, *v6)
 	default:
 		err = errors.New("unknown mode")
 	}

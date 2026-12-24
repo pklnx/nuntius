@@ -1,4 +1,4 @@
-; File written on Thu Dec 24 01:14:49 2026
+; File written on Thu Dec 24 12:24:42 2026
 ; dnssec-signzone version 9.20.30-1~deb13u1-Debian
 letsencrypt.org.	300	IN SOA	ns.example.net. hostmaster.example.net. (
 					1          ; serial
@@ -8,51 +8,131 @@ letsencrypt.org.	300	IN SOA	ns.example.net. hostmaster.example.net. (
 					300        ; minimum (5 minutes)
 					)
 			300	RRSIG	SOA 13 2 300 (
-					20361231000000 20261224001449 346 letsencrypt.org.
-					DebbS7ly1AAEBkBNtqQR/+nP4lNFNnSEgRJp
-					3Jx/lgwk/Kz/DtJRSabVbeipihQgeLD8Wrfk
-					jHZ9gQ8ILkFYJw== )
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					toMuEYcNJWWi6KtWXN2JmKAMlLc4OG7YmOTS
+					N6LLxdo5e5vlLgyrGmNZMt2fyRZSTddOPy1R
+					//w+/I6d4+6LEw== )
 			300	NS	ns.example.net.
 			300	RRSIG	NS 13 2 300 (
-					20361231000000 20261224001449 346 letsencrypt.org.
-					vR43HLmBSdb4h7YHJE//MEky4WLjfCmnbC0f
-					ynJjpx5q9HGkccflPKgKHNvE7aaeqwiKDSkp
-					e4zUNoJOjqm6ew== )
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					/C4i61ob+YwKUkrGQFRwzFxr6te73D+czUk8
+					d9NOrbbX2YxG0BsD1sO0bWhVj2/ynkGCSg5E
+					sULDqh9ZA//xjw== )
 			300	NSEC	acme-v02.api.letsencrypt.org. NS SOA RRSIG NSEC DNSKEY
 			300	RRSIG	NSEC 13 2 300 (
-					20361231000000 20261224001449 346 letsencrypt.org.
-					jx4kImwsp/OkdN5JWUX2wGI+ypzHqntJsaaI
-					2kb/hWherI/D6YbTieSHVf9VqeFuV+Ta7xHK
-					/2Es5vzpTrsJzQ== )
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					PFKQ/YBW4BpSksTtGUne8rZYw4MAcEAtGWfV
+					76AxecpU5OUS9eJp/vVeyU2A1DtusVUqjLya
+					fC0VStTtuUZVjA== )
 			300	DNSKEY	256 3 13 (
-					dVzPlt520L+bn/z0OoMndxClsYQlJG0j4yud
-					IGoU4PA3siriu2jGk/4184q/bq3zJPDGZABl
-					nvqayu2Q5tSxNw==
-					) ; ZSK; alg = ECDSAP256SHA256 ; key id = 346
+					lllOVpyIr1lR/9bFRt6U0awolxYOimwlbr20
+					pU1ulzR2o3OztwUjkoqjhRp0R0tul6zTxDvW
+					VaKWqR260Oxx+A==
+					) ; ZSK; alg = ECDSAP256SHA256 ; key id = 34718
 			300	DNSKEY	257 3 13 (
-					RX/52IhZ6Ig5+yzCW/BW+G/dtma7YwI3DO3c
-					t8sEH0nzVDrmtBzp22iH4wE21tU65nQH1xdB
-					eE/O/gWMllxLCA==
-					) ; KSK; alg = ECDSAP256SHA256 ; key id = 56666
+					jBB7iIHWKP92aJwsEUEqw0rbE7YrKZo0dBDa
+					W7QF83GekdlCE5KW3xYv5Qw9kKR1/h3D3hzl
+					jktDx2cuLwPwYQ==
+					) ; KSK; alg = ECDSAP256SHA256 ; key id = 22009
 			300	RRSIG	DNSKEY 13 2 300 (
-					20361231000000 20261224001449 346 letsencrypt.org.
-					r+wVzbqG7MJVfb4WfjppBwX6P3fMVU6AGvrD
-					Qvhl96ghelW8oq4HKeQN29pFbLEes3xA4bB3
-					cmIgVKoMX4FefA== )
+					20361231000000 20261224112442 22009 letsencrypt.org.
+					P/ibHex2Zw0eO086SEPc9e2RRnGD3OEqNRhc
+					1BTRFfRVL0/eMfjRm0qJXdL5CYuEVgKN1Nbv
+					2W+2fowYSlWN9Q== )
 			300	RRSIG	DNSKEY 13 2 300 (
-					20361231000000 20261224001449 56666 letsencrypt.org.
-					8WJwS5Wg6XOd9wy5Ti7u7ObzoL4RDraxTo2k
-					qAAm4DYMj6dpZP1WUpXEdDTgh867oug69+Px
-					LRRPFWyBCwgMTA== )
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					/GooG/UR+CmLj9RkXwxSfMWEhIeKNXKGIMMu
+					VRM9tP3hQD3yCvi7JsYgyT0khHUsYylSmPf7
+					oGpaMuS4smX0cQ== )
 acme-v02.api.letsencrypt.org. 300 IN CNAME front.example.net.
 			300	RRSIG	CNAME 13 4 300 (
-					20361231000000 20261224001449 346 letsencrypt.org.
-					asiqdB8AFFQE3VvZuJB6kZDSwsOASGd+MfyK
-					YxoirzfhHK/VlbhaZR5/CPxXFBx3D4Vi0Qc9
-					AYb86fIVEfHTuw== )
-			300	NSEC	letsencrypt.org. CNAME RRSIG NSEC
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					gFDzJiBUt15LwChEqGCG5EpSrhzSztaXoxPx
+					GPLpLDjiQC+JMRPJW6Hbf9lC89pWf2BOjKmP
+					NB2hs8wPUfWsNw== )
+			300	NSEC	forged.acme-v02.api.letsencrypt.org. CNAME RRSIG NSEC
 			300	RRSIG	NSEC 13 4 300 (
-					20361231000000 20261224001449 346 letsencrypt.org.
-					Gjk/aXW1isS9qJd7uwxOqQF7/JMfDeq0uB9R
-					L/sRCrH+09TyyefVxmRq96M4b+YtiHd7WxY9
-					0zfc6SY3HdMKGg== )
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					IqtHhYuFCirDyh/yiEVDg2vQEfO+4+8VfOYA
+					2v9878MR6w7thyBBYNh+vmeoeDGjHvkOS1F9
+					aRGgHDbxmqsoXw== )
+forged.acme-v02.api.letsencrypt.org. 300 IN A 203.0.113.66
+			300	RRSIG	A 13 5 300 (
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					TS2Tc4TljFb7V4Oe8U1XkZE2sCbdTVmj3174
+					mpw9EVgOT9kWOcNMO2PeVGq5akjVdTNcCT8A
+					eh18PQA/qeZrOA== )
+			300	NSEC	good.acme-v02.api.letsencrypt.org. A RRSIG NSEC
+			300	RRSIG	NSEC 13 5 300 (
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					GSPi7X64uICySeG+qQqw603p5o/Yq7b7ed2A
+					XyIqXt7BWUnBcyM/hFbgGjLwbhIQE9TkfgFI
+					E/YV6lCoNrqowQ== )
+good.acme-v02.api.letsencrypt.org. 300 IN A 203.0.113.10
+			300	RRSIG	A 13 5 300 (
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					uej0DW5NJ3ESEXgOCrOCe3ZUPAMp6KW9EOwy
+					ZH6Y91N3Xb4QX7ynfwHFqAv78c22R+yfJE3K
+					TSOxHpscfJfnvQ== )
+			300	AAAA	2001:db8:48::10
+			300	RRSIG	AAAA 13 5 300 (
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					THRy/ddOcZemwvSwQJSSYlL9eV2CeTNGB5Sx
+					oW2NOxTIj6wxJUXr1emt/NqQ28xw1JvdwBaR
+					gFxtq0dj8WNfrQ== )
+			300	NSEC	inside.acme-v02.api.letsencrypt.org. A AAAA RRSIG NSEC
+			300	RRSIG	NSEC 13 5 300 (
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					mXUDtd1oUap0UMoDwDVDjK5JUq/85PiFgXvf
+					S0r0wz8JQ/HQttFIf/364or4H2IR3j0VdGgr
+					TVF3Gsai5hlDuA== )
+inside.acme-v02.api.letsencrypt.org. 300 IN NS ns.inside.acme-v02.api.letsencrypt.org.
+			300	NSEC	mapped.acme-v02.api.letsencrypt.org. NS RRSIG NSEC
+			300	RRSIG	NSEC 13 5 300 (
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					ZfcF9q2JefLubPK+HF/IvoVA13J2QBWBaDNk
+					WpmRvkkp+mNdpFzcs1/gd/nXkR/iq0gNW6De
+					gywnCS2S9FSwUQ== )
+ns.inside.acme-v02.api.letsencrypt.org.	300 IN A 172.29.1.11
+mapped.acme-v02.api.letsencrypt.org. 300 IN AAAA ::ffff:172.29.1.11
+			300	RRSIG	AAAA 13 5 300 (
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					NAJJJfOyUczzzwqgBq8mE6F6uGGFJKtx1ET3
+					zeAKb13KPFVcOzJfyUSliAvdEtWe55j+Z8Mh
+					UlFTC9XXWiwvbA== )
+			300	NSEC	metadata.acme-v02.api.letsencrypt.org. AAAA RRSIG NSEC
+			300	RRSIG	NSEC 13 5 300 (
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					Bzlz00BqVCcUjmsA2Zs+DLnWMSuqVghW9ELx
+					CzXY2MNS5EphpEFn8dlG8bZs6kkQZbZceKh1
+					nbZeD29qNH9siA== )
+metadata.acme-v02.api.letsencrypt.org. 300 IN A	169.254.169.254
+			300	RRSIG	A 13 5 300 (
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					bbi+lw6AsCMyMv+tt20/3XzOSTvumEBj3dNS
+					cRBOVsTb6zU4ccvvOEpsLG9Pwrz6yuHUVnM7
+					Xmu8qU/AS9pqfA== )
+			300	NSEC	private.acme-v02.api.letsencrypt.org. A RRSIG NSEC
+			300	RRSIG	NSEC 13 5 300 (
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					cwaswnNX9YV85AWBDFtkaxGMGiEk5kc9uDqJ
+					wWDcPF2qwjPuE4tCFwbtmywpQp44Hp8Fugmm
+					b0gTYRlwr+ND6Q== )
+private.acme-v02.api.letsencrypt.org. 300 IN A 172.29.1.11
+			300	RRSIG	A 13 5 300 (
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					usYTk3U5+Eo+SHa4LKz72EqK7zOaJhblBfip
+					uBkfAfPH5UN72gWvie/GH6EjgJz3LHixDdcO
+					L/zT6/kzxrxR8g== )
+			300	AAAA	fd7c:3b9e:5a21:1::11
+			300	RRSIG	AAAA 13 5 300 (
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					r4jF8aaVjE/4jX15SUx+6kOqKVQ+4H17wd8G
+					Izho9a92s4r27NSmWYVjj7Em5aUZWccPI0CK
+					4FUTUCNdUNE9+w== )
+			300	NSEC	letsencrypt.org. A AAAA RRSIG NSEC
+			300	RRSIG	NSEC 13 5 300 (
+					20361231000000 20261224112442 34718 letsencrypt.org.
+					/kNrs+BZscrZCX5IallLg52pAEm4M+kZw+Vz
+					RiqH50ry1Y1Ms/TQl40kdXnS7ATbNhRxTrCI
+					Rk1rSocaegqF/A== )
