@@ -321,8 +321,8 @@ func storeProbe(ctx context.Context, s settings) error {
 		}
 		return nil
 	case "users":
-		// One user from one address: the login above the limit is refused, and
-		// another user still gets in.
+		// One user, logging in one after another: the login above the limit is
+		// refused, and another user still gets in.
 		imap := func(user string) (net.Conn, error) {
 			c, r, e := dial("143")
 			if e != nil {

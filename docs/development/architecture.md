@@ -1372,8 +1372,7 @@ names. Control also binds its two ingress ports on control-private.
 | store, edge | own private network | 7400 / 7401 | keyless passthrough to control mesh:7400 / :7401 |
 | edge | edge-private | P / P+1 / P+2 | keyless passthrough to store mesh:7143 / :7110 / :7024 |
 
-Store Dovecot answers POP3 since part 1 of pklnx/nuntius#5; the edge gets its
-POP3 listener with part 3.
+Store and edge Dovecot answer POP3 since pklnx/nuntius#5.
 The edge's routes are `egress.json`, published before `generation`; its
 material contains no leaf or private key. Gate volumes are read-only in
 readers, with mode 0700 roots owned by 65532. Only nuntius writes
@@ -1972,6 +1971,10 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Edge Dovecot: auth workers | 16 | `auth-worker`, `deploy/edge/dovecot/dovecot.conf` | Password checks and LMTP lookups wait in Dovecot. Must stay above the 10 of the two rows above, and at 16 or more ([reload](dovecot-reload.md)) |
 | `nuntius-edge`: login connections | 64 | `maxAuthConnections`, `internal/edge/admission.go` | Further ones wait |
 | `nuntius-edge`: login requests at once | 32 | `maxAuthRequests`, same file | `503`, a temporary error for the login |
+| `nuntius-edge`: SMTP login connections | 64 | `maxSASLConnections`, `internal/edge/sasl.go` | Further ones wait. Postfix needs at most 30, one for each connection on 465 and 587 |
+| `nuntius-edge`: SMTP password checks | 4 | `maxSASLVerify`, same file | A further one waits up to 4 s, then the login fails for now. They are part of the 10 password places above |
+| Logins of one user in 30 s: IMAP | 20 | `imapPlaces`, `internal/edge/places.go` | The login fails for now. A place comes back after 30 s ([edge service](edge-service.md)) |
+| Logins of one user in 30 s: POP3 | 5 | `pop3Places`, same file | As for IMAP |
 | `nuntius-edge`: map connections | 128 | `maxMapConnections`, `internal/edge/socketmap.go` | Further ones wait |
 | Edge Dovecot: IMAP login processes | 12 | `imap-login`, `deploy/edge/dovecot/dovecot.conf` | With 64 connections each: 768. What a client sees above that is not measured |
 | Edge Dovecot: POP3 login processes | 4 | `pop3-login`, same file | 256 connections. Together with IMAP 1024, the most the agent can list ([agent](agent.md)) |
@@ -1980,18 +1983,23 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Port 25: connections of one client | 10 | `smtpd_client_connection_count_limit`, `docker-compose.yml` | `421`, the other server tries again. For IPv6 a client is a /64 |
 | Port 25: slowest sender | 5000 | `smtpd_min_data_rate` in bytes per second, `deploy/edge/postfix/master.cf` | `421` after 300 s in arrears; the other server tries again |
 | Postfix: deliveries to edge Dovecot | 8 | `lmtp`, same file; `lmtp_destination_concurrency_limit`, `docker-compose.yml` | Mail waits in the queue. The two must be the same (`TestReceivingNumbers`) |
-| Free disk that new mail needs | 5368709120 | `queue_minfree` in bytes, `docker-compose.yml` | 5 GiB. Below it new mail is put off (`452`) |
+| Port 465: connections | 15 | `submissions`, `deploy/edge/postfix/master.cf` | Further ones wait without a greeting. One client gets 10, as on port 25 |
+| Port 587: connections | 15 | `submission`, same file | As for 465 |
+| Port 465: logins of one client in a minute | 30 | `smtpd_client_auth_rate_limit`, same file | `450`, a temporary error for the login |
+| Port 587: logins of one client in a minute | 30 | As above | As for 465, counted together |
+| Free disk that new mail needs | 8589934592 | `queue_minfree` in bytes, `docker-compose.yml` | 8 GiB. Below it new mail is put off (`452`) |
 | Days that mail waits in the queue | 30 | `maximal_queue_lifetime`, `docker-compose.yml` | The mail is deleted, and a sender at another server is not told ([mail](../operations/mail.md#mail-that-waits)). 7 days again with 0.3.0 (pklnx/nuntius#128) |
-| Edge gate: connections | 512 | `DefaultMaxConns`, `internal/gate/config.go`; `--max-conns` | Closed at once; the gate logs `the connection cap is reached` |
-| Store gate: connections | 256 | As above | As above: a login fails for now, a delivery is put off (`451`) |
+| Edge gate: connections | 512 | `DefaultMaxConns`, `internal/gate/config.go`; `--max-conns` | Closed at once; the gate logs `the connection cap is reached`. IMAP and POP3 together get 476 (see "kept for mail") |
+| Store gate: connections | 256 | As above | As above: a login fails for now, a delivery is put off (`451`). IMAP and POP3 together get 220 |
 | Control gate: connections | 128 | As above | As above: an agent tries again later |
+| Edge and store gate: connections kept for mail | 36 | `deliveryReserve`, `internal/gate/limit.go` | IMAP and POP3 cannot take them, so logins never keep mail out |
 | Control: agent connections | 32 | `agentSlots`, `internal/agentapi/service.go` | Further ones wait |
 | ACME responder: connections | 64 | `maxConns`, `internal/acmeresponder/responder.go` | Further ones wait |
 | Store: IMAP sessions | 200 | `imap`, `deploy/store/dovecot/dovecot.conf` | The login fails for now; Dovecot logs `process_limit (200) reached` ([stored mail](../operations/mail.md#number-of-connections)) |
 | Store: POP3 sessions | 20 | `pop3`, same file | As for IMAP |
 | Store: deliveries | 20 | `lmtp`, same file | The delivery is put off |
-| Store: IMAP sessions of one user from one address | 20 | `mail_max_userip_connections`, same file | The login fails for now. A limit per user comes with part 3 of pklnx/nuntius#5 |
-| Store: POP3 sessions of one user from one address | 3 | As above, in `protocol pop3` | As for IMAP |
+| Store: IMAP sessions of one user | 20 | `mail_max_userip_connections`, same file | The login fails for now. Logins at the same moment can pass it, up to 39 (`internal/edge/places.go`) |
+| Store: POP3 sessions of one user | 3 | As above, in `protocol pop3` | As for IMAP, up to 7 |
 | Mail size | 104857600 | `message_size_limit` in bytes, `edge-postfix-main`, `docker-compose.yml` | 100 MiB, about 73 MB of attachments. A larger mail is refused for good (`552`) |
 | Attachment that ClamAV scans | 20000000 | `max_size` in bytes, `deploy/filter/rspamd/local.d/antivirus.conf` | A larger one is not scanned. No mail reaches the filter before 0.3.0 |
 | Attachment that olefy scans | 10000000 | `max_size` in bytes, `deploy/filter/rspamd/local.d/external_services.conf` | As above |
@@ -2001,7 +2009,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `control-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `agent` | 96 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap |
 | Memory / processes of `edge-addresses` | 16 MiB / 16 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Runs only for a moment at the start |
-| Memory / processes of `edge-postfix` | 256 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. About 105 MiB with all 40 connections in use (measured) |
+| Memory / processes of `edge-postfix` | 256 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. About 155 MiB with all 70 connections in use, those of 465 and 587 with TLS (measured) |
 | Memory / processes of `edge-acme` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `nuntius-edge` | 384 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap. Logins and mail for this edge fail for now until it is back |
 | Memory / processes of `edge-dovecot` | 384 MiB / 200 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If a login process ends, up to 64 connections end with it |

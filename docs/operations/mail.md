@@ -186,15 +186,13 @@ The limits are made for about 50 active mailboxes on one store:
 | SMTP connections of all mail programs | 15 on each of 465 and 587, 10 from one address |
 
 The limits of one user count over all devices and addresses. Somebody who
-opens many connections at the same moment on purpose can get up to 39 for IMAP, but no
-more. All others of this user then get a temporary error.
+opens many connections at the same moment on purpose can get up to 39 for IMAP and 7 for
+POP3, but no more. All others of this user then get a temporary error.
 
 A mail program opens several IMAP connections, often one per folder. Ten users with 20
 connections each use all 200. Then a further login fails after some seconds, at times
 after half a minute, with a temporary error, not with "wrong password", and works again
-when others disconnect.
-
-Mail still arrives meanwhile.
+when others disconnect. Mail still arrives meanwhile.
 
 When all IMAP connections are in use, the log of `store-dovecot` says
 `service(imap): process_limit (200) reached`.
