@@ -1084,8 +1084,13 @@ store, that a store gate refuses the other server's real certificates, and, from
 network of both servers, that only the planned listeners (`scripts/compose-listeners.sh`)
 answer. Its last step is the counter-proof of
 [architecture section 5a](architecture.md#listener-test): a store Dovecot on an ordinary
-network that listens on every address must be found. Both servers share one Docker host, so
-this does not test a network between two hosts.
+network that listens on every address must be found. It leaves out:
+
+- a network between two hosts: both servers share one Docker host;
+- control's rules, which certificates a server gets and for whom a publication is: only unit
+  tests cover them;
+- a wall between the stores by encryption: both hold the same `mail_crypt` key by design, so
+  the check shows only that the text is not stored in the clear.
 
 **R1, no network in RUN.** Every row also checks its Dockerfile: every
 RUN of an image Dockerfile carries `--network=none`, except two forms.
