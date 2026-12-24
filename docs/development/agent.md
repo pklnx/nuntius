@@ -494,8 +494,8 @@ set after it (N5c), the API key (N7), a need reload (N10), an anvil restart
 between two agent runs (N11) and the forced close (N12, with the outage of the API
 socket), also when anvil
 restarts right after the kicks or right before the reload is sent, and with an
-allowlist without `stop`. The `public` phases run with `ssl = yes` instead of the
-production `ssl = no` and use STARTTLS: a session survives a renewal, the last 72
+allowlist without `stop`. The `public` phases use STARTTLS on the private port:
+there is no TLS without a certificate, a session survives a renewal, the last 72
 hours end only the old session, and an anvil restart then ends all of them once.
 Before the first apply, a store without an agent answers 451 to every recipient,
 and one with users but without the mail key 451 after `DATA`, with nothing

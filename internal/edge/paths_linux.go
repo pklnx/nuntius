@@ -76,10 +76,11 @@ func readIdentityFile(path string) ([]byte, error) {
 // be swapped after validation. Cleanup removes only the inode we actually bound.
 type ownedListener struct {
 	*net.UnixListener
-	fd    int
-	name  string
-	inode uint64
-	once  sync.Once
+	fd     int
+	name   string
+	inode  uint64
+	policy socketPolicy
+	once   sync.Once
 }
 
 func (l *ownedListener) Close() error {
@@ -112,12 +113,42 @@ func privateListener(path string, p socketPolicy) (net.Listener, error) {
 	if unix.Fstat(fd, &st) != nil || st.Uid != uint32(os.Geteuid()) || (p.gid >= 0 && st.Gid != uint32(p.gid)) || st.Mode&0o7777 != p.dirMode {
 		return nil, errPrivatePath
 	} // #nosec G115 -- fixed configured gids and OS uid
-	name := filepath.Base(path)
 	// flock serializes the check/probe/unlink/bind sequence between edge daemons.
 	// A lifetime lock also prevents a second daemon unlinking a live listener.
 	if unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil {
 		return nil, errPrivatePath
 	}
+	l, err := bindPrivate(fd, filepath.Base(path), p)
+	if err != nil {
+		return nil, err
+	}
+	keep = true
+	return l, nil
+}
+
+// siblingListener binds a second socket in the directory of first, with the
+// same policy. The copied descriptor shares first's lock on the directory.
+func siblingListener(first net.Listener, name string) (net.Listener, error) {
+	o, ok := first.(*ownedListener)
+	if !ok {
+		return nil, errPrivatePath
+	}
+	fd, err := unix.FcntlInt(uintptr(o.fd), unix.F_DUPFD_CLOEXEC, 0) // #nosec G115 -- owned descriptor
+	if err != nil {
+		return nil, errPrivatePath
+	}
+	l, err := bindPrivate(fd, name, o.policy)
+	if err != nil {
+		_ = unix.Close(fd)
+		return nil, err
+	}
+	return l, nil
+}
+
+// bindPrivate binds name in the checked and locked directory fd, which belongs
+// to the listener when it succeeds.
+func bindPrivate(fd int, name string, p socketPolicy) (net.Listener, error) {
+	var st unix.Stat_t
 	address := fmt.Sprintf("/proc/self/fd/%d/%s", fd, name)
 	if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err == nil {
 		// The owner check has no test: a socket of another uid needs a second
@@ -151,13 +182,15 @@ func privateListener(path string, p socketPolicy) (net.Listener, error) {
 		_ = l.Close()
 		return nil, errPrivatePath
 	}
-	keep = true
-	owned := &ownedListener{UnixListener: l, fd: fd, name: name, inode: st.Ino}
+	inode := st.Ino
 	// A negative gid keeps the creating process's group (owner-only sockets).
 	// After chown and chmod the name must still be the inode we bound.
-	if unix.Fchownat(fd, name, os.Geteuid(), p.gid, unix.AT_SYMLINK_NOFOLLOW) != nil || unix.Fchmodat(fd, name, p.sockMode, 0) != nil || unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Ino != owned.inode {
-		_ = owned.Close()
+	if unix.Fchownat(fd, name, os.Geteuid(), p.gid, unix.AT_SYMLINK_NOFOLLOW) != nil || unix.Fchmodat(fd, name, p.sockMode, 0) != nil || unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Ino != inode {
+		_ = l.Close()
+		if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Ino == inode {
+			_ = unix.Unlinkat(fd, name, 0)
+		}
 		return nil, errPrivatePath
 	}
-	return owned, nil
+	return &ownedListener{UnixListener: l, fd: fd, name: name, inode: inode, policy: p}, nil
 }

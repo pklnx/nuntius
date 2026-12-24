@@ -623,6 +623,8 @@ func TestReplicaPlusAddresses(t *testing.T) {
 		{"one+a+b@example.test", "one", "one"},
 		{"one+@example.test", "one", "one"},
 		{"one+a=b%c!d@example.test", "one", "one"},
+		// Every special character that needs no quotes.
+		{"one+a!#$%&'*+-/=?^_`{|}~b@example.test", "one", "one"},
 		{"one+.a.b@example.test", "one", "one"},
 		{"one+" + long + "@example.test", "one", "one"},
 		{"one+w" + long + "@example.test", "", ""},

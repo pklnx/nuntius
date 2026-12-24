@@ -35,9 +35,10 @@
 #
 # Networks: one internal network per role (<role>-private), plus
 # filter-olefy, an internal network for rspamd and olefy only, and the two
-# networks with a way out: edge-public, with Postfix on port 25 and the ACME
-# responder on port 443, the only published ports; and control-egress, where
-# nuntius gets the mail certificate, with nothing published and no listener
+# networks with a way out: edge-public, whose three services publish the only
+# ports (Postfix 25, 465 and 587, edge Dovecot 993 and 995, the ACME
+# responder 443); and control-egress, where nuntius gets the mail
+# certificate, with nothing published and no listener
 # (docs/operations/tls.md). The internal networks use the gateway mode
 # isolated: their bridge has no address on the host, so host processes
 # cannot reach memcached, olefy, clamd or rspamd, which have no
@@ -327,11 +328,12 @@ services:
 
   # Refuses an edge address that means every interface (0.0.0.0, :: and
   # their other spellings; deploy/edge/check-edge-addresses.sh, #61). It
-  # runs once on every `up`; there, edge-postfix and edge-acme start, and
-  # publish ports 25 and 443, only after it exited 0. It runs in the nuntius-dovecot image, which the
-  # edge role has anyway, with no network. A start that skips the dependency (`restart`,
-  # `docker start`, `up --no-deps`) does not run it; edge-postfix's own
-  # first step does (below), and edge-acme's command checks them itself.
+  # runs once on every `up`; there, edge-postfix, edge-dovecot and edge-acme
+  # start, and publish their ports, only after it exited 0. It runs in the
+  # nuntius-dovecot image, which the edge role has anyway, with no network. A
+  # start that skips the dependency (`restart`, `docker start`, `up --no-deps`)
+  # does not run it; the first step of edge-postfix and edge-dovecot does
+  # (below), and edge-acme's command checks them itself.
   edge-addresses:
     <<: *service
     profiles: [edge]
@@ -396,7 +398,7 @@ services:
         target: /etc/nuntius/check-edge-addresses.sh
     volumes:
       - postfix-spool:/var/spool/postfix
-      # nuntius-edge's map socket (65532:2525 0660 in a 0750 parent);
+      # nuntius-edge's map and SASL sockets (65532:2525 0660 in a 0750 parent);
       # Postfix's user is in group 2525 (images/postfix/Dockerfile).
       - edge-socketmaps:/run/nuntius-edge-maps:ro
       - postfix-config:/var/lib/nuntius/postfix:ro
@@ -420,6 +422,10 @@ services:
     ports:
       - "${EDGE_IPV4:-192.0.2.10}:25:25"
       - "[${EDGE_IPV6:-2001:db8::10}]:25:25"
+      - "${EDGE_IPV4:-192.0.2.10}:465:465"
+      - "[${EDGE_IPV6:-2001:db8::10}]:465:465"
+      - "${EDGE_IPV4:-192.0.2.10}:587:587"
+      - "[${EDGE_IPV6:-2001:db8::10}]:587:587"
     dns: ["${NUNTIUS_SUBNET4:-172.29}.2.53"]
     networks:
       edge-private:
@@ -532,10 +538,16 @@ services:
     user: "0:0"
     cap_add: [CHOWN, KILL, SETGID, SETUID, SYS_CHROOT]
     read_only: true
+    # The image's entrypoint with the edge address check, as in edge-postfix.
+    entrypoint: ["/usr/bin/tini", "--", "sh", "/etc/nuntius/check-edge-addresses.sh"]
     command: ["/usr/local/bin/nuntius-dovecot-start", "edge"]
     environment:
-      # listen = $$ENV:NUNTIUS_DOVECOT_LISTEN (R-BIND-PRIVATE).
+      # LMTP and IMAP without TLS, for the edge only (R-BIND-PRIVATE).
       NUNTIUS_DOVECOT_LISTEN: ${NUNTIUS_SUBNET4:-172.29}.2.11
+      # 993 and 995, on edge-public only.
+      NUNTIUS_DOVECOT_PUBLIC: ${NUNTIUS_SUBNET4:-172.29}.3.11 ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::11
+      EDGE_IPV4: ${EDGE_IPV4:-192.0.2.10}
+      EDGE_IPV6: ${EDGE_IPV6:-2001:db8::10}
     tmpfs:
       - /run/dovecot:rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0755
       - /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777
@@ -552,6 +564,8 @@ services:
       # failure.
       - source: edge-dovecot-lua
         target: /etc/dovecot/nuntius.lua
+      - source: edge-addresses
+        target: /etc/nuntius/check-edge-addresses.sh
     volumes:
       # The image's VOLUME /srv/vmail; it stays empty (R-EDGE-NO-STORAGE),
       # read-only.
@@ -572,6 +586,15 @@ services:
         condition: service_started
       agent: # as in edge-postfix
         condition: service_started
+      edge-addresses:
+        condition: service_completed_successfully
+    # As in edge-postfix: never by accident, never on a wildcard. Both ports are
+    # closed until the agent has brought a public certificate.
+    ports:
+      - "${EDGE_IPV4:-192.0.2.10}:993:993"
+      - "[${EDGE_IPV6:-2001:db8::10}]:993:993"
+      - "${EDGE_IPV4:-192.0.2.10}:995:995"
+      - "[${EDGE_IPV6:-2001:db8::10}]:995:995"
     healthcheck:
       <<: *health
       # IMAP: LOGOUT with stdin held open for a second, the tagged "a OK"
@@ -598,6 +621,9 @@ services:
       edge-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.2.11
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:2::11
+      edge-public:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.3.11
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::11
 
   edge-unbound:
     <<: *service
@@ -1096,7 +1122,7 @@ configs:
       biff = no
       maillog_file = /dev/stdout
       # R-BIND-PRIVATE: the edge-private address and the two edge-public
-      # addresses that port 25 is published to, never a wildcard.
+      # addresses that the ports are published to, never a wildcard.
       inet_interfaces = ${NUNTIUS_SUBNET4:-172.29}.2.10, ${NUNTIUS_SUBNET4:-172.29}.3.10, [${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::10]
       inet_protocols = all
       # Nothing is local, no network is trusted, nobody may relay: mail is
@@ -1136,10 +1162,10 @@ configs:
       smtputf8_enable = no
       # 100 MiB, about 73 MB of attachments.
       message_size_limit = 104857600
-      # Below 5 GiB free, new mail is put off (452), while the database and the
-      # store still have room: the 40 connections of master.cf can each receive
+      # Below 8 GiB free, new mail is put off (452), while the database and the
+      # store still have room: the 70 connections of master.cf can each receive
       # one more mail after this check, and 8 deliveries hold a copy each.
-      queue_minfree = 5368709120
+      queue_minfree = 8589934592
       # Mail that cannot be delivered is kept 30 days until Nuntius can send
       # failure notices to other servers (0.3.0), then 7 days (architecture
       # section 13). The second line covers mail with an empty sender.
@@ -1147,16 +1173,33 @@ configs:
       bounce_queue_lifetime = $$maximal_queue_lifetime
       # No reports of Postfix to a postmaster mailbox, which does not exist.
       notify_classes =
-      # One client may hold 10 of the 40 connections. For IPv6 a client is a
+      # One client may hold 10 connections of each port. For IPv6 a client is a
       # /64, the least that a customer gets.
       smtpd_client_connection_count_limit = 10
       smtpd_client_ipv6_prefix_length = 64
       # The time limit is for a whole command, not for each byte of it. For the
       # text of a mail smtpd_min_data_rate counts (master.cf).
       smtpd_per_request_deadline = yes
-      # TLS comes with the login ports (pklnx/nuntius#5, part 3).
-      smtpd_tls_security_level = none
+      # The agent writes the certificate (pklnx/nuntius#101). Without one, port 25
+      # answers 454 to STARTTLS and takes mail without TLS. Not chain_files:
+      # that takes a missing file as a fatal error.
+      smtpd_tls_security_level = may
+      smtpd_tls_cert_file = /var/lib/nuntius/postfix/tls.pem
+      smtpd_tls_key_file = $$smtpd_tls_cert_file
+      smtpd_tls_protocols = >=TLSv1.2
+      smtpd_tls_mandatory_protocols = >=TLSv1.2
+      smtpd_tls_auth_only = yes
       smtp_tls_security_level = none
+      # Logins, only on the ports 465 and 587 (master.cf). The socket is
+      # nuntius-edge's; it speaks Dovecot's auth protocol (edge-service.md, "SMTP
+      # logins").
+      smtpd_sasl_type = dovecot
+      smtpd_sasl_path = unix:/run/nuntius-edge-maps/sasl.sock
+      smtpd_sasl_security_options = noanonymous
+      # Without that socket the login ports close every connection, and Postfix
+      # pauses the port each time: 5 seconds, not the default 60.
+      service_throttle_time = 5s
+      smtpd_sender_login_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:sender_logins
 
   edge-postfix-master:
     file: ./deploy/edge/postfix/master.cf
@@ -1171,7 +1214,6 @@ configs:
   store-dovecot-listen:
     content: |
       listen = ${NUNTIUS_SUBNET4:-172.29}.4.10
-      login_trusted_networks = ${NUNTIUS_SUBNET4:-172.29}.4.20/32 ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:4::20/128
 
   filter-rspamd-controller:
     file: ./deploy/filter/rspamd/override.d/worker-controller.inc

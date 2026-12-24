@@ -133,7 +133,7 @@ func runDoveconf(t *testing.T, config []byte, args ...string) string {
 		}
 	}
 	return must(t, append([]string{"run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--user", "1000:1000", "--memory", "128m", "--pids-limit", "32", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "-e", "NUNTIUS_DOVECOT_LISTEN=127.0.0.1",
+		"--user", "1000:1000", "--memory", "128m", "--pids-limit", "32", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "-e", "NUNTIUS_DOVECOT_LISTEN=127.0.0.1", "-e", "NUNTIUS_DOVECOT_PUBLIC=127.0.0.1 ::1",
 		"-v", etc + ":/etc/dovecot:ro", "--entrypoint", "doveconf", image, "-c", "/etc/dovecot/dovecot.conf"}, args...)...)
 }
 
@@ -225,8 +225,8 @@ func checkListeners(e doveconfBlocks) []string {
 // and pop3. The complete service and listener set comes from doveconf -d,
 // the effective values from the production configuration. The reload
 // fixture's login values equal the production ones. In a running container
-// the sockets are exactly the expected ones plus one srv.imap-login/<pid>
-// per imap-login process.
+// the sockets are exactly the expected ones plus one srv.<service>/<pid> per
+// login process.
 func TestEdgeDovecotListeners(t *testing.T) {
 	prodConfig := productionFile(t, "dovecot.conf")
 	defaults := parseDoveconf(runDoveconf(t, prodConfig, "-d"))
@@ -275,8 +275,8 @@ func TestEdgeDovecotListeners(t *testing.T) {
 	for _, line := range strings.Split(out, "\n") {
 		if path, ok := strings.CutPrefix(line, "/run/dovecot/"); ok {
 			got = append(got, path)
-		} else if f := strings.Fields(line); len(f) == 2 && f[1] == "imap-login" {
-			want = append(want, "srv.imap-login/"+f[0])
+		} else if f := strings.Fields(line); len(f) == 2 && strings.HasSuffix(f[1], "-login") {
+			want = append(want, "srv."+f[1]+"/"+f[0])
 		}
 	}
 	slices.Sort(want)
@@ -399,6 +399,42 @@ service managesieve-login {
 }
 `
 
+// startStore runs config as a TLS store Dovecot that accepts the edge's master user.
+func startStore(t *testing.T, network, ip, config string, pki testPKI) string {
+	t.Helper()
+	image := dovecotImage(t)
+	// The replica's master credential (edge-probe init-local).
+	master := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("\x07", 32)))
+	store := t.TempDir()
+	if err := os.Chmod(store, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unused := randomHex(t, 16)
+	for name, data := range map[string][]byte{
+		"dovecot.conf": []byte(strings.ReplaceAll(config, "@LISTEN@", ip)),
+		"store.crt":    pki.serverCert, "store.key": pki.serverKey,
+		"master": []byte("nuntius-master:{PLAIN}" + master + "\n"),
+		"users":  []byte(fmt.Sprintf("one@example.test:{PLAIN}%s::::::\nunicode@example.test:{PLAIN}%s::::::\nnoimap@example.test:{PLAIN}%s::::::\nnopop3@example.test:{PLAIN}%s::::::\n", unused, unused, unused, unused)),
+	} {
+		if err := os.WriteFile(filepath.Join(store, name), data, 0o644); err != nil { // #nosec G306 -- synthetic test fixture
+			t.Fatal(err)
+		}
+	}
+	storeName := fixtureName("store")
+	must(t, "run", "-d", "--pull", "never", "--name", storeName, "--network", network, "--ip", ip, "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--read-only", "--no-healthcheck", "--memory", "384m", "--pids-limit", "256", "--tmpfs", "/run/dovecot:uid=1000,gid=1000,mode=0755,size=16m", "--tmpfs", "/tmp:size=8m,mode=1777",
+		"--tmpfs", "/srv/vmail:uid=1000,gid=1000,mode=0750,size=16m", "-v", store+":/fixture:ro", "--entrypoint", "dovecot", image, "-F", "-c", "/fixture/dovecot.conf")
+	t.Cleanup(func() {
+		if t.Failed() {
+			out, _ := docker(t, "logs", storeName)
+			t.Log(out)
+		}
+		_, _ = docker(t, "rm", "-f", storeName)
+	})
+	waitLog(t, storeName, "starting up")
+	return storeName
+}
+
 // TestEdgeDovecotPrivileges runs the production configuration under the
 // production runtime against the real nuntius-edge and a TLS store Dovecot
 // that accepts the master user, with the agent's files (nuntius.conf with a
@@ -422,35 +458,7 @@ func TestEdgeDovecotPrivileges(t *testing.T) {
 	e.load("1")
 
 	pki := newTestPKI(t)
-	// The replica's master credential (edge-probe init-local).
-	master := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("\x07", 32)))
-	store := t.TempDir()
-	if err := os.Chmod(store, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	unused := randomHex(t, 16)
-	for name, data := range map[string][]byte{
-		"dovecot.conf": []byte(strings.ReplaceAll(storeConfig, "@LISTEN@", storeIP)),
-		"store.crt":    pki.serverCert, "store.key": pki.serverKey,
-		"master": []byte("nuntius-master:{PLAIN}" + master + "\n"),
-		"users":  []byte(fmt.Sprintf("one@example.test:{PLAIN}%s::::::\nunicode@example.test:{PLAIN}%s::::::\n", unused, unused)),
-	} {
-		if err := os.WriteFile(filepath.Join(store, name), data, 0o644); err != nil { // #nosec G306 -- synthetic test fixture
-			t.Fatal(err)
-		}
-	}
-	storeName := fixtureName("store")
-	must(t, "run", "-d", "--pull", "never", "--name", storeName, "--network", network, "--ip", storeIP, "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--read-only", "--no-healthcheck", "--memory", "128m", "--pids-limit", "64", "--tmpfs", "/run/dovecot:uid=1000,gid=1000,mode=0755,size=16m", "--tmpfs", "/tmp:size=8m,mode=1777",
-		"--tmpfs", "/srv/vmail:uid=1000,gid=1000,mode=0750,size=16m", "-v", store+":/fixture:ro", "--entrypoint", "dovecot", image, "-F", "-c", "/fixture/dovecot.conf")
-	t.Cleanup(func() {
-		if t.Failed() {
-			out, _ := docker(t, "logs", storeName)
-			t.Log(out)
-		}
-		_, _ = docker(t, "rm", "-f", storeName)
-	})
-	waitLog(t, storeName, "starting up")
+	startStore(t, network, storeIP, storeConfig, pki)
 
 	marker := "nuntius-49-" + randomHex(t, 8)
 	agent := newVolume(t, "agent")

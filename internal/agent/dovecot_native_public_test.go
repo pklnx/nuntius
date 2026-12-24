@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,20 +19,30 @@ import (
 )
 
 // publicPhase are the phases of the public certificate (pklnx/nuntius#101).
-// The script switches edge Dovecot to `ssl = yes` between them, as the edge's
-// TLS ports will be, and the clients use STARTTLS.
+// The clients use STARTTLS on 143, which shows the certificate that 993 and 995
+// show.
 func (n *native) publicPhase(phase string) bool {
 	t := n.t
 	switch phase {
-	case "public-first": // the production `ssl = no`: the certificate only waits
-		n.publicStep("public", n.publicCert(1, 90*24*time.Hour))
+	case "public-first":
+		// Dovecot answers OK to STARTTLS also without a certificate, and then
+		// ends the handshake without showing one.
+		c := n.dial(EdgeDovecot)
+		if r := c.cmd("STARTTLS"); !strings.HasPrefix(r, "a OK") {
+			t.Fatalf("STARTTLS: %s", r)
+		}
+		tc := tls.Client(c.c, &tls.Config{ServerName: tlsTestNames[0], MinVersion: tls.VersionTLS12})
+		must(t, tc.SetDeadline(time.Now().Add(testwait.Limit(t))))
+		var shown *tls.CertificateVerificationError
+		if err := tc.HandshakeContext(t.Context()); err == nil || errors.As(err, &shown) || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("TLS without a certificate: %v", err)
+		}
+		_ = tc.Close()
+		one := n.publicCert(1, 90*24*time.Hour)
+		n.publicStep("public", one)
 		n.observed(EdgeDovecot, 0)
 		n.reloads(1)
-		c := n.dial(EdgeDovecot)
-		if r := c.cmd("STARTTLS"); strings.HasPrefix(r, "a OK") {
-			t.Fatalf("the production configuration offers TLS already: %s", r)
-		}
-		c.logout()
+		n.tlsSession("a@example.test", one).logout()
 	case "public":
 		n.publicRenewal()
 	case "public-close":

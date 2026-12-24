@@ -19,7 +19,7 @@ Raise a limit only when you see that it is reached. Look on the server with the 
 | IMAP or POP3 connections, deliveries on the store | Log of `store-dovecot`: `service(imap): process_limit (200) reached` (or `pop3`, `lmtp`) |
 | Auth workers on the edge | Log of `edge-dovecot`: `service(auth-worker): process_limit (16) reached` |
 | Connections of a gate | Log of `store-gate`, `edge-gate` or `control-gate`: `connection refused: the connection cap is reached` |
-| Connections on port 25 | Log of `edge-postfix`: `Connection concurrency limit exceeded` for one client; `has reached its process limit "40"` when all 40 are in use |
+| Connections on the ports 25, 465 and 587 | Log of `edge-postfix`: `Connection concurrency limit exceeded` for one client; `has reached its process limit "40"` when all 40 of port 25 are in use, `"15"` for 465 or 587 |
 | Mail that waits, free disk | `docker compose exec edge-postfix postqueue -p`, and in the log of `edge-postfix`: `Insufficient system storage` ([Mail that waits](mail.md#mail-that-waits)) |
 | Memory and processes of a container | `docker stats --no-stream`: columns `MEM USAGE / LIMIT` and `PIDS` |
 | A container that ran out of memory | `docker inspect`, below: `true`, or a number of restarts that grows |
@@ -51,8 +51,9 @@ the next one uses it:
    the store gate can be one process, and Dovecot needs some of its own: at least 100 more
    than the connections of step 3.
 3. **Connections of `store-gate`** (now 256): add `"--max-conns", "<number>"` at the end of
-   its `command`. It must be more than all sessions of step 4 together, because logins
-   that wait and deliveries need a place too. If it is full, mail is put off. Raise the
+   its `command`. It must be at least the IMAP and POP3 sessions of step 4 plus 36: the
+   gate keeps 36 places for mail, so logins never keep mail out. If you raise `lmtp` too,
+   add as many again: if the gate is full, mail is put off. Raise the
    gate's `mem_limit` (32 MiB) and `GOMEMLIMIT` (24 MiB) with it: one connection holds
    about 59 KiB, and 256 are about 15 MiB.
 4. **Sessions** (`process_limit` of `imap`, `pop3` and `lmtp` in
@@ -63,7 +64,7 @@ Then the edge, if it now has more connections too:
 5. **Memory of `edge-dovecot`** (now 384 MiB): measured 0.24 to 0.28 MiB for one
    connection, with 512 at once.
 6. **Connections of `edge-gate`** (now 512), as in step 3, for the connections to **all**
-   stores together. Measured: under 25 MiB with 512 connections, 41 MB with 64 clients that
+   stores together. IMAP and POP3 get all but 36. Measured: under 25 MiB with 512 connections, 41 MB with 64 clients that
    stop reading; its `mem_limit` is 64 MiB.
 
 Leave the login processes of `edge-dovecot` as they are (12 for IMAP, 4 for POP3, 64

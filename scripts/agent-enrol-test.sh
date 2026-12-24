@@ -27,6 +27,9 @@
 #     ./nuntius, twice. A pipe without the key, without the chain or cut off is
 #     refused and changes nothing. The key is in no output of the wrapper, not
 #     even under `sh -x`, and in no log, argument or environment.
+#  9. A mail program from outside (pklnx/nuntius#5): no login before the import;
+#     with that certificate alice logs in on 465, 587, 993 and 995 of the
+#     published address, sends a mail and reads it. A wrong password is refused.
 #
 # Only synthetic data under example.test; no mail leaves the machine.
 set -euo pipefail
@@ -303,11 +306,47 @@ refused() { # <what> <message>: the pipe on stdin is refused and changes nothing
 	after=$(version)
 	[ "$before" = "$after" ] || fail "$1 changed the version from [$before] to [$after]"
 }
+# tls_to <port>: stdin and stdout over TLS to the published port, with the
+# certificate checked.
+tls_to() {
+	local starttls=()
+	[ "$1" != 587 ] || starttls=(-starttls smtp)
+	timeout 60 openssl s_client -quiet -connect "${EDGE_IPV4:?}:$1" "${starttls[@]}" \
+		-servername mail.example.org -verify_hostname mail.example.org -verify_return_error -CAfile "$tmp/ca.pem" || true
+}
+# program <port> <line...>: IMAP or POP3. All lines go out at once; the last one
+# must end the session.
+program() { printf '%s\r\n' "${@:2}" | tls_to "$1" 2>&1; }
+# submit <port> <line...>: SMTP. Each line waits for the reply to the one before,
+# because Postfix refuses a client that does not (554) and logs what it sent. So the
+# messages of openssl must stay apart: one looks like a reply.
+submit() {
+	local port=$1 c l
+	shift
+	coproc TLS { tls_to "$port" 2>"$tmp/openssl.log"; }
+	# openssl reads the greeting of 587 itself.
+	[ "$port" = 587 ] || set -- "" "$@"
+	for c in "$@"; do
+		[ -z "$c" ] || printf '%s\r\n' "$c" >&"${TLS[1]}"
+		while IFS= read -r l <&"${TLS[0]}"; do echo "${l%$'\r'}"; [[ $l =~ ^[0-9]{3}\  ]] && continue 2; done
+		return 0
+	done
+}
+plain() { printf '\0alice@example.test\0%s' "$1" | base64 | tr -d '\n'; } # <password>
+sends() { # <port> <subject>
+	grep -q '^250 2\.0\.0 Ok: queued' <<<"$(submit "$1" "EHLO probe.example.test" "AUTH PLAIN $(plain "$password")" "MAIL FROM:<alice@example.test>" \
+		"RCPT TO:<alice@example.test>" DATA "Subject: $2"$'\r\n\r\n'"plain text of $2"$'\r\n.' QUIT)"
+}
+imap_out() { program 993 "a LOGIN alice@example.test $1" "b SELECT INBOX" "c FETCH 1:* BODY.PEEK[TEXT]" "d LOGOUT"; } # <password>
+imap_reads() { grep -q "plain text of $1" <<<"$(imap_out "$password")"; }
+pop3_login() { grep -q '^+OK Logged in' <<<"$(program 995 "USER alice@example.test" "PASS $password" QUIT)"; }
 certificate ca "synthetic CA" ca
 new_certificate one
 new_certificate two
 id=$(./nuntius server list 2>/dev/null | awk '$1 == "mail-one" { print $NF }')
 ./nuntius tls configure --mode imported --dns-name mail.example.org --edge "$id" || die "tls configure"
+got=$(imap_out "$password")
+grep -q '^a ' <<<"$got" && fail "without a certificate 993 answers a login" || pass "without a certificate there is no login on 993"
 cat "$tmp/one.pem" "$tmp/one.key" | import || die "tls import: $(tail -n 3 "$tmp/import")"
 grep -q '^imported: names mail.example.org, expires .*, certificates 2, certificate_version 1$' "$tmp/import" ||
 	fail "the import does not say what it imported: $(tail -n 3 "$tmp/import")"
@@ -320,6 +359,18 @@ refused "an empty pipe" 'is empty' </dev/null
 cat "$tmp/two.key" "$tmp/two.pem" | import || fail "the second import: $(tail -n 3 "$tmp/import")"
 ./nuntius tls status --check >"$tmp/status" 2>&1 && grep -qx 'certificate_version 2' "$tmp/status" &&
 	pass "a later import replaces it" || fail "tls status: $(<"$tmp/status")"
+
+echo "---- 15b: a mail program from outside"
+until_ok 180 "alice reads mail on 993, with the imported certificate" imap_reads first || fail "993: $(imap_out "$password")"
+until_ok 60 "alice logs in on 995" pop3_login || fail "995: $(program 995 QUIT)"
+for port in 465 587; do
+	until_ok 60 "alice sends on $port" sends "$port" "by$port" && until_ok 60 "the mail from $port arrives" imap_reads "by$port" ||
+		fail "$port: $(submit "$port" "EHLO probe.example.test" QUIT) $(tail -n 3 "$tmp/openssl.log")"
+done
+got=$(submit 465 "EHLO probe.example.test" "AUTH PLAIN $(plain wrong)" QUIT)
+grep -q '^535 ' <<<"$got" && pass "a wrong password on 465: $(grep -m1 '^535' <<<"$got")" || fail "a wrong password on 465: $got"
+got=$(imap_out wrong)
+grep -q '^a NO \[AUTHENTICATIONFAILED\]' <<<"$got" && pass "a wrong password on 993 is refused" || fail "a wrong password on 993: $got"
 docker compose logs --no-log-prefix >"$tmp/logs" 2>&1
 docker inspect $(docker compose ps -aq) >>"$tmp/logs"
 grep -q 'exec -T nuntius nuntius tls import --bundle-stdin' "$tmp/import" || fail "no trace of the wrapper: $(<"$tmp/import")"
@@ -327,6 +378,11 @@ if [ "$(wc -l <"$tmp/key-lines")" -lt 4 ] || grep -qFf "$tmp/key-lines" "$tmp/im
 	fail "a private key is in an output of the wrapper, a log, an argument or an environment"
 else
 	pass "no private key is in an output of the wrapper, a log, an argument or an environment"
+fi
+if grep -qF -e "$password" -e "$(plain "$password")" "$tmp/logs"; then
+	fail "alice's password is in a log, an argument or an environment"
+else
+	pass "alice's password is in no log, argument or environment"
 fi
 [ "$failed" = 0 ] && echo "15b passed"
 exit "$failed"

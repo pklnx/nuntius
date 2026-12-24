@@ -449,6 +449,28 @@ func (f *applyFixture) requireStops(pki edgePKI, m dovecotset.Material, n int) {
 	}
 }
 
+// The same for the first certificate: a refused kick from before must not end the
+// sessions with a restart. Counter-proof: without needFirst in onlyLoads the
+// container stops.
+func TestPublicCertificateFirstKickRefusedNoOld(t *testing.T) {
+	f, pki, _ := publicFixture(t)
+	end := f.now
+	f.now = end.Add(-8 * 24 * time.Hour)
+	f.needs.list = pki.needs(t, f.now).list
+	f.dc.CloseAll()
+	must(t, f.run(f.public(pki, f.loadedEdge, nil), f.loadedTrust))
+	f.requireObserved("dropped")
+	p := f.a.memory(EdgeDovecot)
+	p.persistent, p.persistentKind, p.persistentS = "proxyKick refused", kindKick, f.dc.start
+	f.dc.Open("now@example.test", "192.0.2.2")
+	f.now = f.now.Add(2 * reloadSpacing)
+	must(t, f.run(f.public(pki, f.loadedEdge, tlsActiveUntil(t, 2, end.Add(60*24*time.Hour))), f.loadedTrust))
+	f.requireObserved("the first certificate")
+	if f.dc.stops != 0 || f.dc.reloads != 3 || len(f.dc.Users()) != 1 || len(f.loadedServer()) == 0 {
+		t.Fatalf("stops %d, reloads %d, sessions %v", f.dc.stops, f.dc.reloads, f.dc.Users())
+	}
+}
+
 // A crash at every durable step of a renewal, normal or in the 72 hours: what
 // the pointer names is always one whole pair, the old or the new, and the
 // renewal is finished afterwards.
@@ -629,5 +651,43 @@ func TestPublicCertificateLargest(t *testing.T) {
 	must(t, e)
 	if len(c.postfixSet) != 1 || len(raw) > maxPublicTLSFile {
 		t.Fatalf("%d Postfix files, a record of %d bytes", len(c.postfixSet), len(raw))
+	}
+}
+
+// The first certificate, or the first after one was dropped: without one nobody
+// can log in on the TLS ports, so it does not wait for old sessions, and only
+// those end. Counter-proof: without needFirst the first pass here is Deferred.
+func TestPublicCertificateFirst(t *testing.T) {
+	f, pki, _ := publicFixture(t)
+	end := f.now
+	f.now = end.Add(-8 * 24 * time.Hour)
+	f.needs.list = pki.needs(t, f.now).list
+	// Dropped; nothing is waiting, so no session ends for it.
+	must(t, f.run(f.public(pki, f.loadedEdge, nil), f.loadedTrust))
+	if f.status().Code != DovecotDeferred || len(f.dc.Users()) != 2 {
+		t.Fatalf("dropped: %+v %v", f.status(), f.dc.Users())
+	}
+	f.dc.CloseAll()
+	must(t, f.run(f.public(pki, f.loadedEdge, nil), f.loadedTrust))
+	f.requireObserved("dropped")
+	if len(f.loadedServer()) != 0 {
+		t.Fatal("the certificate is still loaded")
+	}
+	f.now = f.now.Add(2 * reloadSpacing)
+	f.dc.OpenOld("old@example.test", "192.0.2.1")
+	f.dc.Open("new@example.test", "192.0.2.3")
+	// One that is not good yet ends nothing.
+	early := f.public(pki, f.loadedEdge, tlsActiveUntil(t, 3, f.now.Add(400*24*time.Hour)))
+	must(t, f.run(early, f.loadedTrust))
+	if f.status().Code != DovecotDeferred || len(f.dc.Users()) != 2 {
+		t.Fatalf("not good yet: %+v %v", f.status(), f.dc.Users())
+	}
+	must(t, f.run(f.public(pki, f.loadedEdge, tlsActiveUntil(t, 2, end.Add(60*24*time.Hour))), f.loadedTrust))
+	r := f.requireObserved("the first certificate")
+	if got := f.dc.Users(); !slices.Equal(got, []string{"new@example.test 192.0.2.3"}) || f.dc.reloads != 3 || f.dc.stops != 0 || r.CloseAt != 0 {
+		t.Fatalf("sessions %v, reloads %d, stops %d", got, f.dc.reloads, f.dc.stops)
+	}
+	if len(f.loadedServer()) == 0 || f.logs.count(needFirst) != 2 { // the fixture loads a first one too
+		t.Fatalf("the first certificate is not loaded (%d bytes), or the need is not logged once each time (%d)", len(f.loadedServer()), f.logs.count(needFirst))
 	}
 }

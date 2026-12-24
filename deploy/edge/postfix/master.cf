@@ -1,8 +1,8 @@
 # Nuntius, edge role: Postfix's services (pklnx/nuntius#5; architecture
 # section 3, "Receiving mail"). This file is the whole table, together with
 # main.cf in docker-compose.yml. What is not here cannot run: there is no
-# service that sends mail to other servers (0.3.0), none that writes to a local
-# mailbox, and no login.
+# service that sends mail to other servers (0.3.0) and none that writes to a
+# local mailbox.
 #
 # chroot is n everywhere: the container has no SYS_CHROOT.
 #
@@ -24,10 +24,41 @@
 #
 # No DSN: a stranger could otherwise order delivery reports to any address.
 # No ETRN: nobody outside needs to start a delivery.
+#
+# No login here: this port is for other servers.
 smtp       inet        n       -       n      -      40      smtpd
   -o max_use=1
   -o smtpd_min_data_rate=5000
   -o smtpd_discard_ehlo_keywords=dsn,etrn
+
+# Ports 465 and 587, for the mail programs of our users: nothing without TLS and
+# a login. nuntius-edge checks the password (main.cf, smtpd_sasl_path), and the
+# sender must be an address of the mailbox (smtpd_sender_login_maps). Mail to
+# another server is put off at RCPT (default_transport), so a mail program keeps
+# it. 30 logins a minute from one client; more get 450.
+# smtpd_min_data_rate stays at Postfix's 500 here: a mail program can have a slow
+# uplink, and without a login nobody gets as far as sending a mail.
+#
+# Without a certificate there is no login: 587 answers 454 to STARTTLS, and 465
+# closes the connection.
+submissions inet       n       -       n      -      15      smtpd
+  -o syslog_name=postfix/submissions
+  -o max_use=1
+  -o smtpd_discard_ehlo_keywords=dsn,etrn
+  -o smtpd_tls_wrappermode=yes
+  -o smtpd_sasl_auth_enable=yes
+  -o smtpd_client_auth_rate_limit=30
+  -o smtpd_sender_restrictions=reject_sender_login_mismatch
+  -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
+submission inet        n       -       n      -      15      smtpd
+  -o syslog_name=postfix/submission
+  -o max_use=1
+  -o smtpd_discard_ehlo_keywords=dsn,etrn
+  -o smtpd_tls_security_level=encrypt
+  -o smtpd_sasl_auth_enable=yes
+  -o smtpd_client_auth_rate_limit=30
+  -o smtpd_sender_restrictions=reject_sender_login_mismatch
+  -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
 
 # The only way out: LMTP to edge Dovecot. At most 8 at once, because edge
 # Dovecot has 12 LMTP processes, of which the agent and the health check need one
@@ -43,6 +74,7 @@ lmtp       unix        -       -       n      -      8       lmtp
 # Recipients and domains, from nuntius-edge. One proxymap serves many
 # processes; 16 is far below nuntius-edge's 128 connections.
 proxymap   unix        -       -       n      -      16      proxymap
+tlsmgr     unix        -       -       n      1000?  1       tlsmgr
 
 pickup     unix        n       -       n      60     1       pickup
 cleanup    unix        n       -       n      -      0       cleanup

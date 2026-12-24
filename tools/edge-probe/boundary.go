@@ -24,6 +24,7 @@ type edgeSocket struct {
 var edgeSockets = []edgeSocket{
 	{"auth", "/run/nuntius-edge-auth/auth.sock", 2526, 0o750, 0o660},
 	{"maps", "/run/nuntius-edge-maps/maps.sock", 2525, 0o750, 0o660},
+	{"sasl", "/run/nuntius-edge-maps/sasl.sock", 2525, 0o750, 0o660},
 	{"status", "/run/nuntius-edge-status/status.sock", 65532, 0o700, 0o600},
 }
 
@@ -33,9 +34,9 @@ var edgeSockets = []edgeSocket{
 // group 2526 nor DAC_OVERRIDE: only the auth workers reach the auth socket
 // (pklnx/nuntius#49; -mode identities replays them).
 var boundaryReach = map[string][]string{
-	"nuntius-edge": {"auth", "maps", "status"},
+	"nuntius-edge": {"auth", "maps", "sasl", "status"},
 	"edge-dovecot": {},
-	"edge-postfix": {"maps"},
+	"edge-postfix": {"maps", "sasl"},
 	"other":        {},
 }
 
