@@ -69,6 +69,10 @@ nuntius tls renew --new-key
 This orders a certificate with a new key at once, without the 56 hours. Use it
 only for this: after five certificates in a week Let's Encrypt refuses more. The old
 certificate is served until the new one is ready. nuntius does not revoke it.
+Dovecot on an edge takes the new one when its old sessions have ended
+([agent](agent.md#public-tls-messages)). To have it at once, restart edge Dovecot.
+An edge that you drop or remove can still have the key on its disk: use this
+command if you do not trust that host any more.
 
 ## Import a certificate
 
