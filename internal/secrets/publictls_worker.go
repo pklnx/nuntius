@@ -262,7 +262,7 @@ func (w *TLSWorker) authorize(ctx context.Context, ss *store.TLSWorkerSession, s
 	}
 	r, err := w.Issuer.Order(ctx, a, o.URL)
 	if err != nil {
-		return 0, w.fail(ctx, ss, s, err, store.TLSKeepOrder)
+		return 0, w.fail(ctx, ss, s, err, restartGone(err))
 	}
 	w.asked = true
 	switch {
@@ -283,7 +283,7 @@ func (w *TLSWorker) authorize(ctx context.Context, ss *store.TLSWorkerSession, s
 	}
 	certs, err := w.Issuer.Challenges(ctx, a, r, key)
 	if err != nil {
-		return 0, w.fail(ctx, ss, s, err, store.TLSKeepOrder)
+		return 0, w.fail(ctx, ss, s, err, restartGone(err))
 	}
 	if len(certs) == 0 {
 		return w.poll(), nil
@@ -333,16 +333,35 @@ func (w *TLSWorker) tell(ctx context.Context, ss *store.TLSWorkerSession, s stor
 		err = w.Issuer.Accept(ctx, a, r)
 	}
 	if err != nil {
-		return 0, w.fail(ctx, ss, s, err, store.TLSKeepOrder)
+		return 0, w.fail(ctx, ss, s, err, restartGone(err))
 	}
 	w.told = true
 	return w.poll(), nil
 }
 
+func gone(err error) bool {
+	var e *acmeclient.Error
+	return errors.As(err, &e) && e.Gone
+}
+
+// restartGone starts an order again that the issuer has lost. It is only for the
+// time before the first request for the certificate: after that the issuer may
+// have issued, and only the issuance distance allows another order.
+func restartGone(err error) int {
+	if gone(err) {
+		return store.TLSRestartOrder
+	}
+	return store.TLSKeepOrder
+}
+
 // finalize sends the stored request, as often as the issuer still waits for it,
-// until the certificate is issued.
+// until the certificate is issued. An order that the issuer does not find may
+// be issued too: it counts as that, and collect looks for it.
 func (w *TLSWorker) finalize(ctx context.Context, ss *store.TLSWorkerSession, s store.TLSState, o *store.TLSOrder, a acmeclient.Account) (time.Duration, error) {
 	r, err := w.Issuer.Order(ctx, a, o.URL)
+	if gone(err) {
+		return 0, ss.Issued(ctx, s, w.now())
+	}
 	if err != nil {
 		return 0, w.fail(ctx, ss, s, err, store.TLSKeepOrder)
 	}
@@ -360,12 +379,17 @@ func (w *TLSWorker) finalize(ctx context.Context, ss *store.TLSWorkerSession, s 
 }
 
 // collect downloads, checks and selects the issued certificate. Nothing here
-// goes back to a new order within the issuance distance.
+// goes back to a new order within the issuance distance. After it, a chain that
+// is refused and an order or a certificate that the issuer does not find do.
 func (w *TLSWorker) collect(ctx context.Context, ss *store.TLSWorkerSession, s store.TLSState, o *store.TLSOrder, a acmeclient.Account) (time.Duration, error) {
 	if len(o.Chain) == 0 {
 		r, err := w.Issuer.Order(ctx, a, o.URL)
 		if err != nil {
-			return 0, w.fail(ctx, ss, s, err, store.TLSKeepOrder)
+			return 0, w.missing(ctx, ss, s, err)
+		}
+		if r.Status != "valid" {
+			// It was not found before and is not issued after all.
+			return 0, ss.Authorized(ctx, s)
 		}
 		chain, err := w.Issuer.Certificate(ctx, a, r)
 		var refused *acmeclient.Error
@@ -373,7 +397,7 @@ func (w *TLSWorker) collect(ctx context.Context, ss *store.TLSWorkerSession, s s
 			return 0, w.refuse(ctx, ss, s)
 		}
 		if err != nil {
-			return 0, w.fail(ctx, ss, s, err, store.TLSKeepOrder)
+			return 0, w.missing(ctx, ss, s, err)
 		}
 		return 0, ss.Downloaded(ctx, s, chain)
 	}
@@ -410,10 +434,26 @@ func (w *TLSWorker) collect(ctx context.Context, ss *store.TLSWorkerSession, s s
 // hour; after the issuance distance a new order is allowed.
 func (w *TLSWorker) refuse(ctx context.Context, ss *store.TLSWorkerSession, s store.TLSState) error {
 	now, order := w.now(), store.TLSDropChain
-	if at := s.Profile.LastIssuedAt; at == nil || !now.Before(at.Add(issueDistance)) {
+	if distant(s, now) {
 		order = store.TLSRestartOrder
 	}
 	return w.failed(ctx, ss, s, &acmeclient.Error{Code: acmeclient.CodeCertificate}, now.Add(chainRetry), order)
+}
+
+// missing records that an issued certificate could not be fetched. The order
+// stays; one that the issuer has really lost ends after the issuance distance.
+func (w *TLSWorker) missing(ctx context.Context, ss *store.TLSWorkerSession, s store.TLSState, err error) error {
+	order := store.TLSKeepOrder
+	if gone(err) && distant(s, w.now()) {
+		order = store.TLSRestartOrder
+	}
+	return w.fail(ctx, ss, s, err, order)
+}
+
+// distant says that the issuance distance since the last issue is over.
+func distant(s store.TLSState, now time.Time) bool {
+	at := s.Profile.LastIssuedAt
+	return at == nil || !now.Before(at.Add(issueDistance))
 }
 
 // fail records a failed try and when the next one is.
@@ -424,9 +464,6 @@ func (w *TLSWorker) fail(ctx context.Context, ss *store.TLSWorkerSession, s stor
 	var e *acmeclient.Error
 	if !errors.As(err, &e) {
 		e = &acmeclient.Error{Code: acmeclient.CodeIssuer, Err: err}
-	}
-	if e.Gone {
-		order = store.TLSRestartOrder
 	}
 	d := max(backoff(s.Profile.Failures), e.RetryAfter)
 	d += time.Duration(w.random() * float64(d/10))

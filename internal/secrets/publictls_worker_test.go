@@ -471,6 +471,95 @@ func TestTLSWorkerOrderGone(t *testing.T) {
 	}
 }
 
+// goneIssuer answers 404 so many times: finalize after it has issued, download
+// for the certificate, order for an order that is ready or issued.
+type goneIssuer struct {
+	*fakeIssuer
+	finalize, download, order int
+}
+
+var errNotFound = &acmeclient.Error{Code: acmeclient.CodeIssuer, Gone: true}
+
+func (g *goneIssuer) Finalize(ctx context.Context, a acmeclient.Account, o *acmeclient.Order, csr []byte) error {
+	if err := g.fakeIssuer.Finalize(ctx, a, o, csr); err != nil {
+		return err
+	}
+	if g.finalize > 0 {
+		g.finalize--
+		return errNotFound
+	}
+	return nil
+}
+func (g *goneIssuer) Certificate(ctx context.Context, a acmeclient.Account, o *acmeclient.Order) ([]byte, error) {
+	if g.download > 0 {
+		g.download--
+		return nil, errNotFound
+	}
+	return g.fakeIssuer.Certificate(ctx, a, o)
+}
+func (g *goneIssuer) Order(ctx context.Context, a acmeclient.Account, url string) (*acmeclient.Order, error) {
+	if g.order > 0 && g.certificates > 0 {
+		g.order--
+		return nil, errNotFound
+	}
+	return g.fakeIssuer.Order(ctx, a, url)
+}
+
+// One 404 after the issue costs neither the certificate nor a second one.
+func TestTLSNotFoundAfterIssue(t *testing.T) {
+	for name, g := range map[string]*goneIssuer{"finalize": {finalize: 1}, "download": {download: 1}, "order": {order: 1}} {
+		t.Run(name, func(t *testing.T) {
+			x := newTLSWorld(t)
+			g.fakeIssuer = x.ca
+			x.w.Issuer = g
+			x.until(time.Hour, func() bool { return x.active() > 0 })
+			if x.ca.certificates != 1 {
+				t.Errorf("%d certificates within an hour", x.ca.certificates)
+			}
+		})
+	}
+}
+
+// An issuer that never finds what it has issued gets a new order, but only
+// after the issuance distance.
+func TestTLSNotFoundForEver(t *testing.T) {
+	for name, g := range map[string]*goneIssuer{"download": {finalize: 1000, download: 1000}, "order": {finalize: 1000, order: 1000}} {
+		t.Run(name, func(t *testing.T) {
+			x := newTLSWorld(t)
+			g.fakeIssuer = x.ca
+			x.w.Issuer = g
+			for start := x.clock; x.clock.Sub(start) < 7*day; {
+				x.answer()
+				tlsMust(t, x.step(t.Context()))
+				if g.order > 0 && len(x.ca.orders) == 2 {
+					g.order = 0
+				}
+			}
+			if n := x.ca.certificates; n < 2 || n > 3 {
+				t.Errorf("%d certificates in 7 days, want 2 or 3", n)
+			}
+		})
+	}
+}
+
+// An order that is not found while it is ready is finalized when it is back.
+func TestTLSNotFoundWhileReady(t *testing.T) {
+	x := newTLSWorld(t)
+	x.until(time.Hour, func() bool {
+		o, err := x.state().OpenOrder()
+		tlsMust(t, err)
+		return o != nil && o.Status == "processing"
+	})
+	orders := x.ca.orders
+	x.ca.orders = nil
+	x.until(time.Hour, func() bool { return x.state().Profile.Failures > 0 })
+	x.ca.orders = orders
+	x.until(time.Hour, func() bool { return x.active() > 0 })
+	if x.ca.certificates != 1 || len(x.ca.orders) != 1 {
+		t.Errorf("%d certificates from %d orders", x.ca.certificates, len(x.ca.orders))
+	}
+}
+
 // The budget holds across restarts, renewals and lost orders; only --new-key
 // passes it.
 func TestTLSBudget(t *testing.T) {
@@ -682,6 +771,47 @@ func TestTLSConfigurationAndTheOrder(t *testing.T) {
 	x.until(4*day, func() bool { return x.active() == 3 })
 	if x.keys("tls/edge") != 3 {
 		t.Errorf("%d mail keys for 3 certificates", x.keys("tls/edge"))
+	}
+}
+
+// An edge that serves an older challenge is not ready.
+func TestTLSStaleReady(t *testing.T) {
+	x := newTLSWorld(t)
+	for i := 0; ; i++ {
+		ch, err := x.state().Challenge()
+		tlsMust(t, err)
+		if ch != nil {
+			break
+		}
+		if i > 20 {
+			t.Fatal("no challenge")
+		}
+		tlsMust(t, x.step(t.Context()))
+	}
+	x.answer()
+	_, err := x.db.Exec(t.Context(), `UPDATE public_tls_status SET challenge_id=repeat('0',64)`)
+	tlsMust(t, err)
+	for end := x.clock.Add(9 * time.Minute); x.clock.Before(end); {
+		tlsMust(t, x.step(t.Context()))
+	}
+	if x.ca.validations != 0 {
+		t.Error("validated against an edge that serves another challenge")
+	}
+}
+
+// C4: with one dead edge and no certificate there is one try a day.
+func TestTLSDeadEdgeOnceADay(t *testing.T) {
+	x := newTLSWorld(t)
+	_, err := x.db.Exec(t.Context(), `INSERT INTO servers(id,name,roles,joined_at) OVERRIDING SYSTEM VALUE VALUES(104,'tls-dead','{edge}',now())`)
+	tlsMust(t, err)
+	cfg := acmeConfig()
+	cfg.Edges = []int64{101, 104}
+	tlsMust(t, ConfigureTLS(t.Context(), x.st, x.c, cfg))
+	x.ca.invalid = true
+	start := x.clock
+	x.until(2*day, func() bool { return x.clock.Sub(start) > 20*time.Hour })
+	if x.ca.validations != 1 {
+		t.Errorf("%d validations in 20 hours", x.ca.validations)
 	}
 }
 
