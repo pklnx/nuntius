@@ -83,6 +83,29 @@ func TestClientsLeaveRoomForMail(t *testing.T) {
 	if open(PortLMTP) == nil {
 		t.Fatal("a ninth connection got through")
 	}
+
+	// Mail can fill the whole cap while mail programs still have places. A mail
+	// program refused then gives its place back. Counter-proof: without that, they
+	// do not get their six places afterwards.
+	c := &connCap{max: 8}
+	for range 8 {
+		if !c.acquire(false) {
+			t.Fatal("a delivery below the cap was refused")
+		}
+	}
+	for range 10 {
+		if c.acquire(true) {
+			t.Fatal("a mail program got through although the whole cap is full")
+		}
+	}
+	for range 8 {
+		c.release(false)
+	}
+	for i := range 6 {
+		if !c.acquire(true) {
+			t.Fatalf("mail programs have only %d places after refusals, want 6", i)
+		}
+	}
 }
 
 func TestClientMaxAndPorts(t *testing.T) {

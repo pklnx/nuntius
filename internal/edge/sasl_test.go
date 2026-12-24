@@ -184,6 +184,21 @@ func TestSASLLogins(t *testing.T) {
 	}
 }
 
+// A password with a NUL byte is refused before any verification, which here would
+// accept it. For PLAIN the byte is one separator too many (TestSASLLogins).
+func TestSASLPasswordWithNUL(t *testing.T) {
+	f := newFixture(t)
+	f.s.verify = func(string, []byte) (bool, error) { return true, nil }
+	c := dialSASL(t, saslSocket(t, f.s))
+	c.auth("LOGIN", "")
+	c.read()
+	c.write("CONT\t1\t" + b64("one@example.test") + "\n")
+	c.read()
+	n := f.clock.count()
+	c.write("CONT\t1\t" + b64("päss\x00") + "\n")
+	c.refused(f.clock, n, "one@example.test")
+}
+
 // An answer that nobody can give is a closed connection, which Postfix turns
 // into 454; a FAIL would be 535, and the mail program asks for the password.
 func TestSASLOutageCloses(t *testing.T) {
