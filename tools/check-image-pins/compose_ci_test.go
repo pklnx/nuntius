@@ -96,6 +96,7 @@ func TestComposeJobs(t *testing.T) {
 			"sh scripts/release-bundle.sh 99.0.0", `bash "$GITHUB_WORKSPACE/scripts/store-only-test.sh" nuntius-bundle`, "docker compose -p nuntius-bundle down --volumes",
 			"bash scripts/protection-contracts-test.sh",
 		},
+		"two-stores": {"bash scripts/two-stores-test.sh"},
 	}
 	// Steps that also run after a failure; no other step has a condition.
 	conditions := map[string]string{

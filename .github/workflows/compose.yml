@@ -3,7 +3,7 @@
 # its small jobs `compose` and `compose (arm64)`, the required checks, fail
 # unless the whole call succeeded.
 #
-# Three jobs run side by side on native runners. Each uses the images
+# Four jobs run side by side on native runners. Each uses the images
 # docker-build built and checked, never a second build: it loads the image
 # tars it needs, verifies each loaded image against its build's metadata
 # (-verify-built) and gives its tests that image ID, so nothing between the
@@ -405,3 +405,49 @@ jobs:
           path: ${{ runner.temp }}/protection-contracts
           if-no-files-found: error
           retention-days: 1
+
+  # One edge and two mail stores (pklnx/nuntius#7): scripts/two-stores-test.sh
+  # starts its two servers itself, from nothing, and removes them.
+  two-stores:
+    name: two-stores
+    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: sh scripts/ci-docker-mirror.sh
+      - run: sh scripts/ci-pull-images.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-{nuntius,postfix,unbound,dovecot}-${{ inputs.arch }}
+          path: ${{ runner.temp }}/images
+      - name: Load the images
+        run: |
+          for name in nuntius postfix unbound dovecot; do
+            docker load -i "$RUNNER_TEMP/images/image-$name-${{ inputs.arch }}/image.tar"
+          done
+      # Each loaded image must be its build's output, as in the other jobs.
+      - id: nuntius
+        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-nuntius-${{ inputs.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
+      - id: postfix
+        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-postfix-${{ inputs.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
+      - id: unbound
+        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-unbound-${{ inputs.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
+      - id: dovecot
+        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-dovecot-${{ inputs.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
+      # The variables are the job template's: placeholders, and documentation
+      # addresses that the script puts on the runner's loopback.
+      - name: One edge and two stores (test 29)
+        env:
+          NUNTIUS_POSTGRES_PASSWORD: compose-ci-only
+          EDGE_IPV4: 192.0.2.10
+          EDGE_IPV6: 2001:db8::10
+          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
+          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
+          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
+          NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
+        run: bash scripts/two-stores-test.sh
