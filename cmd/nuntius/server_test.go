@@ -70,7 +70,8 @@ func TestServerListWarnsWhenPublicationIsStuck(t *testing.T) {
 		{"published", head + "published_revision=1,generation=1,published_at=now()", nil},
 		{"change waits", head + "data_revision=2", []string{"last publication: 20", "normal for some seconds", "desired state not ready"}},
 		{"renewal overdue", head + "published_revision=2,published_at=now()-interval '25 hours'", []string{"last publication: 20"}},
-		{"limit", "INSERT INTO customer_groups(name) SELECT 'fill-'||n FROM generate_series(1,96000) n", []string{"a limit is exceeded: 96000 records, the limit is 95904"}},
+		{"another cause above what control accepts", "INSERT INTO customer_groups(name) SELECT 'fill-'||n FROM generate_series(1,96000) n", []string{"normal for some seconds", "desired state not ready"}},
+		{"limit", "INSERT INTO customer_groups(name) SELECT 'more-'||n FROM generate_series(1,4001) n", []string{"a limit is exceeded: 100001 records, the limit is 100000"}},
 		{"above the limit but published", head + "published_at=now()", nil},
 	} {
 		if _, err := conn.Exec(ctx, c.sql); err != nil {

@@ -494,8 +494,9 @@ write), and the hash never appears in an audit row, an output or an error.
   #95 Q1; #99 implements it).
 - **Limits.** One installation has at most 20,000 mailboxes and 20,000
   aliases, disabled ones included, an alias at most 100 targets, and all
-  records together at most 95,904: every group, domain, alias domain,
-  mailbox, alias, alias target, send-as grant, server and store is one. A
+  records together at most 95,904 (fewer if they are large,
+  [Larger server](../operations/larger-server.md#stay-below-these-numbers)): every
+  group, domain, alias domain, mailbox, alias, alias target, send-as grant, server and store is one. A
   command that would exceed a limit changes nothing, names the limit and
   exits 1. For more people than one alias takes, use several aliases. A
   change that adds no record always works, also above a limit. Targets can be

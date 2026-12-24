@@ -182,14 +182,16 @@ warns:
 warning: the servers do not have the latest changes (last publication: …): a limit is exceeded: alias all@example.com has 101 targets, the limit is 100
 ```
 
-- **A limit is exceeded** (only possible with data from before control checked the
-  limits): remove targets with `./nuntius alias set <alias> --remove-target <mailbox>`.
+- **A limit is exceeded** (data from before control checked the limits): remove
+  targets with `./nuntius alias set <alias> --remove-target <mailbox>`.
   This also lowers the number of records. Nuntius cannot delete mailboxes or aliases
   yet, so nothing else can be made smaller by command. The
   numbers: [Larger server](larger-server.md#stay-below-these-numbers).
 - **`normal for some seconds after a change`**: run the command again after a minute. If
   the warning stays, control's log has `desired state not ready`; compare the addresses
   of the servers and the prefixes in `.env` ("Store addresses" below).
+  In a very large installation the cause can also be its size
+  ([Larger server](larger-server.md#stay-below-these-numbers)): remove targets.
 
 Do not leave it for days: when the last configuration expires, every login fails and all
 mail is put off.

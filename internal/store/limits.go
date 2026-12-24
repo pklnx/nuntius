@@ -81,6 +81,8 @@ type PublicationState struct {
 	// Current is false while a change waits for its publication.
 	Current bool
 	// Exceeded names every limit that the data exceeds; at most ten aliases.
+	// Between MaxRows and MaxRecords a publication still works, so that is no
+	// reason.
 	Exceeded []string
 }
 
@@ -103,7 +105,7 @@ func (s *Store) PublicationState(ctx context.Context) (PublicationState, error) 
 	for _, l := range []struct {
 		what   string
 		n, max int64
-	}{{"mailboxes", n.Mailboxes, MaxMailboxes}, {"aliases", n.Aliases, MaxAliases}, {"records", n.Mailboxes + n.Aliases + n.Others, MaxRows}} {
+	}{{"mailboxes", n.Mailboxes, MaxMailboxes}, {"aliases", n.Aliases, MaxAliases}, {"records", n.Mailboxes + n.Aliases + n.Others, MaxRecords}} {
 		if l.n > l.max {
 			p.Exceeded = append(p.Exceeded, fmt.Sprintf("%d %s, the limit is %d", l.n, l.what, l.max))
 		}

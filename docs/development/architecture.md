@@ -1885,7 +1885,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Mailboxes in one installation | 20000 | `MaxMailboxes`, `internal/store/limits.go` | `mailbox add` is refused: the rule for the publication below. Disabled ones count too |
 | Aliases in one installation | 20000 | `MaxAliases`, same file | `alias add` is refused, as for mailboxes |
 | Targets of one alias | 100 | `MaxTargets`, same file | `alias add` and `alias set` refuse target 101: the rule for the publication below |
-| Records in one installation | 100000 | `MaxRecords`, same file | Control accepts 95,904 without the revoked certificates and refuses what adds more: the rule for the publication below. Counted together: groups, domains, alias domains, mailboxes, aliases, each target of an alias, send-as addresses, servers, stores and revoked certificates |
+| Records in one installation | 100000 | `MaxRecords`, same file | Control accepts at most 95,904 without the revoked certificates and refuses what adds more: the rule for the publication below. Counted together: groups, domains, alias domains, mailboxes, aliases, each target of an alias, send-as addresses, servers, stores and revoked certificates |
 | Active stores | 64 | `MaxStores`, `internal/edgereplica/format.go` | A further store stays `joining`, WARN `store_limit` ([agent](../operations/agent.md#store-activation)) |
 | Password checks at once | 2 | `cryptoWorkers`, `internal/edge/admission.go` | The next logins wait, up to 5 s, then they fail for now ([edge service](edge-service.md#admission-and-resource-limits)) |
 | Password checks that wait | 8 | `maxQueuedPasswords`, same file | A further login fails at once with a temporary error and counts as `queue_full` |
@@ -1935,11 +1935,13 @@ what it is stands behind the links and in the budget above. For a larger server 
 **The rule for the publication.** Control refuses a change that would go above one
 of these limits: exit 1, a message that names the limit, and nothing is kept
 (pklnx/nuntius#131). A change that adds no record always works. Of the 100,000
-records control accepts 95,904 (`MaxRows`); 4,096 are kept for the revoked
-certificates, so that removing a server can be published. Only data from before this
-check can be above a limit. Then control refuses each
-[publication](desired-state-publication.md), also the daily renewal; `server list`
-warns and names the limit, and the log has WARN `desired state not ready` about every
+records control accepts at most 95,904 (`MaxRows`); 4,096 are kept for the revoked
+certificates, so that removing a server can be published. Two cases remain: data from
+before this check, and the size of a publication, which no command checks. It is 8 MiB
+for an edge, and a full installation with very many send-as grants reaches it before the
+record limit ([publication](desired-state-publication.md)). Then control refuses each
+publication, also the daily renewal. `server list` warns in both cases and names an
+exceeded limit, but not the size; the log has WARN `desired state not ready` about every
 second. First only changes are missing: a new password or a disabled mailbox does not
 reach the edges. At the store deadline (`CRL.NextUpdate - 24h`,
 [edge service](edge-service.md)), 5 to 6 days after the last good publication, **every

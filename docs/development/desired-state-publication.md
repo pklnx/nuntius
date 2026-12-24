@@ -62,8 +62,11 @@ the last place. Changes that add no row are not checked and work above a limit t
 Control accepts `MaxRows` records, which is `MaxRecords` less 1,024 entries for each of the
 four revocation lists: removing a server is never refused for a limit, and its revocations
 always fit into the record budget. The limit of 1,024 entries for one list is not checked
-beforehand. Neither are the byte limits (8 MiB for an edge, 12 MiB for the source), which
-only very long names in very many rows can reach below the record limit.
+beforehand. Neither are the byte limits, 8 MiB for an edge and 12 MiB
+for the source. **An installation can reach the 8 MiB below the record limit with ordinary
+names:** with 20,000 mailboxes (Argon2id hashes), 20,000 aliases with one target each and
+send-as grants, about 75,000 records were published and about 80,000 refused. That is far
+above the target size of 50 mailboxes. `server list` then warns too, but names no limit.
 
 ## Validation and projections
 

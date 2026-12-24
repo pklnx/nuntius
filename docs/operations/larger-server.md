@@ -123,17 +123,22 @@ After a change on the edge, the same with `edge-dovecot edge-gate`.
 | All records together: groups, domains, alias domains, mailboxes, aliases, each target of an alias, send-as addresses, servers, stores, revoked certificates | 100,000 |
 
 **A command that would go above them changes nothing**, names the limit and exits 1. A
-change that adds no record always works. Of the 100,000 records you can use 95,904; the
-rest is kept for revoked certificates, so that you can always remove a server.
+change that adds no record always works. Of the 100,000 records control accepts at most
+95,904; the rest is kept for revoked certificates, so that you can always remove a server.
+**Do not plan with the full number:** the edges also take at most 8 MiB, which no command
+checks. With 20,000 mailboxes, 20,000 aliases and very many send-as grants, about 80,000
+records were already too large.
 
-Only an installation from before this check can be above a limit. Then **no change
+An installation that is too large, or that was above a limit before this check existed,
+cannot be published. Then **no change
 reaches the edges any more, for the whole installation**: no new mailbox, no new
 password, and a mailbox that you disable still works there. **After 5 to 6 days every
 login fails and all mail is put off**, for all users.
 
 - **How you see it:** `./nuntius server list` warns that the servers do not have the latest
-  changes, and names the limit.
-- **How it ends:** go below the limit again. The warning then stops, and logins and mail
+  changes, in both cases. It names an exceeded limit. If the installation is only too
+  large, it names none and points to the log.
+- **How it ends:** go below the limit again, or make the installation smaller. The warning then stops, and logins and mail
   work again when the edges have the new state. For an alias, remove targets; this also
   lowers the number of records:
 

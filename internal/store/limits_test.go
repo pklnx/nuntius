@@ -181,6 +181,9 @@ func TestMailboxAndAliasLimits(t *testing.T) {
 	d := newTestDB(t)
 	f := seed(t, d)
 	fillMailboxes(t, d, f, store.MaxMailboxes-1)
+	// Disabled mailboxes and aliases are published too, so they count.
+	must(t, d.st.UpdateMailbox(ctx, org("erin"), store.MailboxChange{State: ptr(store.MailboxDisabled)}))
+	must(t, d.st.UpdateAlias(ctx, org("sales"), store.AliasChange{Active: ptr(false)}))
 	start := time.Now()
 	_, err := d.st.CreateMailbox(ctx, newMailbox(f, "last"))
 	must(t, err)
@@ -221,6 +224,9 @@ func TestAliasTargetLimit(t *testing.T) {
 	must(t, err)
 	must(t, d.st.UpdateAlias(ctx, all, store.AliasChange{Add: targets[99:100]}))
 	wantLimit(t, d, "target 101", text, func() error { return d.st.UpdateAlias(ctx, all, store.AliasChange{Add: targets[100:101]}) })
+	wantLimit(t, d, "two more and one less", text, func() error {
+		return d.st.UpdateAlias(ctx, all, store.AliasChange{Add: targets[100:102], Remove: targets[:1]})
+	})
 
 	state := func() []string {
 		t.Helper()
