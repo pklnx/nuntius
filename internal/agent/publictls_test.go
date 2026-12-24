@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,7 +44,8 @@ type tlsFixture struct {
 	logs                    *logBuffer
 	now                     time.Time
 	answer                  publictls.Envelope
-	away                    bool // control does not answer
+	raw                     []byte // sent in place of answer
+	away                    bool   // control does not answer
 	conditional, full, sent int
 	report                  agentprotocol.TLSStatusRequest
 	crash                   string // the step to fail at, once
@@ -88,7 +90,10 @@ func (f *tlsFixture) reopen() error {
 			return nil, errUnchanged
 		}
 		f.full++
-		return json.Marshal(f.signed(f.answer))
+		if f.raw != nil {
+			return f.raw, nil
+		}
+		return publictls.Validate(f.answer)
 	}
 	f.a.tls.send = func(_ context.Context, b []byte) error {
 		if f.away {
@@ -104,13 +109,6 @@ func (f *tlsFixture) reopen() error {
 		return nil
 	}
 	return f.a.openPublicTLS()
-}
-
-func (f *tlsFixture) signed(e publictls.Envelope) json.RawMessage {
-	f.t.Helper()
-	b, err := publictls.Validate(e)
-	must(f.t, err)
-	return b
 }
 
 // envelope is an answer; the content ID differs for each T and state.
@@ -472,6 +470,35 @@ func TestPublicTLSBadChallenge(t *testing.T) {
 	f.pass()
 	if _, e := os.Lstat(filepath.Join(f.dir, publictls.ChallengeFile)); !errors.Is(e, fs.ErrNotExist) || f.report.Challenge != agentprotocol.TLSChallengeWaiting {
 		t.Fatalf("a refused challenge: file %v, reported %q", e, f.report.Challenge)
+	}
+}
+
+// The responder does not know the configured names, so the agent refuses a
+// challenge for any other name, with the whole answer.
+func TestPublicTLSChallengeForOtherName(t *testing.T) {
+	f := newTLSFixture(t)
+	f.pass()
+	e := f.envelope(2, publictls.StateNone)
+	e.Challenge = f.challenge(1)
+	send := func(names []string) {
+		t.Helper()
+		// Encoded here with a right digest, because control's encoder refuses it.
+		e.Names, e.Digest = names, ""
+		b, err := json.Marshal(e)
+		must(t, err)
+		payload := append(bytes.TrimSuffix(b, []byte(`,"payload_sha256":""}`)), '}')
+		e.Digest = fmt.Sprintf("%x", sha256.Sum256(payload))
+		f.raw, err = json.Marshal(e)
+		must(t, err)
+		f.pass()
+	}
+	send([]string{"other.example.org"})
+	if _, err := os.Lstat(filepath.Join(f.dir, publictls.ChallengeFile)); !errors.Is(err, fs.ErrNotExist) || f.report.State != agentprotocol.TLSUnknown || f.report.TLSSequence != 1 {
+		t.Fatalf("a challenge for a name that is not configured: %v, reported %+v", err, f.report)
+	}
+	send(tlsTestNames)
+	if _, err := os.Lstat(filepath.Join(f.dir, publictls.ChallengeFile)); err != nil {
+		t.Fatalf("fixture: the same challenge for the configured name is refused: %v", err)
 	}
 }
 
