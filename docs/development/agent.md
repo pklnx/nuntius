@@ -538,9 +538,10 @@ Not in this fixture: the real control API and the agent's 96 MiB cgroup
 around these phases. `scripts/agent-enrol-test.sh` (test 15b) runs the agent
 service with both.
 
-**Limits (pklnx/nuntius#45).** The script reads the cgroups of both Dovecots after the
-agent's reloads and before a restart ends the cgroup: the peaks of memory and pids are
-at most 90 % of the limits, with no out-of-memory and no pids event. The load itself is
+**Limits (pklnx/nuntius#45).** The script reads the cgroups of both Dovecots before
+each restart of its own, which ends the cgroup, and at the end: the peaks of memory and
+pids are at most 90 % of the limits, with no out-of-memory and no pids event. A forced
+close by the agent also ends the edge's cgroup; what ran before it is not read. The load itself is
 not repeated here ([Dovecot reload](dovecot-reload.md#deviations-from-the-plan)).
 
 The restart policy is the template's (`unless-stopped`); the script fails if

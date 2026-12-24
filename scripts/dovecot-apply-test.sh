@@ -69,9 +69,10 @@
 #          closed: the mail waits in the queue, then it arrives once, encrypted,
 #          and nothing bounces.
 #
-#   limits (pklnx/nuntius#45) after the agent's reloads and before a restart
-#          ends the cgroup: the peak of memory and pids of both Dovecots is at
-#          most 90 % of the limit, with no out-of-memory and no pids event.
+#   limits (pklnx/nuntius#45) before each restart by this script, which ends
+#          the cgroup, and at the end: the peak of memory and pids of both
+#          Dovecots is at most 90 % of the limit, with no out-of-memory and no
+#          pids event. What ran before a forced close by the agent is not read.
 #
 # Every start of a Dovecot container must show a new S, a Docker restart
 # included, and the first one that the agent did not cause resets its count of
@@ -390,8 +391,10 @@ edge_service() {
 	docker start "$p-nuntius-edge" >/dev/null
 }
 
-# edge_restart: a Docker restart that the agent did not cause: a new S.
+# edge_restart: a Docker restart that the agent did not cause: a new S. It ends
+# the cgroup, so the limits are read first.
 edge_restart() {
+	limits edge "before a restart"
 	docker restart "$p-edge" >/dev/null
 	phase edge-up "after a Docker restart edge Dovecot shows the set on disk under a new S"
 }
@@ -640,7 +643,6 @@ for point in partial-set set-written journal-set-written pointer-renamed journal
 	phase kill-resume "$point: a new agent finishes, at most one more reload, no old session left"
 done
 point=
-limits edge "after the normal and the needed reloads"
 
 echo '---- N11: anvil restart'
 phase anvil-baseline "the anvil baseline is journaled"
@@ -716,6 +718,7 @@ docker rm -f -v "$p-postfix" >/dev/null
 edge_conf production 's/^login_proxy_timeout = .*/login_proxy_timeout = 10 mins/'
 edge_restart
 phase revoke-late "a login accepted before the change ends in pass 2"
+limits edge "at the end"
 limits store "at the end"
 echo "RECORD revoke: $((SECONDS - revoke_start)) s"
 
