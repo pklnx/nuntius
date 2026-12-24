@@ -234,6 +234,12 @@ admission, socket buffers and response retirement are later integration work.
 Retained response sizes are measured, not assumed to equal their8MiB upper limit.
 Controlled native results on the combined final head are still required.
 
+Since pklnx/nuntius#119 these runs must pass with 500 mailboxes and 500 aliases;
+the size above is reported only, on `main` only (`agent-api.md`, "Resource
+acceptance fixture"). With 500 mailboxes the memory limit no longer sees a
+publication that keeps its 64 rendered objects, so `BenchmarkPublicationMaximum`
+counts them: at the last one at most two may still be in memory.
+
 ## Acceptance still required
 
 The current recovery tests cover validation without recipients, inactive rows,

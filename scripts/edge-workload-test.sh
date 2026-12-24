@@ -10,7 +10,8 @@
 #           collection after each verification), target replica; gated
 #   collect-cpu  the same with a CPU competitor at weight 1024 on the same two
 #           CPUs (TestEdgeCPUCompetitor, standing in for edge Dovecot and
-#           Postfix); gated
+#           Postfix); gated, and must stay so: only it notices maps or
+#           health that wait for a password slot
 #   collect-maximum  the first with the largest replica (pklnx/nuntius#119)
 #   os      the fallback (debug.FreeOSMemory), target replica; not run by
 #           default
@@ -71,6 +72,10 @@ for variant in $variants; do
     [[ $line =~ \ limit_mib=384\.0\  ]] && [[ $line =~ \ peak_mib=[1-9][0-9]*\.[0-9]\  ]] && { [ "$variant" != collect-cpu ] || [ "$competitor" = true ]; }; then
     echo "$pass $variant $line"
   else
+    if [ "$fail" != FAIL ] && [ -z "$line" ]; then
+      fail='REPORT (no result)'
+      echo "::warning::$(basename "$0"): the reported run $variant has no result"
+    fi
     echo "$fail $variant exit=$rc oom/restarts=[$state] competitor=[${competitor:-none}] ${line:-no result line}"
     grep -E '_test.go:[0-9]+: ' "$tmp/result.log" | sed 's/: edge_workload arch=.*//' | head -8 || true
     if [ "$fail" = FAIL ]; then failed=1; fi

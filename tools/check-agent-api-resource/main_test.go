@@ -113,15 +113,19 @@ func TestHarnessRequiresOutputEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name, output, runner string
 		wantOK               bool
+		ref, want            string
 	}{
-		{"complete", good, "0", true},
-		{"omitted-tls", apiOnly, "0", false},
-		{"skipped-tls", apiOnly + "--- SKIP: BenchmarkPublicTLSOverlap\nPASS\n", "0", false},
-		{"truncated", good[:len(good)/2], "0", false},
-		{"wrong-version", strings.Replace(good, "active=1 T=2", "active=2 T=2", 1), "0", false},
-		{"missing-resource", regexp.MustCompile(`(?m)^.*native_api cgroup_.*\n`).ReplaceAllString(good, ""), "0", false},
-		{"oversized", strings.Repeat("\n", maxOutput) + good, "0", false},
-		{"runner-failed", good, "137", false},
+		{"complete", good, "0", true, "refs/pull/1/merge", ""},
+		{"omitted-tls", apiOnly, "0", false, "", ""},
+		{"skipped-tls", apiOnly + "--- SKIP: BenchmarkPublicTLSOverlap\nPASS\n", "0", false, "", ""},
+		{"truncated", good[:len(good)/2], "0", false, "", ""},
+		{"wrong-version", strings.Replace(good, "active=1 T=2", "active=2 T=2", 1), "0", false, "", ""},
+		{"missing-resource", regexp.MustCompile(`(?m)^.*native_api cgroup_.*\n`).ReplaceAllString(good, ""), "0", false, "", ""},
+		{"oversized", strings.Repeat("\n", maxOutput) + good, "0", false, "", ""},
+		{"runner-failed", good, "137", false, "", ""},
+		{"main-also-reports", good, "0", true, "refs/heads/main", "size=maximum"},
+		{"main-gate-fails", good, "137", false, "refs/heads/main", ""},
+		{"main-report-fails", good, "maximum", true, "refs/heads/main", "::warning::REPORT agent-api-resource-test.sh"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -153,7 +157,7 @@ chmod 700 "$out"
 `, 0700)
 			write("docker", `#!/bin/sh
 case "$1" in
- run) cat "$RESOURCE_TEST_FIXTURE"; exit "$RESOURCE_TEST_RUNNER";;
+ run) cat "$RESOURCE_TEST_FIXTURE"; case "$RESOURCE_TEST_RUNNER" in maximum) [ "$NUNTIUS_RESOURCE_SIZE" = target ];; *) exit "$RESOURCE_TEST_RUNNER";; esac;;
  inspect) case "$3" in *HostConfig*) echo '268435456 268435456 2000000000 128';; *) echo '0 false 0';; esac;;
  rm) printf 'cleanup\n' >> "$RESOURCE_TEST_CLEANUP";;
  *) exit 2;;
@@ -162,13 +166,16 @@ esac
 			ctx, cancel := context.WithTimeout(t.Context(), testwait.Limit(t))
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "bash", "../../scripts/agent-api-resource-test.sh")
-			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TMPDIR="+tmp, "RESOURCE_TEST_EXE="+exe, "RESOURCE_TEST_FIXTURE="+filepath.Join(dir, "fixture"), "RESOURCE_TEST_CLEANUP="+filepath.Join(dir, "cleanup"), "RESOURCE_TEST_RUNNER="+tc.runner, "AGENT_API_IMAGE=synthetic", "AGENT_API_NETWORK=synthetic", "AGENT_API_PROJECT=synthetic", "TEST_DATABASE_URL=synthetic", "CONTROL_GOMEMLIMIT=128MiB")
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TMPDIR="+tmp, "RESOURCE_TEST_EXE="+exe, "RESOURCE_TEST_FIXTURE="+filepath.Join(dir, "fixture"), "RESOURCE_TEST_CLEANUP="+filepath.Join(dir, "cleanup"), "RESOURCE_TEST_RUNNER="+tc.runner, "AGENT_API_IMAGE=synthetic", "AGENT_API_NETWORK=synthetic", "AGENT_API_PROJECT=synthetic", "TEST_DATABASE_URL=synthetic", "CONTROL_GOMEMLIMIT=128MiB", "NUNTIUS_RESOURCE_SIZE=", "GITHUB_REF="+tc.ref)
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != tc.wantOK {
 				t.Fatalf("harness err=%v\n%s", err, out)
 			}
 			if !tc.wantOK && !bytes.Contains(out, []byte("FAIL agent API resource:")) {
 				t.Fatalf("unexpected failure: %s", out)
+			}
+			if !bytes.Contains(out, []byte(tc.want)) || (tc.ref != "refs/heads/main" && bytes.Contains(out, []byte("size=maximum"))) {
+				t.Fatalf("want %q on %q: %s", tc.want, tc.ref, out)
 			}
 			if len(out) > maxOutput+1024 {
 				t.Fatal("harness output exceeded retained bound")

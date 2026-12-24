@@ -33,6 +33,7 @@ echo "edge throughput: host=$(uname -m) go=$(go env GOARCH) nproc=$(nproc) login
 failed=0
 for variant in $variants; do
   IFS=: read -r workers free limit replica <<<"$variant"
+  [ -n "$replica" ] || { echo "FAIL variant $variant: want workers:strategy:GOMEMLIMIT-MiB:replica" >&2; exit 1; }
   pass=REPORT fail='REPORT (outside a bound, not gated)'
   if [ "$variant" = "$production" ]; then pass=PASS fail=FAIL; fi
   rc=0
@@ -51,6 +52,10 @@ for variant in $variants; do
     [[ $line =~ \ limit_mib=384\.0\  ]] && [[ $line =~ \ peak_mib=[1-9][0-9]*\.[0-9]\  ]]; then
     echo "$pass $variant $line"
   else
+    if [ "$fail" != FAIL ] && [ -z "$line" ]; then
+      fail='REPORT (no result)'
+      echo "::warning::$(basename "$0"): the reported run $variant has no result"
+    fi
     echo "$fail $variant exit=$rc oom/restarts=[$state] ${line:-no result line}"
     grep -E '_test.go:[0-9]+:' "$tmp/result.log" | grep -v edge_throughput | head -5 || true
     if [ "$fail" = FAIL ]; then failed=1; fi
