@@ -1796,7 +1796,7 @@ cached yet).
 | control | postgres | measured idle 31 MiB (#26); upstream default `shared_buffers` 128 MB | 384 MiB |
 | control | valkey | measured idle 4.0 MiB (#26); predicted: Bayes tokens dominate | 256 MiB |
 | edge | postfix | measured idle 7.0 MiB (#26), 9.7–9.8 MiB (#3 F7); about 155 MiB with TLS on all 70 connections and 8 deliveries (pklnx/nuntius#5) | 256 MiB |
-| edge | dovecot proxy | measured idle 9.3 MiB (#26), 9.7–11.0 MiB (#3 F7), plus login processes per connection; the limit with the login limits of section 5 (maintainer, 2026-12-06) | 384 MiB |
+| edge | dovecot proxy | measured idle 9.3 MiB (#26), 9.7–11.0 MiB (#3 F7), plus login processes per connection; 175 MiB with 1024 silent TLS connections on 993 and 995 (pklnx/nuntius#5); the limit with the login limits of section 5 (maintainer, 2026-12-06) | 384 MiB |
 | edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak; pklnx/nuntius#112 frees each array before its worker takes the next login ([Edge service](edge-service.md), "Throughput tuning"). | 384 MiB |
 | edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
 | edge | rspamd-proxy | predicted | 128 MiB |
