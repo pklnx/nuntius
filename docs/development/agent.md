@@ -244,15 +244,18 @@ commit forward.
 The apply record (journal v2, `dovecot`): target G, set, set digest, marker,
 S, `previous_set`/`previous_marker` (the last observed configuration),
 `failed_set`/`failed_marker`, `anvil_pid` (the baseline under S),
-`reload_pids` (at most 32), the phase, and `close_at` (the time of the last
-forced close, kept in every phase for the 60 s spacing).
+`reload_pids` (at most 32), the phase, and the fields of the forced close:
+`close_at` (the time of the last one), `close_count` (how many count for the
+bound), `close_start` (S right before it; missing if there was no greeting) and
+`close_open` (no new S seen since). A new set keeps these four. A journal
+without the last three opens: an open close in it counts as the first.
 
 | Greeting (probe after the pointer write) | Same S | New S |
 |---|---|---|
 | target marker | observed | observed (S and anvil baseline restart) |
 | previous marker | not applied yet: reload | the restart loaded the previous pointer, the disk names the target: reload |
 | failed marker | late acceptance: commit forward | commit forward if the pointer names the failed set, otherwise `ErrRecovery` (also reached when Dovecot restarts in the instant between a delayed load of the failed set and the rollback rename) |
-| other marker or no Nuntius greeting | one reload to the current pointer; `ErrRecovery` if it stays | `ErrRecovery` |
+| other marker, or no Nuntius marker with a first set | one reload to the current pointer; `ErrRecovery` if it stays | `ErrRecovery` |
 | no connection, `Waiting for authentication process` | no decision, `pending` | no decision |
 
 After the 10 s bound: the previous marker with the same S means refused (the
@@ -274,7 +277,9 @@ no set of ours) is an answer with no S: the decision goes on, but without the
 anvil guard, which needs an S to tell an anvil restart from a Dovecot restart
 (no set of ours means no kick of ours to lose). Once an anvil baseline is
 journaled, a set of ours was loaded: such a greeting then means `pending`,
-unhealthy and no decision.
+unhealthy and no decision. The same holds in `pointer_written` once a set was
+observed: "the greeting does not carry the Nuntius marker: restart edge
+Dovecot", no reload and no `stop`. A first set still gets its reload.
 
 | Crash after | Resume |
 |---|---|
@@ -284,7 +289,7 @@ unhealthy and no decision.
 | the kick of a need reload, before `reload_sent` | probe (table); the decision runs again, compares anvil with the journaled baseline and kicks what is old now |
 | `reload_sent` of a need reload, before `observed` | the previous marker: the decision runs again; the target marker: the check after the reload runs again, anvil included |
 | `close_sent` of a close after the reload, before its pointer rename | the pointer still names the loaded marker: write the new one, then as below |
-| `close_sent`, before or after `stop`, or during the outage | the target marker: observed; no Dovecot: wait, never `stop`; another marker: `stop` again once `close_at` is 60 s old (at most one extra restart per crash) |
+| `close_sent`, before or after `stop`, or during the outage | the forced close is judged as below, with the journaled `close_start`. `stop` is never repeated for it: if it had no effect, the next close is a new one under the bound |
 | `pointer_written`, `reload_sent` | probe (table); a pointer at the previous set is the deferral rollback (`pointer_written`) or the refused rollback (`reload_sent`) |
 | rollback pointer written | the rollback record, failed set kept |
 | marker seen, before `observed` | probe: observed |
@@ -352,19 +357,47 @@ store gate closes them (once it has the list, or at the leaf's expiry).
 | `reload` refused, 401 | no reload, ERROR, unhealthy | the same; no forced close (a 401 refuses `stop` too) |
 | no greeting, API unreachable | pending | pending |
 
+Without a greeting a revoked or expiring certificate is not replaced either; the
+store gate refuses it.
+
 **The forced close:** (1) the set and the pointer are written as usual; (2) a
-greeting without the target marker; (3) `close_sent` and `close_at` are
+greeting without the target marker; (3) `close_sent` and the `close_*` fields are
 journaled; (4) `stop`. A dropped connection, a timeout and an answer all count
-as sent. The target marker is the proof: no reload is sent in `close_sent`, so
-only a restart loads the new pointer. Then the record is observed and the anvil
-baseline and the persistent causes start again, even when S and the pids
-repeat. A close after the reload cannot be proven by the marker that is loaded
-already: its `close_sent` names the same set with a new marker and the loaded
-one as the previous, and only then is the pointer renamed. The outage (no greeting or no API within 10 s) only tells a stop
-without effect (ERROR, sent again after 60 s) from a Dovecot that does not
-come back (ERROR after 60 s, "check the restart policy"; never a `stop` while
-it is unreachable). At most one forced close per 60 s, across agent restarts.
-A refused `stop` puts the pointer back byte for byte without a reload, observed
+as sent; no reload is sent in `close_sent`. A close after the reload names the
+same set with a new marker and the loaded one as the previous, and only then is
+the pointer renamed.
+
+*When it may be sent.* The first three closes are at least 60 s apart. From the
+fourth on there is one per hour (`closeSlowSpacing`), with one ERROR when that
+begins. Until then the cause ends in "forced closes are limited to one per hour,
+next at 14:20 UTC". The count starts again after 24 h without a close, or when S
+changes and the change does not belong to a close: the first new S after a `stop`
+belongs to it, however late it comes. The bound survives an agent restart and a
+new set. Nothing is sent to a Dovecot that is *unreachable*: neither a greeting nor
+an answer of the API, where a refusal is an answer.
+
+*What proves it.* An S other than `close_start`, or an outage after the `stop`:
+the API socket refused the connection or was gone (`ECONNREFUSED`, `ENOENT`).
+Dovecot's master holds that socket, so its end is also the end of every login process.
+No greeting, a timeout, a full socket and a dropped connection prove nothing.
+After an outage the agent decides only once the API answers again. Before part B
+of pklnx/nuntius#44 a container restart keeps S, so for now a target marker that
+was not there right before the `stop` is a proof too.
+
+| After the `stop` | Result |
+|---|---|
+| ended, the target marker | observed; the anvil baseline and the persistent causes start again |
+| ended, the previous or the failed marker | the close is done; the probe of `pointer_written` reloads or rolls back; no further `stop` |
+| ended, no greeting for 70 s or one without a marker | the close is done; no reload, no `stop`; unhealthy, "restart edge Dovecot" |
+| ended, a marker the agent does not know | the close is done and journaled with the new S; then recovery is refused |
+| not ended after 10 s | ERROR "the forced close had no effect", and a revocation stays open. With the previous marker the pointer goes back, observed at the previous set. With the target or the failed marker the record follows what is loaded. Without a greeting nobody knows what is loaded: `pointer_written`, and the probe decides once there is one |
+| not ended, a marker the agent does not know | recovery is refused |
+| unreachable | `close_sent` stays; ERROR after 70 s, "check the restart policy" |
+
+A close after the reload that had no effect is tried again under the bound while
+anvil differs from the baseline, since no need is left that would ask for it.
+A refused `stop` does not count. Without a greeting it also leaves the record in
+`pointer_written`. Otherwise it puts the pointer back byte for byte without a reload, observed
 at the previous set, unhealthy; the next try is under a new S or an hour later.
 After the reload that is the new set, so no need is left and nothing is tried
 again; the role stays unhealthy ("anvil restarted") until S changes. If the
@@ -423,7 +456,8 @@ session passes with the renewed one (N2), deferral by an old-generation
 session (N4), a refused set (N5), a reload that arrives after its rollback
 (N5b), an anvil restart between the pointer write and the reload and a refused
 set after it (N5c), the API key (N7), a need reload (N10), an anvil restart
-between two agent runs (N11) and the forced close (N12), also when anvil
+between two agent runs (N11) and the forced close (N12, with the outage of the API
+socket), also when anvil
 restarts right after the kicks or right before the reload is sent, and with an
 allowlist without `stop`. The `revoke` phases (pklnx/nuntius#42) run last, with
 `nuntius.lua`, a real `nuntius-edge` and signed replicas: a changed password,
@@ -712,7 +746,8 @@ gate holds a due kick back.
 | Seen | Result |
 |---|---|
 | every call answered, every name valid, anvil the one of the baseline | confirmed: the groups move on in one journal update |
-| Dovecot or its API gives no answer, or one kick has none | the next pass tries again; it sends only kicks that were not answered |
+| the API gives no answer, or one kick has none | the next pass tries again; it sends only kicks that were not answered |
+| the API answers, but there is no greeting or none with the Nuntius marker | the due kicks go out on every pass and are never confirmed; after 5 minutes a forced close, also while a change of the Dovecot set is open. Before that no close, whatever else is wrong |
 | 401 | the same, and unhealthy at once; `stop` would be refused too |
 | a name outside the grammar | forced close |
 | anvil restarted, or not exactly one anvil | forced close |
@@ -726,10 +761,10 @@ was set back holds nothing back. Pass 2 can also end a session that logged in wi
 the new password: the agent cannot tell the two apart, and the client reconnects.
 
 The forced close is the one of "Dovecot apply", with the loaded set under a new
-marker, at most once per 60 s; kicks go on meanwhile. Once it is proven, no
+marker and the same bound; kicks go on meanwhile. Once it is proven, no
 session and no login in progress is left of the time before it. That ends both
 passes for every entry whose G was served before the close. If `stop` is refused,
-the kicks stay pending and the edge is unhealthy. When everything is done, the
+or has no effect, the kicks stay pending and the edge is unhealthy. When everything is done, the
 journal drops the set, then the file goes. A stop in between leaves a file the
 journal does not name.
 
@@ -744,15 +779,21 @@ an address.
 edge's `dovecot.conf` accept at most as many (`client_limit` × `process_limit`, IMAP
 and POP3 together), so only two generations of login processes during a reload can
 pass the bound. Above it a revocation is a forced close, also one of a user without
-a session, and a `who` that stays refused means one close per revocation. pklnx/nuntius#44 will bound repeated
-closes. A compromised login process can hide its sessions from `who` or answer a
+a session, and a `who` that stays refused means one close per revocation, up to the
+bound of the forced closes. A session the agent cannot kick can therefore outlive
+its user's access: by about one hour after the last close, and 5 minutes more if the
+greeting is missing. If `stop` is refused or has no effect, or the API refuses
+the key, it lives until somebody restarts edge Dovecot. A first set that was
+never observed has nothing before it to close. The 5 minutes without a greeting
+are in memory and start again with the agent. A compromised login process can hide its sessions from `who` or answer a
 kick without closing the session; the agent cannot see that. POP3 sessions take
 the same path but are tested only with fakes.
 
 **Tests.** `TestKickPassRandom` runs random changes, stops, agent and Dovecot
-restarts, lost files and API failures against the fakes, and checks that no
-session of a revoked user is left at the end (`NUNTIUS_KICK_SEEDS` raises the
-number). Fixed cases for the record: `TestKickSetCrashWithPendingSet`, `TestTwoStops`,
+restarts, lost files, missing greetings, closes without effect and API failures
+against the fakes, and checks that no session of a revoked user is left at the
+end and that the closes keep to their bound (`NUNTIUS_KICK_SEEDS` raises the
+number). The bound and its table: `close_bound_test.go`. Fixed cases for the record: `TestKickSetCrashWithPendingSet`, `TestTwoStops`,
 `TestBaselineAcrossReplicaRename`, `TestBaselineTable`, `TestKickSetLost`,
 `TestLostBaselineAtServedGeneration`, `TestBoundKicks`, `TestUserIndexRevoked`; for
 the pass: `revocation_pass_test.go`. Against real Dovecots, `nuntius.lua` and a real

@@ -94,9 +94,10 @@ type dovecotMemory struct {
 	// an hour or under a new S.
 	closeRefusedAt time.Time
 	closeRefusedS  string
-	// closeLost is the close_at whose missing return was logged.
-	closeLost int64
-	status    DovecotStatus
+	// closeLost is the close_at whose missing return was logged, closeDown the
+	// one after which the API socket was seen refused or gone.
+	closeLost, closeDown int64
+	status               DovecotStatus
 }
 
 // persistentKind is what a persistent cause blocks.
@@ -213,9 +214,9 @@ type apply struct {
 	needs *needInput
 	// unmarkedAnvil is anvil's pid under a greeting without an S.
 	unmarkedAnvil int
-	// ended: this pass saw a new start of Dovecot, so every session from
-	// before it is gone.
-	ended bool
+	// ended: this pass proved that every session from before the last forced
+	// close is gone. noEffect: it judged a stop to have had no effect.
+	ended, noEffect bool
 }
 
 func (p *apply) set(code, cause string, healthy bool) {
@@ -381,7 +382,10 @@ func (p *apply) decide(ctx context.Context, m dovecotset.Material, t dovecotset.
 		if err := p.done(); err != nil {
 			return err
 		}
-		return p.probePersistent(ctx)
+		if err := p.probePersistent(ctx); err != nil {
+			return err
+		}
+		return p.closeAgain(ctx)
 	}
 	if p.mem.failed == p.want && p.mem.failedG == p.g {
 		if loaded {
@@ -463,7 +467,7 @@ func (p *apply) decide(ctx context.Context, m dovecotset.Material, t dovecotset.
 		return err
 	}
 	// Step 3.
-	p.rec = DovecotProgress{Target: p.g, Set: seq, SetSHA256: p.want, Marker: marker, Start: p.rec.Start, Previous: prev, PreviousMarker: prevMarker, FailedSet: failed, FailedMarker: failedMarker, AnvilPID: p.rec.AnvilPID, CloseAt: p.rec.CloseAt, Phase: PhaseSetWritten}
+	p.rec = DovecotProgress{Target: p.g, Set: seq, SetSHA256: p.want, Marker: marker, Start: p.rec.Start, Previous: prev, PreviousMarker: prevMarker, FailedSet: failed, FailedMarker: failedMarker, AnvilPID: p.rec.AnvilPID, CloseLog: p.rec.CloseLog, Phase: PhaseSetWritten}
 	if err := p.save(); err != nil {
 		return err
 	}
@@ -488,7 +492,7 @@ func (p *apply) commit(ctx context.Context) error {
 	if err := p.a.step(p.v, PhasePointerWritten); err != nil {
 		return err
 	}
-	return p.probe(ctx, false)
+	return p.probe(ctx)
 }
 
 // resume finishes an interrupted record (crash table). It reads the pointer
@@ -506,7 +510,7 @@ func (p *apply) resume(ctx context.Context) error {
 			if err := p.save(); err != nil {
 				return err
 			}
-			return p.probe(ctx, false)
+			return p.probe(ctx)
 		}
 		return p.commit(ctx)
 	case PhasePointerWritten, PhaseReloadSent:
@@ -530,13 +534,14 @@ func (p *apply) resume(ctx context.Context) error {
 				return err
 			}
 		}
-		return p.probe(ctx, false)
+		return p.probe(ctx)
 	case PhaseCloseSent:
 		if !target {
 			if hasPtr && p.rec.Set != p.rec.Previous && ptr.Set == p.rec.Previous && ptr.Marker == p.rec.PreviousMarker {
-				// The rollback of a refused stop without its journal. For
-				// a close after the reload (closeLoaded) it is the rename
-				// that did not happen yet, and the close goes on.
+				// The rollback of a refused stop, or of one without effect,
+				// without its journal. For a close after the reload
+				// (closeLoaded) it may also be the rename that did not happen
+				// yet, and the close goes on.
 				return p.deferredBack()
 			}
 			if err := p.writePointer(p.rec.Set, p.rec.Marker); err != nil {
@@ -588,9 +593,8 @@ func (p *apply) classify(g dovecotapi.Greeting, err error) outcome {
 }
 
 // probe is step 6 and the resume of pointer_written and reload_sent: the D5
-// table decides. reloaded marks the second probe after the one reload an
-// unknown marker gets.
-func (p *apply) probe(ctx context.Context, reloaded bool) error {
+// table decides.
+func (p *apply) probe(ctx context.Context) error {
 	g, err := p.a.greeting(ctx, p.v)
 	o := p.classify(g, err)
 	same := err == nil && g.Start == p.rec.Start || errors.Is(err, dovecotapi.ErrProtocol)
@@ -603,7 +607,7 @@ func (p *apply) probe(ctx context.Context, reloaded bool) error {
 	case outPrevious:
 		// Same S: not applied yet. New S: a restart loaded the previous
 		// pointer, but the disk now names the target, so reload.
-		return p.reload(ctx, reloaded)
+		return p.reload(ctx, false)
 	case outFailed:
 		if same || p.rec.Previous == 0 {
 			// With no previous set the failed set is an earlier first
@@ -620,12 +624,28 @@ func (p *apply) probe(ctx context.Context, reloaded bool) error {
 		p.a.log().Error("dovecot: a restart loaded the rolled-back set while the pointer names another", "volume", p.v)
 		return ErrRecovery
 	}
-	if !same || reloaded {
-		p.a.log().Error("dovecot: a configuration the agent did not write is loaded", "volume", p.v)
-		return ErrRecovery
+	if errors.Is(err, dovecotapi.ErrProtocol) && p.rec.Previous != 0 {
+		// A set was loaded before, so Dovecot runs without nuntius.conf. A
+		// restart loads the pointer; only the first set gets a reload.
+		p.set(DovecotPending, p.noMarker(), false)
+		return nil
+	}
+	if !same {
+		return p.foreign()
 	}
 	// Other marker, same S: reload once to the current pointer.
 	return p.reload(ctx, true)
+}
+
+// noMarker is the cause of a Dovecot that runs without the agent's nuntius.conf.
+func (p *apply) noMarker() string {
+	return "the greeting does not carry the Nuntius marker: restart " + string(p.role) + " Dovecot"
+}
+
+// foreign is a loaded configuration that the agent did not write.
+func (p *apply) foreign() error {
+	p.a.log().Error("dovecot: a configuration the agent did not write is loaded", "volume", p.v)
+	return ErrRecovery
 }
 
 // reload is steps 7 and 8. Dovecot still runs the previous set here, so the
@@ -753,7 +773,7 @@ func (p *apply) poll(ctx context.Context, unknown bool) error {
 		p.a.log().Error("dovecot: the first set was not loaded", "volume", p.v)
 		p.set(DovecotApplyFailed, "the first set was not loaded", false)
 		return nil
-	case last == outOther && unknown && (sameS || errors.Is(err, dovecotapi.ErrProtocol)):
+	case last == outOther && unknown && sameS:
 		p.a.log().Error("dovecot: an unknown configuration stays loaded after a reload", "volume", p.v)
 		return ErrRecovery
 	}
@@ -863,12 +883,27 @@ func (p *apply) commitForward(ctx context.Context) error {
 	return p.observed(g, gerr == nil && g.Start != p.rec.Start)
 }
 
+// seeStart is the one place that writes a new S into the record. The first new S
+// after a stop belongs to that stop, however late it comes; every other one is a
+// restart that the agent did not cause, and the count of the forced closes
+// starts again. A greeting without an S never clears the known one.
+func (p *apply) seeStart(start string) {
+	if start == "" || start == p.rec.Start {
+		return
+	}
+	if !p.rec.CloseOpen {
+		p.rec.CloseCount = 0
+	}
+	p.rec.Start, p.rec.CloseOpen = start, false
+}
+
 // observed is step 10.
 func (p *apply) observed(g dovecotapi.Greeting, newStart bool) error {
 	if newStart {
 		// A restart: every old generation is gone; the anvil baseline starts
 		// again under the new S.
-		p.rec.Start, p.rec.AnvilPID, p.unmarkedAnvil, p.ended = g.Start, 0, 0, true
+		p.seeStart(g.Start)
+		p.rec.AnvilPID, p.unmarkedAnvil = 0, 0
 	}
 	p.rec.ReloadPIDs = nil
 	p.rec.Phase = PhaseObserved
@@ -1110,7 +1145,7 @@ func (p *apply) currentStart(ctx context.Context) (string, bool) {
 	g, err := p.a.greeting(ctx, p.v)
 	if errors.Is(err, dovecotapi.ErrProtocol) && p.rec.AnvilPID != 0 {
 		p.a.log().Warn("dovecot: the greeting does not carry the Nuntius marker; no reload is decided", "volume", p.v)
-		p.set(DovecotPending, "the greeting does not carry the Nuntius marker: restart "+string(p.v)+" Dovecot", false)
+		p.set(DovecotPending, p.noMarker(), false)
 		return "", false
 	}
 	if err != nil && !errors.Is(err, dovecotapi.ErrProtocol) {
@@ -1136,10 +1171,10 @@ func (p *apply) stateRefused(command string, err error, start string) {
 // refreshStart journals the store's current S (the edge's goes with its
 // anvil baseline).
 func (p *apply) refreshStart(start string) error {
-	if !p.has || p.rec.Start == start {
+	if !p.has || start == "" || p.rec.Start == start {
 		return nil
 	}
-	p.rec.Start = start
+	p.seeStart(start)
 	return p.save()
 }
 
@@ -1158,7 +1193,8 @@ func (p *apply) anvilBaseline(start string, anvil int) (restarted bool, err erro
 		}
 		restarted = p.unmarkedAnvil != anvil
 	case p.rec.Start != start || p.rec.AnvilPID == 0:
-		p.rec.Start, p.rec.AnvilPID, p.mem.anvilS = start, anvil, ""
+		p.seeStart(start)
+		p.rec.AnvilPID, p.mem.anvilS = anvil, ""
 		if p.unmarkedAnvil != 0 {
 			p.rec.AnvilPID = p.unmarkedAnvil
 		}

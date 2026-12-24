@@ -292,7 +292,9 @@ is already open is not ended.
 | --- | --- |
 | `the doveadm API refuses the agent's key: revoked sessions stay open` | Restart edge Dovecot: it loads the agent's current key |
 | `forced close refused: stop not allowed` | Put `stop` into edge Dovecot's `doveadm_allowed_commands` and restart it |
-| `the forced close for revoked sessions is not proven` | See the messages on the forced close under "Dovecot apply messages" |
+| `the forced close for revoked sessions is not proven`, `the forced close had no effect: old sessions may still be open` | See the messages on the forced close under "Dovecot apply messages" |
+| ends in `forced closes are limited to one per hour, next at …` | See "Repeated forced closes" below |
+| `no greeting with the Nuntius marker for 5 minutes: the kicks are not confirmed` | Edge Dovecot runs without the agent's `nuntius.conf`, or its login service does not answer. Restart it |
 | anything else | The agent is about to close edge Dovecot, or waits for an open change of its set. If it stays, restart edge Dovecot: that ends every session |
 
 The role `edge` also gets the cause `revoked sessions could not be ended for 5
@@ -305,6 +307,16 @@ its Dovecot restarts`. Every client reconnects after about 1–2 s. The agent ca
 list at most 1024 sessions, which is also what edge Dovecot accepts. Only while
 it reloads can there be more for a moment; the next such change then closes them
 all once.
+
+**Repeated forced closes.** If the cause stays, every further change of a user's
+access needs a forced close. The first three come at least a minute apart, after
+that there is at most one per hour, so that the other users can work. Until the
+next one, a session of a user who lost access can stay open: about an hour at
+most, or 5 minutes more if edge Dovecot does not greet. If `stop` is refused
+or has no effect, or the API refuses the agent's key, it stays open until you
+restart edge Dovecot. Fix the cause (it stands before the note on the
+limit), then restart edge Dovecot. The restart ends every session at once. It
+usually also starts the count again, but do not rely on that.
 
 These lines are ERROR too. Every session ends once after them:
 
@@ -357,17 +369,22 @@ waits.
   restarts` (with a cause): such a reload was needed, or users lost their access
   ("Revocation messages"), but the agent could not tell or kick the sessions. It stops edge Dovecot; Docker starts it again
   with the new set. Clients reconnect after about 1–2 s, and Postfix retries
-  deliveries. WARN `the forced close is done` follows. If it recurs, look at
-  the cause: it points at an anvil crash, a wrong allowlist or a compromised
-  login process.
+  deliveries. WARN `the forced close is done: every session from before it has
+  ended` follows. If it recurs, look at the cause: it points at an anvil crash,
+  a wrong allowlist or a compromised login process.
+- ERROR `forced closes are limited to one per hour`: the third close in a row
+  was sent. See "Repeated forced closes" under "Revocation messages".
 - ERROR `forced close refused: stop not allowed`: `stop` is missing in edge
   Dovecot's `doveadm_allowed_commands`. The agent put the previous
   `nuntius.conf` back and does not reload. **A revoked or expiring certificate
   then stays loaded until you fix the allowlist** and restart edge Dovecot
   (without a restart the agent tries again after an hour).
-- ERROR `the forced close had no effect; stop is sent again`: edge Dovecot
-  kept running; the agent tries again after 60 s. If it recurs, restart edge
-  Dovecot.
+- ERROR `the forced close had no effect: old sessions may still be open`: edge
+  Dovecot kept running. The agent tries again after a minute, from the fourth
+  close on after an hour. Restart edge Dovecot to end the old sessions now.
+- Cause `the greeting does not carry the Nuntius marker: restart edge Dovecot`:
+  edge Dovecot runs without the agent's `nuntius.conf`, or its login service does
+  not answer. The agent neither reloads nor stops it for a new set. Restart it.
 - ERROR `edge Dovecot did not return after the forced close: check the restart
   policy`: `edge-dovecot` needs `restart: unless-stopped` or `always`
   (`on-failure` does not start it again, because it ended normally). Otherwise

@@ -89,9 +89,8 @@ const MaxReloadPIDs = 32
 // always the last one observed loaded (the rollback target); the set and
 // marker of a rolled-back attempt, kept for late acceptance until the next
 // set write; the last seen per-start token S and the anvil pid seen under it;
-// the login pids taken right before the reload; the time (Unix seconds) of the
-// last forced close, journaled before its call and kept for the 60 s between
-// two of them; and the phase.
+// the login pids taken right before the reload; the forced closes; and the
+// phase.
 type DovecotProgress struct {
 	Target         int64  `json:"target_generation"`
 	Set            uint64 `json:"set"`
@@ -104,8 +103,23 @@ type DovecotProgress struct {
 	FailedMarker   string `json:"failed_marker"`
 	AnvilPID       int    `json:"anvil_pid"`
 	ReloadPIDs     []int  `json:"reload_pids,omitempty"`
-	CloseAt        int64  `json:"close_at,omitempty"`
-	Phase          string `json:"phase"`
+	CloseLog
+	Phase string `json:"phase"`
+}
+
+// CloseLog is what the bound of the forced closes needs (pklnx/nuntius#44). It
+// is journaled before each stop, goes back if the stop is refused, and every
+// new apply keeps it.
+type CloseLog struct {
+	// CloseAt is the time of the last stop, in Unix seconds.
+	CloseAt int64 `json:"close_at,omitempty"`
+	// CloseCount is the number of stops since the last reset.
+	CloseCount int `json:"close_count,omitempty"`
+	// CloseStart is the S read right before the last stop, "" without one.
+	CloseStart string `json:"close_start,omitempty"`
+	// CloseOpen: no new S was seen since the last stop. The first one belongs
+	// to that stop, every other one is a foreign restart.
+	CloseOpen bool `json:"close_open,omitempty"`
 }
 
 // Floor is the last journaled report row of one component, so reports stay
@@ -331,6 +345,14 @@ func decodeJournal(raw []byte) (State, bool, error) {
 				defaulted = true
 			}
 		}
+		// The same for an open forced close written before it was counted.
+		for v, p := range s.Dovecot {
+			if p.Phase == PhaseCloseSent && !p.CloseOpen {
+				p.CloseCount, p.CloseOpen = max(p.CloseCount, 1), true
+				s.Dovecot[v] = p
+				defaulted = true
+			}
+		}
 		if validate(s) != nil {
 			return State{}, false, ErrRecovery
 		}
@@ -483,9 +505,9 @@ var floorNames = []string{
 	"edge-dovecot/dovecot", "edge-dovecot/tls", "store/store-gate", "store/dovecot", "store/tls", "store/unbound",
 }
 
-func hexToken(s string, n int) bool {
+func hexToken(s string) bool {
 	b, e := hex.DecodeString(s)
-	return e == nil && len(b) == n && hex.EncodeToString(b) == s
+	return e == nil && len(b) == 16 && hex.EncodeToString(b) == s
 }
 
 // validateV2 checks the members version 2 adds.
@@ -516,16 +538,19 @@ func validateV2(s State) error {
 func validDovecot(p DovecotProgress, highest int64) error {
 	phase := slices.Contains([]string{PhaseSetWritten, PhasePointerWritten, PhaseReloadSent, PhaseCloseSent, PhaseObserved}, p.Phase)
 	marker := func(set uint64, m string) bool {
-		return set <= dovecotset.MaxSet && (set == 0) == (m == "") && (m == "" || hexToken(m, 16))
+		return set <= dovecotset.MaxSet && (set == 0) == (m == "") && (m == "" || hexToken(m))
 	}
-	if !phase || p.Target < 1 || p.Target > highest || p.Set < 1 || p.Set > dovecotset.MaxSet || !digest(p.SetSHA256) || !hexToken(p.Marker, 16) || (p.Start != "" && !hexToken(p.Start, 16)) {
+	if !phase || p.Target < 1 || p.Target > highest || p.Set < 1 || p.Set > dovecotset.MaxSet || !digest(p.SetSHA256) || !hexToken(p.Marker) || (p.Start != "" && !hexToken(p.Start)) {
 		return ErrRecovery
 	}
 	if !marker(p.Previous, p.PreviousMarker) || !marker(p.FailedSet, p.FailedMarker) || (p.FailedSet != 0 && p.FailedSet == p.Set) || p.AnvilPID < 0 || len(p.ReloadPIDs) > MaxReloadPIDs {
 		return ErrRecovery
 	}
 	// A forced close replaces a loaded configuration: it has a previous one.
-	if p.CloseAt < 0 || (p.Phase == PhaseCloseSent && (p.CloseAt == 0 || p.Previous == 0)) {
+	if p.CloseAt < 0 || p.CloseCount < 0 || (p.CloseStart != "" && !hexToken(p.CloseStart)) || (p.CloseAt == 0 && p.CloseLog != (CloseLog{})) {
+		return ErrRecovery
+	}
+	if p.Phase == PhaseCloseSent && (p.CloseCount == 0 || !p.CloseOpen || p.Previous == 0) {
 		return ErrRecovery
 	}
 	for _, pid := range p.ReloadPIDs {

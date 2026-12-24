@@ -30,7 +30,7 @@ import (
 // API call. Three more invariants: no need reload while sessions are open
 // that an observable anvil restart hid from the kicks; a need reload is not
 // observed with such sessions either, unless stop is refused; and forced
-// closes are at least 60 s apart. A restart is observable when processStatus
+// closes keep to their bound (closeBound). A restart is observable when processStatus
 // was answered both under the current S before it and since. A pass that asked
 // who while processStatus would have answered counts as answered, asked or not:
 // a missing baseline is no excuse, the agent had to take it then.
@@ -51,6 +51,27 @@ func TestApplyRandomInterleavings(t *testing.T) {
 			}
 		}
 	}
+}
+
+// closeBound are the forced closes since the last restart the agent did not cause.
+type closeBound []time.Time
+
+// add tells whether another close may come now: the first three at
+// least 60 s apart, every later one an hour, again after a day without one.
+func (c *closeBound) add(now time.Time) bool {
+	if n := len(*c); n > 0 && now.Sub((*c)[n-1]) >= closeReset {
+		*c = nil
+	}
+	least, n := time.Duration(0), len(*c)
+	if n > 0 {
+		least = closeSpacing
+	}
+	if n >= closeQuick {
+		least = closeSlowSpacing
+	}
+	ok := n == 0 || now.Sub((*c)[n-1]) >= least-time.Second
+	*c = append(*c, now)
+	return ok
 }
 
 // loadedNeed is the need signal of a set on the volume.
@@ -104,7 +125,8 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 		f.needs = pki.needs(t, f.now)
 	}
 	broken := ""
-	var lastStop time.Time
+	var closes closeBound
+	start := func() { closes = nil; f.dc.Start() }
 	hidden := func() int {
 		f.dc.mu.Lock()
 		defer f.dc.mu.Unlock()
@@ -153,10 +175,9 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 		}()
 		switch {
 		case name == "stop" && f.dc.stopErr == nil: // a refused stop closes nothing
-			if !lastStop.IsZero() && f.now.Sub(lastStop) < closeSpacing-time.Second {
-				broken = "two forced closes within 60 s"
+			if !closes.add(f.now) {
+				broken = fmt.Sprintf("too many forced closes: %v", closes)
 			}
-			lastStop = f.now
 		case name == "reload" && f.needs != nil:
 			prev := f.rec().Previous
 			need, err := f.loadedNeed(prev)
@@ -227,7 +248,7 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 				restartAnvil()
 			}
 		}
-		switch r.IntN(20) {
+		switch r.IntN(21) {
 		case 0, 1:
 			m, tr = newSet()
 			f.g++
@@ -237,7 +258,7 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 			trace = append(trace, fmt.Sprintf("refuse=%v", f.dc.refuse))
 		case 3:
 			f.dc.heldConf = nil
-			f.dc.Start()
+			start()
 			trace = append(trace, "restart")
 		case 4:
 			f.dc.hold = !f.dc.hold
@@ -302,12 +323,16 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 			if v == EdgeDovecot {
 				if r.IntN(2) == 0 {
 					f.dc.heldConf = nil
-					f.dc.Start()
+					start()
 				}
 				f.dc.Open("b@example.org", "192.0.2.2")
 				f.dc.whoErr, flood = dovecotapi.ErrTooLarge, 1+r.IntN(3)
 				trace = append(trace, fmt.Sprintf("flood for %d passes", flood))
 			}
+		case 20:
+			f.now = f.now.Add(closeSlowSpacing / 2)
+			f.dc.newS = r.IntN(2) == 0
+			trace = append(trace, fmt.Sprintf("+30min newS=%v", f.dc.newS))
 		}
 		if msg := pass(); msg != "" {
 			return msg
@@ -320,7 +345,7 @@ func randomInterleaving(t *testing.T, v Volume, seed uint64) string {
 	f.dc.procErr, anvilIn = nil, 0
 	f.dc.heldConf = nil
 	f.dc.CloseAll()
-	f.dc.Start()
+	start()
 	f.reopen()
 	trace = append(trace, "quiesce")
 	for range 6 {

@@ -449,9 +449,9 @@ func TestNeedUncheckedWhileStopRefused(t *testing.T) {
 	})
 }
 
-// unmarkedNeed is a need decided without an S: right after a proven close,
-// while no baseline is journaled, the greeting loses the marker until the
-// returned function gives it back.
+// unmarkedNeed is a need reload decided without an S: right after a proven
+// close, while no baseline is journaled, the greeting loses the marker between
+// the probe and the decision, until the returned function gives it back.
 func unmarkedNeed(t *testing.T) (*applyFixture, edgePKI, func()) {
 	t.Helper()
 	f, pki := needFixture(t)
@@ -468,7 +468,13 @@ func unmarkedNeed(t *testing.T) (*applyFixture, edgePKI, func()) {
 	f.dc.OpenOld("old@example.test", "192.0.2.1")
 	f.dc.Open("now@example.test", "192.0.2.2")
 	greeting := f.a.opt.Greeting
-	f.a.opt.Greeting = func(context.Context, Volume) (dovecotapi.Greeting, error) {
+	marked := false
+	f.onStep = func(step string) { marked = step == PhasePointerWritten }
+	f.a.opt.Greeting = func(ctx context.Context, v Volume) (dovecotapi.Greeting, error) {
+		if marked {
+			marked = false
+			return greeting(ctx, v)
+		}
 		return dovecotapi.Greeting{}, dovecotapi.ErrProtocol
 	}
 	return f, pki, func() { f.a.opt.Greeting = greeting }
@@ -554,7 +560,7 @@ func TestNeedAnvilResume(t *testing.T) {
 			}
 			f.reopen()
 			f.dc.stopErr = nil
-			for range 8 {
+			for range 10 {
 				must(t, f.run(m, tr))
 				f.now = f.now.Add(15 * time.Second)
 			}
@@ -1105,29 +1111,24 @@ func TestForcedCloseProof(t *testing.T) {
 	t.Run("no-effect", func(t *testing.T) {
 		f, pki := needFixture(t)
 		f.dc.whoErr, f.dc.stopLost = dovecotapi.ErrTooLarge, true
-		done := f.done
+		done, before := f.done, f.pointer()
 		_, _, err := f.nextNeed(pki)
 		must(t, err)
-		if f.rec().Phase != PhaseCloseSent || f.done != done || f.status().Healthy || f.logs.count("the forced close had no effect") != 1 {
+		if r := f.rec(); !bytes.Equal(f.pointer(), before) || r.Phase != PhaseObserved || r.Set != 1 || r.CloseCount != 1 || f.done != done || f.status().Healthy || f.logs.count(causeCloseNoEffect) != 1 {
 			t.Fatalf("a stop without effect: %+v %+v", f.rec(), f.status())
 		}
 	})
 	t.Run("other-marker", func(t *testing.T) {
-		// Dovecot is back after the outage, but not with the target: the
-		// restart alone proves nothing.
+		// Dovecot is back after the outage, but with the previous set: every
+		// old session is gone, and a reload is enough for the target.
 		f, pki := needFixture(t)
 		f.dc.whoErr, f.dc.outage, f.dc.oldReturn = dovecotapi.ErrTooLarge, 5, f.pointer()
+		f.once("stop", func() { f.dc.whoErr = nil })
 		done := f.done
-		m, tr, err := f.nextNeed(pki)
+		_, _, err := f.nextNeed(pki)
 		must(t, err)
-		if r := f.rec(); f.dc.stops != 1 || !f.dc.up || f.dc.marker != r.PreviousMarker || r.Phase != PhaseCloseSent || f.done != done || f.status().Healthy {
-			t.Fatalf("back with the previous marker: stops %d loaded %s %+v %+v", f.dc.stops, f.dc.marker, r, f.status())
-		}
-		f.dc.whoErr = nil
-		f.now = f.now.Add(closeSpacing)
-		must(t, f.run(m, tr))
-		if f.requireObserved("the second stop"); f.dc.stops != 2 || f.done != done+1 || !f.status().Healthy {
-			t.Fatalf("stops %d %+v", f.dc.stops, f.status())
+		if f.requireObserved("reloaded"); f.dc.stops != 1 || f.dc.reloads != 1 || f.done != done+1 || !f.status().Healthy {
+			t.Fatalf("stops %d reloads %d %+v", f.dc.stops, f.dc.reloads, f.status())
 		}
 	})
 	t.Run("does-not-return", func(t *testing.T) {
@@ -1190,6 +1191,7 @@ func TestForcedCloseResume(t *testing.T) {
 			f, pki := needFixture(t)
 			f.dc.whoErr, f.dc.outage = dovecotapi.ErrTooLarge, tc.outage
 			f.crashAt = tc.crash
+			first := f.rec().SetSHA256
 			m, tr, err := f.nextNeed(pki)
 			if !errors.Is(err, errCrash) {
 				t.Fatal(err)
@@ -1202,7 +1204,7 @@ func TestForcedCloseResume(t *testing.T) {
 				must(t, f.run(m, tr))
 				f.now = f.now.Add(15 * time.Second)
 			}
-			if r := f.requireObserved(name); r.Set != 2 || f.dc.stops != tc.stops || f.dc.reloads != 0 {
+			if r := f.requireObserved(name); r.SetSHA256 == first || f.dc.stops != tc.stops || f.dc.reloads != 0 {
 				t.Fatalf("resume: %+v stops %d reloads %d", r, f.dc.stops, f.dc.reloads)
 			}
 		})

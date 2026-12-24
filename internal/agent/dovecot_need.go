@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/pklnx/nuntius/internal/dovecotapi"
@@ -33,20 +34,29 @@ const (
 	kickIPs   = 20
 	// remnantBound bounds the check after a need reload.
 	remnantBound = 10 * time.Second
-	// closeSpacing is the least time between two forced closes, closeOutage
-	// how long the outage may take to show, closeReturn how long Dovecot
-	// may take to come back after it, closePoll the poll between.
-	closeSpacing = 60 * time.Second
-	closeOutage  = 10 * time.Second
-	closeReturn  = 60 * time.Second
-	closePoll    = 100 * time.Millisecond
+	// The first closeQuick forced closes are at least closeSpacing apart,
+	// every later one closeSlowSpacing, whatever the cause. The count starts
+	// again after closeReset without one, or when edge Dovecot restarts
+	// without the agent's doing (seeStart).
+	closeQuick       = 3
+	closeSpacing     = 60 * time.Second
+	closeSlowSpacing = time.Hour
+	closeReset       = 24 * time.Hour
+	// closeOutage is how long the outage may take to show, closeReturn how
+	// long Dovecot may take to come back after it, closePoll the poll
+	// between.
+	closeOutage = 10 * time.Second
+	closeReturn = 60 * time.Second
+	closePoll   = 100 * time.Millisecond
 	// closeRetry is how long a refused stop waits under the same S.
 	closeRetry = time.Hour
 	// probeUser names nobody: the address grammar needs an "@".
 	probeUser = "nuntius-probe"
 
-	causeCloseRefused = "forced close refused: stop not allowed"
-	causeCloseLost    = "edge Dovecot did not return after the forced close: check the restart policy"
+	causeCloseRefused  = "forced close refused: stop not allowed"
+	causeCloseLost     = "edge Dovecot did not return after the forced close: check the restart policy"
+	causeCloseNoEffect = "the forced close had no effect: old sessions may still be open"
+	causeCloseSlow     = "forced closes are limited to one per hour"
 )
 
 // needInput is what the latest accepted G says about the edge's trust: the
@@ -179,14 +189,19 @@ func (p *apply) needDecision(ctx context.Context) (decision, error) {
 }
 
 // closeGate holds a forced close back: after a refused stop until S changes or
-// an hour has passed, and within 60 s of the last close.
+// an hour has passed, and by the bound of the closes. In the hourly step the
+// cause names the time of the next try.
 func (p *apply) closeGate(d decision) decision {
 	if d.act != actClose {
 		return d
 	}
-	if at := p.mem.closeRefusedAt; !at.IsZero() && d.start == p.mem.closeRefusedS && p.a.now().Sub(at) < closeRetry {
+	if at := p.mem.closeRefusedAt; !at.IsZero() && (d.start == "" || d.start == p.mem.closeRefusedS) && p.a.now().Sub(at) < closeRetry {
 		p.set(DovecotApplyFailed, causeCloseRefused, false)
 		d.act = actRefused
+	} else if p.rec.CloseCount >= closeQuick && p.closedWithin(closeSlowSpacing) {
+		next := time.Unix(p.rec.CloseAt, 0).Add(closeSlowSpacing).UTC().Format("15:04 UTC")
+		d.act, d.cause = actWait, d.cause+"; "+causeCloseSlow+", next at "+next
+		p.set(DovecotDeferred, d.cause, false)
 	} else if p.closedWithin(closeSpacing) {
 		p.set(DovecotDeferred, "forced closes are at least 60 s apart", false)
 		d.act = actWait
@@ -457,13 +472,14 @@ func (p *apply) remnants(ctx context.Context) (decision, error) {
 
 const remnantsUnchecked = "dovecot: remnants of an old generation could not be checked"
 
-// closeLoaded is the forced close after the need reload has loaded the target.
-// Its marker is there already and proves nothing, so the pointer names the
-// same set with a new marker, and the loaded one is the previous.
+// closeLoaded is the forced close of a set that is loaded already. Its marker
+// is there and proves nothing, so the pointer names the same set with a new
+// marker, and the loaded one is the previous.
 func (p *apply) closeLoaded(ctx context.Context, d decision) error {
 	g, err := p.a.greeting(ctx, p.v)
-	if p.classify(g, err) == outTarget && g.Start != p.rec.Start {
-		return p.observed(g, true) // a restart since: every session is gone
+	if p.classify(g, err) == outTarget && d.start != "" && g.Start != d.start {
+		p.ended = true // a restart since the decision: every session is gone
+		return p.observed(g, true)
 	}
 	marker, err := dovecotset.NewMarker()
 	if err != nil {
@@ -473,24 +489,49 @@ func (p *apply) closeLoaded(ctx context.Context, d decision) error {
 	return p.forcedClose(ctx, d)
 }
 
-// forcedClose ends edge Dovecot with doveadm stop. The pointer already names
-// the target, so the container's restart loads it: the restart is the reload.
-// The record says close_sent before the call. The marker T proves the close:
-// it is absent before the call and the agent sends no reload in close_sent.
-func (p *apply) forcedClose(ctx context.Context, d decision) error {
-	g, gerr := p.a.greeting(ctx, p.v)
-	switch p.classify(g, gerr) {
-	case outTarget:
-		if p.rec.Phase == PhaseCloseSent {
-			return p.closed(g)
-		}
-		return p.loadedTarget(ctx, g)
-	case outNone:
-		p.set(DovecotPending, "Dovecot is starting or unreachable", false)
+// closeAgain repeats a closeLoaded without effect, also one that never ran
+// because the agent ended before the stop. No need signal is left for it, so
+// nothing else would. It lasts while anvil is not the one of the baseline.
+func (p *apply) closeAgain(ctx context.Context) error {
+	if !p.rec.CloseOpen || p.rec.Marker != p.rec.PreviousMarker || p.mem.anvilS == "" || p.mem.anvilS != p.rec.Start {
 		return nil
 	}
-	last := p.rec.CloseAt
-	p.rec.Phase, p.rec.CloseAt, p.rec.ReloadPIDs = PhaseCloseSent, p.a.now().Unix(), nil
+	d := p.closeGate(decision{act: actClose, start: p.rec.Start, cause: causeAnvilRestarted})
+	if d.act != actClose {
+		return nil
+	}
+	return p.closeLoaded(ctx, d)
+}
+
+// forcedClose ends edge Dovecot with doveadm stop. The pointer already names
+// the target, so the container's restart loads it: the restart is the reload.
+// The record says close_sent before the call, and the agent sends no reload in
+// close_sent. No stop goes to a Dovecot that gives neither a greeting nor an
+// answer of its API.
+func (p *apply) forcedClose(ctx context.Context, d decision) error {
+	g, gerr := p.a.greeting(ctx, p.v)
+	o := p.classify(g, gerr)
+	up := true
+	if o == outNone && d.start == "" {
+		up, _ = p.apiState(ctx)
+	}
+	switch {
+	case !up, o == outNone && d.start != "", gerr == nil && d.start == "":
+		// Unreachable, or the greeting went or came since the decision: the
+		// next pass decides again.
+		p.set(DovecotPending, "Dovecot is starting or unreachable", false)
+		return nil
+	case o == outTarget:
+		return p.loadedTarget(ctx, g)
+	}
+	p.seeStart(g.Start)
+	last, now := p.rec.CloseLog, p.a.now()
+	count := last.CloseCount
+	if now.Sub(time.Unix(last.CloseAt, 0)) >= closeReset {
+		count = 0
+	}
+	p.rec.CloseLog = CloseLog{CloseAt: now.Unix(), CloseCount: count + 1, CloseStart: g.Start, CloseOpen: true}
+	p.rec.Phase, p.rec.ReloadPIDs = PhaseCloseSent, nil
 	if err := p.save(); err != nil {
 		return err
 	}
@@ -512,6 +553,9 @@ func (p *apply) forcedClose(ctx context.Context, d decision) error {
 	if refusal(err) {
 		return p.closeRefused(d, last, err)
 	}
+	if p.rec.CloseCount == closeQuick {
+		p.a.log().Error("dovecot: "+causeCloseSlow, "volume", p.v)
+	}
 	// A dropped connection, a timeout and an answer all count as sent.
 	if err := p.a.step(p.v, "stop-sent"); err != nil {
 		return err
@@ -519,60 +563,102 @@ func (p *apply) forcedClose(ctx context.Context, d decision) error {
 	return p.awaitClose(ctx)
 }
 
-// closeRefused rolls the pointer back without a reload: a reload without a
-// kick is not allowed, so the loaded set stays until the allowlist is fixed.
-func (p *apply) closeRefused(d decision, last int64, err error) error {
+// closeRefused puts the pointer and the count back: a refused stop is none.
+func (p *apply) closeRefused(d decision, last CloseLog, err error) error {
 	p.mem.closeRefusedAt, p.mem.closeRefusedS = p.a.now(), d.start
 	p.a.log().Error("dovecot: "+causeCloseRefused, "volume", p.v, "error", errText(err), "cause", d.cause)
-	p.rec.CloseAt = last
-	if p.rec.Marker == p.rec.PreviousMarker {
-		p.rec.Phase = PhasePointerWritten
-		if err := p.save(); err != nil {
-			return err
-		}
-	} else if err := p.deferralRollback(); err != nil {
+	seen := p.rec.CloseStart != ""
+	p.rec.CloseLog = last
+	if err := p.undoClose(seen); err != nil {
 		return err
 	}
 	p.set(DovecotApplyFailed, causeCloseRefused, false)
 	return nil
 }
 
-// awaitClose polls for the marker. The outage is a supporting observation: it
-// tells a stop without effect from a Dovecot that does not come back.
+// undoClose rolls the pointer back without a reload: a reload without a kick
+// is not allowed, so the loaded set stays. Without a greeting (seen is false)
+// nobody knows which one that is: an earlier reload or a restart may have loaded
+// the target unseen. Then the record keeps both markers and the probe decides
+// once there is a greeting; until then it neither reloads nor stops.
+func (p *apply) undoClose(seen bool) error {
+	if !seen || p.rec.Marker == p.rec.PreviousMarker {
+		p.rec.Phase = PhasePointerWritten
+		return p.save()
+	}
+	return p.deferralRollback()
+}
+
+// awaitClose polls until the forced close is judged, at most until Dovecot is
+// overdue.
 func (p *apply) awaitClose(ctx context.Context) error {
-	down := false
-	deadline := p.a.now().Add(closeOutage)
 	for {
-		g, err := p.a.greeting(ctx, p.v)
-		o := p.classify(g, err)
-		if o == outTarget {
-			return p.closed(g)
+		if judged, err := p.judgeClose(ctx); err != nil || judged {
+			return err
 		}
-		if !down && (o == outNone || !p.apiUp(ctx)) {
-			down, deadline = true, p.a.now().Add(closeReturn)
-		}
-		if !p.a.now().Before(deadline) {
-			break
+		if !p.closedWithin(closeOutage + closeReturn) {
+			p.closeLost()
+			return nil
 		}
 		if err := p.a.wait(ctx, closePoll); err != nil {
 			return err
 		}
 	}
-	if down {
-		p.closeLost()
-		return nil
+}
+
+// resumeClose judges a forced close that an earlier pass or agent began. It
+// never sends the stop again: that is a new forced close under the bound.
+func (p *apply) resumeClose(ctx context.Context) error {
+	if judged, err := p.judgeClose(ctx); err != nil || judged {
+		return err
 	}
-	p.a.log().Error("dovecot: the forced close had no effect; stop is sent again", "volume", p.v)
-	p.set(DovecotApplyFailed, "the forced close had no effect", false)
+	if p.closedWithin(closeOutage + closeReturn) {
+		p.set(DovecotPending, "waiting for edge Dovecot after the forced close", false)
+	} else {
+		p.closeLost()
+	}
 	return nil
 }
 
-// apiUp tells whether the doveadm API answers at all. It judges no sessions,
-// and until the close is proven (closed starts the baseline again) no decision
-// uses anvil's pid, so the answer is not compared.
-func (p *apply) apiUp(ctx context.Context) bool {
+// judgeClose decides what a stop did; false means that it is too early. All
+// sessions from before the stop are gone if S is another one than right before
+// it, or if the API socket was refused or gone since: Dovecot's master holds
+// it, and no login process can reach it. No greeting, a timeout or a full
+// socket prove nothing. Before the greeting carries a real S per start (part B
+// of pklnx/nuntius#44) a restart may keep S, so a target marker that was not
+// there right before the stop is a proof too.
+func (p *apply) judgeClose(ctx context.Context) (bool, error) {
+	// The API first: after an outage its answer comes from the new Dovecot,
+	// and then so does the greeting.
+	up, gone := p.apiState(ctx)
+	if gone {
+		p.mem.closeDown = p.rec.CloseAt
+	}
+	down := p.mem.closeDown == p.rec.CloseAt
+	g, gerr := p.a.greeting(ctx, p.v)
+	o := p.classify(g, gerr)
+	restarted := gerr == nil && p.rec.CloseStart != "" && (g.Start != p.rec.CloseStart || o == outTarget)
+	switch {
+	case !restarted && !up && (down || o == outNone):
+		return false, nil // unreachable, or still ending
+	case restarted || down:
+		if o == outNone && p.closedWithin(closeOutage+closeReturn) {
+			return false, nil // starting
+		}
+		return true, p.closed(ctx, g, gerr)
+	case p.closedWithin(closeOutage):
+		return false, nil
+	}
+	return true, p.closeFailed(ctx, g, gerr)
+}
+
+// apiState tells whether the doveadm API answers at all, a refusal included,
+// and whether its socket is refused or gone. It judges no sessions, and until
+// the close is judged no decision uses anvil's pid, so the answer is not
+// compared.
+func (p *apply) apiState(ctx context.Context) (up, gone bool) {
 	_, err := p.api.ProcessStatus(ctx, []string{anvilService})
-	return !errors.Is(err, dovecotapi.ErrUnavailable)
+	return !errors.Is(err, dovecotapi.ErrUnavailable), errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)
 }
 
 func (p *apply) closeLost() {
@@ -583,37 +669,65 @@ func (p *apply) closeLost() {
 	p.set(DovecotApplyFailed, causeCloseLost, false)
 }
 
-// resumeClose finishes a record in close_sent. Whether the stop ran is not
-// known, so without the marker it is sent again, 60 s after the last one. An
-// unreachable Dovecot is never sent a stop.
-func (p *apply) resumeClose(ctx context.Context) error {
-	g, err := p.a.greeting(ctx, p.v)
-	switch p.classify(g, err) {
-	case outTarget:
-		return p.closed(g)
-	case outNone:
-		if p.closedWithin(closeOutage + closeReturn) {
-			p.set(DovecotPending, "waiting for edge Dovecot after the forced close", false)
-		} else {
-			p.closeLost()
-		}
-		return nil
-	}
-	if p.closedWithin(closeSpacing) {
-		p.set(DovecotPending, "waiting for the forced close", false)
-		return nil
-	}
-	return p.forcedClose(ctx, decision{start: g.Start, cause: "the last forced close is not proven"})
-}
-
-// closed is a proven forced close. Every session and every process is gone,
-// so the baseline starts again even when S and the pids repeat (a Docker
-// restart keeps the container's environment); the persistent causes are
-// probed again.
-func (p *apply) closed(g dovecotapi.Greeting) error {
-	p.a.log().Warn("dovecot: the forced close is done; the new set is loaded", "volume", p.v)
+// closed is a proven forced close, whatever Dovecot shows now. Every session
+// and every process is gone, so the baseline starts again even when S and the
+// pids repeat (a Docker restart keeps the container's environment); the
+// persistent causes are probed again. Another marker than the target's is then
+// the probe's matter.
+func (p *apply) closed(ctx context.Context, g dovecotapi.Greeting, gerr error) error {
+	p.a.log().Warn("dovecot: the forced close is done: every session from before it has ended", "volume", p.v)
+	p.ended = true
 	p.mem.persistent, p.mem.persistentS, p.mem.probedS, p.mem.anvilS = "", "", "", ""
 	p.mem.closeRefusedAt, p.mem.closeRefusedS = time.Time{}, ""
 	p.mem.lastReload = p.a.now()
-	return p.observed(g, true)
+	o := p.classify(g, gerr)
+	p.seeStart(g.Start)
+	if gerr == nil {
+		p.rec.CloseOpen = false // also if S repeats
+	}
+	if o == outTarget {
+		return p.observed(g, true)
+	}
+	p.rec.AnvilPID, p.unmarkedAnvil = 0, 0
+	p.rec.Phase = PhasePointerWritten
+	if err := p.save(); err != nil {
+		return err
+	}
+	switch {
+	case gerr != nil:
+		p.set(DovecotPending, p.noMarker(), false)
+		return nil //nolint:nilerr // a missing marker is a state, not an error of the pass.
+	case o == outOther:
+		return p.foreign()
+	}
+	return p.probe(ctx)
+}
+
+// closeFailed is a stop without proof: the old sessions may be open. The
+// pointer goes back as after a refused stop, and the next stop waits for its
+// time.
+func (p *apply) closeFailed(ctx context.Context, g dovecotapi.Greeting, gerr error) error {
+	p.noEffect = true
+	cause := causeCloseNoEffect
+	if gerr != nil {
+		cause += "; " + p.noMarker()
+	}
+	p.a.log().Error("dovecot: "+cause, "volume", p.v)
+	var err error
+	switch o := p.classify(g, gerr); {
+	case o == outTarget:
+		// The set was loaded already, unseen: there was no greeting.
+		err = p.observed(g, g.Start != p.rec.Start)
+	case o == outFailed:
+		err = p.commitForward(ctx)
+	case o == outOther && gerr == nil:
+		return p.foreign()
+	default:
+		err = p.undoClose(gerr == nil)
+	}
+	if err != nil {
+		return err
+	}
+	p.set(DovecotApplyFailed, cause, false)
+	return nil
 }

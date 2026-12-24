@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -11,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/big"
 	"net/netip"
@@ -20,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -79,6 +82,10 @@ type fakeDovecot struct {
 	// stop the Dovecot is back after outage greeting probes, or never.
 	stopErr            error
 	stopLost, noReturn bool
+	// newS gives the return after a stop a new S, as part B of #44 will.
+	newS bool
+	// greetErr is the greeting's answer while the API still answers.
+	greetErr error
 	// oldReturn makes the next return after a stop load this nuntius.conf
 	// instead of the one on disk.
 	oldReturn        []byte
@@ -150,6 +157,9 @@ func (f *fakeDovecot) returnLocked() {
 	}
 	f.loadConf(raw)
 	f.login, f.anvil = slices.Clone(f.bootLogin), f.bootAnvil
+	if f.newS {
+		f.start = randomHex16()
+	}
 }
 
 // Stop stops the container; reloads it still held are lost.
@@ -236,8 +246,8 @@ func (f *fakeDovecot) Greeting(context.Context, Volume) (dovecotapi.Greeting, er
 		}
 		return dovecotapi.Greeting{}, dovecotapi.ErrUnavailable
 	}
-	if !f.up {
-		return dovecotapi.Greeting{}, dovecotapi.ErrUnavailable
+	if !f.up || f.greetErr != nil {
+		return dovecotapi.Greeting{}, cmp.Or(f.greetErr, dovecotapi.ErrUnavailable)
 	}
 	if f.marker == "" {
 		return dovecotapi.Greeting{}, dovecotapi.ErrProtocol
@@ -253,9 +263,13 @@ type fakeClient struct {
 
 func (f *fakeDovecot) API(_ Volume, key string) (DovecotAPI, error) { return fakeClient{f, key}, nil }
 
+// errSocketGone is the API of a Dovecot that is down: its master held the
+// socket.
+var errSocketGone = fmt.Errorf("%w: %w", dovecotapi.ErrUnavailable, syscall.ECONNREFUSED)
+
 func (c fakeClient) check() error {
 	if !c.f.up {
-		return dovecotapi.ErrUnavailable
+		return errSocketGone
 	}
 	if c.f.key != "" && c.key != c.f.key {
 		return dovecotapi.ErrUnauthorized

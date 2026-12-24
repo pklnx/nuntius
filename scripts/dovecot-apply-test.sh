@@ -553,10 +553,11 @@ phase close "one container restart ends every session and loads the new set; no 
 phase close-kick "anvil restarts right after the kicks: one container restart instead of the reload"
 phase close-remnant "anvil restarts right before the reload: the check after it ends in one container restart"
 for point in close-before close-after close-outage; do
+	edge_new # a new S: the closes before do not count
 	hold || fail "$point: the holder has no session"
 	phase close-prepare "$point: the held session is an old one, hidden by an anvil restart"
 	killed kill
-	phase close-resume "$point: a new agent proves the close, at most one more stop"
+	phase close-resume "$point: a new agent proves the close or sends one more stop"
 done
 point=
 edge_conf 's/^\(doveadm_allowed_commands = .*\) stop$/\1/'
