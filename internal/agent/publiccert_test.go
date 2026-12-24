@@ -449,6 +449,28 @@ func (f *applyFixture) requireStops(pki edgePKI, m dovecotset.Material, n int) {
 	}
 }
 
+// The same for the first certificate: a refused kick from before must not end the
+// sessions with a restart. Counter-proof: without needFirst in onlyLoads the
+// container stops.
+func TestPublicCertificateFirstKickRefusedNoOld(t *testing.T) {
+	f, pki, _ := publicFixture(t)
+	end := f.now
+	f.now = end.Add(-8 * 24 * time.Hour)
+	f.needs.list = pki.needs(t, f.now).list
+	f.dc.CloseAll()
+	must(t, f.run(f.public(pki, f.loadedEdge, nil), f.loadedTrust))
+	f.requireObserved("dropped")
+	p := f.a.memory(EdgeDovecot)
+	p.persistent, p.persistentKind, p.persistentS = "proxyKick refused", kindKick, f.dc.start
+	f.dc.Open("now@example.test", "192.0.2.2")
+	f.now = f.now.Add(2 * reloadSpacing)
+	must(t, f.run(f.public(pki, f.loadedEdge, tlsActiveUntil(t, 2, end.Add(60*24*time.Hour))), f.loadedTrust))
+	f.requireObserved("the first certificate")
+	if f.dc.stops != 0 || f.dc.reloads != 3 || len(f.dc.Users()) != 1 || len(f.loadedServer()) == 0 {
+		t.Fatalf("stops %d, reloads %d, sessions %v", f.dc.stops, f.dc.reloads, f.dc.Users())
+	}
+}
+
 // A crash at every durable step of a renewal, normal or in the 72 hours: what
 // the pointer names is always one whole pair, the old or the new, and the
 // renewal is finished afterwards.
