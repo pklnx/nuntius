@@ -92,7 +92,7 @@ again() {
 	has "$@"
 }
 retried() { until_ok 300 "$1 is delivered to $3 on another try" again "$2" "$3" sent || fail "$(postfix_log | grep " $2: " | tail -5)"; }
-queue_empty() { [ -z "$(docker compose exec -T edge-postfix postqueue -j)" ]; }
+queue_empty() { local q; q=$(docker compose exec -T edge-postfix postqueue -j) && [ -z "$q" ]; }
 in_force_now() { until_ok 300 "$1" in_force || die "$(./nuntius server list 2>/dev/null)"; }
 
 echo "---- 29: mail from outside [2]"
@@ -258,7 +258,7 @@ fi
 echo "---- 29: nothing refused by mistake, nothing returned"
 want=$(printf '%s\n' "${refusals[@]}" | sort)
 refused_ones() {
-	got=$(postfix_log | sed -nE 's/.* reject: [A-Z]+ from [^ ]+: (5[0-9]{2}) .* to=<([^>]*)>.*/\1 \2/p' | sort)
+	got=$(postfix_log | sed -nE 's/.* reject: [A-Z-]+ from [^ ]+: (5[0-9]{2}) .* to=<([^>]*)>.*/\1 \2/p' | sort)
 	[ "$got" = "$want" ]
 }
 until_ok 60 "port 25 refused for good only: ${want//$'\n'/, }" refused_ones || fail "port 25 refused for good [${got//$'\n'/, }], want [${want//$'\n'/, }]"
