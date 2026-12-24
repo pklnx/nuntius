@@ -9,9 +9,10 @@ import (
 
 // recvBuffer and sendBuffer are the socket buffers of both sides of every
 // connection. Linux doubles the number it is given for its own bookkeeping, so
-// a direction whose reader is slow holds up to 64 KiB before the gate and
-// 64 KiB behind it, and a connection 256 KiB in both directions. Without a
-// fixed size Linux lets them grow to several MiB, all of it charged to the
+// a direction whose reader is slow holds about 64 KiB before the gate and
+// 64 KiB behind it, and a connection about 256 KiB in both directions. Linux
+// may finish a segment above the send buffer's size: 476 full connections held
+// 268 KiB on average and 378 KiB at most. Without a fixed size Linux lets them grow to several MiB, all of it charged to the
 // gate's container: 200 programs reading 1 MB at once ended the edge gate
 // (pklnx/nuntius#143). mem_limit in docker-compose.yml follows from these two
 // and DefaultMaxConns (docs/development/architecture.md, section 9).

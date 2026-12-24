@@ -177,7 +177,9 @@ func TestTableOfLimits(t *testing.T) {
 // The edge gate and the store gate have room for every connection they allow,
 // with the socket buffers of both sides full in both directions, and for Go:
 // otherwise slow readers end the gate and all its connections
-// (pklnx/nuntius#143). Linux doubles the size a program sets for a buffer.
+// (pklnx/nuntius#143). Linux doubles the size a program sets for a buffer, and
+// a quarter more is for what it keeps besides: full connections held 268 KiB
+// on average. larger-server.md tells an operator the same number.
 func TestGateMemory(t *testing.T) {
 	number := func(text, expr string) int {
 		t.Helper()
@@ -193,7 +195,12 @@ func TestGateMemory(t *testing.T) {
 	}
 	buffers := read(t, gateBuffers)
 	const sides, doubled = 2, 2
-	perConnection := sides * doubled * (number(buffers, `recvBuffer = (\d+) << 10`) + number(buffers, `sendBuffer = (\d+) << 10`)) // KiB
+	perConnection := sides * doubled * (number(buffers, `recvBuffer = (\d+) << 10`) + number(buffers, `sendBuffer = (\d+) << 10`)) * 5 / 4 // KiB
+	for _, expr := range []string{`(\d+) KiB for each further connection`, `(\d+) KiB\s+more for each further connection`} {
+		if n := number(read(t, "docs/operations/larger-server.md"), expr); n != perConnection {
+			t.Errorf("larger-server.md has %d KiB for each further connection, want %d", n, perConnection)
+		}
+	}
 	for service, role := range map[string]string{"edge-gate": "RoleEdge", "store-gate": "RoleStore"} {
 		_, block, ok := strings.Cut(read(t, compose), "\n  "+service+":\n")
 		if !ok {
@@ -203,7 +210,7 @@ func TestGateMemory(t *testing.T) {
 		goLimit := number(block, `(?m)^      GOMEMLIMIT: (\d+)MiB$`)
 		sockets := number(read(t, gate), `DefaultMaxConns = .*`+role+`: (\d+)`) * perConnection / 1024
 		if sockets+goLimit > limit {
-			t.Errorf("%s: %d MiB of socket buffers and %d MiB for Go do not fit into %d MiB", service, sockets, goLimit, limit)
+			t.Errorf("%s: %d MiB for the connections and %d MiB for Go do not fit into %d MiB", service, sockets, goLimit, limit)
 		}
 	}
 }
