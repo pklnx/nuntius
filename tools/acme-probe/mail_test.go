@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -141,8 +142,13 @@ func TestMailPorts(t *testing.T) {
 			t.Errorf("a server that says %q in the clear: %v", greeting, err)
 		}
 	}
-	early := mailPort{mailServer(t, true, true, nil), true, "220 ", true}
-	if err := refuses(t.Context(), "127.0.0.1", early); err == nil || !strings.Contains(err.Error(), "login without TLS") {
+	early := mailPort{mailServer(t, true, true, cert), true, "220 ", true}
+	client := mailClient{names: names, serial: "abc", roots: roots}
+	if _, err := client.open(t.Context(), "127.0.0.1", early); !errors.Is(err, errLoginInClear) {
+		t.Errorf("a login before STARTTLS, with a certificate: %v", err)
+	}
+	early = mailPort{mailServer(t, true, true, nil), true, "220 ", true}
+	if err := refuses(t.Context(), "127.0.0.1", early); !errors.Is(err, errLoginInClear) {
 		t.Errorf("a login without TLS: %v", err)
 	}
 }

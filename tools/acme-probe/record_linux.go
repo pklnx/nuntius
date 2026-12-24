@@ -28,8 +28,10 @@ type recorder struct {
 	buf  []byte
 }
 
-func newRecorder(w io.Writer) (*recorder, error) {
-	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, int(htons(unix.ETH_P_ALL)))
+// newRecorder listens to every interface with ETH_P_ALL, and to none with 0 until
+// it is bound.
+func newRecorder(w io.Writer, protocol uint16) (*recorder, error) {
+	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, int(htons(protocol)))
 	if err != nil {
 		return nil, fmt.Errorf("packet socket: %w", err)
 	}
@@ -98,7 +100,7 @@ func markerOf(line string, p []byte) (to netip.AddrPort, text string) {
 // instead of failing for want of a route. It sends marker packets at the start and
 // at the end, over IPv4 and IPv6. All must come back through the same recording, else it fails.
 func record(ctx context.Context, w io.Writer, routes bool) error {
-	r, err := newRecorder(w)
+	r, err := newRecorder(w, unix.ETH_P_ALL)
 	if err != nil {
 		return err
 	}
@@ -172,7 +174,7 @@ func recordBridge(ctx context.Context, w io.Writer, bridge string) error {
 	if err != nil {
 		return err
 	}
-	r, err := newRecorder(w)
+	r, err := newRecorder(w, 0)
 	if err != nil {
 		return err
 	}

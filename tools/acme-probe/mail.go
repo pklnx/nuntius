@@ -3,9 +3,11 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -27,7 +29,7 @@ type mailPort struct {
 	number   string
 	startTLS bool   // TLS starts with STARTTLS, else at once
 	greeting string // the first line of the protocol
-	login    bool   // the answer to EHLO offers AUTH, but only over TLS
+	login    bool   // the answer to EHLO over TLS offers AUTH; without TLS it never may
 }
 
 var mailPorts = []mailPort{
@@ -76,10 +78,13 @@ func newMailClient(ctx context.Context, dir string, addresses, names []string, s
 	return c, nil
 }
 
+var errLoginInClear = errors.New("offers a login without TLS")
+
 // session is one connection to a mail port.
 type session struct {
 	net.Conn
-	r *bufio.Reader
+	r   *bufio.Reader
+	key [sha256.Size]byte // of the certificate, as SHA-256 of the public key
 }
 
 func dial(ctx context.Context, address, port string) (*session, error) {
@@ -87,7 +92,7 @@ func dial(ctx context.Context, address, port string) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &session{c, bufio.NewReader(c)}, c.SetDeadline(time.Now().Add(30 * time.Second))
+	return &session{Conn: c, r: bufio.NewReader(c)}, c.SetDeadline(time.Now().Add(30 * time.Second))
 }
 
 func (s *session) say(line string) error {
@@ -137,8 +142,12 @@ func (c *mailClient) open(ctx context.Context, address string, p mailPort) (*ses
 func (c *mailClient) start(ctx context.Context, s *session, p mailPort) error {
 	if p.startTLS {
 		for _, step := range [][2]string{{"", "220"}, {"EHLO probe.example.test", "250"}, {"STARTTLS", "220"}} {
-			if _, err := s.smtp(step[0], step[1]); err != nil {
+			reply, err := s.smtp(step[0], step[1])
+			if err != nil {
 				return err
+			}
+			if strings.Contains(reply, "AUTH") {
+				return errLoginInClear
 			}
 		}
 	}
@@ -155,7 +164,7 @@ func (c *mailClient) start(ctx context.Context, s *session, p mailPort) error {
 	if got := leaf.SerialNumber.Text(16); got != c.serial {
 		return fmt.Errorf("the certificate has the serial %s, want %s", got, c.serial)
 	}
-	s.Conn, s.r = t, bufio.NewReader(t)
+	s.Conn, s.r, s.key = t, bufio.NewReader(t), sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
 	if !p.startTLS {
 		line, err := s.r.ReadString('\n')
 		if err != nil {
@@ -204,7 +213,7 @@ func refuses(ctx context.Context, address string, p mailPort) error {
 		return err
 	}
 	if strings.Contains(reply, "AUTH") {
-		return errors.New("offers a login without TLS")
+		return errLoginInClear
 	}
 	_, err = s.smtp("STARTTLS", "454")
 	return err
@@ -216,11 +225,13 @@ func (c *mailClient) ports(ctx context.Context, w io.Writer) error {
 	for _, address := range c.addresses {
 		for _, p := range mailPorts {
 			var err error
+			key := "none"
 			if c.serial == "none" {
 				err = refuses(ctx, address, p)
 			} else {
 				var s *session
 				if s, err = c.open(ctx, address, p); err == nil {
+					key = hex.EncodeToString(s.key[:8])
 					_ = s.Close()
 				}
 			}
@@ -228,7 +239,7 @@ func (c *mailClient) ports(ctx context.Context, w io.Writer) error {
 				all = append(all, fmt.Errorf("%s port %s: %w", address, p.number, err))
 				continue
 			}
-			_, _ = fmt.Fprintf(w, "ok %s port %s serial %s\n", address, p.number, c.serial)
+			_, _ = fmt.Fprintf(w, "ok %s port %s serial %s key %s\n", address, p.number, c.serial, key)
 		}
 	}
 	return errors.Join(all...)
