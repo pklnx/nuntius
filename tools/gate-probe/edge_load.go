@@ -93,10 +93,17 @@ func rawLoad(ctx context.Context, s settings) error {
 		}
 		_ = c.SetDeadline(time.Time{})
 	}
+	// In the stalled case every session starts a transfer of 1 MiB and stops
+	// reading, so both directions of its connection fill up in the gate
+	// (pklnx/nuntius#143).
 	large := bytes.Repeat([]byte("x"), 1<<20)
+	transfers := min(4, len(conns))
+	if s.phase == "stalled" {
+		transfers = len(conns)
+	}
 	var wg sync.WaitGroup
-	errs := make(chan error, 4)
-	for i := 0; i < min(4, len(conns)); i++ {
+	errs := make(chan error, transfers)
+	for i := range transfers {
 		c := conns[i]
 		wg.Go(func() {
 			_ = c.SetDeadline(time.Now().Add(30 * time.Second))
@@ -138,7 +145,7 @@ func rawLoad(ctx context.Context, s settings) error {
 			return fmt.Errorf("over-cap session timed out instead of closing: %w", e)
 		}
 	}
-	fmt.Printf("READY sessions=%d every_direction_bytes=65537 large_transfers=4 mode=%s backend=synthetic-mesh-echo\n", len(conns), s.phase)
+	fmt.Printf("READY sessions=%d every_direction_bytes=65537 large_transfers=%d mode=%s backend=synthetic-mesh-echo\n", len(conns), transfers, s.phase)
 	<-ctx.Done()
 	return nil
 }
