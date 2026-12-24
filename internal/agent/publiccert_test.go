@@ -631,3 +631,41 @@ func TestPublicCertificateLargest(t *testing.T) {
 		t.Fatalf("%d Postfix files, a record of %d bytes", len(c.postfixSet), len(raw))
 	}
 }
+
+// The first certificate, or the first after one was dropped: without one nobody
+// can log in on the TLS ports, so it does not wait for old sessions, and only
+// those end. Counter-proof: without needFirst the first pass here is Deferred.
+func TestPublicCertificateFirst(t *testing.T) {
+	f, pki, _ := publicFixture(t)
+	end := f.now
+	f.now = end.Add(-8 * 24 * time.Hour)
+	f.needs.list = pki.needs(t, f.now).list
+	// Dropped; nothing is waiting, so no session ends for it.
+	must(t, f.run(f.public(pki, f.loadedEdge, nil), f.loadedTrust))
+	if f.status().Code != DovecotDeferred || len(f.dc.Users()) != 2 {
+		t.Fatalf("dropped: %+v %v", f.status(), f.dc.Users())
+	}
+	f.dc.CloseAll()
+	must(t, f.run(f.public(pki, f.loadedEdge, nil), f.loadedTrust))
+	f.requireObserved("dropped")
+	if len(f.loadedServer()) != 0 {
+		t.Fatal("the certificate is still loaded")
+	}
+	f.now = f.now.Add(2 * reloadSpacing)
+	f.dc.OpenOld("old@example.test", "192.0.2.1")
+	f.dc.Open("new@example.test", "192.0.2.3")
+	// One that is not good yet ends nothing.
+	early := f.public(pki, f.loadedEdge, tlsActiveUntil(t, 3, f.now.Add(400*24*time.Hour)))
+	must(t, f.run(early, f.loadedTrust))
+	if f.status().Code != DovecotDeferred || len(f.dc.Users()) != 2 {
+		t.Fatalf("not good yet: %+v %v", f.status(), f.dc.Users())
+	}
+	must(t, f.run(f.public(pki, f.loadedEdge, tlsActiveUntil(t, 2, end.Add(60*24*time.Hour))), f.loadedTrust))
+	r := f.requireObserved("the first certificate")
+	if got := f.dc.Users(); !slices.Equal(got, []string{"new@example.test 192.0.2.3"}) || f.dc.reloads != 3 || f.dc.stops != 0 || r.CloseAt != 0 {
+		t.Fatalf("sessions %v, reloads %d, stops %d", got, f.dc.reloads, f.dc.stops)
+	}
+	if len(f.loadedServer()) == 0 || f.logs.count(needFirst) != 2 { // the fixture loads a first one too
+		t.Fatalf("the first certificate is not loaded (%d bytes), or the need is not logged once each time (%d)", len(f.loadedServer()), f.logs.count(needFirst))
+	}
+}

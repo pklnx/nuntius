@@ -58,10 +58,13 @@ const (
 	causeCloseNoEffect = "the forced close had no effect: old sessions may still be open"
 	causeCloseSlow     = "forced closes are limited to one per hour"
 
-	// needPublic is the one need that only loads a certificate: it ends when the
-	// new set is loaded, whatever old sessions are left then.
+	// needPublic and needFirst only load a certificate (onlyLoads): they end when
+	// the new set is loaded, whatever old sessions are left then.
 	needPublic = "the loaded public certificate ends within 72 h and a newer one waits"
+	needFirst  = "no public certificate is loaded and one waits"
 )
+
+func onlyLoads(need string) bool { return need == needPublic || need == needFirst }
 
 // needInput is what the latest accepted G says about the edge's trust: the
 // service anchor, the store-client anchor and its revocation list. server is the
@@ -98,14 +101,21 @@ func (n *needInput) signal(loaded dovecotset.Material, now time.Time) (string, e
 	// The maintainer's 72-hour rule (pklnx/nuntius#101). Only a certificate that
 	// ends later and is good now is worth a session, so the need is over once it
 	// is loaded.
-	if n.server != nil && len(loaded.ServerPEM) != 0 {
-		public, err := firstCertificate(loaded.ServerPEM)
-		if err != nil {
-			return "", err
-		}
-		if n.server.NotAfter.After(public.NotAfter) && endsSoon(public, now) && !now.Before(n.server.NotBefore) && now.Before(n.server.NotAfter) {
-			return needPublic, nil
-		}
+	if n.server == nil || now.Before(n.server.NotBefore) || !now.Before(n.server.NotAfter) {
+		return "", nil
+	}
+	// Without a certificate nobody can log in from outside, so an open session,
+	// which can only be from before the last one was dropped or from inside, does
+	// not hold the first one back (pklnx/nuntius#5).
+	if len(loaded.ServerPEM) == 0 {
+		return needFirst, nil
+	}
+	public, err := firstCertificate(loaded.ServerPEM)
+	if err != nil {
+		return "", err
+	}
+	if n.server.NotAfter.After(public.NotAfter) && endsSoon(public, now) {
+		return needPublic, nil
 	}
 	return "", nil
 }
@@ -224,7 +234,7 @@ func (p *apply) needDecision(ctx context.Context) (decision, error) {
 		d.act, d.cause = actClose, causeAnvilRestarted
 	case st.err != nil || st.noIP:
 		d.act, d.cause = actClose, "session state unknown: "+st.cause
-	case p.mem.persistent != "" && p.mem.persistentKind == kindKick && (p.mem.need != needPublic || len(st.old) > 0):
+	case p.mem.persistent != "" && p.mem.persistentKind == kindKick && (!onlyLoads(p.mem.need) || len(st.old) > 0):
 		// The public certificate alone asks for no close while nothing has to be
 		// kicked: a plain reload loads it.
 		d.act, d.cause = actClose, p.mem.persistent
@@ -432,7 +442,7 @@ func (p *apply) loadedTarget(ctx context.Context, g dovecotapi.Greeting) error {
 		if err != nil {
 			return err
 		}
-		if need != "" && need != needPublic {
+		if need != "" && !onlyLoads(need) {
 			d, err := p.remnants(ctx)
 			switch {
 			case err != nil || d.act == actWait:
@@ -588,7 +598,7 @@ func (p *apply) forcedClose(ctx context.Context, d decision) error {
 	if now.Sub(time.Unix(last.CloseAt, 0)) >= closeReset {
 		count = 0
 	}
-	p.rec.CloseLog = CloseLog{CloseAt: now.Unix(), CloseCount: count + 1, CloseStart: g.Start, CloseOpen: true, CloseNeed: last.CloseNeed || !d.kicks && p.mem.need != needPublic}
+	p.rec.CloseLog = CloseLog{CloseAt: now.Unix(), CloseCount: count + 1, CloseStart: g.Start, CloseOpen: true, CloseNeed: last.CloseNeed || !d.kicks && !onlyLoads(p.mem.need)}
 	p.rec.Phase, p.rec.ReloadPIDs = PhaseCloseSent, nil
 	if err := p.save(); err != nil {
 		return err

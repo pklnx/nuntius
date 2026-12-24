@@ -18,20 +18,22 @@ import (
 )
 
 // publicPhase are the phases of the public certificate (pklnx/nuntius#101).
-// The script switches edge Dovecot to `ssl = yes` between them, as the edge's
-// TLS ports will be, and the clients use STARTTLS.
+// The clients use STARTTLS on 143, which shows the certificate that 993 and 995
+// show.
 func (n *native) publicPhase(phase string) bool {
 	t := n.t
 	switch phase {
-	case "public-first": // the production `ssl = no`: the certificate only waits
-		n.publicStep("public", n.publicCert(1, 90*24*time.Hour))
-		n.observed(EdgeDovecot, 0)
-		n.reloads(1)
+	case "public-first":
 		c := n.dial(EdgeDovecot)
 		if r := c.cmd("STARTTLS"); strings.HasPrefix(r, "a OK") {
-			t.Fatalf("the production configuration offers TLS already: %s", r)
+			t.Fatalf("TLS without a certificate: %s", r)
 		}
 		c.logout()
+		one := n.publicCert(1, 90*24*time.Hour)
+		n.publicStep("public", one)
+		n.observed(EdgeDovecot, 0)
+		n.reloads(1)
+		n.tlsSession("one@example.test", one).logout()
 	case "public":
 		n.publicRenewal()
 	case "public-close":
