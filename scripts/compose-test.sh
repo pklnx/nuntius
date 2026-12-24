@@ -85,7 +85,7 @@
 # 22  nuntius-edge's boundary (scripts/compose-edge-test.sh).
 # 23  the ACME responder (scripts/compose-acme-test.sh).
 # 24  the agent's boundary, before it is enrolled (scripts/compose-agent-test.sh).
-# 25  control's way out (scripts/compose-egress-test.sh).
+# 26  control's way out (scripts/compose-egress-test.sh).
 #
 # Every test runs, also after a failure, and names what failed; the exit
 # status is 1 if any failed. Every wait is `--wait` or bounded by a timeout.
@@ -1264,4 +1264,4 @@ if [ "$failed" != 0 ]; then
 	echo "FAIL compose-test: $failed failure(s)" >&2
 	exit 1
 fi
-echo "ok   compose-test: tests 6, 8-13, 14, 14b, 15–25 passed"
+echo "ok   compose-test: tests 6, 8-13, 14, 14b, 15–26 passed"

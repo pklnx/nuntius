@@ -914,7 +914,7 @@ responder: closed without a challenge and after its deadline, the CA's
 handshake answered and every other one refused (test 23,
 [`scripts/compose-acme-test.sh`](../../scripts/compose-acme-test.sh)); and control's way
 out: who is on it, that nobody else reaches the host, and that nothing is asked
-before an operator switches ACME on (test 25,
+before an operator switches ACME on (test 26,
 [`scripts/compose-egress-test.sh`](../../scripts/compose-egress-test.sh)). At its end it stops the
 running `edge-postfix`, which must exit 0 and not be OOM-killed (test
 14b); the other services keep running for test 7. It runs every test and

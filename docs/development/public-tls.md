@@ -102,7 +102,7 @@ The agent of an assigned edge gets the certificate's key and the key of the curr
 challenge, never the account's.
 
 Tests: `scripts/acme-test.sh` asks the resolver with exactly this file,
-`scripts/compose-egress-test.sh` (test 25) checks the network in the template, and
+`scripts/compose-egress-test.sh` (test 26) checks the network in the template, and
 `scripts/egress-firewall-test.sh` loads the firewall file as shipped into a network
 namespace that plays the host.
 

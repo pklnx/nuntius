@@ -260,7 +260,7 @@ jobs:
       # its own that plays the operator's host: never on the runner's.
       - name: Firewall file for control's way out
         run: bash scripts/egress-firewall-test.sh
-      - name: Compose template (tests 6, 8-14, 22-25)
+      - name: Compose template (tests 6, 8-14, 22-26)
         env:
           NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
           NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
