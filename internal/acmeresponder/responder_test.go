@@ -46,6 +46,7 @@ type harness struct {
 	bind   func(address string) error
 	number uint64
 
+	accepting    int // the listeners that wait for a connection now
 	active, most int
 	changed      testwait.Signal
 }
@@ -422,7 +423,14 @@ type countedConn struct {
 func (c *countedConn) Close() error { defer c.closed(); return c.Conn.Close() }
 
 func (l countedListener) Accept() (net.Conn, error) {
+	l.h.mu.Lock()
+	l.h.accepting++
+	l.h.mu.Unlock()
+	l.h.changed.Notify()
 	c, err := l.Listener.Accept()
+	l.h.mu.Lock()
+	l.h.accepting--
+	l.h.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -444,6 +452,13 @@ func TestConnectionBounds(t *testing.T) {
 	b, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
 	h.write(b)
 	h.look()
+	// Each address takes a place before it waits for a connection. Without this
+	// wait, one address could take all 64 before the other has started.
+	testwait.Until(t, &h.changed, "both addresses to wait for a connection", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.accepting == 2
+	})
 	var conns []net.Conn
 	for range maxConns + 8 {
 		c, err := net.Dial("tcp", h.address())
@@ -454,9 +469,16 @@ func TestConnectionBounds(t *testing.T) {
 		conns = append(conns, c)
 	}
 	active := func(n int) func() bool {
-		return func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.active == n }
+		return func() bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.most > maxConns {
+				t.Fatalf("%d connections were open at once, more than %d", h.most, maxConns)
+			}
+			return h.active == n
+		}
 	}
-	// The other address holds one place while it waits for a connection.
+	// The other address holds the last place.
 	testwait.Until(t, &h.changed, "63 open connections", active(maxConns-1))
 	h.write(nil)
 	h.want(false, RefusalWaiting)
