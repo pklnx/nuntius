@@ -423,6 +423,13 @@ check_deltas() {
 	# The whole lines: one more word is one more thing the API key opens.
 	grep -Fxq 'doveadm_allowed_commands = reload who "proxy kick" "process status" stop' deploy/edge/dovecot/dovecot.conf || fail "deltas: the edge allowlist"
 	grep -Fxq 'doveadm_allowed_commands = reload' deploy/store/dovecot/dovecot.conf || fail "deltas: the store allowlist"
+	# A reload must not end sessions, and one LMTP slot is one process: the agent
+	# and the health check need the two that Postfix leaves free.
+	for r in edge store; do
+		grep -Fxq 'shutdown_clients = no' "deploy/$r/dovecot/dovecot.conf" || fail "deltas: $r: shutdown_clients is not no"
+	done
+	got=$(awk '/^service lmtp \{$/ { on = 1 } on && /^  (client|process)_limit = / { print $1, $3 } /^}$/ { on = 0 }' deploy/edge/dovecot/dovecot.conf | xargs)
+	[ "$got" = 'client_limit 1 process_limit 12' ] || fail "deltas: the edge's LMTP limits are [$got]"
 	# The static passdb replaces the Lua one and nothing else.
 	got=$(diff deploy/edge/dovecot/dovecot.conf <(static_conf) || :)
 	if [ "$(grep '^<' <<<"$got")" != "$(printf '< %s\n' 'passdb lua {' '  lua_file = /etc/dovecot/nuntius.lua')" ]; then
@@ -631,10 +638,12 @@ phase revoke-anvil "anvil restarts: one container restart, the store sees no old
 
 echo '---- mail: an interrupted delivery'
 sed "s/@EDGE@/$edge_ip/" "$fixture/postfix-main.cf" | put "$p-edge-conf" main.cf 0:0 0444
+# volume-nocopy: the image has a main.cf, and Docker 28.0 fails when it copies
+# the image's file into a subpath mount of one file.
 docker run -d --name "$p-postfix" --pull never --network "$p-edge" --ip "$postfix_edge" --cap-drop ALL \
 	--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID --cap-add SETGID \
 	--security-opt no-new-privileges:true --memory 128m --pids-limit 512 --no-healthcheck \
-	--mount "type=volume,src=$p-edge-conf,dst=/etc/postfix/main.cf,volume-subpath=main.cf,readonly" "$pimg" >/dev/null
+	--mount "type=volume,src=$p-edge-conf,dst=/etc/postfix/main.cf,volume-subpath=main.cf,volume-nocopy,readonly" "$pimg" >/dev/null
 mail_log 'daemon started' || fail "mail: Postfix did not start"
 phase mail "the forced close runs while a delivery waits for the store"
 mail_log 'to=<neighbour@example.test>.*status=deferred' && pass "mail: deferred in the queue" || fail "mail: not deferred"
