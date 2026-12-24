@@ -74,8 +74,9 @@ The restored database can also hold a drop that the operator had taken back. So 
 drop is stored with its own T, and `dropped` carries it as `dropped_sequence`. The
 edge obeys only if that T is higher than the T of the last answer that gave it a
 certificate. After a restore, an edge first refuses every answer until T has
-passed the last T it saw. Each change raises T, for example a `tls import`; `tls
-status` shows T and what the edges report. Then assign the edge, or name it with
+passed the last T it saw. Each change raises T by one, for example a `tls import`.
+`tls status` shows T and what the edges report, so it takes `observed_T` minus
+`tls_sequence` plus one changes. Then assign the edge, or name it with
 `--drop-edge` again: a drop from before that point stays without effect.
 
 Delivery has no clock. An expired certificate, or one with the names from before

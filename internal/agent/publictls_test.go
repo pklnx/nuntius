@@ -709,3 +709,58 @@ func TestPublicTLSThroughGates(t *testing.T) {
 		t.Fatal("the new drop is not obeyed")
 	}
 }
+
+func TestPublicTLSKeysNotLogged(t *testing.T) {
+	f := newTLSFixture(t)
+	f.answer = f.certificate(2, tlsActive(t, 1))
+	f.answer.Challenge = f.challenge(1)
+	f.pass()
+	f.answer = f.envelope(3, publictls.StateDropped)
+	f.pass()
+	if f.held() != 0 || f.logs.count("a new answer is accepted") != 2 {
+		t.Fatal("fixture: the answers were not accepted")
+	}
+	if f.logs.count("PRIVATE KEY") != 0 {
+		t.Fatal("a private key reached the log")
+	}
+}
+
+func TestPublicTLSGenerationLast(t *testing.T) {
+	f := newTLSFixture(t)
+	hook, seen := f.a.hook, 0
+	f.a.hook = func(v Volume, step string) error {
+		if v == EdgeACME && step == "file" {
+			seen++
+			n, e := gatebundle.ReadGeneration(f.dir)
+			if e == nil && n == f.a.journal.State().Volumes[EdgeACME].Reserved {
+				t.Error("generation is written before the file")
+			}
+		}
+		return hook(v, step)
+	}
+	f.answer.Challenge = f.challenge(1)
+	f.pass()
+	f.answer = f.envelope(2, publictls.StateNone)
+	f.pass()
+	if seen != 2 {
+		t.Fatalf("fixture: %d writes, want 2", seen)
+	}
+}
+
+func TestPublicTLSNotModified(t *testing.T) {
+	f := newProducerFixture(t)
+	f.cfg.Volumes[EdgeACME] = ownDir(t)
+	f.provision()
+	sid := f.a.id.state.ServerID
+	must(t, secrets.ConfigureTLS(f.ctx, f.st, f.sec, secrets.TLSConfiguration{Mode: "imported", Names: tlsTestNames, Edges: []int64{sid}}))
+	must(t, secrets.ImportTLS(f.ctx, f.st, f.sec, publictlsfixture.BundleAt(t, publictlsfixture.Key(t), tlsTestNames, 0, f.clock.Now())))
+	if state, _, e := f.a.fetchPublicTLS(f.ctx); e != nil || state != publictls.StateCertificate {
+		t.Fatal(state, e)
+	}
+	if _, e := f.a.transport.publicTLS(f.ctx, f.a.tls.etag); !errors.Is(e, errUnchanged) {
+		t.Fatalf("the same ETag: %v", e)
+	}
+	if state, _, e := f.a.fetchPublicTLS(f.ctx); e != nil || state != publictls.StateCertificate {
+		t.Fatalf("second pass: state %q, %v", state, e)
+	}
+}
