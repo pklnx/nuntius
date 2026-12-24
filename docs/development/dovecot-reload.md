@@ -423,7 +423,8 @@ state and logs on failure. In CI (run 47690339866, fixture gate at
 256 MiB) the edge gate's lifetime memory peak was **40.9 MB on amd64 and
 35.7 MB on arm64**, both above the 32 MiB (33.5 MB) the production gate had; its
 `sock` share at the M2 evaluation points was 7.5–8.8 MB (the peak itself is
-not split by phase). So the production edge gate has 64 MiB (pklnx/nuntius#44). Locally (no socket memory charged) the edge gate peaked
+not split by phase). So the production edge gate got 64 MiB (pklnx/nuntius#44). That was not enough either: the memory of
+one connection had no bound (pklnx/nuntius#143; [architecture](architecture.md#9-resource-budget), "The gates' limits"). Locally (no socket memory charged) the edge gate peaked
 at 13–18 MB through M2 and its counter-proofs.
 
 **K_old = 1 measured.** In the second fix round's local run with the same load,

@@ -54,8 +54,8 @@ the next one uses it:
    its `command`. It must be at least the IMAP and POP3 sessions of step 4 plus 36: the
    gate keeps 36 places for mail, so logins never keep mail out. If you raise `lmtp` too,
    add as many again: if the gate is full, mail is put off. Raise the
-   gate's `mem_limit` (32 MiB) and `GOMEMLIMIT` (24 MiB) with it: one connection holds
-   about 59 KiB, and 256 are about 15 MiB.
+   gate's `mem_limit` (128 MiB) by 320 KiB for each further connection, and its
+   `GOMEMLIMIT` (24 MiB) by 64 KiB.
 4. **Sessions** (`process_limit` of `imap`, `pop3` and `lmtp` in
    `deploy/store/dovecot/dovecot.conf`, now 200, 20 and 20).
 
@@ -64,8 +64,8 @@ Then the edge, if it now has more connections too:
 5. **Memory of `edge-dovecot`** (now 384 MiB): measured 0.24 to 0.28 MiB for one
    connection, with 512 at once.
 6. **Connections of `edge-gate`** (now 512), as in step 3, for the connections to **all**
-   stores together. IMAP and POP3 get all but 36. Measured: under 25 MiB with 512 connections, 41 MB with 64 clients that
-   stop reading; its `mem_limit` is 64 MiB.
+   stores together. IMAP and POP3 get all but 36. Its `mem_limit` is 192 MiB: 320 KiB
+   more for each further connection.
 
 Leave the login processes of `edge-dovecot` as they are (12 for IMAP, 4 for POP3, 64
 connections each). Together that is 1024 connections, **and more is not possible today**:
