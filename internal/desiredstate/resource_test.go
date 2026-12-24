@@ -38,11 +38,18 @@ func BenchmarkPublicationMaximum(b *testing.B) {
 			ctx := context.Background()
 			var renderedEdges atomic.Int64
 			// A publication renders at most two objects at a time and keeps none.
-			// With 500 mailboxes the memory limit does not see 64 kept ones.
+			// With 500 mailboxes the memory limit sees neither 64 at once nor 64 kept.
+			var rendering atomic.Int64
+			var together atomic.Bool
 			var mu sync.Mutex
 			var objects []weak.Pointer[byte]
 			live := 0
 			p.project = func(pub *Publication, kind string, server int64, kr *secrets.Keyring, at time.Time) ([]byte, error) {
+				defer rendering.Add(-1)
+				if rendering.Add(1) > 2 {
+					together.Store(true)
+				}
+				runtime.Gosched() // Lets any further worker in.
 				out, err := pub.Bundle(kind, server, kr, at)
 				if kind == "edge" && err == nil {
 					mu.Lock()
@@ -88,6 +95,9 @@ func BenchmarkPublicationMaximum(b *testing.B) {
 			}
 			if renderedEdges.Load() != int64(edges) {
 				b.Fatalf("publication omitted edge projections: got=%d want=%d", renderedEdges.Load(), edges)
+			}
+			if together.Load() {
+				b.Fatal("publication renders more than two objects at a time")
 			}
 			if live > 2 {
 				b.Fatalf("publication keeps rendered objects: %d live at the last one", live)
