@@ -81,6 +81,25 @@ jobs:
           go-version-file: go.mod
       - run: go mod verify
       - run: go vet ./...
+      # The tests' temporary files go to a tmpfs: the agent's journal and
+      # volume writers fsync every file, and the agent tests spend most of
+      # their time there. No test needs a real disk (no O_DIRECT, no xattr, no
+      # power loss). Tests run programs they write there, so it is not
+      # noexec, and its path is short because of the 108-byte limit of Unix
+      # socket paths. GOTMPDIR, Go's build files and test binaries, stays on
+      # the disk; without it Go would build in TMPDIR and fill the memory. The
+      # test binaries run without GOTMPDIR (-exec): t.TempDir prefers it to
+      # TMPDIR and would put every test's files on the disk.
+      - name: A tmpfs for the tests
+        run: |
+          findmnt -T /tmp # what the tests would use otherwise
+          sudo mkdir /tmp/ram
+          sudo mount -t tmpfs -o size=2g,mode=1777,nosuid,nodev tmpfs /tmp/ram
+          mkdir "$RUNNER_TEMP/go-tmp"
+          findmnt -T /tmp/ram
+          findmnt -T "$RUNNER_TEMP/go-tmp"
+          test "$(findmnt -no FSTYPE -T /tmp/ram)" = tmpfs
+          test "$(findmnt -no FSTYPE -T "$RUNNER_TEMP/go-tmp")" != tmpfs
       # Random test order (-shuffle=on): a failure prints its seed as
       # -test.shuffle N; rerun it with go test -shuffle=N.
       # internal/agent writes Dovecot volumes of group 1000. The runner's user
@@ -93,9 +112,12 @@ jobs:
           --groups "$(id -G | tr ' ' ','),1000"
           env "PATH=$PATH" "HOME=$HOME" CI=true "GOTOOLCHAIN=$GOTOOLCHAIN"
           "TEST_DATABASE_URL=$TEST_DATABASE_URL"
-          go test -race -shuffle=on -count=1 ./...
+          "TMPDIR=$TMPDIR" "GOTMPDIR=$GOTMPDIR"
+          go test -exec "env -u GOTMPDIR" -race -shuffle=on -count=1 ./...
         env:
           TEST_DATABASE_URL: postgres://nuntius:nuntius@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/nuntius?sslmode=disable
+          TMPDIR: /tmp/ram
+          GOTMPDIR: ${{ runner.temp }}/go-tmp
 
   # golangci-lint (.golangci.yml) at the version the Makefile pins.
   lint:
@@ -250,17 +272,17 @@ jobs:
           IMAGE: ${{ matrix.image }}
           VERIFIED_IMAGE: ${{ steps.verify.outputs.image }}
         run: bash scripts/image-test.sh "$IMAGE" "$VERIFIED_IMAGE"
-      # The compose jobs load their native-architecture images from here instead of
-      # building them again. Verify saves the image itself and checks the
-      # tar it wrote (every blob, and the build's config under every name)
-      # before it moves it to image.tar.
+      # The compose jobs (compose.yml) load their native-architecture images
+      # from here instead of building them again. Verify saves the image
+      # itself and checks the tar it wrote (every blob, and the build's
+      # config under every name) before it moves it to image.tar.
       - name: Save the image
         env:
           BAKE_METADATA: ${{ steps.build.outputs.metadata }}
         run: GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built -save "$RUNNER_TEMP/image.tar"
-      # The build's metadata goes with the tar: the compose job verifies
+      # The build's metadata goes with the tar: each compose job verifies
       # the loaded image against it (-verify-built) and runs that image ID.
-      - name: Build metadata for the compose job
+      - name: Build metadata for the compose jobs
         env:
           BAKE_METADATA: ${{ steps.build.outputs.metadata }}
         run: printf '%s\n' "$BAKE_METADATA" >"$RUNNER_TEMP/metadata.json"
@@ -298,328 +320,53 @@ jobs:
           go-version-file: go.mod
       - run: make image-pins-test image-pins
 
-  # The compose check (#5 part 3, #26): the template "all roles on one
-  # server" with the images docker-build built and checked, never a second
-  # build. Each native job loads its matching image tar, verifies the loaded image against
-  # its build's metadata (-verify-built) and gives Compose that image ID,
-  # so nothing between the load and its use goes by tag. Then
-  # scripts/compose-test.sh starts every role (tests 6, 8-14) and ./nuntius
-  # migrate runs in the template (test 7).
-  compose:
+  # The compose tests (compose.yml), one call per architecture, each with
+  # three jobs side by side. If a docker-build row fails, a call is skipped.
+  compose-tests-amd64:
     needs: docker-build
-    # Runs also when a docker-build row failed, and then fails itself, so
-    # it never shows as skipped (N16).
+    permissions:
+      contents: read
+    uses: ./.github/workflows/compose.yml
+    with:
+      arch: amd64
+
+  compose-tests-arm64:
+    needs: docker-build
+    permissions:
+      contents: read
+    uses: ./.github/workflows/compose.yml
+    with:
+      arch: arm64
+
+  # The compose checks, which the ruleset requires by these names. Each runs
+  # always and fails on every result of its architecture's call but success
+  # (failure, cancelled, skipped, none), so it never shows green or skipped
+  # while a compose job did not pass (N16; TestComposeChecks in
+  # tools/check-image-pins runs this step for each result).
+  compose:
+    name: compose
+    needs: compose-tests-amd64
     if: always()
-    name: ${{ matrix.arch == 'amd64' && 'compose' || 'compose (arm64)' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [amd64, arm64]
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    # About 21 minutes with the edge tests of pklnx/nuntius#34 (CI run
-    # 47558544915: 20.5 on amd64, 21.2 on arm64; 9 before them);
-    # pklnx/nuntius#35's workload, Dovecot pair and tests 12 and 22 add
-    # about 3 minutes locally (arm64: workload 71 s, Dovecot pair 43 s);
-    # the Dovecot reload measurement of #37 took 18.6 minutes on arm64 (full
-    # run) and 26.6 minutes on amd64 (until an early exit) in CI run
-    # 47681505464, after about 17 minutes of earlier steps.
-    timeout-minutes: 75
-    # The template's variables for the run (.env.example). Placeholders:
-    # the edge addresses are RFC 5737 and RFC 3849 documentation
-    # addresses, put on the runner's loopback by compose-test.sh; the
-    # database password exists only for this run.
-    env:
-      COMPOSE_PROFILES: control,edge,acme,store,filter,groupware
-      NUNTIUS_POSTGRES_PASSWORD: compose-ci-only
-      EDGE_IPV4: 192.0.2.10
-      EDGE_IPV6: 2001:db8::10
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Every docker-build row passed
+      - name: Every amd64 compose job passed
         env:
-          RESULT: ${{ needs.docker-build.result }}
+          RESULT: ${{ needs.compose-tests-amd64.result }}
         run: |
-          echo "docker-build: $RESULT"
+          echo "compose-tests-amd64: $RESULT"
           test "$RESULT" = success
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - run: sh scripts/ci-docker-mirror.sh
-      # The upstream images by digest (scripts/ci-pull-images.sh reads the
-      # image: lines of the Compose files), with retries.
-      - run: sh scripts/ci-pull-images.sh
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: image-*-${{ matrix.arch }}
-          path: ${{ runner.temp }}/images
-      - name: Load the images
+
+  compose-arm64:
+    name: compose (arm64)
+    needs: compose-tests-arm64
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every arm64 compose job passed
+        env:
+          RESULT: ${{ needs.compose-tests-arm64.result }}
         run: |
-          for name in nuntius postfix unbound olefy sogo dovecot; do
-            docker load -i "$RUNNER_TEMP/images/image-$name-${{ matrix.arch }}/image.tar"
-          done
-      # Each loaded image must be its build's output: verify compares the
-      # local ID of every name with the build's digest and puts out the ID
-      # (steps.<id>.outputs.image), which Compose then runs.
-      - id: nuntius
-        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-nuntius-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
-      - id: postfix
-        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-postfix-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
-      - id: unbound
-        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-unbound-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
-      - id: olefy
-        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-olefy-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
-      - id: sogo
-        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-sogo-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
-      # nuntius-dovecot, which edge and store Dovecot and edge-addresses run
-      # (pklnx/nuntius#38).
-      - id: dovecot
-        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-dovecot-${{ matrix.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
-      # The Go verifier against nuntius-dovecot's doveadm pw, both ways, with
-      # the parameter and length bounds.
-      - name: Native Dovecot password interoperability and bounds
-        env:
-          NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
-        run: sh scripts/edge-password-test.sh
-      # Real Postfix against the edge service built from this checkout
-      # (pklnx/nuntius#33): postmap and unauthenticated RCPT and relay checks;
-      # with nuntius-dovecot as SASL server over the edge auth socket
-      # (pklnx/nuntius#34): SMTP SASL, sender ownership, cross-group 553, null
-      # sender and authenticated external deferral.
-      - name: Native Postfix recipient, relay, SASL and sender checks (edge service)
-        env:
-          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
-          NUNTIUS_POSTFIX_TEST_IMAGE: ${{ steps.postfix.outputs.image }}
-          NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
-        run: sh scripts/edge-postfix-test.sh
-      # nuntius-dovecot with the shipped Lua passdb against the edge
-      # service built from this checkout (pklnx/nuntius#34): the adapter and
-      # service matrices, the configuration and include hardening, the idle
-      # close order regression test (#4 step 0), the edge pair under load
-      # with real IMAP connections and LMTP latency (pklnx/nuntius#35) and the
-      # short soak, 5 rounds with a distinct rip per operation.
-      - name: Native Dovecot authentication, idle close order, workload and soak (edge service)
-        env:
-          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
-          NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
-          NUNTIUS_EDGE_SOAK: "5"
-        run: sh scripts/edge-test.sh
-      # Login throughput in nuntius-edge's budget (384 MiB, 2 CPUs, pids
-      # 128), one fresh container per variant (workers, memory release,
-      # GOMEMLIMIT): the production variant must pass, the others are the
-      # figures for edge-service.md, "Throughput tuning".
-      - name: Native edge login throughput (384 MiB, 2 CPUs)
-        env:
-          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
-        run: bash scripts/edge-throughput-test.sh
-      # nuntius-edge's workload in its Compose budget (pklnx/nuntius#35): the
-      # largest replica, a login flood, six reloads, slow and idle clients
-      # at every connection bound; the gc strategy alone and with a CPU
-      # competitor must pass, the os fallback is reported.
-      - name: Native edge workload (384 MiB, 2 CPUs, reloads, slow clients)
-        env:
-          NUNTIUS_EDGE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
-        run: bash scripts/edge-workload-test.sh
-      # Stock Dovecot reload under load (pklnx/nuntius#37, part 1 of #2) with
-      # the verified nuntius-dovecot image and the real gates of the verified
-      # Nuntius image; results in docs/development/dovecot-reload.md.
-      - name: Native Dovecot reload measurement
-        env:
-          NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
-          NUNTIUS_GATE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
-          GOENV: "off"
-          GOFLAGS: -mod=readonly
-          GOWORK: "off"
-        run: bash scripts/dovecot-reload-test.sh
-      # The agent's Dovecot apply primitives (pklnx/nuntius#39, part 3 of #2)
-      # against the verified nuntius-dovecot image: sets and nuntius.conf through
-      # doveconf -n, the doveadm HTTP API on its Unix socket (allowlist, keys,
-      # who, proxyKick), marker and per-start token across reload and
-      # restart. The probe runs in the verified Nuntius image.
-      - name: Native Dovecot apply primitives
-        env:
-          NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
-          NUNTIUS_GATE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
-          GOENV: "off"
-          GOFLAGS: -mod=readonly
-          GOWORK: "off"
-        run: bash scripts/dovecot-primitives-test.sh
-      # The agent's Dovecot apply (pklnx/nuntius#40): its Dovecot step
-      # as a new agent per phase against real edge and store Dovecots of the
-      # verified nuntius-dovecot image (migration, first apply, data-only G,
-      # mail_crypt, deferral, refused set, API key, anvil restart, need reload,
-      # SIGKILLs of the agent, forced close). The test binary runs in the
-      # verified Nuntius image.
-      - name: Native Dovecot apply (agent)
-        env:
-          NUNTIUS_DOVECOT_TEST_IMAGE: ${{ steps.dovecot.outputs.image }}
-          NUNTIUS_GATE_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
-          GOENV: "off"
-          GOFLAGS: -mod=readonly
-          GOWORK: "off"
-        run: bash scripts/dovecot-apply-test.sh
-      # The agent's Postfix writer (pklnx/nuntius#41): its Postfix step
-      # as a new agent per pass against the verified nuntius-postfix image and
-      # its reload watcher: one reload per new value, none for a data-only G,
-      # an agent that ends before and after `generation`, a read-only and a
-      # wiped volume. Then its edge report against the status socket of the
-      # verified image's `nuntius edge` and that Postfix's SMTP greeting. The
-      # test binary runs in the verified Nuntius image.
-      - name: Native agent Postfix and report
-        env:
-          NUNTIUS_POSTFIX_TEST_IMAGE: ${{ steps.postfix.outputs.image }}
-          NUNTIUS_AGENT_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
-          GOENV: "off"
-          GOFLAGS: -mod=readonly
-          GOWORK: "off"
-        run: bash scripts/agent-postfix-test.sh
-      # The ACME client and worker (pklnx/nuntius#98) of the verified Nuntius
-      # image against Pebble on an internal network: tls terms, configure,
-      # renew and status --check, a killed nuntius within an order, and a
-      # recording of everything nuntius and its resolver contact. No contact
-      # with Let's Encrypt.
-      - name: ACME client against Pebble
-        env:
-          NUNTIUS_ACME_TEST_IMAGE: ${{ steps.nuntius.outputs.image }}
-          NUNTIUS_ACME_UNBOUND_TEST_IMAGE: ${{ steps.unbound.outputs.image }}
-          GOENV: "off"
-          GOFLAGS: -mod=readonly
-          GOWORK: "off"
-        run: bash scripts/acme-test.sh
-      - name: Compose template (tests 6, 8-14, 22)
-        env:
-          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
-          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
-          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
-          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
-          NUNTIUS_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
-          NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
-        run: bash scripts/compose-test.sh
-      # Test 7: the wrapper runs nuntius in the running template. serve has
-      # applied the migrations at its start, so migrate finds none to
-      # apply, and status lists version 1 as applied.
-      - name: ./nuntius migrate (test 7)
-        env:
-          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
-          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
-          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
-          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
-          NUNTIUS_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
-          NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
-        run: |
-          ./nuntius migrate
-          status=$(./nuntius migrate status)
-          echo "$status"
-          grep -E '^00001_baseline\.sql +applied ' <<<"$status"
-      # Test 7b (#95 part 2): the operator CLI through ./nuntius in the running
-      # template. A mailbox is placed on an active store with an Argon2id
-      # hash that the store's Dovecot verifies, and a hash that Dovecot
-      # writes is imported; a usage error exits 64; two password adds run
-      # at once; nuntius is not OOM-killed and its cgroup's memory.peak
-      # stays under 192 MiB. Before the counter-case, which recreates
-      # postgres.
-      - name: ./nuntius operator CLI (test 7b)
-        env:
-          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
-          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
-          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
-          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
-          NUNTIUS_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
-          NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
-        run: bash scripts/nuntius-cli-test.sh
-      # Test 7's counter-case: with a wrong database password the wrapper must
-      # fail. Compose recreates postgres (same volume, so the old password
-      # stays) and nuntius, whose serve then cannot log in, so Docker
-      # restarts nuntius again and again. The wrapper's exec meets that loop
-      # (#61): the step asserts each link of that chain, in the new nuntius
-      # container only. How the exec fails depends on where it lands in
-      # the loop (#69), so scripts/nuntius-failure-cause.sh decides by what
-      # does not: the wrapper reached its exec (its sh -x trace), nuntius did
-      # not crash (exit 2, panic), and its own error, if it printed one,
-      # is SQLSTATE 28P01. Any other exec failure counts as the loop.
-      - name: ./nuntius with a wrong database password fails (test 7)
-        env:
-          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
-          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
-          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
-          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
-          NUNTIUS_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
-          NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
-          NUNTIUS_POSTGRES_PASSWORD: wrong-password
-        run: |
-          since=$(date +%s)
-          rc=0
-          out=$(PS4='+ ' sh -x ./nuntius migrate status 2>&1) || rc=$?
-          echo "the wrapper exited $rc: $out"
-          # Why the wrapper failed: at its exec, because of nuntius's restart
-          # loop. Anything else, also before the exec, fails the step.
-          sh scripts/nuntius-failure-cause.sh "$rc" "$out"
-          # nuntius restarts because serve cannot log in. Docker counts a
-          # restart, after the run's log is copied, before it reports the
-          # run's "die"; the exec may have met the first run's exit before
-          # that, so wait for the first "die" if none is counted yet.
-          c=$(docker compose ps -aq nuntius)
-          if [ "$(docker inspect -f '{{.RestartCount}}' "$c")" = 0 ]; then
-            timeout 120 docker events --since "$since" --filter "container=$c" --filter event=die \
-              --format 'nuntius exited {{index .Actor.Attributes "exitCode"}}' | head -n 1 || true
-          fi
-          # In the loop Docker shows nuntius as running or restarting (never
-          # exited): the recreated container has restarted, and its own
-          # log names the wrong password (SQLSTATE 28P01).
-          read -r status restarts < <(docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$c")
-          echo "nuntius: $status, restarts $restarts"
-          case $status in
-          running | restarting) ;;
-          *) echo "nuntius is out of its restart loop"; exit 1 ;;
-          esac
-          test "$restarts" -gt 0
-          logs=$(docker logs "$c" 2>&1)
-          grep -m1 'password authentication failed.*28P01' <<<"$logs"
-      - name: Stop and remove the template
-        if: always()
-        run: docker compose down --volumes --timeout 30
-      # Test 15b (#27): the release bundle starts healthy, in its own
-      # project after the template is down. release-bundle.sh pins
-      # placeholder digests; the NUNTIUS_*_IMAGE overrides give Compose the
-      # verified image IDs, so nothing is pulled or built. nuntius-edge is
-      # healthy only with a replica, which the agent (pklnx/nuntius#2) will
-      # write: the test-only bootstrap from the checkout provisions a
-      # synthetic one, then starts the bundle with --wait.
-      - name: The release bundle starts (test 15b)
-        env:
-          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
-          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
-          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
-          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
-          NUNTIUS_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
-          NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
-        run: |
-          digests=$RUNNER_TEMP/bundle-digests.txt
-          for n in nuntius nuntius-postfix nuntius-unbound nuntius-olefy nuntius-sogo nuntius-dovecot; do
-            echo "$n sha256:0000000000000000000000000000000000000000000000000000000000000000"
-          done >"$digests"
-          sh scripts/release-bundle.sh 99.0.0 "$RUNNER_TEMP/bundle" "$digests"
-          tar -xzf "$RUNNER_TEMP/bundle/nuntius-99.0.0.tar.gz" -C "$RUNNER_TEMP/bundle"
-          edge_bootstrap=$PWD/scripts/edge-bootstrap-test.sh
-          cd "$RUNNER_TEMP/bundle/nuntius"
-          bash "$edge_bootstrap" nuntius-bundle
-          docker compose -p nuntius-bundle ps
-      - name: Stop and remove the bundle
-        if: always()
-        run: docker compose -p nuntius-bundle down --volumes --timeout 30
-      - name: Protection compatibility fixtures (native)
-        id: protection_contracts
-        env:
-          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
-          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
-          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
-        run: bash scripts/protection-contracts-test.sh
-      - name: Protection compatibility evidence
-        if: always() && (steps.protection_contracts.outcome == 'success' || steps.protection_contracts.outcome == 'failure')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: protection-contracts-${{ matrix.arch }}
-          path: ${{ runner.temp }}/protection-contracts
-          if-no-files-found: error
-          retention-days: 1
+          echo "compose-tests-arm64: $RESULT"
+          test "$RESULT" = success
