@@ -3,7 +3,10 @@ package dovecotset
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"os"
@@ -86,6 +89,33 @@ func TestServerIsOptional(t *testing.T) {
 			}
 		}
 		ptr = raw
+	}
+}
+
+// The digest and nuntius.conf of a set without a public certificate are those of
+// the release before server.pem, byte for byte: the upgrade reloads no Dovecot.
+func TestServerAbsentKeepsDigest(t *testing.T) {
+	m, err := newPKI(t).edge(t).canonical()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.New()
+	conf := func(set, key, marker string) string {
+		dir := "/var/lib/nuntius/edge-dovecot/sets/" + set + "/"
+		return "# Written by nuntius agent. Closed template; never edit.\n" +
+			"ssl_client_cert_file = " + dir + "client.pem\nssl_client_key_file = " + dir + "client.pem\nssl_client_ca_file = " + dir + "trust.pem\n" +
+			"doveadm_api_key = " + key + "\nlogin_greeting = Nuntius ready " + marker + " %{env:NUNTIUS_START}\n"
+	}
+	for _, f := range []string{"nuntius-dovecot-set-v1", "edge", "client.pem", string(m.ClientPEM), "trust.pem", string(m.TrustPEM), conf("0", strings.Repeat("0", 64), strings.Repeat("0", 32))} {
+		_ = binary.Write(h, binary.BigEndian, uint64(len(f)))
+		h.Write([]byte(f))
+	}
+	ptr := Pointer{Role: Edge, Set: 1, APIKey: key, Marker: marker}
+	if d, err := Digest(m, ptr); err != nil || d != hex.EncodeToString(h.Sum(nil)) {
+		t.Fatalf("the digest changed: %s, %v", d, err)
+	}
+	if raw, err := ptr.Render(); err != nil || string(raw) != conf("1", key, marker) {
+		t.Fatalf("nuntius.conf changed: %v\n%s", err, raw)
 	}
 }
 

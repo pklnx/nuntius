@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pklnx/nuntius/internal/agentprotocol"
 	"github.com/pklnx/nuntius/internal/dovecotapi"
 	"github.com/pklnx/nuntius/internal/dovecotset"
 	"github.com/pklnx/nuntius/internal/publictls"
@@ -181,6 +182,44 @@ func TestPostfixOptionalFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Control hears of a certificate in Postfix only after the complete write: while
+// tls.pem is new and `generation` is not, Postfix still has the one before.
+func TestPublicVersionPostfixUnderWay(t *testing.T) {
+	f := newPostfixFixture(t)
+	f.a.postfixFiles = postfixFiles
+	one, two := tlsActiveUntil(t, 1, time.Now().Add(80*24*time.Hour)), tlsActiveUntil(t, 2, time.Now().Add(85*24*time.Hour))
+	write := func(c *publictls.Active) error {
+		f.a.tls.record.replace(c)
+		cand := &candidate{manifest: agentprotocol.Manifest{Generation: f.g}, routes: []byte("{}"), public: c}
+		must(t, f.a.buildPostfixSet(cand))
+		return f.a.postfixStep(cand)
+	}
+	version := func(want int64) {
+		t.Helper()
+		got, _ := f.a.publicVersions()
+		if (got == nil) != (want == 0) || got != nil && *got != want {
+			t.Fatalf("version %v, want %d", got, want)
+		}
+	}
+	must(t, f.pass()) // no certificate yet
+	version(0)
+	must(t, write(one))
+	version(1)
+	f.onStep = func(step string) error {
+		if step == "file-written" {
+			return errCrash
+		}
+		return nil
+	}
+	if e := write(two); !errors.Is(e, errCrash) {
+		t.Fatal(e)
+	}
+	version(0)
+	f.onStep = nil
+	must(t, write(two))
+	version(2)
 }
 
 // The upgrade: an edge without a certificate keeps its Postfix digest, so
