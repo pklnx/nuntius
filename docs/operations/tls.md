@@ -123,8 +123,8 @@ An import with a warning is done all the same:
 `./nuntius tls status --check` once a day: it exits 1 when less than a quarter of the
 lifetime is left. Step 1 is needed again only when the names or the edges change.
 
-If an import is refused, nothing changes, and the message says what is wrong. The
-order in step 2 helps: with the key last, a pipe that ends too early is always
+If an import is refused, nothing changes, and for the usual mistakes the message says
+what is wrong. The order in step 2 helps: with the key last, a pipe that ends too early is always
 refused. With the key first it can lose an intermediate certificate at the end:
 compare the number of certificates.
 

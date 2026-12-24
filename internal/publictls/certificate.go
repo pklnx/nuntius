@@ -128,7 +128,7 @@ func parseBundle(bundle []byte, names []string) (*Material, error) {
 			certs = append(certs, c)
 		case "PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY":
 			if key != nil {
-				return nil, ErrInvalid
+				return nil, refused("the bundle has more than one private key")
 			}
 			var k any
 			var e error
@@ -145,8 +145,9 @@ func parseBundle(bundle []byte, names []string) (*Material, error) {
 			}
 			key, e = SupportedKey(k)
 			if e != nil {
-				return nil, e
+				return nil, refused("the key type is not supported: use ECDSA P-256 or P-384, or RSA with 2048 to 4096 bits")
 			}
+		case "EC PARAMETERS": // `openssl ecparam -genkey` writes it before the key, which names its curve itself
 		default:
 			return nil, ErrInvalid
 		}
@@ -158,6 +159,9 @@ func parseBundle(bundle []byte, names []string) (*Material, error) {
 		return nil, refused("the bundle has no certificate")
 	}
 	leaf := certs[0]
+	if leaf.IsCA {
+		return nil, refused("the first certificate is an issuer's; your own must come first")
+	}
 	if !dnsOnlySAN(leaf) {
 		return nil, ErrInvalid
 	}
@@ -165,7 +169,7 @@ func parseBundle(bundle []byte, names []string) (*Material, error) {
 	if e != nil || !slices.Equal(got, names) {
 		return nil, refused("the certificate's names are not exactly the configured ones")
 	}
-	if len(leaf.IPAddresses) > 0 || len(leaf.EmailAddresses) > 0 || len(leaf.URIs) > 0 || leaf.IsCA || !leaf.BasicConstraintsValid || leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 || !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) || len(leaf.UnknownExtKeyUsage) > 0 {
+	if len(leaf.IPAddresses) > 0 || len(leaf.EmailAddresses) > 0 || len(leaf.URIs) > 0 || !leaf.BasicConstraintsValid || leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 || !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) || len(leaf.UnknownExtKeyUsage) > 0 {
 		return nil, ErrInvalid
 	}
 	pub, e := x509.MarshalPKIXPublicKey(key.Public())
@@ -181,7 +185,7 @@ func parseBundle(bundle []byte, names []string) (*Material, error) {
 		seen[digest] = true
 		if i > 0 {
 			if !c.IsCA || !c.BasicConstraintsValid || c.KeyUsage&x509.KeyUsageCertSign == 0 || !bytes.Equal(certs[i-1].RawIssuer, c.RawSubject) || certs[i-1].CheckSignatureFrom(c) != nil {
-				return nil, ErrInvalid
+				return nil, refused("a certificate is not the issuer of the one before it")
 			}
 			if c.MaxPathLen >= 0 && (c.MaxPathLen > 0 || c.MaxPathLenZero) && i-1 > c.MaxPathLen {
 				return nil, ErrInvalid

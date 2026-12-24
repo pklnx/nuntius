@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -105,6 +108,7 @@ func TestTLSImportStdin(t *testing.T) {
 	imported("the leaf with its chain, no final newline", 5, 2, expires(t, chain), "", strings.TrimSpace(chain)+strings.TrimSpace(key))
 	oldKey, oldChain := bundle(time.Now().Add(-30*24*time.Hour), name)
 	imported("an older certificate", 6, 2, expires(t, oldChain), "warning: this certificate expires before the one it replaces\n", oldChain+oldKey)
+	imported("a key file of openssl ecparam", 7, 2, expires(t, chain), "", chain+ecparam(t, c, key))
 
 	refuse("neither flag", exitUsage, "exactly one of", key+chain, nil, "tls", "import")
 	refuse("both flags", exitUsage, "exactly one of", key+chain, nil, append(imp, "--bundle-file", "/x")...)
@@ -112,6 +116,17 @@ func TestTLSImportStdin(t *testing.T) {
 	refuse("too large", exitUsage, "larger than 64 KiB", key+chain+strings.Repeat("\n", publictls.MaxBundle), nil, imp...)
 	otherKey, otherChain := bundle(time.Now(), "other.example.org")
 	expiredKey, expiredChain := bundle(time.Now().Add(-200*24*time.Hour), name)
+	root := chain[len(leaf):]
+	b, _ := pem.Decode([]byte(key))
+	cutKey := secretPEM(c, "PRIVATE KEY", b.Bytes[:len(b.Bytes)/2])
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edDER, err := x509.MarshalPKCS8PrivateKey(edKey)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, r := range []struct{ what, part, stdin string }{
 		{"empty", "the bundle is empty", ""},
 		{"only the key", "no certificate", key},
@@ -126,6 +141,11 @@ func TestTLSImportStdin(t *testing.T) {
 		{"an encrypted key", "key is encrypted", chain + encrypted("ENCRYPTED PRIVATE KEY", nil)},
 		{"an encrypted key, old form", "key is encrypted", chain + encrypted("EC PRIVATE KEY", map[string]string{"Proc-Type": "4,ENCRYPTED", "DEK-Info": "AES-256-CBC,00"})},
 		{"a cut key glued to the chain", "cut off or damaged", key[:len(key)/2] + strings.TrimSpace(chain)},
+		{"a whole block with half a key", "refused", chain + cutKey},
+		{"two keys", "more than one private key", chain + key + otherKey},
+		{"an Ed25519 key", "key type is not supported", chain + secretPEM(c, "PRIVATE KEY", edDER)},
+		{"the issuer first", "your own must come first", root + leaf + key},
+		{"another issuer", "not the issuer of the one before", leaf + otherChain[strings.Index(otherChain, end)+len(end):] + key},
 		{"a self-signed certificate", "refused", selfSigned(t, name)},
 	} {
 		refuse(r.what, exitFailed, r.part, r.stdin, nil, imp...)
@@ -141,6 +161,37 @@ func expires(t *testing.T, chain string) time.Time {
 		t.Fatal(err)
 	}
 	return c.NotAfter
+}
+
+// secretPEM is a PEM block whose lines no output may contain.
+func secretPEM(c *cliDB, kind string, der []byte) string {
+	s := string(pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}))
+	for line := range strings.Lines(s) {
+		if !strings.HasPrefix(line, "-----") {
+			c.addSecret(strings.TrimSpace(line))
+		}
+	}
+	return s
+}
+
+// ecparam is key as `openssl ecparam -genkey` writes it: the curve in a block of
+// its own, then the key in the old form.
+func ecparam(t *testing.T, c *cliDB, key string) string {
+	t.Helper()
+	b, _ := pem.Decode([]byte(key))
+	k, err := x509.ParsePKCS8PrivateKey(b.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalECPrivateKey(k.(*ecdsa.PrivateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	curve, err := asn1.Marshal(asn1.ObjectIdentifier{1, 2, 840, 10045, 3, 1, 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "EC PARAMETERS", Bytes: curve})) + secretPEM(c, "EC PRIVATE KEY", der)
 }
 
 // encrypted is a PEM block that says it is encrypted; nothing looks inside.
