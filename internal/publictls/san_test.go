@@ -57,14 +57,14 @@ func TestPublicTLSRawSANContract(t *testing.T) {
 			digest := sha256.Sum256(leaf.Raw)
 			// Construct the actual wire candidate independently of ParseBundle so a
 			// producer refusal cannot hide a separate consumer acceptance.
-			m := &Material{Chain: chain, KeyPEM: pem.EncodeToMemory(key), Leaf: leaf, Fingerprint: hex.EncodeToString(digest[:])}
+			m := &Material{Names: names, Chain: chain, KeyPEM: pem.EncodeToMemory(key), Leaf: leaf, Fingerprint: hex.EncodeToString(digest[:])}
 			wire, err := encode(envelope(m))
 			if err != nil {
 				t.Fatal(err)
 			}
 			_, parseErr := ParseBundle(bundle, names, publictlsfixture.Now)
-			_, producerErr := Preflight(envelope(m), publictlsfixture.Now)
-			_, consumerErr := Decode(wire, publictlsfixture.Now)
+			_, producerErr := Preflight(envelope(m))
+			_, consumerErr := Decode(wire)
 			for path, err := range map[string]error{"parser": parseErr, "producer": producerErr, "consumer": consumerErr} {
 				if tc.extra == nil {
 					if err != nil {

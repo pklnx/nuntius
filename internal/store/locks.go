@@ -42,8 +42,12 @@ import (
 //   - The servers row lock of `server remove` (SELECT … FOR UPDATE, #96
 //     part 2), then LockClassCRL, then certificate and token rows. No
 //     advisory lock is ever taken after the CRL lock.
-//   - Any transaction that locks both a server and a store row (N4's
-//     activation and heartbeat included) locks the server first.
+//   - Any transaction that locks both a server and a store row locks the
+//     server first. A store's activation is a source writer: it takes
+//     LockClassDesiredState, then the servers row, then the stores row. An
+//     agent's report (Observe) locks only the servers row and never
+//     LockClassDesiredState, so an activation runs after the report's
+//     transaction, never inside it.
 const (
 	// LockClassDesiredState serializes source writers and publication.
 	LockClassDesiredState int32 = 9801

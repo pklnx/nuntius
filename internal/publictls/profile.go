@@ -18,7 +18,6 @@ const (
 	MaxKey          = 8192
 	MaxResponse     = 131072
 	MaxCombined     = 40960
-	MaxSelector     = 4096
 	MaxChallengeDER = 4096
 )
 

@@ -26,7 +26,7 @@ import (
 var names = []string{"mail.example.org"}
 
 func envelope(m *Material) Envelope {
-	return Envelope{Version: 1, DeploymentID: strings.Repeat("a", 32), ServerID: 1, Sequence: 1, Revision: 1, Mode: "imported", Names: names, Active: NewActive(m, 1)}
+	return Envelope{Version: 1, DeploymentID: strings.Repeat("a", 32), ServerID: 1, Sequence: 1, ContentID: strings.Repeat("c", 64), State: StateCertificate, Mode: "imported", Names: names, Active: NewActive(m, 1)}
 }
 func TestPublicTLSCanonicalRoundTrip(t *testing.T) {
 	keys := []any{publictlsfixture.Key(t)}
@@ -52,17 +52,13 @@ func TestPublicTLSCanonicalRoundTrip(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		out, e := Preflight(envelope(m), publictlsfixture.Now)
+		out, e := Preflight(envelope(m))
 		if e != nil {
 			t.Fatal(e)
 		}
-		got, e := Decode(out, publictlsfixture.Now)
+		got, e := Decode(out)
 		if e != nil || got.Active.Fingerprint != m.Fingerprint {
 			t.Fatal("canonical consumer", e)
-		}
-		combined, post, dove, e := NativeFiles(got.Active, 1)
-		if e != nil || !bytes.Equal(combined, append(m.KeyPEM, m.Chain...)) || !bytes.Contains(post, []byte("slot1.pem")) || !bytes.Contains(dove, []byte("slot1-key.pem")) {
-			t.Fatal("native encoders", e)
 		}
 		// A normally omitted root remains valid structural import.
 		_, tail := pem.Decode(b)
@@ -97,12 +93,12 @@ func TestPublicTLSRefusals(t *testing.T) {
 	if _, e := ParseBundle(b, names, publictlsfixture.Now.Add(100*24*time.Hour)); e == nil {
 		t.Fatal("expired")
 	}
-	out, e := Preflight(envelope(m), publictlsfixture.Now)
+	out, e := Preflight(envelope(m))
 	if e != nil {
 		t.Fatal(e)
 	}
 	for _, bad := range [][]byte{append(out, '\n'), bytes.Replace(out, []byte(`"version":1`), []byte(`"version":1,"version":1`), 1), bytes.Replace(out, []byte(`"version":1`), []byte(`"version":1,"unknown":0`), 1), bytes.Replace(out, []byte(`"challenge":null,`), nil, 1)} {
-		if _, e := Decode(bad, publictlsfixture.Now); e == nil {
+		if _, e := Decode(bad); e == nil {
 			t.Fatal("noncanonical wire accepted")
 		}
 	}
@@ -120,14 +116,14 @@ func TestPublicTLSRefusals(t *testing.T) {
 	}
 }
 func TestPublicTLSExactLimits(t *testing.T) {
-	for i, cap := range []int{MaxChain, MaxKey, MaxCombined, MaxSelector, MaxResponse} {
-		v := [5]int{}
+	for i, cap := range []int{MaxChain, MaxKey, MaxCombined, MaxResponse} {
+		v := [4]int{}
 		v[i] = cap
-		if e := CheckLengths(v[0], v[1], v[2], v[3], v[4]); e != nil {
+		if e := CheckLengths(v[0], v[1], v[2], v[3]); e != nil {
 			t.Fatal("cap", i, e)
 		}
 		v[i]++
-		if !errors.Is(CheckLengths(v[0], v[1], v[2], v[3], v[4]), ErrSize) {
+		if !errors.Is(CheckLengths(v[0], v[1], v[2], v[3]), ErrSize) {
 			t.Fatal("cap+1", i)
 		}
 	}
@@ -170,10 +166,10 @@ func TestPublicTLSValidPEMBoundary(t *testing.T) {
 	if below == nil || above == nil || len(below.Chain) < MaxChain-3 || len(above.Chain) != len(below.Chain)+4 {
 		t.Fatalf("boundary sizes %d/%d", len(below.Chain), len(above.Chain))
 	}
-	if _, e := Preflight(envelope(below), publictlsfixture.Now); e != nil {
+	if _, e := Preflight(envelope(below)); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := Preflight(envelope(above), publictlsfixture.Now); !errors.Is(e, ErrSize) {
+	if _, e := Preflight(envelope(above)); !errors.Is(e, ErrSize) {
 		t.Fatal("valid next-size chain accepted", e)
 	}
 	t.Logf("valid canonical chain boundary=%d next=%d", len(below.Chain), len(above.Chain))
@@ -243,7 +239,6 @@ func TestPublicTLSMaximumEnvelope(t *testing.T) {
 	e.Names = maxNames
 	e.ServerID = math.MaxInt64
 	e.Sequence = math.MaxInt64
-	e.Revision = math.MaxInt64
 	e.Challenge = &Challenge{Epoch: math.MaxInt64, Expires: publictlsfixture.Now.Add(time.Hour).Format(time.RFC3339), Key: string(m.KeyPEM)}
 	for _, name := range maxNames {
 		var der []byte
@@ -270,17 +265,17 @@ func TestPublicTLSMaximumEnvelope(t *testing.T) {
 		}
 		e.Challenge.Certificates = append(e.Challenge.Certificates, ChallengeCertificate{Name: name, DER: base64.StdEncoding.EncodeToString(der), Digest: hash(der)})
 	}
-	out, err := Preflight(e, publictlsfixture.Now)
+	out, err := Preflight(e)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Decode(out, publictlsfixture.Now); err != nil {
+	if _, err := Decode(out); err != nil {
 		t.Fatal(err)
 	}
 	bad := make([]byte, MaxChallengeDER+1)
 	e.Challenge.Certificates[0].DER = base64.StdEncoding.EncodeToString(bad)
 	e.Challenge.Certificates[0].Digest = hash(bad)
-	if _, err := Preflight(e, publictlsfixture.Now); err == nil {
+	if _, err := Preflight(e); err == nil {
 		t.Fatal("oversized challenge DER accepted")
 	}
 	t.Logf("maximum names=10 characters=253 challenges=10 DER<=4096 final_json=%d", len(out))

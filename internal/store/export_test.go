@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/pressly/goose/v3"
 )
 
@@ -46,4 +47,10 @@ func SetFreeOSMemory(f func()) (restore func()) {
 func PoolBounds(s *Store) (max, min, idle int32) {
 	c := s.pool.Config()
 	return c.MaxConns, c.MinConns, c.MinIdleConns
+}
+
+// TLSWrite is tlsWrite: the write path that the ACME worker's order changes
+// will use, before that worker exists.
+func (ss *SecretsSession) TLSWrite(ctx context.Context, expected TLSState, fn func(pgx.Tx) error) error {
+	return ss.tlsWrite(ctx, expected, fn)
 }

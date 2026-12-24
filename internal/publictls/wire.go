@@ -13,29 +13,54 @@ import (
 	"time"
 )
 
+// The answers control gives one edge. Each is explicit: an answer that is
+// missing, refused or older than the last accepted one is none of them.
+const (
+	// StateCertificate carries the certificate to install.
+	StateCertificate = "certificate"
+	// StateNone: there is no profile, or no certificate yet. It takes nothing
+	// away from an edge that holds a certificate.
+	StateNone = "none"
+	// StateNotAssigned: the profile does not name this edge. It takes nothing
+	// away either, because a restored database can say it by mistake.
+	StateNotAssigned = "not_assigned"
+	// StateDropped: an operator took the certificate away from this edge with
+	// --drop-edge. It is the only answer that does so.
+	StateDropped = "dropped"
+)
+
 // Envelope is the version-one extension contract, independent of core G.
-// No key-bearing envelope is persisted in SQL.
+// No key-bearing envelope is persisted in SQL. ContentID covers every field
+// that can change for one edge, so two envelopes with one Sequence and one
+// ContentID say the same, however they are encoded.
 type Envelope struct {
-	Version      int        `json:"version"`
-	DeploymentID string     `json:"deployment_id"`
-	ServerID     int64      `json:"server_id"`
-	Sequence     int64      `json:"tls_sequence"`
-	Revision     int64      `json:"configuration_revision"`
-	Mode         string     `json:"mode"`
-	Names        []string   `json:"names"`
-	Active       *Active    `json:"active"`
-	Challenge    *Challenge `json:"challenge"`
-	Digest       string     `json:"payload_sha256"`
+	Version      int    `json:"version"`
+	DeploymentID string `json:"deployment_id"`
+	ServerID     int64  `json:"server_id"`
+	// Sequence is T. It is 0 only while no profile exists.
+	Sequence  int64  `json:"tls_sequence"`
+	ContentID string `json:"content_id"`
+	State     string `json:"state"`
+	// Mode and Names are the configured ones. They are empty without a profile
+	// and for an edge the profile does not serve.
+	Mode      string     `json:"mode"`
+	Names     []string   `json:"names"`
+	Active    *Active    `json:"active"`
+	Challenge *Challenge `json:"challenge"`
+	Digest    string     `json:"payload_sha256"`
 }
 
-// Active selects one immutable mail certificate and canonical key.
+// Active selects one immutable mail certificate and canonical key. Names are
+// the certificate's own: after a configuration with other names it is still the
+// one to serve until its replacement is ready.
 type Active struct {
-	CertificateVersion int    `json:"certificate_version"`
-	Chain              string `json:"chain_pem"`
-	Key                string `json:"private_key_pem"`
-	Fingerprint        string `json:"sha256"`
-	NotBefore          string `json:"not_before"`
-	NotAfter           string `json:"not_after"`
+	CertificateVersion int      `json:"certificate_version"`
+	Names              []string `json:"names"`
+	Chain              string   `json:"chain_pem"`
+	Key                string   `json:"private_key_pem"`
+	Fingerprint        string   `json:"sha256"`
+	NotBefore          string   `json:"not_before"`
+	NotAfter           string   `json:"not_after"`
 }
 
 // Challenge carries bounded order material, independent of active mail TLS.
@@ -54,29 +79,13 @@ type ChallengeCertificate struct {
 }
 
 // CheckLengths is the exact byte-layer predicate, independent of parsing.
-func CheckLengths(chain, key, combined, selector, response int) error {
-	for _, p := range [][2]int{{chain, MaxChain}, {key, MaxKey}, {combined, MaxCombined}, {selector, MaxSelector}, {response, MaxResponse}} {
+func CheckLengths(chain, key, combined, response int) error {
+	for _, p := range [][2]int{{chain, MaxChain}, {key, MaxKey}, {combined, MaxCombined}, {response, MaxResponse}} {
 		if p[0] < 0 || p[0] > p[1] {
 			return ErrSize
 		}
 	}
 	return nil
-}
-
-// NativeFiles uses fixed selectors only; neither paths nor directives come from
-// the peer. Slot is the separate current/staged storage slot, not T or core G.
-func NativeFiles(a *Active, slot int) (combined, postfix, dovecot []byte, err error) {
-	if a == nil || slot < 0 || slot > 1 {
-		return nil, nil, nil, ErrInvalid
-	}
-	if err = CheckLengths(len(a.Chain), len(a.Key), len(a.Chain)+len(a.Key), 0, 0); err != nil {
-		return
-	}
-	combined = []byte(a.Key + a.Chain)
-	postfix = fmt.Appendf(nil, "smtpd_tls_chain_files = /var/lib/nuntius/public-tls/slot%d.pem\n", slot)
-	dovecot = fmt.Appendf(nil, "ssl_server_cert_file = /var/lib/nuntius/public-tls/slot%d-chain.pem\nssl_server_key_file = /var/lib/nuntius/public-tls/slot%d-key.pem\n", slot, slot)
-	err = CheckLengths(len(a.Chain), len(a.Key), len(combined), max(len(postfix), len(dovecot)), 0)
-	return
 }
 
 func hash(b []byte) string { d := sha256.Sum256(b); return hex.EncodeToString(d[:]) }
@@ -89,26 +98,52 @@ func validTime(s string) bool {
 	return e == nil && t.UTC().Format(time.RFC3339) == s
 }
 
+// checkState binds the answer to what may travel with it. An edge that the
+// profile does not serve gets no configuration, key or challenge.
+func checkState(e Envelope) error {
+	configured := e.Mode == "acme" || e.Mode == "imported"
+	if configured {
+		n, err := Names(e.Names)
+		if err != nil || !slices.Equal(n, e.Names) {
+			return ErrInvalid
+		}
+	} else if e.Mode != "" || e.Names == nil || len(e.Names) != 0 || e.Active != nil || e.Challenge != nil {
+		return ErrInvalid
+	}
+	ok := false
+	switch e.State {
+	case StateCertificate:
+		ok = configured && e.Sequence > 0 && e.Active != nil
+	case StateNone:
+		ok = e.Active == nil && configured == (e.Sequence > 0)
+	case StateNotAssigned, StateDropped:
+		ok = !configured && e.Sequence > 0
+	}
+	if !ok {
+		return ErrInvalid
+	}
+	return nil
+}
+
 // encode checks field admission before JSON allocation. Its schema has no
 // unbounded fields; the final encoded byte check is still authoritative.
 func encode(e Envelope) ([]byte, error) {
-	if e.Version != 1 || len(e.DeploymentID) != 32 || e.ServerID < 1 || e.Sequence < 1 || e.Revision < 1 || e.Mode != "acme" && e.Mode != "imported" {
+	if e.Version != 1 || len(e.DeploymentID) != 32 || e.ServerID < 1 || e.Sequence < 0 || !validHash(e.ContentID) {
 		return nil, ErrInvalid
 	}
 	d, err := hex.DecodeString(e.DeploymentID)
 	if err != nil || len(d) != 16 {
 		return nil, ErrInvalid
 	}
-	n, err := Names(e.Names)
-	if err != nil || !slices.Equal(n, e.Names) {
-		return nil, ErrInvalid
+	if err := checkState(e); err != nil {
+		return nil, err
 	}
-	if e.Active != nil {
-		a := e.Active
-		if a.CertificateVersion < 1 || a.CertificateVersion > math.MaxInt32 || !validHash(a.Fingerprint) || !validTime(a.NotBefore) || !validTime(a.NotAfter) {
+	if a := e.Active; a != nil {
+		n, err := Names(a.Names)
+		if err != nil || !slices.Equal(n, a.Names) || a.CertificateVersion < 1 || a.CertificateVersion > math.MaxInt32 || !validHash(a.Fingerprint) || !validTime(a.NotBefore) || !validTime(a.NotAfter) {
 			return nil, ErrInvalid
 		}
-		if _, _, _, err := NativeFiles(a, 0); err != nil {
+		if err := CheckLengths(len(a.Chain), len(a.Key), len(a.Chain)+len(a.Key), 0); err != nil {
 			return nil, err
 		}
 	}
@@ -117,7 +152,7 @@ func encode(e Envelope) ([]byte, error) {
 			return nil, ErrInvalid
 		}
 		for i, v := range c.Certificates {
-			if !slices.Contains(n, v.Name) || i > 0 && c.Certificates[i-1].Name >= v.Name || len(v.DER) > base64.StdEncoding.EncodedLen(MaxChallengeDER) || !validHash(v.Digest) {
+			if !slices.Contains(e.Names, v.Name) || i > 0 && c.Certificates[i-1].Name >= v.Name || len(v.DER) > base64.StdEncoding.EncodedLen(MaxChallengeDER) || !validHash(v.Digest) {
 				return nil, ErrInvalid
 			}
 			b, err := base64.StdEncoding.Strict().DecodeString(v.DER)
@@ -142,22 +177,24 @@ func encode(e Envelope) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := CheckLengths(0, 0, 0, 0, len(out)); err != nil {
+	if err := CheckLengths(0, 0, 0, len(out)); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// Validate checks canonical active material and exact native/response encoding.
-// Challenge semantic RFC8737 validation is supplied by part 2 before delivery;
-// part 1 owns its exact structural/encoded reserve contract only.
-func Validate(e Envelope, now time.Time) ([]byte, error) {
+// Validate checks canonical active material and the exact response encoding. It
+// has no clock: an expired certificate stays deliverable, or the challenge that
+// repairs it could not travel, and an edge whose clock is wrong would refuse all
+// of the answer. Challenge certificates are checked structurally only; their
+// RFC 8737 semantics belong to the agent and the responder.
+func Validate(e Envelope) ([]byte, error) {
 	out, err := encode(e)
 	if err != nil {
 		return nil, err
 	}
 	if a := e.Active; a != nil {
-		m, err := ParseBundle([]byte(a.Key+a.Chain), e.Names, now)
+		m, err := parseBundle([]byte(a.Key+a.Chain), a.Names)
 		if err != nil || !bytes.Equal(m.Chain, []byte(a.Chain)) || !bytes.Equal(m.KeyPEM, []byte(a.Key)) || m.Fingerprint != a.Fingerprint || m.Leaf.NotBefore.UTC().Format(time.RFC3339) != a.NotBefore || m.Leaf.NotAfter.UTC().Format(time.RFC3339) != a.NotAfter {
 			return nil, ErrInvalid
 		}
@@ -167,7 +204,7 @@ func Validate(e Envelope, now time.Time) ([]byte, error) {
 
 // Decode is deliberately canonical: re-encoding rejects duplicate/unknown/null,
 // omitted fields and alternative integer/escaping forms before any consumer write.
-func Decode(b []byte, now time.Time) (Envelope, error) {
+func Decode(b []byte) (Envelope, error) {
 	var e Envelope
 	if len(b) > MaxResponse {
 		return e, ErrSize
@@ -178,7 +215,7 @@ func Decode(b []byte, now time.Time) (Envelope, error) {
 	if err := json.Unmarshal(b, &e); err != nil {
 		return e, ErrInvalid
 	}
-	out, err := Validate(e, now)
+	out, err := Validate(e)
 	if err != nil {
 		return e, err
 	}
@@ -190,16 +227,16 @@ func Decode(b []byte, now time.Time) (Envelope, error) {
 
 // Preflight reserves the exact maximum future metadata/challenge shape using
 // the same encoder, then validates the actual recipient. Work is one envelope
-// at a time, never a hydrated list of all assigned edges.
-func Preflight(e Envelope, now time.Time) ([]byte, error) {
-	out, err := Validate(e, now)
+// at a time, never a hydrated list of all assigned edges. It is for an edge the
+// profile serves: only those answers carry anything of variable size.
+func Preflight(e Envelope) ([]byte, error) {
+	out, err := Validate(e)
 	if err != nil {
 		return nil, err
 	}
 	reserve := e
 	reserve.ServerID = math.MaxInt64
 	reserve.Sequence = math.MaxInt64
-	reserve.Revision = math.MaxInt64
 	reserve.Mode = "imported"
 	reserve.Names = make([]string, MaxNames)
 	for i := range reserve.Names {
@@ -213,6 +250,7 @@ func Preflight(e Envelope, now time.Time) ([]byte, error) {
 	if reserve.Active != nil {
 		a := *reserve.Active
 		a.CertificateVersion = math.MaxInt32
+		a.Names = reserve.Names
 		reserve.Active = &a
 	}
 	if _, err := encode(reserve); err != nil {
@@ -223,5 +261,5 @@ func Preflight(e Envelope, now time.Time) ([]byte, error) {
 
 // NewActive copies only the canonical immutable candidate's delivery fields.
 func NewActive(m *Material, version int) *Active {
-	return &Active{CertificateVersion: version, Chain: string(m.Chain), Key: string(m.KeyPEM), Fingerprint: m.Fingerprint, NotBefore: m.Leaf.NotBefore.UTC().Format(time.RFC3339), NotAfter: m.Leaf.NotAfter.UTC().Format(time.RFC3339)}
+	return &Active{CertificateVersion: version, Names: slices.Clone(m.Names), Chain: string(m.Chain), Key: string(m.KeyPEM), Fingerprint: m.Fingerprint, NotBefore: m.Leaf.NotBefore.UTC().Format(time.RFC3339), NotAfter: m.Leaf.NotAfter.UTC().Format(time.RFC3339)}
 }

@@ -1,10 +1,9 @@
 # Public mail TLS state
 
-Part 1 of #102 (#146) provides local sealed
-state, operator import and the shared canonical encoder. It activates no ACME
-worker, network route, resolver, agent delivery, listener or mail TLS service.
-The maintainer approved network decision Q-A1 (#102, comment 7006830557);
-parts 2–4 and their integration/review gates remain separate.
+Control keeps the certificate for mail TLS, takes imports from the operator and
+answers each edge what to do (pklnx/nuntius#6, part 1: pklnx/nuntius#97). There
+is no ACME worker yet, no part of the agent that asks, and no listener that uses
+the certificate; those are later parts of pklnx/nuntius#6.
 
 ## Operator commands
 
@@ -17,6 +16,12 @@ nuntius tls import --bundle-file /private/mail-bundle.pem
 nuntius tls status
 ```
 
+An edge that is assigned now and still exists must be in `--edge` or in
+`--drop-edge`; otherwise `tls configure` refuses and names it. `--drop-edge` takes
+the certificate away from that edge, which then offers no login over TLS. The
+drop is stored, and it stays until the edge is assigned again. A server that was
+removed needs neither. `tls import` refuses while no edge is assigned.
+
 The file must be a regular, owned, private file (no group/other access, symlink,
 FIFO, device or multiple hard links), at most 64 KiB. It contains exactly one
 unencrypted P-256/P-384 ECDSA or RSA2048–4096 private key and a leaf-first chain
@@ -28,31 +33,81 @@ client trust and supplying needed intermediates; import installs no trust root
 and performs no AIA, OCSP, DNS or other network lookup.
 
 Import persists `mode=imported`; no scheduler may overwrite it. Explicit
-configuration reselects the requested mode, increments configuration revision,
-epoch and independent TLS sequence T, and cancels the superseded pending order.
-The old selected certificate remains present; status marks changed names as a
-pending replacement. Status includes public identity, expiry, schedule and bounded
-per-edge observations, never keys or raw upstream errors. No actual agent
-observations exist until part 2 is integrated.
+configuration reselects the requested mode, increments configuration revision
+and epoch, and cancels the superseded pending order. The old selected
+certificate stays and is still delivered, under its own names; status marks
+changed names as a pending replacement. Status includes public identity, expiry,
+schedule, T, the content ID and the edges' reports, never keys or raw upstream
+errors.
 
-ACME mode requires explicit terms agreement. The
-part-boundary decision (#146, comment 7004507447)
-and part 3 handoff (#148, comment 7004508044)
-keep missing metadata fail-closed. In this local-only part the CLI
-has no trusted current issuer terms document metadata. Consequently
-`tls configure --agree-terms` returns `current issuer terms metadata unavailable;
-ACME configuration refused` before any state mutation. Part 3 must supply the
-reviewed issuer metadata source. There is no operator-controlled terms URL,
-directory URL or hash flag and no automatic document fetching. The typed internal
-contract records URL, document hash and agreement time together; synthetic tests
-exercise it. A terms URL is display metadata and is independent of the future
-ACME transport's exact-origin network allowlist. A missing hash is never inferred.
+ACME mode requires explicit terms agreement. The CLI has no trusted current terms
+of the issuer yet, so `tls configure --agree-terms` returns `current issuer terms
+metadata unavailable; ACME configuration refused` before any state mutation.
+There is no operator-controlled terms URL or directory URL and no automatic
+document fetching. The stored agreement is the URL and the time: the URL carries
+the document's version. It is display metadata and is independent of the future
+ACME transport's exact-origin network allowlist.
+
+## What control answers an edge
+
+`GET /agent/v1/tls` ([agent API](agent-api.md)) gives one of four states. No
+answer at all, an error included, is a fifth case, "unknown".
+
+| State | Meaning | Certificate on the edge |
+|---|---|---|
+| `certificate` | With chain, key and the certificate's own names | Installed |
+| `none` | No profile yet (T is 0), or a profile without a certificate | Kept |
+| `not_assigned` | The profile does not name this edge | Kept, and reported as a conflict |
+| `dropped` | An operator named the edge with `--drop-edge` | Taken away |
+| unknown | No answer | Kept |
+
+Only `dropped` takes a certificate away, and only a stored drop gives it. A
+restored older database does not know an edge that was assigned after the backup.
+Its T can later pass the last T that edge saw, so T alone does not protect it.
+Such an edge gets `not_assigned`, keeps its certificate and shows in `tls status`
+until an operator assigns it or drops it. An edge that is not assigned gets no
+names, key or challenge.
+
+Delivery has no clock. An expired certificate, or one with the names from before
+a configuration, is still delivered: the challenge that replaces it travels in
+the same answer. Only an import checks dates. A challenge carries its deadline
+and the edge judges it by its own clock.
+
+## T and the content ID
+
+T (`tls_sequence`) numbers what the edges are told. The content ID is a SHA-256
+over the facts of it, each with its length: mode, names, assigned and dropped
+edges, version and whole chain of the certificate, and the ID of the challenge
+(epoch, deadline, names and digests). It holds no key and does not depend on how
+the answer is encoded. An edge refuses a lower T, and the same T with another
+content ID, as `control_rollback`. So the content must never change without T:
+
+- `tlsWrite` is the one write path in `internal/store`. It compares the content ID
+  before and after a write and raises T itself. Callers never touch T. A
+  configuration that changes nothing does not raise it.
+- `server remove` takes an edge out of the list from outside that path, so it
+  raises T in its own transaction, also for a dropped edge.
+- The formula has a version, `publictls.ContentVersion`. The profile stores the
+  version T was last raised under. When `serve` starts with another one, it
+  raises T once, before the agent API listens. A test pins one ID per version;
+  a change of the formula needs a new version.
+
+An exhausted T refuses configuration and import, but never `server remove` or
+the start of `serve`.
+
+An edge reports with `POST /agent/v1/tls-status` what it last accepted, a
+conflict, the state of the challenge and the certificate version that Postfix
+and Dovecot have loaded. A certificate that only reached the edge is not
+reported as applied. Reports change nothing in control.
 
 ## Sealing, transactions and compatibility
 
 Migration `00007_public_tls.sql` adds singleton profile/account/current-order
-state, normalized edge assignments, immutable public certificate records and
-one bounded observation per assigned edge. Optional `acme/account`,
+state, normalized edge assignments and immutable public certificate records.
+Migration `00008_public_tls_delivery.sql` adds the formula version, the stored
+drop, what the ACME worker must remember, and one bounded report per server; the
+report hangs on the server, because an edge that is not assigned reports too.
+Optional `acme/account`,
 `acme/challenge` and `tls/edge` keys use the existing AES-GCM sealer. Its AAD binds
 name, exact version, KEK ID and public SPKI. Account/challenge keys are P-256.
 No plaintext private key or hydrated delivery JSON is stored in SQL.
@@ -80,7 +135,7 @@ Immutable history is retained; this part introduces no purge policy.
 ## Shared exact encoding
 
 `internal/publictls` owns canonical leaf-first PEM, canonical unencrypted PKCS#8
-PEM, version-one JSON and fixed native selector encoders. Limits are checked on
+PEM and version-one JSON. Limits are checked on
 actual encoded bytes before selection, not input size or DER estimates:
 
 | Artifact | Maximum bytes |
@@ -89,7 +144,6 @@ actual encoded bytes before selection, not input size or DER estimates:
 | Private key PEM | 8192 |
 | Complete response, including metadata/challenges/digest | 131072 |
 | Postfix combined key then chain | 40960 |
-| Fixed selector/include | 4096 |
 | Each challenge certificate DER | 4096 |
 
 The digest covers canonical JSON with the hash field excluded. The consumer
@@ -102,10 +156,10 @@ ceiling: the shared **producer** validator enforces the narrower 32 KiB delivery
 limit. This deliberately makes bypassing producer validation detectable as a
 forbidden committed promotion, even while the intact consumer still refuses it.
 
-The fixed slot0/slot1 native encodings are a contract for part 2, not installed
-files. Challenge field admission and reserve sizing are present; actual RFC8737
-challenge production/verification, authenticated API routes, agent journal/file
-writes, reload and private/public native observation remain later-part work.
+Which files an edge writes is the agent's own decision and no part of this
+contract. Challenge field admission, reserve sizing and delivery are present;
+RFC 8737 challenge production and verification, the agent's journal and files,
+reload and native observation remain later work.
 
 ## Export, restore and resources
 
