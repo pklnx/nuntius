@@ -117,9 +117,9 @@ if bytes=1000000 accept load load@example.test; then
 fi
 roles=("mail-one edge-dovecot 200" "mail-one nuntius-edge 200" "mail-one edge-gate 200" "mail-one store-gate 100" "mail-one store-dovecot 100"
 	"store-two store-gate 100" "store-two store-dovecot 100")
-declare -A cgroup=() held=() pids=()
-# cg <role> <file> [key]: from the container's cgroup; 0 if the container has
-# restarted since. The last check of test 29 finds that.
+declare -A id_of=() started=() cgroup=() held=() pids=()
+# cg <role> <file> [key]: from the container's cgroup, or 0. After a restart it is a
+# new one, so the figures count only while the container has not (state).
 cg() { ${sudo:-} awk -v k="${3:-}" 'k == "" { print; exit } $1 == k { print $2 }' "/sys/fs/cgroup${cgroup[$1]}/$2" 2>/dev/null || echo 0; }
 # look <moment>: what the kernel cannot take back from each container, so without the
 # page cache, and its processes and threads.
@@ -130,9 +130,12 @@ look() {
 		pids[$role $1]=$(cg "$role" pids.current)
 	done
 }
+state() { docker inspect -f '{{.State.StartedAt}} {{.State.Status}}' "${id_of[$1]}"; }
 for role in "${roles[@]}"; do
 	read -r server service _ <<<"$role"
 	if [ "$server" = mail-one ]; then c=$(docker compose ps -q "$service"); else c=$(store2 ps -q "$service"); fi
+	id_of[$role]=$c
+	started[$role]=$(state "$role")
 	cgroup[$role]=$(awk -F : '$1 == "0" { print $3 }' "/proc/$(docker inspect -f '{{.State.Pid}}' "$c")/cgroup")
 done
 since=$(now)
@@ -161,15 +164,24 @@ look fetched
 step end 'ended sessions=200' "no session was lost"
 exec 7<&- 8>&-
 wait "$clients" || true
+restarted=
+for role in "${roles[@]}"; do
+	[ "$(state "$role")" != "${started[$role]}" ] || continue
+	restarted+="[$role]"
+	fail "${role% *} has ended during the load; its last log lines:"
+	docker logs --tail 15 "${id_of[$role]}" 2>&1
+done
 mib() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1048576 }'; }
 echo "memory in MiB, $(uname -m): server, container, sessions | held before, in IDLE, after the mail | KiB for each session in IDLE | highest with page cache, limit | processes before, in IDLE"
 for role in "${roles[@]}"; do
 	n=${role##* }
+	[[ $restarted != *"[$role]"* ]] || continue
 	echo "memory: $role | $(mib "${held[$role before]}") $(mib "${held[$role idle]}") $(mib "${held[$role fetched]}") | $(((held[$role idle] - held[$role before]) / n / 1024)) | $(mib "$(cg "$role" memory.peak)") $(mib "$(cg "$role" memory.max)") | ${pids[$role before]} ${pids[$role idle]}"
 	got="$(cg "$role" memory.events oom_kill) $(cg "$role" pids.events max)"
 	[ "$got" = "0 0" ] || fail "${role% *}: killed for memory, or refused a process: $got times"
 done
 got=$({ docker compose logs --no-log-prefix --since "$since" && store2 logs --no-log-prefix --since "$since"; } 2>&1 |
 	grep -Ei '(limit|cap)[^ ]* .*reached|Maximum number of connections' || true)
-[ -z "$got" ] && pass "no limit is reached" || fail "a limit is reached: $(tail -n 5 <<<"$got")"
+[ -z "$got" ] || fail "a limit is reached: $(tail -n 5 <<<"$got")"
+[ -n "$got$restarted" ] || pass "no limit is reached"
 edge_empty
