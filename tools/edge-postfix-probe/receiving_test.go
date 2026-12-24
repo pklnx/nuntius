@@ -370,6 +370,21 @@ func (r *receiving) delivery() {
 			r.t.Errorf("a name+word address was delivered to %s, want one@example.test", to)
 		}
 	}
+	// Many names of one mailbox in one mail are one delivery, not a copy for each.
+	before = r.mails()
+	names := []string{"EHLO client.example.test", "MAIL FROM:<outside@sender.test>", "RCPT TO:<one@example.test>", "RCPT TO:<one@alias.test>", "RCPT TO:<list@example.test>", "RCPT TO:<other@other.test>"}
+	for i := range 20 {
+		names = append(names, fmt.Sprintf("RCPT TO:<one+%d@example.test>", i))
+	}
+	if got := last(r.talk(r.client, r.net4+".3.10:25", append(names, "DATA", "=1000", "."))[0]); !strings.HasPrefix(got, "250 ") {
+		r.t.Errorf("a mail to many names: %q", got)
+	}
+	r.until("the mail to many names has left the queue", func() bool { return r.queue() == "" })
+	got = r.mails()[len(before):]
+	slices.Sort(got)
+	if want := []string{"one@example.test", "other@other.test"}; !slices.Equal(got, want) {
+		r.t.Errorf("a mail to many names was delivered to %v, want %v", got, want)
+	}
 	if got := last(r.talk(r.client, r.net4+".3.10:25", []string{"EHLO client.example.test", "MAIL FROM:<outside@sender.test> SIZE=104857601"})[0]); !strings.HasPrefix(got, "552 5.3.4 ") {
 		r.t.Errorf("a mail over 100 MiB: %q, want 552", got)
 	}

@@ -42,6 +42,10 @@ docker compose exec edge-postfix postqueue -i <ID>     # try one mail now
 docker compose exec edge-postfix postsuper -d <ID>     # delete one mail for good
 ```
 
+The queue and the log of `edge-postfix` show the mailbox that a mail goes to, not the
+alias or `name+word@` that the sender wrote. One mail to several names of a mailbox
+arrives once.
+
 Large mail in the queue needs space on the disk; the second column of `postqueue -p`
 is the size in bytes. With 0.3.0 the 30 days become 7.
 
