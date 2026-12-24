@@ -95,9 +95,10 @@ joined and works. The second one's agent stops with `join_outcome_unknown` at ev
 start (`docker compose logs agent` there), while `JOINED` shows the time of the first;
 an enrolled agent never logs that. A missing `enrolled` in a log proves nothing: the
 log starts again when the container is recreated, as in every update. Do **not** remove
-the first server or its volumes. Only the second server starts again: remove its four
-`agent-*` volumes as below, set a `NUNTIUS_SERVER_NAME` of its own, and begin at step 3
-with a `server add` for that name.
+the first server or its volumes. Only the second server starts again: remove the four
+`agent-*` volumes as below, only on the server whose agent logs `join_outcome_unknown`.
+Set a `NUNTIUS_SERVER_NAME` of its own there, and begin at step 3 with a `server add` for
+that name.
 
 **`JOINED` is empty (`-`):** control has not taken the token, so only the agent starts
 again. Remove its four private volumes (with the project name in front, here
@@ -112,7 +113,8 @@ docker compose up -d --no-build
 
 **`JOINED` shows a time, and it was this server that joined:** this works only for a
 server that has **never held mail**. Check all three signs before you remove anything.
-The first two commands run on control, the third on the server itself:
+The first two commands run on control, the third on the server itself. This server must
+be in the list of the first one; if it is missing, you are not on control:
 
 ```sh
 ./nuntius server list
@@ -128,7 +130,8 @@ docker compose exec -T store-dovecot find /srv/vmail -type f
   without the role store has no `store-dovecot`; leave this command out there.
 
 If control runs on this server, the first two must be true for **every** server: no
-store is `active`, and the list of mailboxes is empty. Every store's mail needs the
+store is `active`, and the list of mailboxes is empty. `find` must print nothing on
+**every** store server, also if this one has no store. Every store's mail needs the
 key-encryption key on this server.
 
 A missing `enrolled` in the agent's log is not a sign: the log starts again when the
