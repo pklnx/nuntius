@@ -19,8 +19,8 @@ import (
 
 // TestPeer: with a gate that checks its clients, the probe passes for edge
 // Dovecot's certificate and for the refusal of every other one. With a gate that
-// serves everybody, refuses everybody or has another name it fails, and so it
-// does without the certificate it is asked for.
+// serves everybody, refuses everybody, has no service behind it or has another
+// name it fails, and so it does without the certificate it is asked for.
 func TestPeer(t *testing.T) {
 	s := matrixFixture(t)
 	bundle, err := gatebundle.Read(filepath.Join(s.state, "1"))
@@ -71,7 +71,7 @@ func TestPeer(t *testing.T) {
 		wantOK                   bool
 	}{
 		{"edge served", "edge-dovecot", "s1.store.nuntius.internal", "verify", true},
-		{"edge served, target down", "edge-dovecot", "s1.store.nuntius.internal", "close", true},
+		{"edge served, target down", "edge-dovecot", "s1.store.nuntius.internal", "close", false},
 		{"no certificate refused", "none", "s1.store.nuntius.internal", "verify", true},
 		{"agent refused", "agent", "s1.store.nuntius.internal", "verify", true},
 		{"gate refused", "store-gate", "s1.store.nuntius.internal", "verify", true},

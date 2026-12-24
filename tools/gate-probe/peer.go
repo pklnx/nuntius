@@ -6,9 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,8 +87,8 @@ func peer(ctx context.Context, s settings) error {
 	}
 	outcome := fmt.Sprint(e)
 	if s.phase == "edge-dovecot" {
-		// A target that is down closes after the handshake, without an alert.
-		if c == nil || e != nil && !errors.Is(e, io.EOF) {
+		// Every service behind a store gate greets first.
+		if e != nil {
 			return fmt.Errorf("%s: %s is not served: %q %s", s.address, s.phase, line, outcome)
 		}
 	} else if line != "" || !remoteIdentityRefusal(e) {
