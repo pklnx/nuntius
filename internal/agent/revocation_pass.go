@@ -31,6 +31,7 @@ const (
 	// the edge is reported unhealthy.
 	kickOverdue = 5 * time.Minute
 
+	causeKickBlind   = "no greeting with the Nuntius marker for 5 minutes: the kicks are not confirmed"
 	causeKickName    = "a session username outside the address grammar"
 	causeKickKey     = "the doveadm API refuses the agent's key: revoked sessions stay open"
 	causeKickClose   = "the forced close for revoked sessions is not proven"
@@ -48,6 +49,9 @@ type kickMemory struct {
 	// is on the monotonic clock; an agent restart starts it again.
 	closing int64
 	since   time.Time
+	// blind is since when due kicks were sent without a greeting that has an
+	// S, so without a confirmation.
+	blind time.Time
 	// cause is why the last pass could not be confirmed, if that is reported
 	// at once. It stays until a pass is confirmed.
 	cause string
@@ -120,6 +124,7 @@ func (a *Agent) kickPass(ctx context.Context) error {
 	if closed {
 		// Every entry whose pass 1 ran is older than the close.
 		r.closed(0)
+		a.kicks.blind = time.Time{}
 	}
 	// A clock that was set back must not hold a pass or the report back.
 	r.ClosingSince, r.WaitingSince = min(r.ClosingSince, now.Unix()), min(r.WaitingSince, now.Unix())
@@ -175,7 +180,7 @@ func (a *Agent) kickPass(ctx context.Context) error {
 			a.kicks.closing, a.kicks.since = r.ClosingThrough, now
 		}
 	}
-	a.kicks.answered, a.kicks.cause = nil, ""
+	a.kicks.answered, a.kicks.cause, a.kicks.blind = nil, "", time.Time{}
 	return a.saveGroups(s, set, disk)
 }
 
@@ -294,13 +299,24 @@ func (a *Agent) endSessions(ctx context.Context, set []kick, due func(kick) (due
 		a.blockKicks(causeKickClose)
 		return kicksBlocked, nil
 	}
-	start, ok := p.currentStart(ctx)
-	if !ok {
-		return kicksRetry, nil
+	// Without a greeting that has an S the kicks are sent, but on every pass
+	// again: what they reached cannot be confirmed.
+	start, _ := p.currentStart(ctx)
+	if start != "" {
+		a.kicks.blind = time.Time{}
+	} else {
+		a.kicks.answered = nil
 	}
 	before, err := p.anvilNow(ctx, start)
 	if err != nil {
 		return kicksRetry, err
+	}
+	if start == "" && errors.Is(before.err, dovecotapi.ErrUnavailable) {
+		// Unreachable. If it has ended, it gets the whole time when it starts.
+		if socketGone(before.err) {
+			a.kicks.blind = time.Time{}
+		}
+		return kicksRetry, nil
 	}
 	sessions, whoErr := p.api.Who(ctx)
 	users, unknown := a.dueUsers(sessions, set, due)
@@ -322,6 +338,9 @@ func (a *Agent) endSessions(ctx context.Context, set []kick, due func(kick) (due
 		kicked += r.kicked
 		for _, name := range calls[i].users {
 			for _, d := range users[name] {
+				if start == "" {
+					continue
+				}
 				if a.kicks.answered == nil {
 					a.kicks.answered = map[dueKick]bool{}
 				}
@@ -383,7 +402,8 @@ type kickEvidence struct {
 
 // judgeKicks decides whether the kicks are confirmed. They are if everything
 // was answered, every name was valid and anvil is the one of the baseline.
-// Otherwise the pass is repeated, or edge Dovecot is closed.
+// Otherwise the pass is repeated, or edge Dovecot is closed. start is "" without
+// a greeting that has an S: that is a cause for a close after kickOverdue.
 func (a *Agent) judgeKicks(ctx context.Context, p *apply, start string, seen kickEvidence) (kickResult, error) {
 	answers := []struct {
 		what string
@@ -411,9 +431,21 @@ func (a *Agent) judgeKicks(ctx context.Context, p *apply, start string, seen kic
 	if cause == "" && seen.unknown {
 		cause = causeKickName
 	}
-	if p.rec.Phase != PhaseObserved {
-		// Another change of the set is open: only the Dovecot step may
-		// change the record, so there is no close now.
+	overdue := false
+	if now := a.now(); start == "" && !errors.Is(seen.after.err, dovecotapi.ErrUnavailable) {
+		if a.kicks.blind.IsZero() || now.Before(a.kicks.blind) {
+			a.kicks.blind = now
+		}
+		overdue = now.Sub(a.kicks.blind) >= kickOverdue
+		if overdue && cause == "" {
+			cause = causeKickBlind
+		}
+	}
+	if (p.rec.Phase != PhaseObserved || start == "") && !overdue {
+		// Dovecot may be starting, or another change of the set is open: only
+		// the Dovecot step may change the record then. So there is no close
+		// now. Without a greeting that step waits too, so an overdue pass
+		// closes in every phase.
 		if cause != "" {
 			a.blockKicks(cause)
 			return kicksBlocked, nil
@@ -431,39 +463,53 @@ func (a *Agent) judgeKicks(ctx context.Context, p *apply, start string, seen kic
 		return kicksRetry, nil // a stop could not be sent either
 	case cause != "":
 		return a.closeForKicks(ctx, p, start, cause)
-	case open:
+	case open || start == "":
 		return kicksRetry, nil
 	}
 	return kicksConfirmed, nil
 }
 
-// closeForKicks is the forced close of an observed set because a kick cannot be
-// confirmed. The restart of edge Dovecot ends every session.
+// closeForKicks is the forced close because a kick cannot be confirmed. The
+// restart of edge Dovecot ends every session. While another change of the set is
+// open, the pointer names the new set already; without a set loaded before, or
+// before that pointer is written, there is nothing to close.
 func (a *Agent) closeForKicks(ctx context.Context, p *apply, start, cause string) (kickResult, error) {
+	observed := p.rec.Phase == PhaseObserved
+	if !observed && (p.rec.Previous == 0 || p.rec.Phase == PhaseSetWritten) {
+		a.blockKicks(cause)
+		return kicksBlocked, nil
+	}
 	d := p.closeGate(decision{act: actClose, start: start, cause: cause})
 	if d.act == actClose {
-		if p.rec.Start != start {
+		if start != "" && p.rec.Start != start {
 			// An earlier restart must not count as the proof of this close.
-			p.rec.Start, p.rec.AnvilPID = start, 0
+			p.seeStart(start)
+			p.rec.AnvilPID = 0
 		}
-		if err := p.closeLoaded(ctx, d); err != nil {
+		closing := p.closeLoaded
+		if !observed {
+			closing = p.forcedClose
+		}
+		if err := closing(ctx, d); err != nil {
 			return kicksRetry, err
 		}
-		if p.ended {
+		switch {
+		case p.ended:
 			return kicksClosed, nil
-		}
-		if p.rec.Phase == PhaseCloseSent {
-			cause = causeKickClose
-		} else if p.mem.status.Cause == causeCloseRefused {
+		case p.rec.Phase == PhaseCloseSent:
+			d.cause = causeKickClose
+		case p.noEffect:
+			d.cause = causeCloseNoEffect
+		case p.mem.status.Cause == causeCloseRefused:
 			d.act = actRefused
-		} else {
+		default:
 			return kicksRetry, nil // Dovecot is starting or unreachable: no stop was sent
 		}
 	}
 	if d.act == actRefused {
-		cause = causeCloseRefused
+		d.cause = causeCloseRefused
 	}
-	a.blockKicks(cause)
+	a.blockKicks(d.cause)
 	return kicksBlocked, nil
 }
 
@@ -485,7 +531,7 @@ func (p *apply) anvilNow(ctx context.Context, start string) (procState, error) {
 		return p.processes(ctx, start)
 	}
 	st := p.askProcesses(ctx)
-	st.restarted = st.err == nil && (start != p.rec.Start || st.anvil != p.rec.AnvilPID)
+	st.restarted = st.err == nil && start != "" && (start != p.rec.Start || st.anvil != p.rec.AnvilPID)
 	return st, nil
 }
 

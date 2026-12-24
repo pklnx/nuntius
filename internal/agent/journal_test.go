@@ -320,7 +320,7 @@ func TestJournalV2MembersMonotone(t *testing.T) {
 	defer j.Close()
 	s := j.State()
 	s.HighestGeneration = 8
-	s.Dovecot[EdgeDovecot] = DovecotProgress{Target: 8, Set: 2, SetSHA256: strings.Repeat("d", 64), Marker: strings.Repeat("1", 32), Start: strings.Repeat("2", 32), Previous: 1, PreviousMarker: strings.Repeat("3", 32), AnvilPID: 6, ReloadPIDs: []int{41, 42}, CloseAt: 1765800000, Phase: PhaseReloadSent}
+	s.Dovecot[EdgeDovecot] = DovecotProgress{Target: 8, Set: 2, SetSHA256: strings.Repeat("d", 64), Marker: strings.Repeat("1", 32), Start: strings.Repeat("2", 32), Previous: 1, PreviousMarker: strings.Repeat("3", 32), AnvilPID: 6, ReloadPIDs: []int{41, 42}, CloseLog: CloseLog{CloseAt: 1765800000, CloseCount: 2, CloseStart: strings.Repeat("4", 32), CloseOpen: true}, Phase: PhaseReloadSent}
 	s.Floors["edge-dovecot/dovecot"] = Floor{Written: 8, Applied: 7, Counter: 4, SHA256: strings.Repeat("e", 64)}
 	s.Floors["edge/postfix"] = Floor{Written: 8, Counter: 2, SHA256: strings.Repeat("e", 64)}
 	s.Revocation = &Revocation{Baseline: strings.Repeat("f", 64), Target: strings.Repeat("b", 64), TargetGeneration: 8, KickSet: strings.Repeat("a", 64), PreviousKickSet: strings.Repeat("9", 64), Pass1Through: 6, ClosingThrough: 5, ClosingSince: 1766500000, DoneThrough: 3, WaitingSince: 1766500100}
@@ -336,7 +336,7 @@ func TestJournalV2MembersMonotone(t *testing.T) {
 	if !reflect.DeepEqual(got.Dovecot[EdgeDovecot], s.Dovecot[EdgeDovecot]) || got.Floors["edge-dovecot/dovecot"] != s.Floors["edge-dovecot/dovecot"] || *got.Revocation != *s.Revocation {
 		t.Fatalf("v2 members lost: %+v", got)
 	}
-	for _, kind := range []string{"floor-written", "floor-applied", "floor-counter", "floor-same-counter-digest", "floor-removed", "floor-name", "floor-watcher-applied", "floor-non-watcher-null", "floor-above-highest", "dovecot-volume", "dovecot-phase", "dovecot-marker", "dovecot-start", "dovecot-previous", "dovecot-failed-is-target", "dovecot-failed-marker", "dovecot-anvil", "dovecot-reload-pids", "dovecot-reload-pid-zero", "dovecot-close-at", "dovecot-close-without-time", "dovecot-close-without-previous", "dovecot-target", "revocation-digest", "revocation-unknown-target", "revocation-target-generation-zero", "revocation-target-generation-above-highest", "revocation-target-generation-lower", "revocation-previous-set-when-closed", "revocation-pass1-above-target", "revocation-closing-above-pass1", "revocation-done-above-closing", "revocation-done-negative", "revocation-closing-without-time", "revocation-time-without-closing", "revocation-waiting-negative"} {
+	for _, kind := range []string{"floor-written", "floor-applied", "floor-counter", "floor-same-counter-digest", "floor-removed", "floor-name", "floor-watcher-applied", "floor-non-watcher-null", "floor-above-highest", "dovecot-volume", "dovecot-phase", "dovecot-marker", "dovecot-start", "dovecot-previous", "dovecot-failed-is-target", "dovecot-failed-marker", "dovecot-anvil", "dovecot-reload-pids", "dovecot-reload-pid-zero", "dovecot-close-at", "dovecot-close-without-time", "dovecot-close-count", "dovecot-close-count-without-time", "dovecot-close-start", "dovecot-close-not-open", "dovecot-close-without-previous", "dovecot-target", "revocation-digest", "revocation-unknown-target", "revocation-target-generation-zero", "revocation-target-generation-above-highest", "revocation-target-generation-lower", "revocation-previous-set-when-closed", "revocation-pass1-above-target", "revocation-closing-above-pass1", "revocation-done-above-closing", "revocation-done-negative", "revocation-closing-without-time", "revocation-time-without-closing", "revocation-waiting-negative"} {
 		t.Run(kind, func(t *testing.T) {
 			s := j.State()
 			f := s.Floors["edge-dovecot/dovecot"]
@@ -388,6 +388,14 @@ func TestJournalV2MembersMonotone(t *testing.T) {
 				d.CloseAt = -1
 			case "dovecot-close-without-time":
 				d.Phase, d.CloseAt = PhaseCloseSent, 0
+			case "dovecot-close-count":
+				d.CloseCount = -1
+			case "dovecot-close-count-without-time":
+				d.CloseLog = CloseLog{CloseCount: 1}
+			case "dovecot-close-start":
+				d.CloseStart = "x"
+			case "dovecot-close-not-open":
+				d.Phase, d.CloseOpen = PhaseCloseSent, false
 			case "dovecot-close-without-previous":
 				d.Phase, d.Previous, d.PreviousMarker = PhaseCloseSent, 0, ""
 			case "dovecot-target":
@@ -494,6 +502,42 @@ func TestJournalPublished(t *testing.T) {
 			t.Fatalf("the default was not saved: %s", saved)
 		}
 	})
+}
+
+// TestJournalBeforeCloseCount: a journal without the fields of the bound opens.
+// An open forced close in it counts as the first one. Counter-proof row: no
+// default on decode fails close_sent.
+func TestJournalBeforeCloseCount(t *testing.T) {
+	for _, phase := range []string{PhaseObserved, PhaseCloseSent} {
+		t.Run(phase, func(t *testing.T) {
+			p := journalDir(t)
+			j, e := OpenJournal(p, strings.Repeat("ab", 16), 2)
+			must(t, e)
+			s := j.State()
+			s.HighestGeneration = 8
+			held := DovecotProgress{Target: 8, Set: 2, SetSHA256: strings.Repeat("d", 64), Marker: strings.Repeat("1", 32), Previous: 1, PreviousMarker: strings.Repeat("3", 32), CloseLog: CloseLog{CloseAt: 1765800000, CloseCount: 1, CloseOpen: true}, Phase: phase}
+			s.Dovecot[EdgeDovecot] = held
+			must(t, j.Update(s))
+			_ = j.Close()
+			path := filepath.Join(p, "journal.json")
+			raw, e := os.ReadFile(path)
+			must(t, e)
+			old := bytes.ReplaceAll(raw, []byte(`,"close_count":1,"close_open":true`), nil)
+			if bytes.Equal(old, raw) {
+				t.Fatal("no fields to strip")
+			}
+			must(t, os.WriteFile(path, old, 0o600))
+			j, e = OpenJournal(p, strings.Repeat("ab", 16), 2)
+			must(t, e)
+			defer j.Close()
+			if phase == PhaseObserved {
+				held.CloseLog = CloseLog{CloseAt: held.CloseAt}
+			}
+			if got := j.State().Dovecot[EdgeDovecot]; !reflect.DeepEqual(got, held) {
+				t.Fatalf("got %+v, want %+v", got, held)
+			}
+		})
+	}
 }
 
 // TestFloorNext: the row after an evidence row never goes down and never

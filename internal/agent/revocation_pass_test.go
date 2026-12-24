@@ -837,7 +837,14 @@ func randomKicks(t *testing.T, seed uint64) {
 		old     map[string]string // accepted before the served G, by this Dovecot
 		stopped int
 		oldEnd  time.Time // until when such a login may still connect
+		closes  closeBound
 	)
+	d.newS = seed%2 == 0
+	d.afterCall = func(call string) {
+		if call == "stop" && d.stopErr == nil && !closes.add(w.now) {
+			t.Errorf("too many forced closes: %v; trace %v", closes, trace)
+		}
+	}
 	fail := func(format string, args ...any) {
 		t.Helper()
 		t.Fatalf("%s; trace %v\n%s", fmt.Sprintf(format, args...), trace, w.logs.b.String())
@@ -901,7 +908,7 @@ func randomKicks(t *testing.T, seed uint64) {
 		if d.stops > 0 && !all {
 			fail("a forced close without a cause")
 		}
-		if d.stops != stopped {
+		if d.stops != stopped && !d.stopLost && d.stopErr == nil {
 			old, stopped = nil, d.stops // no login in progress survives a stop
 		}
 		w.now = w.now.Add(5 * time.Second)
@@ -912,7 +919,7 @@ func randomKicks(t *testing.T, seed uint64) {
 	}
 	refused := &dovecotapi.CommandError{Type: "unknownMethod"}
 	stops := append([]string{"edge-dovecot/revocation-kicked", "edge-replica/kicks-passed", "edge-dovecot/close_sent", "edge-dovecot/close-pointer", "edge-dovecot/stop-sent"}, replicaSteps...)
-	events := []string{"change", "change", "change", "G", "stop", "stop", "agent restart", "edge", "edge", "edge", "late login", "late login", "time", "time", "wipe", "restore", "set lost", "unavailable", "refused", "answers", "answers", "anvil", "dovecot"}
+	events := []string{"change", "change", "change", "G", "stop", "stop", "agent restart", "edge", "edge", "edge", "late login", "late login", "time", "time", "wipe", "restore", "set lost", "unavailable", "refused", "answers", "answers", "anvil", "dovecot", "minutes", "no greeting", "no greeting", "greeting", "stop lost"}
 	for range 70 {
 		event := events[r.IntN(len(events))]
 		trace = append(trace, event)
@@ -962,6 +969,15 @@ func randomKicks(t *testing.T, seed uint64) {
 			}
 			all = true
 			*[]*error{&d.whoErr, &d.procErr, &d.kickErr, &d.stopErr}[r.IntN(4)] = refused
+		case "minutes":
+			w.now = w.now.Add(time.Duration(5+r.IntN(30)) * time.Minute)
+		case "no greeting":
+			all = true
+			d.greetErr = []error{dovecotapi.ErrUnavailable, dovecotapi.ErrProtocol}[r.IntN(2)]
+		case "greeting":
+			d.greetErr = nil
+		case "stop lost":
+			d.stopLost, d.outage = r.IntN(2) == 0, r.IntN(3)
 		case "answers":
 			d.whoErr, d.procErr, d.kickErr, d.stopErr = nil, nil, nil, nil
 		case "anvil":
@@ -971,6 +987,7 @@ func randomKicks(t *testing.T, seed uint64) {
 			all = true
 			d.RestartAnvil()
 		case "dovecot":
+			closes = nil
 			d.Start()
 			old = nil
 		}
@@ -978,7 +995,7 @@ func randomKicks(t *testing.T, seed uint64) {
 		reconnect()
 	}
 	w.crashAt = ""
-	d.whoErr, d.procErr, d.kickErr, d.stopErr = nil, nil, nil, nil
+	d.whoErr, d.procErr, d.kickErr, d.stopErr, d.greetErr, d.stopLost = nil, nil, nil, nil, nil, false
 	w.now = w.now.Add(closeRetry) // a refused stop is tried again after that
 	reconnect()
 	change()

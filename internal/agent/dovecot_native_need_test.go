@@ -158,14 +158,14 @@ func (n *native) needPhase(phase string) {
 		n.killAnvil()
 	case "close-resume":
 		n.revoke(point + "-a")
-		// The next step is a minute after the stop, so a stop that is due
-		// again is sent in it.
+		// A stop that was never sent is judged to have had no effect; the
+		// next step is another minute later and closes again.
 		n.until("the forced close is proven", func() bool {
 			if _, err := n.a.greeting(context.Background(), EdgeDovecot); err != nil {
 				return false // still down
 			}
 			must(t, n.step(EdgeDovecot, point+"-b"))
-			return n.rec(EdgeDovecot).Phase == PhaseObserved
+			return n.a.DovecotStatus(EdgeDovecot).Code == DovecotApplied
 		})
 		n.observed(EdgeDovecot, 0)
 		stops := 0
@@ -285,6 +285,11 @@ func (n *native) close() {
 	n.observed(EdgeDovecot, 0)
 	if st := n.a.DovecotStatus(EdgeDovecot); !st.Healthy {
 		t.Fatalf("not healthy after the close: %+v", st)
+	}
+	// The proof that needs no new S: the API socket refuses or is gone while
+	// the container restarts.
+	if r := n.rec(EdgeDovecot); r.CloseAt == 0 || n.a.dovecot[EdgeDovecot].closeDown != r.CloseAt {
+		t.Fatalf("no outage of the API socket seen: %+v", r)
 	}
 	n.reloads(1)
 	for i, s := range sessions {
