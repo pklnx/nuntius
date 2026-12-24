@@ -40,6 +40,22 @@ func TestRequireDatabaseURL(t *testing.T) {
 	}
 }
 
+func TestACMEResolverAddress(t *testing.T) {
+	if a, err := Load(env(nil)).ACMEResolverAddress(); err != nil || a.IsValid() {
+		t.Errorf("unset: %v, %v, want no address", a, err)
+	}
+	for _, ip := range []string{"172.29.1.53", "fd7c:3b9e:5a21:1::53"} {
+		if a, err := Load(env(map[string]string{EnvACMEResolver: ip})).ACMEResolverAddress(); err != nil || a.String() != ip {
+			t.Errorf("%s: %v, %v", ip, a, err)
+		}
+	}
+	for _, bad := range []string{"dns.example.test", "172.29.1.53:53", " 172.29.1.53"} {
+		if a, err := Load(env(map[string]string{EnvACMEResolver: bad})).ACMEResolverAddress(); err == nil || !strings.Contains(err.Error(), EnvACMEResolver) {
+			t.Errorf("%q: %v, %v, want an error naming the variable", bad, a, err)
+		}
+	}
+}
+
 func TestCheckListen(t *testing.T) {
 	for _, ok := range []string{"127.0.0.1:8080", ":8080", "[::1]:0", "localhost:65535"} {
 		if err := CheckListen(ok); err != nil {

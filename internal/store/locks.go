@@ -32,6 +32,8 @@ import (
 //     it shared) before the hash lock, never the reverse.
 //   - The hash lock is a leaf: WithHashLock's fn does no database work,
 //     and nothing is held while a caller waits for it.
+//   - LockClassTLSWorker (the ACME worker, session-level, only ever tried and
+//     never waited for) before LockClassDesiredState.
 //   - LockClassDesiredState before every source/business row and CRL lock.
 //     Bootstrap may precede it; hashing never overlaps it.
 //   - Placement, then names or addresses (T1, T5), then the servers row
@@ -51,6 +53,8 @@ import (
 const (
 	// LockClassDesiredState serializes source writers and publication.
 	LockClassDesiredState int32 = 9801
+	// LockClassTLSWorker lets one ACME worker run at a time (pklnx/nuntius#98).
+	LockClassTLSWorker int32 = 9802
 	// LockClassNames serializes inserts of one domain or alias domain
 	// name (T1); the key is hashtext(name).
 	LockClassNames int32 = 950201

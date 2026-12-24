@@ -127,6 +127,9 @@ type Config struct {
 	LockTimeout time.Duration
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// Issuer reaches the ACME issuer; nil means that this process has no way to
+	// it. Only ConfigureTLS uses it.
+	Issuer TLSIssuer
 
 	// Test seams, set only by this package's own tests (the _test.go
 	// files of package secrets).

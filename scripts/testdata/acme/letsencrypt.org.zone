@@ -1,0 +1,58 @@
+; File written on Thu Dec 24 01:14:49 2026
+; dnssec-signzone version 9.20.30-1~deb13u1-Debian
+letsencrypt.org.	300	IN SOA	ns.example.net. hostmaster.example.net. (
+					1          ; serial
+					3600       ; refresh (1 hour)
+					600        ; retry (10 minutes)
+					86400      ; expire (1 day)
+					300        ; minimum (5 minutes)
+					)
+			300	RRSIG	SOA 13 2 300 (
+					20361231000000 20261224001449 346 letsencrypt.org.
+					DebbS7ly1AAEBkBNtqQR/+nP4lNFNnSEgRJp
+					3Jx/lgwk/Kz/DtJRSabVbeipihQgeLD8Wrfk
+					jHZ9gQ8ILkFYJw== )
+			300	NS	ns.example.net.
+			300	RRSIG	NS 13 2 300 (
+					20361231000000 20261224001449 346 letsencrypt.org.
+					vR43HLmBSdb4h7YHJE//MEky4WLjfCmnbC0f
+					ynJjpx5q9HGkccflPKgKHNvE7aaeqwiKDSkp
+					e4zUNoJOjqm6ew== )
+			300	NSEC	acme-v02.api.letsencrypt.org. NS SOA RRSIG NSEC DNSKEY
+			300	RRSIG	NSEC 13 2 300 (
+					20361231000000 20261224001449 346 letsencrypt.org.
+					jx4kImwsp/OkdN5JWUX2wGI+ypzHqntJsaaI
+					2kb/hWherI/D6YbTieSHVf9VqeFuV+Ta7xHK
+					/2Es5vzpTrsJzQ== )
+			300	DNSKEY	256 3 13 (
+					dVzPlt520L+bn/z0OoMndxClsYQlJG0j4yud
+					IGoU4PA3siriu2jGk/4184q/bq3zJPDGZABl
+					nvqayu2Q5tSxNw==
+					) ; ZSK; alg = ECDSAP256SHA256 ; key id = 346
+			300	DNSKEY	257 3 13 (
+					RX/52IhZ6Ig5+yzCW/BW+G/dtma7YwI3DO3c
+					t8sEH0nzVDrmtBzp22iH4wE21tU65nQH1xdB
+					eE/O/gWMllxLCA==
+					) ; KSK; alg = ECDSAP256SHA256 ; key id = 56666
+			300	RRSIG	DNSKEY 13 2 300 (
+					20361231000000 20261224001449 346 letsencrypt.org.
+					r+wVzbqG7MJVfb4WfjppBwX6P3fMVU6AGvrD
+					Qvhl96ghelW8oq4HKeQN29pFbLEes3xA4bB3
+					cmIgVKoMX4FefA== )
+			300	RRSIG	DNSKEY 13 2 300 (
+					20361231000000 20261224001449 56666 letsencrypt.org.
+					8WJwS5Wg6XOd9wy5Ti7u7ObzoL4RDraxTo2k
+					qAAm4DYMj6dpZP1WUpXEdDTgh867oug69+Px
+					LRRPFWyBCwgMTA== )
+acme-v02.api.letsencrypt.org. 300 IN CNAME front.example.net.
+			300	RRSIG	CNAME 13 4 300 (
+					20361231000000 20261224001449 346 letsencrypt.org.
+					asiqdB8AFFQE3VvZuJB6kZDSwsOASGd+MfyK
+					YxoirzfhHK/VlbhaZR5/CPxXFBx3D4Vi0Qc9
+					AYb86fIVEfHTuw== )
+			300	NSEC	letsencrypt.org. CNAME RRSIG NSEC
+			300	RRSIG	NSEC 13 4 300 (
+					20361231000000 20261224001449 346 letsencrypt.org.
+					Gjk/aXW1isS9qJd7uwxOqQF7/JMfDeq0uB9R
+					L/sRCrH+09TyyefVxmRq96M4b+YtiHd7WxY9
+					0zfc6SY3HdMKGg== )

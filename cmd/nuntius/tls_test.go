@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,8 +50,9 @@ func TestTLSActualCLI(t *testing.T) {
 	}
 	t.Setenv(config.EnvDatabaseURL, u)
 	t.Setenv(config.EnvKEKFile, kek)
+	var o options
 	run := func(args ...string) (string, error) {
-		cmd := newRootCmd(options{})
+		cmd := newRootCmd(o)
 		var b bytes.Buffer
 		cmd.SetOut(&b)
 		cmd.SetErr(&b)
@@ -57,8 +60,15 @@ func TestTLSActualCLI(t *testing.T) {
 		e := cmd.ExecuteContext(ctx)
 		return b.String(), e
 	}
-	if _, e := run("tls", "configure", "--dns-name", "mail.example.org", "--edge", "101", "--agree-terms"); !errors.Is(e, secrets.ErrTermsUnavailable) {
-		t.Fatal("unavailable terms", e)
+	acme := []string{"tls", "configure", "--dns-name", "mail.example.org", "--edge", "101", "--agree-terms", cliIssuerTerms}
+	if _, e := run(acme...); !errors.Is(e, secrets.ErrNoTLSIssuer) {
+		t.Fatal("ACME without the resolver variable", e)
+	}
+	if _, e := run("tls", "terms"); !errors.Is(e, secrets.ErrNoTLSIssuer) {
+		t.Fatal("terms without the resolver variable", e)
+	}
+	if _, e := run("tls", "status", "--check"); !errors.Is(e, secrets.ErrTLSUnhealthy) {
+		t.Fatal("no certificate passes the check", e)
 	}
 	if _, e := run("tls", "configure", "--dns-name", "mail.example.org", "--edge", "101", "--mode", "imported"); e != nil {
 		t.Fatal(e)
@@ -86,7 +96,7 @@ func TestTLSActualCLI(t *testing.T) {
 	if _, e := run(append(replace, "--drop-edge", "101")...); e != nil {
 		t.Fatal(e)
 	}
-	if out, e := run("tls", "status"); e != nil || !strings.Contains(out, "\nedges [102]\ndropped_edges [101]\n") {
+	if out, e := run("tls", "status", "--check"); e != nil || !strings.Contains(out, "\nedges [102]\ndropped_edges [101]\n") {
 		t.Fatal("drop not in the status", e, out)
 	}
 	if _, e := run("tls", "import", "--bundle-file", file, "extra"); e == nil {
@@ -95,10 +105,82 @@ func TestTLSActualCLI(t *testing.T) {
 	if _, e := run("tls", "configure", "--directory-url", "https://invalid.example.org"); e == nil {
 		t.Fatal("arbitrary endpoint")
 	}
+	if _, e := run("tls", "renew"); !errors.Is(e, secrets.ErrTLSNotACME) {
+		t.Fatal("renewal of an imported certificate", e)
+	}
+	o.tlsIssuer = cliIssuer{}
+	if out, e := run("tls", "terms"); e != nil || out != cliIssuerTerms+"\n" {
+		t.Fatal("terms", e, out)
+	}
+	acme[5] = "102"
+	if _, e := run(acme[:6]...); !errors.Is(e, secrets.ErrTLSTerms) {
+		t.Fatal("configured without agreement", e)
+	}
+	if _, e := run(append(acme, "--contact-email", "postmaster@example.test")...); e != nil {
+		t.Fatal(e)
+	}
+	for _, args := range [][]string{{"tls", "renew"}, {"tls", "renew", "--new-key"}} {
+		if _, e := run(args...); e != nil {
+			t.Fatal(args, e)
+		}
+	}
+	if out, e := run("tls", "status"); e != nil || !strings.Contains(out, "\norder staged\n") || !strings.Contains(out, "\nterms_url "+cliIssuerTerms+"\n") {
+		t.Fatal("ACME status", e, out)
+	}
+}
+
+const cliIssuerTerms = "https://terms.example.test/v1"
+
+// cliIssuer is the part of the issuer that commands use.
+type cliIssuer struct{ secrets.TLSIssuer }
+
+func (cliIssuer) Terms(context.Context) (string, error) { return cliIssuerTerms, nil }
+func (cliIssuer) Register(context.Context, *ecdsa.PrivateKey, string, string) (string, error) {
+	return "https://acme-v02.api.letsencrypt.org/acme/acct/1", nil
+}
+
+// Without the resolver variable no ACME worker starts; the template does not set
+// it. A value that is no address stops serve instead of leaving ACME off.
+func TestServeStartsTheACMEWorker(t *testing.T) {
+	t.Setenv(config.EnvDatabaseURL, storetest.NewUnmigrated(t))
+	t.Setenv(config.EnvKEKFile, filepath.Join(t.TempDir(), "kek"))
+	for _, resolver := range []string{"", "192.0.2.53"} {
+		t.Setenv(config.EnvACMEResolver, resolver)
+		_, stop, log := startServeLog(t)
+		if got := strings.Contains(log.String(), "ACME worker started"); got != (resolver != "") {
+			t.Errorf("resolver %q: worker started: %t", resolver, got)
+		}
+		if e := stop(); e != nil {
+			t.Fatal(e)
+		}
+	}
+	t.Setenv(config.EnvACMEResolver, "control-unbound")
+	cmd := newRootCmd(options{})
+	cmd.SetArgs([]string{"serve"})
+	cmd.SetErr(io.Discard)
+	if e := cmd.ExecuteContext(t.Context()); e == nil || !strings.Contains(e.Error(), config.EnvACMEResolver) {
+		t.Fatal("a name was taken as the resolver", e)
+	}
 }
 
 // serve raises T once for a new formula of the content ID, before any edge can
 // ask: here the profile is one that migration 00008 found.
+// ACME stays off in the template until pklnx/nuntius#102 gives it a way out, and
+// nothing replaces the roots that the image trusts.
+func TestTemplateLeavesACMEOff(t *testing.T) {
+	for _, file := range []string{"../../docker-compose.yml", "../../.env.example"} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, forbidden := range []string{config.EnvACMEResolver, "/etc/ssl", "SSL_CERT"} {
+			if strings.Contains(string(b), forbidden) {
+				t.Errorf("%s contains %s", file, forbidden)
+			}
+		}
+	}
+}
+
 func TestServeAlignsTLSContent(t *testing.T) {
 	dbURL := storetest.NewUnmigrated(t)
 	t.Setenv(config.EnvDatabaseURL, dbURL)
