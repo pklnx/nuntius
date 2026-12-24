@@ -42,7 +42,7 @@ func (n *native) publicPhase(phase string) bool {
 		n.publicStep("public", one)
 		n.observed(EdgeDovecot, 0)
 		n.reloads(1)
-		n.tlsSession("one@example.test", one).logout()
+		n.tlsSession("a@example.test", one).logout()
 	case "public":
 		n.publicRenewal()
 	case "public-close":
