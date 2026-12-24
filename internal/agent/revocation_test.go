@@ -226,6 +226,7 @@ func TestTwoStops(t *testing.T) {
 	for i, first := range replicaSteps {
 		for j, second := range replicaSteps {
 			t.Run(first+" "+second, func(t *testing.T) {
+				t.Parallel()
 				w := revocationWorld(t)
 				w.revoke(3)
 				w.next()
@@ -526,13 +527,7 @@ func TestKickSetLost(t *testing.T) {
 				w.pass0(ErrNotReady)
 				w.wantClosed(name)
 				got := w.kicks()
-				// After a stop before the file was written, the entry has the
-				// record's newer G.
-				wantEvery := []int64{3}
-				if at == replicaSteps[0] {
-					wantEvery = []int64{4}
-				}
-				if !slices.Equal(got["every"], wantEvery) || at != replicaSteps[0] && !slices.Equal(got["c"], []int64{4}) {
+				if !slices.Equal(got["every"], []int64{3}) || !slices.Equal(got["c"], []int64{4}) {
 					t.Fatalf("kicks %v", got)
 				}
 				if r := w.record(); r.group(1) != kicksWaiting || r.ClosingSince != 0 {

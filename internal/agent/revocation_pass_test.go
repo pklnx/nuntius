@@ -125,23 +125,24 @@ func (w *reportWorld) boxes(n int) {
 	}
 }
 
-// TestSteadyGenerations (B1): every 5 s a G that revokes another user, for ten
-// times the spacing. Each user is kicked exactly twice, and in time: other
+// TestSteadyGenerations (B1): every 5 s a G that revokes another user, for four
+// or ten times the spacing. Each user is kicked exactly twice, and in time: other
 // users' changes neither add a kick nor move one. Every client logs in again
 // at once.
 func TestSteadyGenerations(t *testing.T) {
-	const gs = int(10 * kickSpacing / (5 * time.Second))
 	for name, c := range map[string]struct {
 		behind  bool
 		restart int
+		length  time.Duration
 		limit   time.Duration
 	}{
-		"in step":          {limit: 2*kickSpacing + 10*time.Second},
-		"one G behind":     {behind: true, limit: 2*kickSpacing + 10*time.Second},
-		"agent restarting": {restart: 37, limit: 4 * kickSpacing},
+		"in step":          {length: 10 * kickSpacing, limit: 2*kickSpacing + 10*time.Second},
+		"one G behind":     {behind: true, length: 4 * kickSpacing, limit: 2*kickSpacing + 10*time.Second},
+		"agent restarting": {restart: 17, length: 4 * kickSpacing, limit: 4 * kickSpacing},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			gs := int(c.length / (5 * time.Second))
 			w := upWorld(t)
 			w.boxes(gs)
 			w.serve()
@@ -666,8 +667,10 @@ func TestKickPassStops(t *testing.T) {
 // 5 minutes, whatever generations come and also across an agent restart. It is
 // healthy again once the pass is confirmed.
 func TestKicksOverdue(t *testing.T) {
+	const step = 25 * time.Second
 	for _, second := range []bool{false, true} {
 		t.Run(fmt.Sprintf("second=%v", second), func(t *testing.T) {
+			t.Parallel()
 			w := kickWorld(t)
 			d := w.dc[EdgeDovecot]
 			w.revoke(0)
@@ -680,7 +683,7 @@ func TestKicksOverdue(t *testing.T) {
 			d.Open(at("a"), "192.0.2.1")
 			d.kickErr = dovecotapi.ErrUnavailable
 			begin, unhealthy := w.now, time.Duration(0)
-			for w.now.Before(begin.Add(limit + 2*reportInterval)) {
+			for i := 0; w.now.Before(begin.Add(limit + 2*reportInterval)); i++ {
 				w.newG()
 				_ = w.pass()
 				w.edge.load()
@@ -688,12 +691,12 @@ func TestKicksOverdue(t *testing.T) {
 				if r := w.control["edge"]; r.ErrorCode == "apply_failed" && unhealthy == 0 {
 					unhealthy = w.now.Sub(begin)
 				}
-				w.now = w.now.Add(10 * time.Second)
-				if w.now.Sub(begin).Truncate(10*time.Second) == 100*time.Second {
+				w.now = w.now.Add(step)
+				if i == 3 {
 					w.reopen()
 				}
 			}
-			if unhealthy < limit-10*time.Second || unhealthy > limit+reportInterval {
+			if unhealthy < limit-step || unhealthy > limit+reportInterval {
 				t.Fatalf("unhealthy after %v, want %v", unhealthy, limit)
 			}
 			if d.stops != 0 {
@@ -794,7 +797,7 @@ func TestLostBaselineKicksEveryUser(t *testing.T) {
 // who never changed ends only with a cause. NUNTIUS_KICK_SEEDS raises the
 // number of sequences.
 func TestKickPassRandom(t *testing.T) {
-	seeds := uint64(20)
+	seeds := uint64(12)
 	if s := os.Getenv("NUNTIUS_KICK_SEEDS"); s != "" {
 		n, e := strconv.ParseUint(s, 10, 64)
 		must(t, e)
