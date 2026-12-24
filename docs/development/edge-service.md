@@ -554,13 +554,15 @@ signal any uid 1000 process, anvil itself included; the master restarts
 it, but a restarted anvil has an empty `who` and sessions open across it
 can no longer be kicked until they end. So a kick is best effort. The forced
 close does not depend on login processes: doveadm `stop` ends the container,
-and its restart policy starts it again (pklnx/nuntius#40). Today only a need
-reload of edge Dovecot's own certificate set can use it; mailbox revocations
-that must hold are planned to use it unconditionally and do not yet. With `stop` in the edge allowlist, the API key and the
+and its restart policy starts it again (pklnx/nuntius#40). The agent uses it when
+it cannot confirm a kick: for a need reload of edge Dovecot's own certificate set
+and for a mailbox revocation (pklnx/nuntius#42). A kick that a compromised login
+process only claims to have done looks confirmed. With `stop` in the edge allowlist, the API key and the
 doveadm socket's group together mean "restart edge Dovecot". The bounds: only
 the agent holds both; the store's allowlist has no `stop`; the agent closes
 at most once per 60 s, only for a need reload whose old generation it cannot
-identify or kick, and logs every close at ERROR. Known and unchanged by pklnx/nuntius#49: each login
+identify or kick or a revocation whose kicks it cannot confirm, and logs every
+close at ERROR. Known and unchanged by pklnx/nuntius#49: each login
 process's anvil connection (`LOOKUP` tells whether a user has sessions),
 log pipe and status pipe to the root master, and LMTP on port 24 over
 edge-private (recipient enumeration, unfiltered delivery). Lateral paths stay from the login chroot to
