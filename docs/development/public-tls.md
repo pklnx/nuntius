@@ -1,9 +1,11 @@
 # Public mail TLS state
 
-Control keeps the certificate for mail TLS, takes imports from the operator and
-answers each edge what to do (pklnx/nuntius#6, part 1: pklnx/nuntius#97). There
-is no ACME worker yet, no part of the agent that asks, and no listener that uses
-the certificate; those are later parts of pklnx/nuntius#6.
+Control keeps the certificate for mail TLS, gets it from the ACME issuer or takes
+imports from the operator, and answers each edge what to do (pklnx/nuntius#6,
+part 1: pklnx/nuntius#97, part 2: pklnx/nuntius#98). The template does not switch
+the ACME worker on yet, no part of the agent asks, and no listener uses the
+certificate; those are later parts of pklnx/nuntius#6. How to operate it:
+[Public mail certificate](../operations/tls.md).
 
 ## Operator commands
 
@@ -32,21 +34,90 @@ locally. An omitted terminal root is allowed. Operators remain responsible for
 client trust and supplying needed intermediates; import installs no trust root
 and performs no AIA, OCSP, DNS or other network lookup.
 
-Import persists `mode=imported`; no scheduler may overwrite it. Explicit
-configuration reselects the requested mode, increments configuration revision
-and epoch, and cancels the superseded pending order. The old selected
+Import persists `mode=imported`; the worker never overwrites it. Explicit
+configuration reselects the requested mode and increments the configuration
+revision. Another mode or other names also raise the epoch and cancel the pending
+order. The old selected
 certificate stays and is still delivered, under its own names; status marks
 changed names as a pending replacement. Status includes public identity, expiry,
 schedule, T, the content ID and the edges' reports, never keys or raw upstream
 errors.
 
-ACME mode requires explicit terms agreement. The CLI has no trusted current terms
-of the issuer yet, so `tls configure --agree-terms` returns `current issuer terms
-metadata unavailable; ACME configuration refused` before any state mutation.
-There is no operator-controlled terms URL or directory URL and no automatic
-document fetching. The stored agreement is the URL and the time: the URL carries
-the document's version. It is display metadata and is independent of the future
-ACME transport's exact-origin network allowlist.
+ACME mode requires explicit terms agreement: `--agree-terms` must be exactly the
+URL that the issuer names now, else nothing changes. There is no
+operator-controlled directory URL, and nuntius never fetches the document. The
+stored agreement is the URL and the time: the URL carries the document's version.
+
+## The ACME client
+
+`internal/acmeclient` is the only code that talks to the issuer, Let's Encrypt. It
+uses `golang.org/x/crypto/acme` for the protocol and adds the bounds:
+
+- Every request goes to `https://acme-v02.api.letsencrypt.org`, port 443. The
+  transport refuses any other scheme, host, port or user info, whether it comes
+  from a redirect or from a URL in an answer. No proxy variable is read.
+- The name is asked only at `NUNTIUS_ACME_RESOLVER`, never at the system's resolver.
+- The roots come only from the image's `/etc/ssl/certs/ca-certificates.crt`, read
+  by path, so `SSL_CERT_FILE` and `SSL_CERT_DIR` add none. The minimum is TLS 1.2.
+- A request ends after 30 seconds and an answer after 1 MiB. Only a refused nonce
+  is repeated at once, at most three times. The worker decides about everything
+  else. `Retry-After` counts up to 24 hours.
+- An error gives a fixed code and the type of the problem document. Its free text
+  is neither stored nor logged.
+
+Without the variable `serve` starts no worker, and `tls terms` and
+`tls configure` in ACME mode refuse.
+
+## The ACME worker
+
+`serve` runs one worker on one database connection of its own. It holds the
+session lock 9802, which it only tries, so a second `serve` has no second worker.
+It looks at the state at least once a minute and does one step at a time. No
+transaction is open during a network call. Everything a step needs is stored
+before the step, so after a crash the worker goes on from `acme_order.status`:
+
+| Status | Stored | Next step |
+|---|---|---|
+| `staged` | Mail key, challenge key and the signed request (CSR) | Order the names |
+| `pending` | Order URL, later the challenge with its deadline | Deliver the challenge, wait for the edges, ask for the validation |
+| `processing` | All names are authorized | Send the stored request, again after a crash |
+| `valid` | The issuer has issued; `last_issued_at` | Download, check, select |
+
+The certificate that is active stays until the selection, which is one
+transaction. Every write of the worker compares mode, epoch and order with what
+it read: an import or a new configuration in between wins, and the worker's
+result is dropped.
+
+- **When**: a third of the lifetime before the end (half for less than ten days),
+  and up to a thirtieth earlier at random. At once without a valid certificate,
+  or when its names are not the configured ones.
+- **Issuance budget**: 56 hours lie between two certificates for the same names,
+  so at most 3 in 7 days, where Let's Encrypt allows 5. `tls renew` keeps it;
+  `tls renew --new-key` does not. A clock that was ahead cannot stretch it: a
+  time of issue in the future becomes now.
+- **Failures**: the waits are 1, 10 and 100 minutes and then 24 hours, plus up to a
+  tenth, or longer when the issuer asks for it. An order that the issuer has
+  closed or lost starts again as `staged` with the same keys.
+- **Edges**: the issuer may ask any edge, so all must report the challenge as
+  ready, for up to 10 minutes. If no certificate is valid, or less than a quarter
+  of its lifetime is left, the ready edges are enough, once in 24 hours.
+- **A refused chain** (it does not match the key, the names or a limit) is dropped
+  and downloaded again every hour. After the 56 hours a new order is allowed, so no
+  operator is needed. A chain that is not valid *yet* is kept until it is.
+- **Keys**: each certificate gets a new key. An order that ended without a
+  certificate leaves its key to the next one.
+- **Configuration**: `tls configure` clears the wait and the failures, so a
+  corrected configuration is tried at once. Other names or another mode also end
+  the open order and clear the due time; otherwise the order goes on.
+
+The contact address goes to the issuer once and is not stored. The worker and its
+client add no container and stay within `nuntius`'s limits; they hold a few keys
+and one answer of at most 1 MiB, one connection to the database and one to the
+issuer.
+
+`scripts/acme-test.sh` runs the production image against Pebble, Let's Encrypt's
+test server, on an internal network, and records every host and name that
+`nuntius` and its resolver contact. No test reaches Let's Encrypt.
 
 ## What control answers an edge
 

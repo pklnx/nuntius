@@ -41,6 +41,7 @@ make build   # bin/nuntius
 | `NUNTIUS_LISTEN` | `127.0.0.1:8080` | `serve` and `healthcheck`; flag `--listen` |
 | `NUNTIUS_LOG_LEVEL` | `info` | `serve` (`debug`, `info`, `warn`, `error`) |
 | `NUNTIUS_KEK_FILE` | `/var/lib/nuntius/kek/kek` | `serve`, `server`, `secrets`: the key-encryption key ([Control secrets](#control-secrets)); its `kek.new` lives next to it |
+| `NUNTIUS_ACME_RESOLVER` | none (ACME is off) | `serve`, `tls`: IP address of the validating resolver that knows the ACME issuer. Without it no worker starts and no command reaches the issuer ([Public mail TLS](public-tls.md#the-acme-client)) |
 | `NUNTIUS_CONTROL_GATE_DIR` | `/var/lib/nuntius/control-gate` | `serve`: the control gate's material ([The control gate's bundle](#the-control-gates-bundle)) |
 
 Commands: `serve` (migrate, create or load the [control
@@ -141,9 +142,10 @@ tokens (#96 part 2), with foreign keys to `servers`.
 
 ## Public mail TLS
 
-Local `tls configure`, `tls import` and `tls status` commands are documented in
-[Public mail TLS state](public-tls.md), with what control answers each edge.
-There is no ACME worker, no asking agent and no public mail listener yet.
+[Public mail TLS state](public-tls.md) describes the state, the ACME worker and what
+control answers each edge; [the operator page](../operations/tls.md) describes the
+`tls` commands. The template does not switch the worker on yet, and there is no
+asking agent and no public mail listener.
 
 ## Control secrets
 
