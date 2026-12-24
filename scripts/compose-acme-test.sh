@@ -1,7 +1,7 @@
 #!/bin/bash
 # Sourced by compose-test.sh: the ACME responder edge-acme in the template
 # (pklnx/nuntius#99), test 23. Needs compose-test.sh's config, project,
-# container, helper_image, check_listeners, want_listen, pass and fail. All
+# container, helper_image, check_listeners, want_listen, sudo, pass and fail. All
 # challenges and names are synthetic; nothing contacts a CA.
 #
 # 23  wildcard edge addresses (acme_refusals, before the template starts):
@@ -41,7 +41,7 @@ acme_health() {
 }
 
 acme_refusals() {
-	local wildcard rc out c state started since code logs
+	local wildcard rc out c state started since code logs socks
 	echo "---- test 23: edge-acme refuses wildcard edge addresses"
 	for wildcard in EDGE_IPV4=0.0.0.0 EDGE_IPV6=::; do
 		rc=0
@@ -55,15 +55,20 @@ acme_refusals() {
 			fail "test 23: $wildcard: up exited $rc, edge-acme is $state (started $started): $(tr '\n' ' ' <<<"$out" | tail -c 300)"
 		fi
 		if [ -n "$c" ]; then
-			since=$(date +%s)
-			docker start "$c" >/dev/null 2>&1 || true
-			code=$(timeout 60 docker events --since "$since" --filter "container=$c" --filter event=die \
+			since=$(date +%s) rc=0 code=""
+			out=$(docker start "$c" 2>&1) || rc=$?
+			# A start that failed gives no "die" event to wait for.
+			[ "$rc" != 0 ] || code=$(timeout 60 docker events --since "$since" --filter "container=$c" --filter event=die \
 				--format '{{index .Actor.Attributes "exitCode"}}' | head -n 1) || true
 			logs=$(docker logs "$c" 2>&1 || true)
 			if [ "$code" = 64 ] && [[ $logs == *"--published: "*"means every interface"* ]]; then
 				pass "test 23: $wildcard: a docker start of that edge-acme exits 64 on its own check"
 			else
-				fail "test 23: $wildcard: a docker start of that edge-acme gave exit '${code:-none within 60 s}': $(tr '\n' ' ' <<<"$logs" | tail -c 300)"
+				# The cause of pklnx/nuntius#117 is not proven: show the start's
+				# error, the container's state and the host's sockets on port 443.
+				state=$(docker inspect -f '{{json .State}}' "$c" 2>&1 || true)
+				socks=$($sudo ss -Htanp 'sport = :443' 2>&1 || true)
+				fail "test 23: $wildcard: a docker start of that edge-acme exited $rc ($(tr '\n' ' ' <<<"$out" | tail -c 600)), the container's exit: '${code:-none}', state: $state, sockets on port 443: [$(tr -s ' \n' ' ' <<<"$socks")], log: $(tr '\n' ' ' <<<"$logs" | tail -c 300)"
 			fi
 		fi
 		timeout 120 docker compose down --volumes --timeout 10 2>&1 | tail -n 3 || true

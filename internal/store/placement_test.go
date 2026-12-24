@@ -270,7 +270,7 @@ func TestPlacementTakesLock(t *testing.T) {
 		t.Errorf("%d mailboxes after the timeout", n)
 	}
 	release()
-	m, err := add(p.short, "new", "")
+	m, err := add(p.st, "new", "")
 	wantPlaced(t, "the add after the release", m, err, "store-a")
 }
 
