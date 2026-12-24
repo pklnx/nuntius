@@ -57,6 +57,11 @@ x-service: &service
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   restart: unless-stopped
+  # No core file: a crashed process would write its memory, with mail or keys
+  # in plain text, to a volume or to the host's disk. Docker's default is often
+  # unlimited.
+  ulimits:
+    core: 0
   # journald with the host's 30-day retention (architecture section 7);
   # NUNTIUS_LOG_DRIVER=local where the host has no journald.
   logging:
@@ -273,11 +278,13 @@ services:
       - edge-gate-pki:/var/lib/nuntius/edge-gate
       - edge-dovecot:/var/lib/nuntius/edge-dovecot
       - postfix-config:/var/lib/nuntius/postfix
+      - edge-acme:/var/lib/nuntius/edge-acme
       - store-gate-pki:/var/lib/nuntius/store-gate
       - store-dovecot:/var/lib/nuntius/store-dovecot
       # What it asks: status sockets, and doveadm of both Dovecots.
       - edge-status:/run/nuntius-edge-status:ro
       - edge-gate-status:/var/lib/nuntius/edge-gate-status:ro
+      - edge-acme-status:/run/nuntius-acme-status:ro
       - store-gate-status:/var/lib/nuntius/store-gate-status:ro
       - edge-dovecot-api:/run/nuntius/edge-dovecot-api
       - store-dovecot-api:/run/nuntius/store-dovecot-api
@@ -419,8 +426,7 @@ services:
     # refuses a wildcard however the container is started, like edge-postfix.
     command: ["acme-responder", "--listen", "${NUNTIUS_SUBNET4:-172.29}.3.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::20", "--published", "${EDGE_IPV4:-192.0.2.10},${EDGE_IPV6:-2001:db8::10}"]
     volumes:
-      # Read-only here; the agent's read-write mount comes with
-      # pklnx/nuntius#101.
+      # Read-only here; only the agent writes to it.
       - edge-acme:/var/lib/nuntius/edge-acme:ro
       - edge-acme-status:/run/nuntius-acme-status
     depends_on:
@@ -595,8 +601,11 @@ services:
     # Makes the per-start token S and starts Dovecot; the command must stay
     # (pklnx/nuntius#44).
     command: ["/usr/local/bin/nuntius-dovecot-start", "store"]
-    mem_limit: 512m
-    pids_limit: 256
+    # Both follow from the session limits in dovecot.conf (200 IMAP, 20 POP3,
+    # 20 LMTP) and the store gate's cap of 256 connections: one process each.
+    # Raise them together (architecture section 9).
+    mem_limit: 1g
+    pids_limit: 512
     configs:
       - source: store-dovecot
         target: /etc/dovecot/dovecot.conf

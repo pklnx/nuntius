@@ -84,8 +84,8 @@ gate_init() {
   c=$(container "$s")
   output=$(docker exec "$c" /usr/local/bin/nuntius healthcheck 2>&1) || return 1
   gate_log_wait "$c" 'waiting for material' || { docker logs --tail 100 "$c"; return 1; }
-  if docker logs "$c" 2>&1 | grep -q 'applied generation'; then fail "material precondition: $s was already provisioned"; return 1; fi
-  if [ "$s" = store-gate ] && socket_tables "$c" | grep -Eq ':(1BE7|1BC6|1B70) '; then fail "waiting store gate opened ingress"; return 1; fi
+  if grep -q 'applied generation' <<<"$(docker logs "$c" 2>&1)"; then fail "material precondition: $s was already provisioned"; return 1; fi
+  if [ "$s" = store-gate ] && grep -Eq ':(1BE7|1BC6|1B70) ' <<<"$(socket_tables "$c")"; then fail "waiting store gate opened ingress"; return 1; fi
   gate_status "${s%-gate}" waiting || return 1
   pass "material precondition: $s healthy, waiting WARN, no applied generation"
  done
@@ -151,7 +151,8 @@ gate_mounts() {
  got=$(helper --network none --user 65532:65532 --entrypoint sh -v "${project}_edge-gate-pki:/g:ro" "$helper_image" -c 'find /g -type f -exec grep -l "PRIVATE KEY" {} +') || true
  [ -z "$got" ] && pass 'test 18: edge material has no private key' || fail "test 18: edge key material in $got"
  # Scan the image directory as well, without opening another role's volume.
- if docker cp "$(container edge-gate):/var/lib/nuntius" - | tar -xOf - 2>/dev/null | grep -q 'PRIVATE KEY'; then fail 'test 18: private key in edge image directory';fi
+ # -c reads to the end; -q would end the pipe at a hit, and pipefail would hide it.
+ if [ "$(docker cp "$(container edge-gate):/var/lib/nuntius" - | tar -xOf - 2>/dev/null | grep -c 'PRIVATE KEY' || true)" != 0 ]; then fail 'test 18: private key in edge image directory';fi
  trusted=$(docker exec "$(container store-dovecot)" doveconf -h login_trusted_networks)
  expected="$(jq -r '.services["store-gate"].networks["store-private"].ipv4_address' <<<"$config")/32 $(jq -r '.services["store-gate"].networks["store-private"].ipv6_address' <<<"$config")/128"
  [ "$trusted" = "$expected" ] && pass "test 18: exact trusted gate addresses $trusted" || fail "test 18: trusted [$trusted], want [$expected]"
@@ -180,15 +181,17 @@ gate_matrix() {
  [[ $direct == *'a OK'* ]] || fail "test 19: direct IMAP control [$direct]"
 }
 gate_resources() {
- local role net addr c name mode count peak before after cg baseline probe_mode backend cpu_before cpu_after
+ local role net addr c name mode count extra peak before after cg baseline probe_mode backend cpu_before cpu_after
  echo '---- test 19: cgroup memory and CPU under traffic and stalled readers'
  gate_probe "${project}_store-private" -mode seed -address "$store_addr:24" || { fail 'test 19: seed bounded mail';return; }
  backend="$(jq -r '.services["store-gate"].networks.mesh.ipv4_address' <<<"$config")";backend="${backend%.*}.90"
  docker run -d --name "${project}-gate-backend" --pull never --network "${project}_mesh" --ip "$backend" --cap-drop ALL --security-opt no-new-privileges:true --user 65532:65532 --read-only --entrypoint /gate-probe -v "$gate_tmp/gate-probe:/gate-probe:ro" "$helper_image" -mode backend -address "$backend:7143" >/dev/null
  gate_log_wait "${project}-gate-backend" 'READY synthetic' || { fail 'test 19: synthetic edge backend';return; }
  for mode in store edge stalled; do
-  role=store;net=mesh;addr=$(jq -r '.services["store-gate"].networks.mesh.ipv4_address' <<<"$config"):7143;count=192;probe_mode=load
-  if [ "$mode" != store ]; then role=edge;net=edge-private;addr=$(jq -r '.services["edge-gate"].networks["edge-private"].ipv4_address' <<<"$config"):20004;count=512;probe_mode=raw-load;fi
+  role=store;net=mesh;addr=$(jq -r '.services["store-gate"].networks.mesh.ipv4_address' <<<"$config"):7143;probe_mode=load
+  # Every session store Dovecot allows, and 16 logins in progress: the gate's cap.
+  count=$gate_store_imap;extra=(-pop3 "$gate_store_pop3" -lmtp "$gate_store_lmtp" -spare "$((gate_store_cap-gate_store_imap-gate_store_pop3-gate_store_lmtp))")
+  if [ "$mode" != store ]; then role=edge;net=edge-private;addr=$(jq -r '.services["edge-gate"].networks["edge-private"].ipv4_address' <<<"$config"):20004;count=512;probe_mode=raw-load;extra=();fi
   c=$(container "$role-gate");before=$(docker inspect -f '{{.RestartCount}} {{.State.OOMKilled}}' "$c")
   # Read the actual container cgroup, not RSS or docker stats' cache-subtracted value.
   cg=$(awk -F: '$1=="0"{print $3}' "/proc/$(docker inspect -f '{{.State.Pid}}' "$c")/cgroup")
@@ -197,7 +200,7 @@ gate_resources() {
   name="${project}-gate-load"
   docker run -d --name "$name" --pull never --network "${project}_$net" --cap-drop ALL --security-opt no-new-privileges:true \
    --user 65532:65532 --read-only --entrypoint /gate-probe -v "$gate_tmp/gate-probe:/gate-probe:ro" \
-   -v "${project}_gate-test-state:/state:ro" "$helper_image" -mode "$probe_mode" -address "$addr" -count "$count" -phase "$mode" >/dev/null
+   -v "${project}_gate-test-state:/state:ro" "$helper_image" -mode "$probe_mode" -address "$addr" -count "$count" "${extra[@]}" -phase "$mode" >/dev/null
   if gate_log_wait "$name" 'READY sessions='; then
    gate_status "$role" load || fail "test 19: $role status polling under forwarding load"
    peak=$($sudo cat "/sys/fs/cgroup$cg/memory.peak")
@@ -206,6 +209,7 @@ gate_resources() {
    echo "gate measurement arch=$(uname -m) role=$role mode=$mode sessions=$count baseline_bytes=$baseline memory.peak=$peak incremental_KiB_per_session=$(((peak-baseline)/count/1024))"
    docker stats --no-stream --format 'gate CPU {{.Name}} {{.CPUPerc}} memory={{.MemUsage}} pids={{.PIDs}}' "$(container control-gate)" "$(container store-gate)" "$(container edge-gate)"
    [ "$peak" -lt "$(gate_limit "$role-gate")" ] || fail "test 19: $role $mode memory.peak=$peak reaches the limit"
+   [ "$mode" != store ] || store_measure
   else
    fail "test 19: $mode load did not become ready"
    echo "failed workload cgroup diagnostics role=$role mode=$mode path=$cg"

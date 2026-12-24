@@ -85,6 +85,9 @@
 # 22  nuntius-edge's boundary (scripts/compose-edge-test.sh).
 # 23  the ACME responder (scripts/compose-acme-test.sh).
 # 24  the agent's boundary, before it is enrolled (scripts/compose-agent-test.sh).
+# 25  store Dovecot (scripts/compose-store-test.sh): quota, POP3 over the
+#     master user, compressed mail, another mail key, and the session limits
+#     against the gate's cap. Test 19 fills them and measures the memory.
 #
 # Every test runs, also after a failure, and names what failed; the exit
 # status is 1 if any failed. Every wait is `--wait` or bounded by a timeout.
@@ -177,7 +180,7 @@ declare -A want_listen=(
 	[edge-postfix]="tcp:edge-private:25 tcp:edge-public:25 tcp:edge-public/6:25"
 	[edge-dovecot]="tcp:edge-private:24 tcp:edge-private:143"
 	[edge-unbound]="tcp:edge-private:53 udp:edge-private:53"
-	[store-dovecot]="tcp:store-private:24 tcp:store-private:143"
+	[store-dovecot]="tcp:store-private:24 tcp:store-private:110 tcp:store-private:143"
 	[filter-rspamd]="tcp:filter-private:11332 tcp:filter-private:11333"
 	[filter-clamd]="tcp:filter-private:3310"
 	[filter-olefy]="tcp:filter-olefy:10050"
@@ -504,6 +507,7 @@ planned_listeners() {
 }
 
 . scripts/compose-gate-test.sh
+. scripts/compose-store-test.sh
 # Verify ownership/mount restrictions before test tooling writes any material.
 gate_mounts
 gate_init || die "gate fixture initialization failed"
@@ -815,6 +819,11 @@ for s in "${expected_services[@]}"; do
 		fail "test 10: $s has PidsLimit $pids, want the template's pids_limit ($want_pids, above 0)"
 		ok=false
 	fi
+	cores=$(jq -r '[.Ulimits[]? | select(.Name == "core") | "\(.Soft) \(.Hard)"] | join(",")' <<<"$hc")
+	if [ "$cores" != "0 0" ]; then
+		fail "test 10: $s may write core files (core limit [$cores], want [0 0]): they hold mail and keys in plain text"
+		ok=false
+	fi
 	# Every process's uid, read on the host. Only Postfix's master (and
 	# tini, the scripts that start it and their inotifywait on the agent's
 	# volume) runs as root, and its health probe, which Docker runs as the image's user.
@@ -932,7 +941,9 @@ fi
 # tests can log in directly. Publish the complete bounded fixture before
 # its first lookup: passwd-file sync caches within an ioloop second, so
 # appending load users after seeding mail can race the first load login.
-helper --network none --user 65532:1000 --entrypoint sh -v "${project}_store-dovecot:/d" "$(docker inspect -f '{{.Image}}' "$(container store-dovecot)")" \
+# full@ has a quota of 1 MiB; the master's password is made here (test 25).
+store_master=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+helper --network none --user 65532:1000 -e STORE_MASTER="$store_master" --entrypoint sh -v "${project}_store-dovecot:/d" "$(docker inspect -f '{{.Image}}' "$(container store-dovecot)")" \
 	-c 'set -e
 	cd /d
 	openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out private.pem
@@ -940,15 +951,19 @@ helper --network none --user 65532:1000 --entrypoint sh -v "${project}_store-dov
 	{
 	  echo "probe@example.org:{PLAIN}compose-test::::::"
 	  i=0
-	  while [ "$i" -lt 192 ]; do
+	  echo "full@example.org::1000:1000::::userdb_quota_storage_size=1048576"
+	  echo "index@example.org::1000:1000::::userdb_quota_storage_size=0"
+	  echo "packed@example.org::1000:1000::::userdb_quota_storage_size=0"
+	  while [ "$i" -lt 220 ]; do
 	    printf "load%s@example.org:{PLAIN}compose-test::::/srv/vmail/example.org/probe::\n" "$i"
 	    i=$((i+1))
 	  done
 	} >users
+	echo "nuntius-master:{PLAIN}$STORE_MASTER" >master
 	dir=/var/lib/nuntius/store-dovecot
 	printf "crypt_global_public_key_file = %s\ncrypt_global_private_key main {\n  crypt_private_key_file = %s\n}\n" \
 	  "$dir/public.pem" "$dir/private.pem" >nuntius.conf
-	chmod 0644 private.pem public.pem users nuntius.conf' ||
+	chmod 0644 private.pem public.pem users master nuntius.conf' ||
 	fail "test 11: could not write the store's fixture into store-dovecot"
 docker compose restart store-dovecot >/dev/null 2>&1 && docker compose up -d --no-build --pull never --no-deps --wait --wait-timeout 60 store-dovecot >/dev/null 2>&1 ||
 	fail "test 11: store-dovecot did not become healthy with a mail key"
@@ -1174,6 +1189,7 @@ edge_checks
 acme_checks
 agent_checks
 
+store_checks
 gate_checks
 
 AGENT_API_IMAGE=$(jq -r '.services.nuntius.image' <<<"$config") \
@@ -1261,4 +1277,4 @@ if [ "$failed" != 0 ]; then
 	echo "FAIL compose-test: $failed failure(s)" >&2
 	exit 1
 fi
-echo "ok   compose-test: tests 6, 8-13, 14, 14b, 15–24 passed"
+echo "ok   compose-test: tests 6, 8-13, 14, 14b, 15–25 passed"

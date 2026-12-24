@@ -221,7 +221,7 @@ container above, with the `--entrypoint` and arguments given):
 |---|---|---|
 | No `kek`, secrets in the database | `KEK missing` | With an export: `cat <passphrase-file> <export-file> \| ./nuntius secrets restore`, then restart `nuntius` ([below](#export-restore-and-status)). Otherwise restore `kek` from a backup of the volume `nuntius-kek`, or restore the database that belongs to the lost KEK. |
 | No `kek`, a `kek.new` that is not the database's KEK (or does not load) | `stray kek.new` | It is kept. If it is not a KEK you need (a partial write), remove it: one-shot `--entrypoint rm … /kek/kek.new`. Then recover as for `KEK missing` (restore refuses while a `kek.new` is in the way). |
-| `kek` present, no secrets in the database | `KEK without secrets` | Restore the database that matches this KEK. For a fresh install, remove the volume `nuntius-kek` with `nuntius` stopped (`docker volume rm nuntius_nuntius-kek`). |
+| `kek` present, no secrets in the database | `KEK without secrets` | Restore the database that matches this KEK. Only for a fresh install, where no mail and no database were ever there, remove the volume `nuntius-kek` with `nuntius` stopped (`docker volume rm nuntius_nuntius-kek`): without this key, or an export of it, stored mail cannot be read. |
 | `kek` of another deployment (ids differ) | `wrong KEK`, naming both ids | Restore the database that belongs to this `kek`, or remove the wrong `kek` (one-shot `--entrypoint rm … /kek/kek`, after you have a copy or know it is not needed) and recover as for `KEK missing`. |
 | `kek` matches, `kek.new` differs | `stray kek.new` | It is kept: remove it once you know it is not needed (one-shot `--entrypoint rm … /kek/kek.new`). |
 | `kek` refused for its owner or mode | `KEK file refused` | Repair it as root: one-shot with `--user 0 --entrypoint chown … 65532:65532 /kek/kek`, then `--user 0 --entrypoint chmod … 0400 /kek/kek`. |
@@ -397,7 +397,7 @@ The Compose file supplies these flags; gates never resolve DNS.
 
 The three gates run as 65532 with no capabilities, a read-only root,
 32 MiB memory (the edge gate 64 MiB), 64 pids, `GOMEMLIMIT=24MiB` and `GOMAXPROCS=2`. Connection caps
-are control 128, store 192 and edge 512. Raising a cap requires remeasuring
+are control 128, store 256 and edge 512. Raising a cap requires remeasuring
 traffic and stalled-reader cgroup memory against the limit; Go heap
 or RSS is insufficient because kernel socket and splice-pipe memory counts.
 
@@ -434,9 +434,18 @@ CRL matrix in architecture section4 records corrected native measurements
 with atomic verified publication: all four cases accept with both store
 sessions. Earlier B–D results reused A and are invalid. The accepted-risk
 restrictions remain. Both
-native resource matrices passed under 32 MiB at 192 store and 512 edge sessions;
+native resource matrices passed under 32 MiB at 256 store (192 until
+pklnx/nuntius#5) and 512 edge connections;
 architecture section 9 records exact cgroup peaks, CPU work and measurement
 limits. A configuration check alone is not a mail-flow result.
+
+Compose test 25 (`scripts/compose-store-test.sh`, pklnx/nuntius#5) checks the
+store's Dovecot: its session limits against the gate's cap and `pids_limit`,
+a full mailbox (452, never a bounce, and the move to the trash), the limit per
+user and address, POP3 over the master user, compressed
+mail from another writer, another mail key, that no text of a mail is in plain
+text in the store's files, and the memory held while test 19
+opens every session.
 
 ## Operator CLI
 
@@ -1059,7 +1068,10 @@ the first release, and `breaking` raises the minor version before 1.0),
 writes each row's SBOM and source list and the release's `sources.json`
 and `SOURCES.md`. The `template` job of `compose.yml` starts the bundle with the verified
 images in its own project and enrols it like an operator (test 15b,
-`scripts/agent-enrol-test.sh`).
+`scripts/agent-enrol-test.sh`). Next to it, `scripts/store-only-test.sh` (test 28,
+pklnx/nuntius#45) starts a server with the role store alone as a second Compose project
+in the first one's mesh (`scripts/testdata/store-only`), delivers and logs in through the
+first server's edge, and stops and starts control.
 
 **R1, no network in RUN.** Every row also checks its Dockerfile: every
 RUN of an image Dockerfile carries `--network=none`, except two forms.

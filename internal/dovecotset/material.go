@@ -14,6 +14,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/pklnx/nuntius/internal/publictls"
 )
 
 // Role is one Dovecot role the agent writes for.
@@ -28,19 +30,36 @@ const (
 // ErrInvalid refuses material or a pointer before any write.
 var ErrInvalid = errors.New("dovecot material refused")
 
-// maxFile bounds every material file.
+// maxFile bounds every material file but server.pem, which holds at most
+// publictls.MaxCombined bytes.
 const maxFile = 16 << 10
+
+// serverName is the edge's one optional file.
+const serverName = "server.pem"
+
+func fileLimit(name string) int {
+	if name == serverName {
+		return publictls.MaxCombined
+	}
+	return maxFile
+}
 
 // maxAnchors bounds the CA certificates in an edge trust file.
 const maxAnchors = 4
 
+// maxBlocks bounds the PEM blocks of any file: a key and five certificates.
+const maxBlocks = 6
+
 // Material is one role's set content. Edge uses ClientPEM (PKCS#8 private key,
 // then the leaf certificate) and TrustPEM (CA certificates for
-// ssl_client_ca_file, no CRL). Store uses the mail_crypt pair.
+// ssl_client_ca_file, no CRL), and ServerPEM if the edge holds a public mail
+// certificate: its private key, then the chain, leaf first. Store uses the
+// mail_crypt pair.
 type Material struct {
 	Role            Role
 	ClientPEM       []byte
 	TrustPEM        []byte
+	ServerPEM       []byte
 	CryptPrivatePEM []byte
 	CryptPublicPEM  []byte
 }
@@ -51,16 +70,31 @@ type file struct {
 }
 
 // setNames are the compiled file names of one role's set, in digest order.
+// server.pem can be missing.
 func setNames(r Role) []string {
 	if r == Edge {
-		return []string{"client.pem", "trust.pem"}
+		return []string{"client.pem", "trust.pem", serverName}
 	}
 	return []string{"mail-crypt-private.pem", "mail-crypt-public.pem"}
 }
 
+// fields are m's files as setNames lists them.
+func (m *Material) fields() []*[]byte {
+	if m.Role == Edge {
+		return []*[]byte{&m.ClientPEM, &m.TrustPEM, &m.ServerPEM}
+	}
+	return []*[]byte{&m.CryptPrivatePEM, &m.CryptPublicPEM}
+}
+
+// files are the files of the set. Without a public certificate there is no
+// server.pem, and the digest is that of a set from before it existed.
 func (m Material) files() []file {
 	if m.Role == Edge {
-		return []file{{"client.pem", m.ClientPEM}, {"trust.pem", m.TrustPEM}}
+		out := []file{{"client.pem", m.ClientPEM}, {"trust.pem", m.TrustPEM}}
+		if len(m.ServerPEM) != 0 {
+			out = append(out, file{serverName, m.ServerPEM})
+		}
+		return out
 	}
 	return []file{{"mail-crypt-private.pem", m.CryptPrivatePEM}, {"mail-crypt-public.pem", m.CryptPublicPEM}}
 }
@@ -80,7 +114,10 @@ type Trust struct {
 // are exactly the expected PEM blocks with nothing before, between or after
 // them but whitespace; the key matches the leaf, the leaf chains to one of
 // t.Issuers and is valid at t.Now; trust.pem holds exactly t.Anchors, byte-equal
-// DER. Store: the mail_crypt private key matches its public key.
+// DER; server.pem, if there is one, is one key and a chain of at most five
+// certificates whose leaf has that key. Its dates never matter, and what
+// publictls checked of it before is not repeated. Store: the mail_crypt private
+// key matches its public key.
 func (m Material) Validate(t Trust) error {
 	_, err := m.Canonical(t)
 	return err
@@ -98,8 +135,11 @@ func (m Material) Canonical(t Trust) (Material, error) {
 		if err := validateEdge(m.ClientPEM, m.TrustPEM, t); err != nil {
 			return Material{}, err
 		}
+		if err := validateServer(m.ServerPEM); err != nil {
+			return Material{}, err
+		}
 	case Store:
-		if len(m.ClientPEM) != 0 || len(m.TrustPEM) != 0 {
+		if len(m.ClientPEM) != 0 || len(m.TrustPEM) != 0 || len(m.ServerPEM) != 0 {
 			return Material{}, ErrInvalid
 		}
 		if err := validateStore(m.CryptPrivatePEM, m.CryptPublicPEM); err != nil {
@@ -116,12 +156,9 @@ func (m Material) Canonical(t Trust) (Material, error) {
 // WriteSet equals the digest of the set ReadSet returns.
 func (m Material) canonical() (Material, error) {
 	out := Material{Role: m.Role}
-	dst := []*[]byte{&out.ClientPEM, &out.TrustPEM}
-	if m.Role == Store {
-		dst = []*[]byte{&out.CryptPrivatePEM, &out.CryptPublicPEM}
-	}
+	dst := out.fields()
 	for i, f := range m.files() {
-		bs, err := blocks(f.data, maxAnchors+1)
+		bs, err := blocks(f.data, maxBlocks, fileLimit(f.name))
 		if err != nil {
 			return Material{}, err
 		}
@@ -142,8 +179,8 @@ var pemBegin = []byte("-----BEGIN ")
 // around them. pem.Decode skips text before a block and skips a block it
 // cannot decode, so each step must start at "-----BEGIN " and consume exactly
 // one block.
-func blocks(raw []byte, limit int) ([]*pem.Block, error) {
-	if len(raw) == 0 || len(raw) > maxFile {
+func blocks(raw []byte, limit, size int) ([]*pem.Block, error) {
+	if len(raw) == 0 || len(raw) > size {
 		return nil, ErrInvalid
 	}
 	var out []*pem.Block
@@ -175,7 +212,7 @@ func ecKey(der []byte) (*ecdsa.PrivateKey, error) {
 }
 
 func validateEdge(client, trust []byte, t Trust) error {
-	bs, err := blocks(client, 2)
+	bs, err := blocks(client, 2, maxFile)
 	if err != nil || len(bs) != 2 || bs[0].Type != "PRIVATE KEY" || bs[1].Type != "CERTIFICATE" {
 		return ErrInvalid
 	}
@@ -204,7 +241,7 @@ func validateEdge(client, trust []byte, t Trust) error {
 	if len(t.Anchors) == 0 || len(t.Anchors) > maxAnchors {
 		return ErrInvalid
 	}
-	ts, err := blocks(trust, maxAnchors)
+	ts, err := blocks(trust, maxAnchors, maxFile)
 	if err != nil || len(ts) != len(t.Anchors) {
 		return ErrInvalid
 	}
@@ -226,12 +263,44 @@ func validateEdge(client, trust []byte, t Trust) error {
 	return nil
 }
 
+func validateServer(server []byte) error {
+	if len(server) == 0 {
+		return nil
+	}
+	bs, err := blocks(server, maxBlocks, publictls.MaxCombined)
+	if err != nil || len(bs) < 2 || bs[0].Type != "PRIVATE KEY" {
+		return ErrInvalid
+	}
+	k, err := x509.ParsePKCS8PrivateKey(bs[0].Bytes)
+	if err != nil {
+		return ErrInvalid
+	}
+	key, err := publictls.SupportedKey(k)
+	if err != nil {
+		return ErrInvalid
+	}
+	for i, b := range bs[1:] {
+		c, err := x509.ParseCertificate(b.Bytes)
+		if b.Type != "CERTIFICATE" || err != nil {
+			return ErrInvalid
+		}
+		if i > 0 {
+			continue
+		}
+		public, err := x509.MarshalPKIXPublicKey(key.Public())
+		if err != nil || c.IsCA || !bytes.Equal(public, c.RawSubjectPublicKeyInfo) {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
 func validateStore(private, public []byte) error {
-	pr, err := blocks(private, 1)
+	pr, err := blocks(private, 1, maxFile)
 	if err != nil || len(pr) != 1 || pr[0].Type != "PRIVATE KEY" {
 		return ErrInvalid
 	}
-	pu, err := blocks(public, 1)
+	pu, err := blocks(public, 1, maxFile)
 	if err != nil || len(pu) != 1 || pu[0].Type != "PUBLIC KEY" {
 		return ErrInvalid
 	}

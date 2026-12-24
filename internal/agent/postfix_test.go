@@ -150,7 +150,7 @@ func (f *postfixFixture) requireComplete(what string) {
 
 func (f *postfixFixture) warnings() int { return f.logs.count("level=WARN") }
 
-// The compiled list is empty: the first pass writes `generation` once, and a
+// Without files, and with unchanged ones, the first pass writes `generation` once, and a
 // new G alone writes nothing, so Postfix is not reloaded.
 func TestPostfixDataOnlyGeneration(t *testing.T) {
 	for _, names := range [][]string{nil, {"a.cf", "tls.pem"}} {
@@ -176,7 +176,7 @@ func TestPostfixDataOnlyGeneration(t *testing.T) {
 			t.Fatal(f.logs.b.String())
 		}
 	}
-	if len(postfixFiles) != 0 {
+	if len(postfixFiles) != 1 || postfixFiles[0].name != "tls.pem" {
 		t.Fatal("the compiled list changed: update the docs and this test")
 	}
 }

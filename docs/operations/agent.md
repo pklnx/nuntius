@@ -62,7 +62,7 @@ What the agent's log says while it waits (each line comes once until it changes)
 | `not enrolled: control cannot be reached through this server's gate, or it is not the one of the token` | Normal for a moment after a start. If it stays, check `control-gate` and `nuntius`, or make a new token (below) |
 | `control refuses the certificate for the role …`, `control sends bundles for the roles …, but this server has …` | The roles in `server add` and `COMPOSE_PROFILES` differ: "Start the enrolment again" |
 | `control knows this server by another name than …` | The name in `server add` and `NUNTIUS_SERVER_NAME` differ: "Start the enrolment again" |
-| `join_outcome_unknown` | Control refused the token (expired or used before), or its answer was lost: "Start the enrolment again" |
+| `join_outcome_unknown` | Control refused the token (expired, or used before, perhaps by another server), or its answer was lost: "Start the enrolment again" |
 
 Until the agent has sent a token, a new one replaces it:
 `./nuntius server token mail-one`, then step 4.
@@ -72,13 +72,38 @@ can correct both there. An enrolled agent ignores a changed name or other profil
 goes on with what it was enrolled with, and logs an ERROR that names both. It stops
 if the address of the edge gate changes: put the old `NUNTIUS_SUBNET4` back.
 
+### A store on another server
+
+The template alone does not support this yet. It builds the addresses of the mesh
+and of control's gate from the server's own `NUNTIUS_SUBNET4`, so a separate store
+server needs a private network to the first server that the template does not set up,
+and a change to `docker-compose.yml`: its `store-gate` with an address of its own in
+that network and with control's gate there in `--control` and `--mesh-net`. The first
+server needs a change too: its `mesh` is a network inside that host, which no other
+server reaches. It must be on the private network, with the new store gate's address
+inside its mesh prefix (`NUNTIUS_MESH_PREFIXES`, and `--mesh-net` of `edge-gate` and the
+agent). The store server's agent needs no change. `scripts/store-only-test.sh` in the
+source repository tests only the store server's side, with two Compose projects that
+share one network on one host.
+
 ### Start the enrolment again
 
 Look at `JOINED` in `./nuntius server list` first.
 
+**Was the token given to two servers?** One token enrols one server. The first one
+joined and works. The second one's agent stops with `join_outcome_unknown` at every
+start (`docker compose logs agent` there), while `JOINED` shows the time of the first;
+an enrolled agent never logs that. A missing `enrolled` in a log proves nothing: the
+log starts again when the container is recreated, as in every update. Do **not** remove
+the first server or its volumes. Only the second server starts again: remove the four
+`agent-*` volumes as below, only on the server whose agent logs `join_outcome_unknown`.
+Set a `NUNTIUS_SERVER_NAME` of its own there, and begin at step 3 with a `server add` for
+that name.
+
 **`JOINED` is empty (`-`):** control has not taken the token, so only the agent starts
 again. Remove its four private volumes (with the project name in front, here
-`nuntius`), then give it a new token as in step 4:
+`nuntius`), then give it a new token as in step 4. They hold this server's keys towards
+control and the agent's notes, no mail:
 
 ```sh
 docker compose rm --stop --force agent
@@ -86,26 +111,61 @@ docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-stag
 docker compose up -d --no-build
 ```
 
-**`JOINED` shows a time:** this works only for a server that holds **no mail yet**. The
-commands delete all its volumes.
+**`JOINED` shows a time, and it was this server that joined:** this works only for a
+server that has **never held mail**. Check all three signs before you remove anything.
+The first two commands run on control, the third on the server itself. This server must
+be in the list of the first one; if it is missing, you are not on control:
+
+```sh
+./nuntius server list
+./nuntius mailbox list
+docker compose exec -T store-dovecot find /srv/vmail -type f
+```
+
+- `STORE` is `joining` or `-` for this server. A store that was once `active` never goes
+  back to `joining`.
+- No mailbox has this server in its column `STORE` (`mail-one.store.nuntius.internal`).
+- `find` prints nothing, and no error. Check this also when the first two look right:
+  a database restored from an old copy does not know newer mailboxes. A server
+  without the role store has no `store-dovecot`; leave this command out there.
+
+If control runs on this server, the first two must be true for **every** server: no
+store is `active`, and the list of mailboxes is empty. `find` must print nothing on
+**every** store server, also if this one has no store. Every store's mail needs the
+key-encryption key on this server.
+
+A missing `enrolled` in the agent's log is not a sign: the log starts again when the
+container is recreated. **If you are not sure, or a command fails, keep every volume.**
 
 - **Control runs on this server** (the one-server template): control cannot remove
-  itself, so start the installation again. This also deletes the database and the
-  key-encryption key:
+  itself, so start the installation again. **This deletes every volume of the
+  project:** all mail and the mail queue, the database with all domains, mailboxes and
+  passwords, and the key-encryption key. Without that key, or an export of it, no
+  copy of the mail can be read:
 
   ```sh
   docker compose down --volumes
   ```
 
   Then begin at step 1.
-- **Control runs on another server:** remove the server there with
-  `./nuntius server remove mail-one`, and run `docker compose down --volumes` on this
-  server. Begin at step 1 with a **new name** and other gate addresses: control
-  keeps those of a removed server and does not give them out again. The edge gate's
-  address changes with `NUNTIUS_SUBNET4`.
+- **Control runs on another server** (only with a changed template, see "A store on
+  another server"): remove the server there with
+  `./nuntius server remove mail-one`; this refuses while the store has mailboxes. On this
+  server only the agent's four volumes have to go, with the project name in front as
+  above. Never use `down --volumes` here:
 
-For a server that holds mail there is no way yet: keep every volume. A rejoin after a
-lost key is planned.
+  ```sh
+  docker compose down
+  docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-staging nuntius_agent-token
+  ```
+
+  Begin at step 1 with a **new name** and other gate addresses: control
+  keeps those of a removed server and does not give them out again. The edge gate's
+  address changes with `NUNTIUS_SUBNET4`. In the unchanged template this also changes
+  the address at which the server looks for control.
+
+For a server that holds mail, or has held some, there is no way yet: keep every
+volume. A rejoin after a lost key is planned.
 
 ## Restart, full disk, missing control
 
@@ -118,7 +178,17 @@ logins and mail for a store when its last configuration expires
 Back up the four `agent-*` volumes only together, and never put back only some of
 them.
 
-`agent journal recovery required` means a durable identity/list/G/counter or file
+`agent journal recovery required` right after a restart can also mean a **full disk**.
+Check the free space first: once there is some, the agent recovers by itself.
+One exception: if the disk was full while the server enrolled, the agent could not
+write its journal for the first time and stays at this error also with free space.
+This is the case only if the server has never held mail: check the three signs under
+"Start the enrolment again", case "`JOINED` shows a time, and it was this server that
+joined", and then follow that case. A damaged journal on a server full of mail gives
+the same error, and a log without `enrolled` does not tell them apart. **If you are not
+sure, keep every volume.**
+
+In every other case `agent journal recovery required` means a durable identity/list/G/counter or file
 invariant failed. Preserve both identity and journal and the role volumes. Do not
 remove markers, reset counters, rewrite a lower control G as a higher value, or
 restore only selected files to make the error disappear. A gate volume that had
@@ -319,7 +389,7 @@ The agent writes the Postfix volume on an edge and logs these on stderr with
 ## Public TLS messages
 
 On an edge, the agent fetches the certificate for mail TLS and the challenges
-from control (pklnx/nuntius#100). No service uses the certificate yet. INFO `public
+from control (pklnx/nuntius#100) and gives it to Postfix and Dovecot. INFO `public
 TLS: a new answer is accepted` shows each change. The WARN lines start with
 `public TLS:` and come once, not on every pass. None of them stops mail.
 `./nuntius tls status` on control shows what each edge reports.
@@ -330,11 +400,23 @@ TLS: a new answer is accepted` shows each change. The WARN lines start with
 | `control's answer is refused; the last one stays` | Control and agent have different releases, or the answer was changed on the way. Update both |
 | `control's answer is older than the accepted one or contradicts it (control_rollback); the last one stays` | Control's database was restored: see [Public mail TLS state](../development/public-tls.md#what-control-answers-an-edge) |
 | `the accepted answer cannot be stored; the last one stays` | The journal volume is full or read-only |
+| `control names a certificate that has expired by this server's clock; the one in use stays` | Control's database was restored, or the clock is wrong. Correct the clock and then restart the agent, because it does not look at the same answer again; or renew or import a certificate |
+| `the certificate has expired by this server's clock`, `the certificate is not valid yet by this server's clock` | It is served all the same. Correct the clock, or see [Public mail certificate](tls.md) for why there is no new one |
 | `the challenge has expired by this server's clock` | If it comes right after a new challenge, correct the clock |
 | `the challenge is refused` | The responder could not use it. Control makes a new one; if it recurs, report it |
 | `the responder's volume is missing or unsafe`, `the responder's volume cannot be written; every pass tries again` | Check that the agent mounts `edge-acme` read-write, that it belongs to 65532:65532 with mode 0700, and that only the agent writes to it |
 | `a challenge waits, and no responder answers` | Start `edge-acme` (the Compose profile `acme`), and mount its status volume for the agent |
 | `the responder's status cannot be true` | Restart `edge-acme`. If it recurs, treat the container as compromised |
+
+A new certificate does not end open sessions. Edge Dovecot can take it only when no
+session from before its last reload is open, so it can wait for days: INFO
+`dovecot: a new public certificate waits for old sessions`. That is normal.
+In the last 72 hours of the certificate in use, the agent ends those old
+sessions: WARN `the loaded set must be replaced` with the need `the loaded public
+certificate ends within 72 h and a newer one waits`. If it cannot tell which
+ones are old, it ends all sessions on this server once (ERROR `forced close`).
+Clients reconnect. To load a waiting certificate at once, restart edge Dovecot:
+that ends every session, and the next pass of the agent loads the certificate.
 
 ## Revocation messages
 
@@ -413,7 +495,8 @@ waits.
   still connected; the new set applies once it ends.
 - WARN `the loaded set must be replaced; its next reload does not wait for old
   sessions` (with `need`): the certificate edge Dovecot has loaded is revoked
-  or ends within 72 h, or a trust anchor changed. The agent kicks the sessions
+  or ends within 72 h, a trust anchor changed, or the public certificate ends within
+  72 h and a newer one waits. The agent kicks the sessions
   from before the last reload (INFO `kicked old sessions`) and reloads at
   once; those clients reconnect. Sessions opened since the last reload stay
   and go on using the replaced certificate. The store gate ends that: for a
@@ -477,6 +560,10 @@ waits.
   down. Fix the allowlist or restart that Dovecot; the role stays unhealthy
   until Dovecot's next start (a new start clears the cause until it is seen
   again). A refused reload leaves the previous `nuntius.conf` in place.
+- WARN `report: the role is not healthy` with the cause `Dovecot does not show the
+  set on the volume`, and it stays: typically `nuntius.conf` was lost and that Dovecot
+  restarted without it. The agent has written the file again: restart that Dovecot
+  once more.
 - ERROR `the new set was refused; the previous configuration stays`: Dovecot
   did not load the new set; the agent restored `nuntius.conf` byte for byte
   without a reload and retries only with a new G or after its own restart.
@@ -485,7 +572,9 @@ waits.
   set the agent had rolled back; the agent moved `nuntius.conf` forward to it.
   Nothing to do.
 - ERROR `the first set was not loaded`: the first set on a new volume did not
-  load; check Dovecot's log. The agent does not reload it again until G
+  load; check Dovecot's log. If only the mounted `dovecot.conf` changed in an update,
+  Compose does not recreate that Dovecot: `docker compose restart store-dovecot` (or
+  `edge-dovecot`) loads it. The agent does not reload it again until G
   changes or the agent restarts; a Dovecot restart that loads it is seen. A
   new G writes and reloads its own set.
 - ERROR `a configuration the agent did not write is loaded`, `an unknown

@@ -12,7 +12,9 @@
 # data-only G; an agent that ends between the files and `generation` causes no
 # reload; one that ends after `generation` causes no second one; a failed
 # write (read-only volume) is retried; a wiped volume is written again, with
-# one WARN.
+# one WARN. The public certificate (TestPostfixTLSNative, pklnx/nuntius#101): with
+# Postfix's TLS on, an open STARTTLS session survives a renewal and new
+# connections get the new certificate; only root reads tls.pem.
 #
 # The report (TestReportNative): `edge` is left out until nuntius-edge has
 # loaded a replica and never again; an agent that ends between the replica's
@@ -121,12 +123,12 @@ wait_log "nuntius-entrypoint: watching /run/nuntius/postfix (generation at start
 [ "$(docker exec "$p-postfix" stat -c '%u:%g %a' /run/nuntius/postfix)" = '65532:65532 700' ] || fail "the mount point is not 65532:65532 0700"
 
 agent 0 1 ''
-expect 1 0 "the compiled, empty list writes generation once"
+expect 1 0 "without a certificate the first pass writes generation once, and no file"
 wait_log "reload of generation 1 done"
 agent 0 2 ''
 expect 1 0 "a data-only G writes nothing"
 agent 0 3 one
-expect 3 1 "a file joins the list: one line, one new value"
+expect 3 0 "a first file is written under one new value, and is no repair"
 wait_log "reload of generation 3 done"
 [ "$(docker exec "$p-postfix" cat /run/nuntius/postfix/tls.pem)" = one ] || fail "Postfix's master cannot read tls.pem"
 if docker exec --user postfix "$p-postfix" ls /run/nuntius/postfix >/dev/null 2>&1; then fail "the postfix user reads the volume"; fi
@@ -167,8 +169,41 @@ if grep -E 'nuntius-entrypoint: .*(refused|ignored|failed)' <<<"$log"; then fail
 [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$p-postfix")" = 'true 0' ] || fail "Postfix does not run"
 echo "PASS one reload per new value: $reloads"
 
-# ---- the report ----
 smtp=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$p-postfix")
+# ---- the public certificate ----
+# Postfix's own TLS settings belong to pklnx/nuntius#5; the next reload loads these.
+# reloaded <n>: a line for the test once the master has done its n-th reload. The
+# test opens no connection while a reload runs: one that comes in those few
+# milliseconds, while every smtpd has a client, can wait until one of them is
+# free (Postfix 3.10.13, docs/development/agent.md, "Postfix writer").
+reloaded() {
+	for _ in $(seq 300); do
+		if [ "$(docker logs "$p-postfix" 2>&1 | grep -c 'postfix/master\[[0-9]*\]: reload -- ')" -ge "$1" ]; then
+			echo reloaded
+			return
+		fi
+		sleep 0.1
+	done
+}
+docker exec "$p-postfix" postconf -e smtpd_tls_chain_files=/run/nuntius/postfix/tls.pem smtpd_tls_security_level=may
+if ! out=$(docker run --rm -i --name "$p-agent" --pull never --network "$network" --user 65532:65532 \
+	--group-add 1000 --group-add 2528 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
+	-v "$p-bin:/probe:ro" -v "$p-state:/state" -v "$p-volume:/var/lib/nuntius/postfix" \
+	-e NUNTIUS_POSTFIX_G=8 -e NUNTIUS_POSTFIX_TLS_SMTP="$smtp" \
+	--entrypoint /probe/agent.test "$aimg" -test.run '^TestPostfixTLSNative$' -test.v -test.count=1 2>&1 < <(reloaded 7; reloaded 8)) ||
+	! grep -q '^--- PASS: TestPostfixTLSNative' <<<"$out"; then
+	printf '%s\n' "$out" >&2
+	fail "the public certificate"
+fi
+echo "PASS an open TLS session survives a renewal; new connections get the new certificate"
+[ "$(docker exec "$p-postfix" stat -c '%u:%g %a' /run/nuntius/postfix/tls.pem)" = '65532:65532 400' ] || fail "tls.pem is not 65532:65532 0400"
+if docker exec --user postfix "$p-postfix" cat /run/nuntius/postfix/tls.pem >/dev/null 2>&1; then fail "the postfix user reads tls.pem"; fi
+log=$(docker logs "$p-postfix" 2>&1)
+if grep -q 'PRIVATE KEY' <<<"$log"; then fail "a key in Postfix's log"; fi
+echo "PASS only root reads tls.pem; no key in the log"
+docker exec "$p-postfix" postconf -X smtpd_tls_chain_files smtpd_tls_security_level
+
+# ---- the report ----
 # As in the template: no network, the replica read-only, groups 2525 and 2526.
 docker create --name "$p-edge" --pull never --network none --user 65532:65532 --group-add 2525 --group-add 2526 \
 	--cap-drop ALL --security-opt no-new-privileges:true --read-only --memory 384m --pids-limit 128 \

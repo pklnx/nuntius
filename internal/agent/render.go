@@ -20,6 +20,7 @@ import (
 	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/publictls"
 )
 
 type renderedFile struct {
@@ -81,6 +82,8 @@ type candidate struct {
 	edgeSet   *dovecotset.Material
 	edgeTrust dovecotset.Trust
 	edgeNeeds needInput
+	// public is the public mail certificate this edge holds, nil without one.
+	public *publictls.Active
 	// postfixSet is the Postfix volume's file set, in list order.
 	postfixSet []postfixContent
 	// storeFiles are the digests of G's users and master, in renderedFiles'
@@ -112,10 +115,20 @@ func (c *candidate) storeFilesOf(v Volume) [][32]byte {
 	return nil
 }
 
+// serverPEM is the public certificate as both consumers read it: the key, then
+// the chain, in one file. nil without one.
+func (c *candidate) serverPEM() []byte {
+	if c.public == nil {
+		return nil
+	}
+	return []byte(c.public.Key + c.public.Chain)
+}
+
 // buildEdgeSet renders the edge set once every role is validated (design 2):
 // client.pem is the PKCS#8 key, then the leaf; trust.pem holds only the
 // service anchor, which issues the store gates' server certificates. The
 // store-client anchor issues the edge leaf and verifies nothing for it.
+// server.pem is the public certificate, already checked when it was accepted.
 func (c *candidate) buildEdgeSet(now time.Time) error {
 	if c.edgeLeaf == nil {
 		return nil
@@ -147,9 +160,14 @@ func (c *candidate) buildEdgeSet(now time.Time) error {
 	if service == nil || issuer == nil {
 		return ErrPublication
 	}
-	c.edgeSet = &dovecotset.Material{Role: dovecotset.Edge, ClientPEM: client, TrustPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: service.Raw})}
+	c.edgeSet = &dovecotset.Material{Role: dovecotset.Edge, ClientPEM: client, TrustPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: service.Raw}), ServerPEM: c.serverPEM()}
 	c.edgeTrust = dovecotset.Trust{Issuers: []*x509.Certificate{issuer}, Anchors: []*x509.Certificate{service}, Now: now}
 	c.edgeNeeds = needInput{service: service, issuer: issuer, list: list}
+	if c.public != nil {
+		if c.edgeNeeds.server, e = firstCertificate(c.edgeSet.ServerPEM); e != nil {
+			return ErrPublication
+		}
+	}
 	if c.edgeSet.Validate(c.edgeTrust) != nil {
 		return ErrPublication
 	}

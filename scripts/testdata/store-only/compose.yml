@@ -1,0 +1,30 @@
+# Test only (pklnx/nuntius#45): a server with the role store alone, next to a
+# first project of the same docker-compose.yml on the same Docker host. It is
+# the second file after docker-compose.yml, in a project of its own with the
+# profile `store` and its own NUNTIUS_SUBNET4 and NUNTIUS_SUBNET6; lib.sh sets
+# the variables.
+#
+# The template takes the mesh and control's address in it from the server's own
+# subnets. Here `mesh` is the first project's network, and store-gate gets a free
+# address there and the first project's control gate. The agent needs no change:
+# it reaches control only through its own store gate. Two real servers would need
+# the same two changes and a private network between them, which the template does
+# not have (docs/operations/agent.md, "A store on another server").
+#
+#   NUNTIUS_TEST_MESH      the name of the first project's network `mesh`
+#   NUNTIUS_TEST_MESH4     its NUNTIUS_SUBNET4
+#   NUNTIUS_TEST_MESH6     its NUNTIUS_SUBNET6
+#   NUNTIUS_TEST_MESH_HOST the host part of this store gate; 10, 20 and 40 are taken
+
+services:
+  store-gate:
+    command: !override ["gate", "--role", "store", "--private", "${NUNTIUS_SUBNET4:?}.4.20,${NUNTIUS_SUBNET6:?}:4::20", "--dir", "/var/lib/nuntius/gate", "--mesh", "${NUNTIUS_TEST_MESH4:?}.8.${NUNTIUS_TEST_MESH_HOST:?},${NUNTIUS_TEST_MESH6:?}:8::${NUNTIUS_TEST_MESH_HOST:?}", "--target", "${NUNTIUS_SUBNET4:?}.4.10", "--control", "${NUNTIUS_TEST_MESH4:?}.8.10", "--mesh-net", "${NUNTIUS_TEST_MESH4:?}.8.0/24,${NUNTIUS_TEST_MESH6:?}:8::/64"]
+    networks:
+      mesh:
+        ipv4_address: ${NUNTIUS_TEST_MESH4:?}.8.${NUNTIUS_TEST_MESH_HOST:?}
+        ipv6_address: ${NUNTIUS_TEST_MESH6:?}:8::${NUNTIUS_TEST_MESH_HOST:?}
+
+networks:
+  mesh: !override
+    external: true
+    name: ${NUNTIUS_TEST_MESH:?}
