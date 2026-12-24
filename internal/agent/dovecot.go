@@ -213,6 +213,9 @@ type apply struct {
 	needs *needInput
 	// unmarkedAnvil is anvil's pid under a greeting without an S.
 	unmarkedAnvil int
+	// ended: this pass saw a new start of Dovecot, so every session from
+	// before it is gone.
+	ended bool
 }
 
 func (p *apply) set(code, cause string, healthy bool) {
@@ -274,40 +277,25 @@ func (a *Agent) dovecotStep(ctx context.Context, v Volume, m dovecotset.Material
 	if dovecotset.MigrateFlat(a.cfg.Volumes[v], role) != nil {
 		return ErrRecovery
 	}
-	vol, err := dovecotset.Open(a.cfg.Volumes[v], role)
+	p, err := a.openDovecot(v)
 	if err != nil {
-		return ErrRecovery
+		return err
 	}
-	defer func() { _ = vol.Close() }()
-	mem := a.memory(v)
-	// Design 9: the key on the pointer, else the one in memory, else a new
-	// one. A pointer with another key than the one held is a foreign write.
-	raw, err := vol.ReadPointer()
-	switch {
-	case err == nil:
-		if mem.key != "" && mem.key != raw.APIKey {
+	defer func() { _ = p.vol.Close() }()
+	rec, has, mem := p.rec, p.has, p.mem
+	if mem.key == "" {
+		if mem.key, err = dovecotset.NewAPIKey(); err != nil {
 			return ErrRecovery
 		}
-		mem.key = raw.APIKey
-	case errors.Is(err, fs.ErrNotExist):
-		if mem.key == "" {
-			if mem.key, err = dovecotset.NewAPIKey(); err != nil {
-				return ErrRecovery
-			}
-		}
-	default:
-		return ErrRecovery
 	}
-	api, err := a.dovecotAPI(v, mem.key)
-	if err != nil {
+	if p.api, err = a.dovecotAPI(v, mem.key); err != nil {
 		return ErrRecovery
 	}
 	want, err := dovecotset.Digest(m, dovecotset.Pointer{Role: role, Set: 1, APIKey: mem.key, Marker: zeroMarker})
 	if err != nil {
 		return ErrPublication
 	}
-	rec, has := a.journal.State().Dovecot[v]
-	p := &apply{a: a, v: v, role: role, vol: vol, api: api, mem: mem, rec: rec, has: has, want: want, g: g, onDone: onDone, needs: needs}
+	p.want, p.g, p.onDone, p.needs = want, g, onDone, needs
 	if has && (rec.Phase == PhasePointerWritten || rec.Phase == PhaseReloadSent) && rec.Previous == 0 && rec.SetSHA256 != want {
 		// A first apply of another digest (an earlier G) that was not
 		// observed: probe it once; unless Dovecot shows it, the new
@@ -880,7 +868,7 @@ func (p *apply) observed(g dovecotapi.Greeting, newStart bool) error {
 	if newStart {
 		// A restart: every old generation is gone; the anvil baseline starts
 		// again under the new S.
-		p.rec.Start, p.rec.AnvilPID, p.unmarkedAnvil = g.Start, 0, 0
+		p.rec.Start, p.rec.AnvilPID, p.unmarkedAnvil, p.ended = g.Start, 0, 0, true
 	}
 	p.rec.ReloadPIDs = nil
 	p.rec.Phase = PhaseObserved
@@ -1007,10 +995,18 @@ func (p *apply) classifySessions(ctx context.Context, start string) (sessionStat
 // records and compares anvil's pid: whenever processStatus has answered, the
 // baseline under S is journaled or compared, whatever who said and whatever
 // the caller decides. start is the S of the caller's greeting, "" without one.
-func (p *apply) processes(ctx context.Context, start string) (procState, error) {
+func (p *apply) processes(ctx context.Context, start string) (st procState, err error) {
+	if st = p.askProcesses(ctx); st.err == nil {
+		st.restarted, err = p.anvilBaseline(start, st.anvil)
+	}
+	return st, err
+}
+
+// askProcesses is processes without the baseline.
+func (p *apply) askProcesses(ctx context.Context) procState {
 	procs, err := p.api.ProcessStatus(ctx, []string{loginServiceIMAP, loginServicePOP3, anvilService})
 	if err != nil {
-		return procState{cause: "process status", err: err}, nil //nolint:nilerr // an API failure is part of the state, not an error of the pass.
+		return procState{cause: "process status", err: err}
 	}
 	var st procState
 	for _, pr := range procs {
@@ -1018,17 +1014,16 @@ func (p *apply) processes(ctx context.Context, start string) (procState, error) 
 		case pr.Service != anvilService:
 			st.logins = append(st.logins, pr.PID)
 		case st.anvil != 0:
-			return procState{cause: "two anvil processes", err: dovecotapi.ErrProtocol}, nil
+			return procState{cause: "two anvil processes", err: dovecotapi.ErrProtocol}
 		default:
 			st.anvil = pr.PID
 		}
 	}
 	if st.anvil == 0 {
-		return procState{cause: "no anvil process", err: dovecotapi.ErrProtocol}, nil
+		return procState{cause: "no anvil process", err: dovecotapi.ErrProtocol}
 	}
 	slices.Sort(st.logins)
-	st.restarted, err = p.anvilBaseline(start, st.anvil)
-	return st, err
+	return st
 }
 
 // refusal reports whether err is a persistent refusal of the API: the

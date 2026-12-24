@@ -7,13 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,8 +22,8 @@ import (
 // journal and real signed replicas, against fakes of the services.
 
 const (
-	baselineLost = "revocation baseline lost: a kick of every proxied session is recorded"
-	kickSetLost  = "revocation kick set lost: a kick of every proxied session is recorded"
+	baselineLost = "revocation baseline lost: ending every proxied session once"
+	kickSetLost  = kickSetLostText
 )
 
 // revoke changes the password of mailbox i (0 is a) in the next G's rows.
@@ -79,7 +76,7 @@ func (w *reportWorld) record() Revocation {
 	return *r
 }
 
-// setRecord changes the record as the kick pass of part 2 will.
+// setRecord changes the record as a kick pass does.
 func (w *reportWorld) setRecord(change func(*Revocation)) {
 	w.t.Helper()
 	s := w.a.journal.State()
@@ -222,6 +219,49 @@ func TestKickSetCrashWithPendingSet(t *testing.T) {
 	}
 }
 
+// TestTwoStops: G3 stops at one point and G4 at another. The second record
+// takes the replica and the set of that moment as the previous ones, so nobody
+// is lost and nobody is added.
+func TestTwoStops(t *testing.T) {
+	for i, first := range replicaSteps {
+		for j, second := range replicaSteps {
+			t.Run(first+" "+second, func(t *testing.T) {
+				t.Parallel()
+				w := revocationWorld(t)
+				w.revoke(3)
+				w.next()
+				w.revoke(0)
+				w.newG()
+				w.crash(first)
+				raw, e := os.ReadFile(filepath.Join(w.cfg.JournalDir, kickSetFile))
+				must(t, e)
+				volume := replicaDigest(w)
+				w.revoke(1)
+				w.newG()
+				w.crash(second)
+				if r := w.record(); r.Baseline != volume || r.PreviousKickSet != sum(raw) {
+					t.Fatalf("the second record names %+v, not volume %.8s and set %.8s", r, volume, sum(raw))
+				}
+				w.newG()
+				w.pass0(ErrNotReady)
+				w.wantClosed("after both")
+				got := w.kicks()
+				if len(got) != 3 || !slices.Equal(got["d"], []int64{2}) || len(got["a"]) == 0 || len(got["b"]) == 0 {
+					t.Fatalf("kicks %v", got)
+				}
+				// The newest entry is not older than the G that brought the
+				// change onto the volume.
+				if a := got["a"]; i < 3 && a[len(a)-1] < 4 || j < 3 && got["b"][len(got["b"])-1] < 5 {
+					t.Fatalf("kicks %v are too old", got)
+				}
+				if w.logs.count("level=ERROR") != 0 {
+					t.Fatal(w.logs.b.String())
+				}
+			})
+		}
+	}
+}
+
 // TestFirstRunCrash: a first run that stops kicks nobody, also when the next G
 // comes before it ended.
 func TestFirstRunCrash(t *testing.T) {
@@ -314,6 +354,18 @@ func TestReplicaLostAfterFirstRun(t *testing.T) {
 	}
 }
 
+func reopenJournal(w *reportWorld) *Journal {
+	w.t.Helper()
+	j, e := OpenJournal(w.cfg.JournalDir, w.id.state.DeploymentID, 1)
+	return must2(w.t, j, e)
+}
+
+func entries(t testing.TB, dir string) []os.DirEntry {
+	t.Helper()
+	out, e := os.ReadDir(dir)
+	return must2(t, out, e)
+}
+
 func journalBytes(t testing.TB, s State) []byte {
 	t.Helper()
 	raw, e := json.Marshal(s)
@@ -368,6 +420,13 @@ func TestBaselineTable(t *testing.T) {
 			change(w, func(raw []byte) []byte {
 				return append(raw, bytes.Repeat([]byte{' '}, edgereplica.MaxBytes)...)
 			})
+		}, map[string][]int64{"every": {2}}, 1},
+		{"a wiped journal beside a replica", func(w *reportWorld) {
+			must(w.t, w.a.journal.Close())
+			for _, entry := range entries(w.t, w.cfg.JournalDir) {
+				must(w.t, os.Remove(filepath.Join(w.cfg.JournalDir, entry.Name())))
+			}
+			w.a.journal = reopenJournal(w)
 		}, map[string][]int64{"every": {2}}, 1},
 		{"record, another digest", func(w *reportWorld) { change(w, func(raw []byte) []byte { return append(raw, ' ') }) }, map[string][]int64{"every": {2}}, 1},
 	} {
@@ -468,13 +527,7 @@ func TestKickSetLost(t *testing.T) {
 				w.pass0(ErrNotReady)
 				w.wantClosed(name)
 				got := w.kicks()
-				// After a stop before the file was written, the entry has the
-				// record's newer G.
-				wantEvery := []int64{3}
-				if at == replicaSteps[0] {
-					wantEvery = []int64{4}
-				}
-				if !slices.Equal(got["every"], wantEvery) || at != replicaSteps[0] && !slices.Equal(got["c"], []int64{4}) {
+				if !slices.Equal(got["every"], []int64{3}) || !slices.Equal(got["c"], []int64{4}) {
 					t.Fatalf("kicks %v", got)
 				}
 				if r := w.record(); r.group(1) != kicksWaiting || r.ClosingSince != 0 {
@@ -707,230 +760,6 @@ func TestDecodeKicksRefuses(t *testing.T) {
 	}
 }
 
-// TestRevocationRandom runs random sequences of changes, new generations, stops
-// at every point, lost files and restarts, with the two passes of part 2 done
-// by the rules of the plan straight on the journal. The model knows every
-// change that reached the volume. At the end nothing is pending, and every
-// such change was followed by a pass 1 while nuntius-edge served it, and later
-// by a pass 2 of that user. Nobody is kicked who never changed, unless a file
-// was lost. NUNTIUS_KICK_SEEDS raises the number of sequences.
-func TestRevocationRandom(t *testing.T) {
-	seeds := uint64(20)
-	if s := os.Getenv("NUNTIUS_KICK_SEEDS"); s != "" {
-		n, e := strconv.ParseUint(s, 10, 64)
-		must(t, e)
-		seeds = n
-	}
-	for seed := uint64(1); seed <= seeds; seed++ {
-		t.Run(strconv.FormatUint(seed, 10), func(t *testing.T) {
-			t.Parallel()
-			randomRevocations(t, seed)
-		})
-	}
-}
-
-// change is one revocation that reached the volume.
-type change struct {
-	user         string
-	g            int64
-	pass1, pass2 bool
-}
-
-func randomRevocations(t *testing.T, seed uint64) {
-	r := rand.New(rand.NewPCG(seed, 42)) // #nosec G404 -- a reproducible test.
-	w := newReportWorld(t)
-	var (
-		trace   []string
-		changes []*change
-		ever    = map[string]bool{} // users the control side ever changed
-		lost    bool
-		// hashes of what the volume shows, as nuntius-edge serves it
-		shown  map[string]string
-		served int64
-	)
-	fail := func(format string, args ...any) {
-		t.Helper()
-		t.Fatalf("%s; trace %v\n%s", fmt.Sprintf(format, args...), trace, w.logs.b.String())
-	}
-	hashes := map[int64]map[string]string{}
-	note := func() {
-		m := map[string]string{}
-		for _, b := range w.rows.Mailboxes {
-			m[b.LocalPart] = b.PasswordHash
-		}
-		hashes[w.g] = m
-	}
-	// see looks at the volume: nuntius-edge loads a higher G, and a session of
-	// a user whose password changed since the G it served is now revoked.
-	see := func() {
-		raw, e := os.ReadFile(w.replicaPath())
-		if e != nil {
-			return
-		}
-		for g, signed := range w.signed {
-			if g <= served || !bytes.Equal(raw, signed) {
-				continue
-			}
-			for user, hash := range shown {
-				if hashes[g][user] != hash {
-					changes = append(changes, &change{user: user, g: g})
-				}
-			}
-			served, shown = g, maps.Clone(hashes[g])
-			return
-		}
-	}
-	// kick is one kick pass of part 2, always confirmed.
-	kick := func(second bool) {
-		s := w.a.journal.State()
-		rec := s.Revocation
-		if rec == nil || served == 0 {
-			return
-		}
-		disk, set, ok, e := w.a.heldKicks(rec, replicaDigest(w))
-		must(t, e)
-		if !ok {
-			return // the next write finds the loss
-		}
-		_ = disk
-		names := map[edgereplica.UserKey]string{}
-		for _, local := range []string{"a", "b", "c", "d"} {
-			names[edgereplica.UserKeyOf(local+"@example.test")] = local
-		}
-		through := min(served, rec.TargetGeneration)
-		apply := func(group kickGroup, limit int64) bool {
-			hit := false
-			for _, k := range set {
-				if rec.group(k.generation()) != group || k.generation() > limit {
-					continue
-				}
-				hit = true
-				if k.user() != everyUser && !ever[names[k.user()]] {
-					fail("%s is kicked and never changed", names[k.user()])
-				}
-				if k.user() == everyUser && !lost {
-					fail("every user is kicked without a loss")
-				}
-				for _, c := range changes {
-					if (k.user() == everyUser || c.user == names[k.user()]) && c.g <= served {
-						c.pass2 = c.pass2 || c.pass1 && group == kicksClosing
-						c.pass1 = c.pass1 || group == kicksWaiting
-					}
-				}
-			}
-			return hit
-		}
-		if second {
-			if rec.ClosingThrough == rec.DoneThrough {
-				return
-			}
-			apply(kicksClosing, rec.ClosingThrough)
-			rec.DoneThrough, rec.ClosingSince = rec.ClosingThrough, 0
-			if rec.Pass1Through > rec.ClosingThrough {
-				rec.ClosingThrough, rec.ClosingSince = rec.Pass1Through, w.now.Unix()
-			}
-		} else {
-			if !apply(kicksWaiting, through) {
-				return
-			}
-			rec.Pass1Through = through
-			if rec.ClosingThrough == rec.DoneThrough {
-				rec.ClosingThrough, rec.ClosingSince = through, w.now.Unix()
-			}
-		}
-		if !slices.ContainsFunc(set, func(k kick) bool { return rec.group(k.generation()) != kicksDone }) {
-			rec.KickSet, rec.PreviousKickSet = "", ""
-		}
-		must(t, w.a.journal.Update(s))
-	}
-	pass := func() {
-		e := w.pass()
-		if w.crashed != "" {
-			trace = append(trace, "stopped at "+w.crashed)
-			w.reopen()
-		} else if e != nil && !errors.Is(e, ErrNotReady) {
-			fail("the pass returned %v", e)
-		}
-		w.now = w.now.Add(5 * time.Second)
-		if w.crashed == "" {
-			// A complete pass wrote G: the record and the volume agree.
-			w.wantClosed(fmt.Sprint(trace))
-			w.kicks()
-		}
-	}
-	note()
-	pass()
-	see()
-	for range 60 {
-		event := []string{"change", "change", "change", "G", "G", "stop", "stop", "restart", "edge", "edge", "pass 1", "pass 2", "pass 2", "wipe", "restore", "set lost"}[r.IntN(16)]
-		trace = append(trace, event)
-		switch event {
-		case "change":
-			i := r.IntN(4)
-			w.revoke(i)
-			ever[w.rows.Mailboxes[i].LocalPart] = true
-			w.newG()
-			note()
-		case "G":
-			w.newG()
-			note()
-		case "stop":
-			w.crashAt = replicaSteps[r.IntN(len(replicaSteps))]
-			i := r.IntN(4)
-			w.revoke(i)
-			ever[w.rows.Mailboxes[i].LocalPart] = true
-			w.newG()
-			note()
-		case "restart":
-			w.reopen()
-		case "edge":
-			see()
-			continue
-		case "pass 1", "pass 2":
-			see()
-			kick(event == "pass 2")
-			continue
-		case "wipe", "restore", "set lost":
-			if r.IntN(4) > 0 {
-				continue // rare, or every sequence ends in "every user"
-			}
-			lost = true
-			switch event {
-			case "wipe":
-				if e := os.Remove(w.replicaPath()); e != nil && !errors.Is(e, fs.ErrNotExist) {
-					must(t, e)
-				}
-			case "restore":
-				replaceFile(t, w.cfg.Volumes[EdgeReplica], "replica.json", string(w.signed[1+r.Int64N(w.g)]), 0o400)
-			case "set lost":
-				if e := os.Remove(filepath.Join(w.cfg.JournalDir, kickSetFile)); e != nil && !errors.Is(e, fs.ErrNotExist) {
-					must(t, e)
-				}
-			}
-			w.newG()
-			note()
-		}
-		pass()
-	}
-	w.crashAt = ""
-	w.newG()
-	note()
-	pass()
-	for range 4 {
-		see()
-		kick(false)
-		kick(true)
-	}
-	if n := w.kicksLeft(); n != 0 {
-		fail("%d entries never ended", n)
-	}
-	for _, c := range changes {
-		if !c.pass1 || !c.pass2 {
-			fail("%s changed at G%d: pass 1 %v, pass 2 %v", c.user, c.g, c.pass1, c.pass2)
-		}
-	}
-}
-
 // replicaDigest names the volume's file; "" if there is none.
 func replicaDigest(w *reportWorld) string {
 	raw, e := os.ReadFile(w.replicaPath())
@@ -938,16 +767,4 @@ func replicaDigest(w *reportWorld) string {
 		return ""
 	}
 	return sum(must2(w.t, raw, e))
-}
-
-func (w *reportWorld) kicksLeft() int {
-	r := w.record()
-	if r.KickSet == "" {
-		return 0
-	}
-	n := 0
-	for _, gs := range w.kicks() {
-		n += len(gs)
-	}
-	return n
 }

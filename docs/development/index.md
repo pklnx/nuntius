@@ -41,6 +41,7 @@ make build   # bin/nuntius
 | `NUNTIUS_LISTEN` | `127.0.0.1:8080` | `serve` and `healthcheck`; flag `--listen` |
 | `NUNTIUS_LOG_LEVEL` | `info` | `serve` (`debug`, `info`, `warn`, `error`) |
 | `NUNTIUS_KEK_FILE` | `/var/lib/nuntius/kek/kek` | `serve`, `server`, `secrets`: the key-encryption key ([Control secrets](#control-secrets)); its `kek.new` lives next to it |
+| `NUNTIUS_ACME_RESOLVER` | none (ACME is off) | `serve`, `tls`: IP address of the validating resolver that knows the ACME issuer. Without it no worker starts and no command reaches the issuer ([Public mail TLS](public-tls.md#the-acme-client)) |
 | `NUNTIUS_CONTROL_GATE_DIR` | `/var/lib/nuntius/control-gate` | `serve`: the control gate's material ([The control gate's bundle](#the-control-gates-bundle)) |
 
 Commands: `serve` (migrate, create or load the [control
@@ -141,11 +142,12 @@ tokens (#96 part 2), with foreign keys to `servers`.
 
 ## Public mail TLS
 
-Local `tls configure`, `tls import` and `tls status` commands are documented in
-[Public mail TLS state](public-tls.md), with what control answers each edge.
-The [ACME responder](public-tls.md#the-acme-responder) (`edge-acme`) is in the
-template and waits for challenges, which [the agent](agent.md#public-tls-pklnxnuntius100)
-fetches from control. There is no ACME worker and no public mail listener yet.
+[Public mail TLS state](public-tls.md) describes the state, the ACME worker and what
+control answers each edge; [the operator page](../operations/tls.md) describes the
+`tls` commands. The [ACME responder](public-tls.md#the-acme-responder) (`edge-acme`)
+is in the template and waits for challenges, which
+[the agent](agent.md#public-tls-pklnxnuntius100) fetches from control. The template
+does not switch the worker on yet, and there is no public mail listener.
 
 ## Control secrets
 
@@ -950,11 +952,15 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   socket, marker and per-start token across reload and restart) and the
   agent's Dovecot apply (`scripts/dovecot-apply-test.sh`, pklnx/nuntius#40:
   migration, first apply, data-only G, mail_crypt, deferral, refused set,
-  API key, anvil restart, need reload, SIGKILLs of the agent, forced close; [agent](agent.md#native-dovecot-apply-fixture)) and the agent's
+  API key, anvil restart, need reload, SIGKILLs of the agent, forced close, and pklnx/nuntius#42: the
+  kicks of revoked users with a real `nuntius-edge`; [agent](agent.md#native-dovecot-apply-fixture)) and the agent's
   Postfix writer and edge report (`scripts/agent-postfix-test.sh`,
   pklnx/nuntius#41: one reload per new value of the real watcher, crash,
   read-only and wiped volume; the report against a real `nuntius-edge` and
-  Postfix; [agent](agent.md#postfix-writer-pklnxnuntius41)). Then
+  Postfix; [agent](agent.md#postfix-writer-pklnxnuntius41)) and the ACME client
+  (`scripts/acme-test.sh`, pklnx/nuntius#98: the verified Nuntius image against
+  Pebble on an internal network, with a recording of every host and name it
+  contacts; [public TLS](public-tls.md#the-acme-worker)). Then
   `scripts/compose-test.sh` (tests 6 and 8–14), `./nuntius migrate` and `./nuntius
   migrate status` (test 7: version 1 applied), `scripts/nuntius-cli-test.sh`
   (test 7b: the [operator CLI](#operator-cli) through `./nuntius`, with a store

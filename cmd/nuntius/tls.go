@@ -2,40 +2,90 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
+	"github.com/pklnx/nuntius/internal/acmeclient"
+	"github.com/pklnx/nuntius/internal/config"
 	"github.com/pklnx/nuntius/internal/publictls"
 	"github.com/pklnx/nuntius/internal/secrets"
 )
 
+// tlsIssuer is the way to the ACME issuer, nil when ACME is not active here.
+func tlsIssuer(cfg config.Config, o options) (secrets.TLSIssuer, error) {
+	if o.tlsIssuer != nil {
+		return o.tlsIssuer, nil
+	}
+	resolver, err := cfg.ACMEResolverAddress()
+	if err != nil || !resolver.IsValid() {
+		return nil, err
+	}
+	return acmeclient.New(resolver)
+}
+
 func newTLSCmd(o options) *cobra.Command {
-	root := &cobra.Command{Use: "tls", Short: "Configure, import and inspect local public mail TLS state"}
+	root := &cobra.Command{Use: "tls", Short: "Configure, renew, import and inspect the public mail certificate"}
 	var names []string
 	var edges, drop []int64
-	var mode string
-	var agree bool
-	configure := &cobra.Command{Use: "configure", Args: cobra.NoArgs, Short: "Configure the single deployment mail TLS profile", RunE: func(cmd *cobra.Command, _ []string) error {
-		// No current trusted terms metadata exists in this local-only part. Refuse
-		// before opening the database; part 3 supplies the reviewed metadata source.
-		if mode == "acme" && agree {
-			return secrets.ErrTermsUnavailable
-		}
-		e, err := openCLI(cmd.Context(), o)
-		if err != nil {
-			return err
-		}
-		defer e.st.Close()
-		return secrets.ConfigureTLS(cmd.Context(), e.st, e.secretsConfig(), secrets.TLSConfiguration{Mode: mode, Names: names, Edges: edges, DropEdges: drop, AgreeTerms: agree})
-	}}
+	var mode, agree, contact string
+	configure := &cobra.Command{Use: "configure", Args: cobra.NoArgs, Short: "Configure the single deployment mail TLS profile",
+		Long: "Stores the mail names, the edges and the mode. In the mode acme it registers an account at Let's Encrypt,\n" +
+			"and nuntius then gets and renews the certificate by itself. Read the terms that `tls terms` names first and\n" +
+			"give their URL to --agree-terms. The certificate that is active stays until the new one is ready.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			e, err := openCLI(cmd.Context(), o)
+			if err != nil {
+				return err
+			}
+			defer e.st.Close()
+			c := e.secretsConfig()
+			if mode == "acme" {
+				if c.Issuer, err = tlsIssuer(e.cfg, o); err != nil {
+					return err
+				}
+			}
+			return secrets.ConfigureTLS(cmd.Context(), e.st, c, secrets.TLSConfiguration{Mode: mode, Names: names, Edges: edges, DropEdges: drop, AgreeTerms: agree, Contact: contact})
+		}}
 	configure.Flags().StringArrayVar(&names, "dns-name", nil, "canonical public DNS A-label (repeat for each name)")
 	configure.Flags().Int64SliceVar(&edges, "edge", nil, "joined edge server id (repeat for each edge)")
 	configure.Flags().Int64SliceVar(&drop, "drop-edge", nil, "server id of an edge that gives its certificate up and then offers no login over TLS (repeat for each edge)")
 	configure.Flags().StringVar(&mode, "mode", "acme", "acme or imported; imported needs no ACME terms agreement")
-	configure.Flags().BoolVar(&agree, "agree-terms", false, "agree to current reviewed issuer terms (metadata currently unavailable)")
+	configure.Flags().StringVar(&agree, "agree-terms", "", "URL of the issuer's current terms, which you have read and agree to (mode acme only)")
+	configure.Flags().StringVar(&contact, "contact-email", "", "optional contact address for the issuer (mode acme only); nuntius does not store it. Let's Encrypt no longer keeps it and has sent no expiry mail since 2025-06-04")
+	terms := &cobra.Command{Use: "terms", Args: cobra.NoArgs, Short: "Print the URL of the issuer's current terms", RunE: func(cmd *cobra.Command, _ []string) error {
+		issuer, err := tlsIssuer(config.Load(os.Getenv), o)
+		if err != nil {
+			return err
+		}
+		if issuer == nil {
+			return secrets.ErrNoTLSIssuer
+		}
+		url, err := issuer.Terms(cmd.Context())
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), url)
+		return err
+	}}
+	var newKey bool
+	renew := &cobra.Command{Use: "renew", Args: cobra.NoArgs, Short: "Make the next try for a certificate due now",
+		Long: "Makes the next try due now; serve takes it up within a minute. It keeps the distance of 56 hours between two\n" +
+			"certificates for the same names, and it never orders while an issued certificate is waiting.\n" +
+			"--new-key is for a leaked key: it orders with a new key at once, passes that distance, and discards an issued\n" +
+			"certificate that is still waiting.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			e, err := openCLI(cmd.Context(), o)
+			if err != nil {
+				return err
+			}
+			defer e.st.Close()
+			return secrets.RenewTLS(cmd.Context(), e.st, e.secretsConfig(), newKey)
+		}}
+	renew.Flags().BoolVar(&newKey, "new-key", false, "order with a new key at once and discard a waiting certificate")
 	var file string
 	imp := &cobra.Command{Use: "import", Args: cobra.NoArgs, Short: "Import a private regular PEM bundle file", RunE: func(cmd *cobra.Command, _ []string) error {
 		bundle, err := readTLSBundle(file)
@@ -47,9 +97,10 @@ func newTLSCmd(o options) *cobra.Command {
 			return err
 		}
 		defer e.st.Close()
-		return secrets.ImportTLS(cmd.Context(), e.st, e.secretsConfig(), bundle)
+		return secrets.RetryTLSConflict(func() error { return secrets.ImportTLS(cmd.Context(), e.st, e.secretsConfig(), bundle) })
 	}}
 	imp.Flags().StringVar(&file, "bundle-file", "", "private regular file containing one key and a leaf-first chain (at most 64 KiB)")
+	var check bool
 	status := &cobra.Command{Use: "status", Args: cobra.NoArgs, Short: "Show public TLS state and observations without secret values", RunE: func(cmd *cobra.Command, _ []string) error {
 		e, err := openCLI(cmd.Context(), o)
 		if err != nil {
@@ -60,10 +111,13 @@ func newTLSCmd(o options) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		_, err = io.WriteString(cmd.OutOrStdout(), text)
-		return err
+		if _, err = io.WriteString(cmd.OutOrStdout(), text); err != nil || !check {
+			return err
+		}
+		return secrets.CheckTLS(cmd.Context(), e.st, e.secretsConfig())
 	}}
-	root.AddCommand(configure, imp, status)
+	status.Flags().BoolVar(&check, "check", false, "exit 1 when no valid certificate is active or less than a quarter of its lifetime is left")
+	root.AddCommand(terms, configure, renew, imp, status)
 	return root
 }
 

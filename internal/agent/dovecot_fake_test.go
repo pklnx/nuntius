@@ -67,6 +67,8 @@ type fakeDovecot struct {
 	kicks    []kickCall
 	kickErr  error
 	kickMiss bool
+	// kickFail answers one call with its error instead of kicking.
+	kickFail func(users []string) error
 	noAnvil  bool // processStatus lists no anvil
 	// Since Dovecot started, and while it showed one of the agent's markers:
 	// anvilListed: processStatus listed anvil, so the agent could have
@@ -314,6 +316,9 @@ func (c fakeClient) ProxyKick(_ context.Context, users []string, ip netip.Addr) 
 		name = "probeKick"
 	}
 	err, n := f.kickErr, 0
+	if err == nil && f.kickFail != nil {
+		err = f.kickFail(users)
+	}
 	if err == nil {
 		if name == "proxyKick" {
 			f.kicks = append(f.kicks, kickCall{slices.Clone(users), ip})

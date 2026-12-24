@@ -17,6 +17,7 @@ import (
 	"github.com/pklnx/nuntius/internal/acmeresponder"
 	"github.com/pklnx/nuntius/internal/edge"
 	"github.com/pklnx/nuntius/internal/gate"
+	"github.com/pklnx/nuntius/internal/secrets"
 	"github.com/pklnx/nuntius/internal/store"
 )
 
@@ -57,6 +58,8 @@ type options struct {
 	// gateTicks, when set, replaces serve's hourly ticker of the gate
 	// writer.
 	gateTicks <-chan time.Time
+	// tlsIssuer, when set, replaces the client of the ACME issuer.
+	tlsIssuer secrets.TLSIssuer
 }
 
 func newRootCmd(o options) *cobra.Command {

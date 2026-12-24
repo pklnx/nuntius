@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -16,17 +15,6 @@ import (
 	"github.com/pklnx/nuntius/internal/store"
 )
 
-// ErrTermsUnavailable refuses agreement without reviewed current metadata.
-var ErrTermsUnavailable = errors.New("current issuer terms metadata unavailable; ACME configuration refused")
-
-// TLSTerms comes only from a trusted issuer-metadata source. Part 1 has no
-// production source; the CLI cannot manufacture agreement or fetch a document.
-// The URL is displayed metadata, not an authorized network destination.
-type TLSTerms struct {
-	URL      string
-	AgreedAt time.Time
-}
-
 // TLSConfiguration is the single local profile request.
 type TLSConfiguration struct {
 	Mode  string
@@ -34,9 +22,11 @@ type TLSConfiguration struct {
 	Edges []int64
 	// DropEdges lose their certificate. An assigned edge that is in neither list
 	// refuses the request.
-	DropEdges  []int64
-	AgreeTerms bool
-	Terms      *TLSTerms
+	DropEdges []int64
+	// AgreeTerms is the URL of the issuer's terms that the operator agrees to.
+	// Contact is an optional mail address; it goes to the issuer once and is not
+	// stored. Both are for the mode acme only.
+	AgreeTerms, Contact string
 }
 
 // ErrNoTLSEdge refuses an import that no edge would receive.
@@ -56,24 +46,9 @@ func (c TLSConfiguration) validate() (store.TLSProfile, []int64, error) {
 		return p, nil, publictls.ErrInvalid
 	}
 	p.Mode, p.Names = c.Mode, names
-	if c.Mode == "imported" {
-		if c.AgreeTerms || c.Terms != nil {
-			return p, nil, publictls.ErrInvalid
-		}
-		return p, edges, nil
-	}
-	if !c.AgreeTerms {
+	if c.Mode == "imported" && (c.AgreeTerms != "" || c.Contact != "") {
 		return p, nil, publictls.ErrInvalid
 	}
-	if c.Terms == nil {
-		return p, nil, ErrTermsUnavailable
-	}
-	t := c.Terms
-	u, e := url.Parse(t.URL)
-	if e != nil || len(t.URL) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || t.AgreedAt.IsZero() {
-		return p, nil, publictls.ErrInvalid
-	}
-	p.TermsURL, p.AgreedAt = &t.URL, &t.AgreedAt
 	return p, edges, nil
 }
 func tlsSession(ctx context.Context, st *store.Store, c Config) (*store.SecretsSession, *sealer, error) {
@@ -106,12 +81,35 @@ func tlsSession(ctx context.Context, st *store.Store, c Config) (*store.SecretsS
 	return ss, sl, nil
 }
 
-// ConfigureTLS changes only local state. No worker or external connection starts.
+// ConfigureTLS stores the profile. For the mode acme it first compares the terms
+// with the issuer's and registers the account there.
 func ConfigureTLS(ctx context.Context, st *store.Store, c Config, cfg TLSConfiguration) error {
 	p, edges, err := cfg.validate()
 	if err != nil {
 		return err
 	}
+	var a tlsAgreement
+	if p.Mode == "acme" {
+		if a, err = agreeTLS(ctx, st, c, cfg); err != nil {
+			return err
+		}
+		now := c.now()
+		p.TermsURL, p.AgreedAt = &cfg.AgreeTerms, &now
+	}
+	return RetryTLSConflict(func() error { return configureTLS(ctx, st, c, p, edges, cfg.DropEdges, a) })
+}
+
+// RetryTLSConflict repeats fn up to three times when the ACME worker, or anybody
+// else, wrote at the same moment.
+func RetryTLSConflict(fn func() error) error {
+	err := fn()
+	for i := 0; i < 3 && errors.Is(err, store.ErrTLSConflict); i++ {
+		err = fn()
+	}
+	return err
+}
+
+func configureTLS(ctx context.Context, st *store.Store, c Config, p store.TLSProfile, edges, dropEdges []int64, a tlsAgreement) error {
 	ss, sl, err := tlsSession(ctx, st, c)
 	if err != nil {
 		return err
@@ -127,7 +125,7 @@ func ConfigureTLS(ctx context.Context, st *store.Store, c Config, cfg TLSConfigu
 	// Preflight every exact recipient, reserving maximum future challenges. An
 	// old active certificate remains intact and carries its own names, also when
 	// it has expired; a changed name set is pending.
-	drop := slices.Clone(cfg.DropEdges)
+	drop := slices.Clone(dropEdges)
 	slices.Sort(drop)
 	check := before
 	check.Profile = &p
@@ -145,7 +143,7 @@ func ConfigureTLS(ctx context.Context, st *store.Store, c Config, cfg TLSConfigu
 	if err := preflightTLS(check, active); err != nil {
 		return err
 	}
-	return ss.ConfigureTLS(ctx, before, p, edges, drop)
+	return ss.ConfigureTLS(ctx, before, p, edges, drop, a.account, a.key)
 }
 func selectedActive(ctx context.Context, ss *store.SecretsSession, sl *sealer, s store.TLSState) (*publictls.Active, error) {
 	if s.Certificate == nil {
@@ -257,25 +255,31 @@ func ImportTLS(ctx context.Context, st *store.Store, c Config, bundle []byte) er
 		return err
 	}
 	v := before.NextVersion
-	prepared := store.TLSImport{Certificate: store.TLSCertificate{Version: v, Chain: m.Chain, Names: m.Names, Fingerprint: m.Fingerprint, Serial: m.Leaf.SerialNumber.Text(16), NotBefore: m.Leaf.NotBefore, NotAfter: m.Leaf.NotAfter}, Secret: store.SecretRow{Name: string(NameEdgeTLS), Version: v, Public: m.PublicDER, KEKID: sl.id[:], Sealed: sl.seal(string(NameEdgeTLS), v, m.PublicDER, m.KeyDER)}}
-	// The import drops the open order, and the preflight reserves a complete
-	// challenge anyway, so none is part of the candidate.
-	candidate := before
-	p := *before.Profile
-	candidate.Profile, candidate.Certificate, candidate.Order = &p, &prepared.Certificate, nil
-	p.Mode = "imported"
-	p.Sequence++
-	// Producer precommit deliverability check. Removing this must allow the
-	// oversized-but-structurally-valid regression to detect forbidden selection.
-	if err := preflightTLS(candidate, publictls.NewActive(m, v)); err != nil {
+	prepared, err := candidateTLS(before, "imported", m, v)
+	if err != nil {
 		return err
 	}
-	prepared.ValidFrom, prepared.ValidUntil = m.ValidFrom, m.ValidUntil
+	prepared.Secret = sl.row(NameEdgeTLS, v, m.PublicDER, m.KeyDER)
 	digest := prepared.Fingerprint()
 	if c.beforeTLSCommit != nil {
 		c.beforeTLSCommit()
 	}
 	return ss.ImportTLS(ctx, before, prepared, digest, c.now)
+}
+
+// candidateTLS prepares m as the active certificate of version v, after it has
+// passed the delivery to every edge. Its order ends with the selection, and the
+// preflight reserves a complete challenge anyway, so none is part of it.
+func candidateTLS(before store.TLSState, mode string, m *publictls.Material, v int) (store.TLSImport, error) {
+	c := store.TLSImport{Certificate: store.TLSCertificate{Version: v, Chain: m.Chain, Names: m.Names, Fingerprint: m.Fingerprint, Serial: m.Leaf.SerialNumber.Text(16), NotBefore: m.Leaf.NotBefore, NotAfter: m.Leaf.NotAfter}, ValidFrom: m.ValidFrom, ValidUntil: m.ValidUntil}
+	after := before
+	p := *before.Profile
+	after.Profile, after.Certificate, after.Order = &p, &c.Certificate, nil
+	p.Mode = mode
+	p.Sequence++
+	// Producer precommit deliverability check. Removing this must allow the
+	// oversized-but-structurally-valid regression to detect forbidden selection.
+	return c, preflightTLS(after, publictls.NewActive(m, v))
 }
 
 // TLSStatus returns sanitized public state only. It neither allocates T nor
@@ -309,6 +313,7 @@ func TLSStatus(ctx context.Context, st *store.Store, c Config) (string, error) {
 	}
 	if a := s.Certificate; a != nil {
 		fmt.Fprintf(&b, "certificate_version %d\nserial %s\nsha256 %s\nexpires %s\nreplacement_pending %t\n", a.Version, a.Serial, a.Fingerprint, a.NotAfter.UTC().Format(time.RFC3339), !slices.Equal(a.Names, p.Names))
+		fmt.Fprintf(&b, "days_left %d\n", max(0, int(a.NotAfter.Sub(c.now())/(24*time.Hour))))
 		if !c.now().Before(a.NotAfter) {
 			b.WriteString("health expired\n")
 		}
@@ -325,8 +330,18 @@ func TLSStatus(ctx context.Context, st *store.Store, c Config) (string, error) {
 			fmt.Fprintf(&b, "%s none\n", v.name)
 		}
 	}
+	fmt.Fprintf(&b, "failures %d\n", p.Failures)
 	if p.LastError != nil {
 		fmt.Fprintf(&b, "last_error %s\n", *p.LastError)
+	}
+	if p.LastErrorName != nil {
+		fmt.Fprintf(&b, "last_error_name %s\n", *p.LastErrorName)
+	}
+	if p.LastProblem != nil {
+		fmt.Fprintf(&b, "last_problem %s\n", *p.LastProblem)
+	}
+	if err := orderStatus(ctx, ss, s, c.now(), &b); err != nil {
+		return "", err
 	}
 	b.WriteString(observations)
 	return b.String(), nil

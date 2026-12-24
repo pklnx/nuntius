@@ -36,7 +36,14 @@ type TLSProfile struct {
 	AgreedAt                      *time.Time
 	ActiveVersion                 *int
 	NextDue, RetryAt, AttemptedAt *time.Time
-	LastError                     *string
+	// Failures counts the ACME worker's failed tries in a row. LastErrorName and
+	// LastProblem say more about LastError.
+	Failures                              int
+	LastError, LastErrorName, LastProblem *string
+	// LastIssuedAt and LastIssuedNames are the issuance budget: when the issuer
+	// last gave a certificate, and for which names.
+	LastIssuedAt    *time.Time
+	LastIssuedNames []string
 }
 
 // TLSCertificate is immutable public metadata with an exact secret version.
@@ -59,14 +66,26 @@ type TLSState struct {
 	DropSequences []int64
 	Certificate   *TLSCertificate
 	Order         json.RawMessage
+	// Account is nil until an operator agreed to the issuer's terms.
+	Account *TLSAccount
+	// NextVersion is for the next mail key. UnusedVersion is the newest mail key
+	// when no certificate was ever selected for it, else 0; a key of that version
+	// exists for the challenge too, because only an order leaves one behind.
 	NextVersion   int
+	UnusedVersion int
 	DeploymentID  []byte
+}
+
+// TLSAccount is the account at the ACME issuer; its key is sealed.
+type TLSAccount struct {
+	URL        string
+	KeyVersion int
 }
 
 func readTLS(ctx context.Context, tx pgx.Tx) (TLSState, error) {
 	var s TLSState
 	p := new(TLSProfile)
-	err := tx.QueryRow(ctx, `SELECT mode,revision,epoch,tls_sequence,names,content_version,terms_url,agreed_at,active_version,next_due,retry_at,attempted_at,last_error FROM public_tls_profile`).Scan(&p.Mode, &p.Revision, &p.Epoch, &p.Sequence, &p.Names, &p.ContentVersion, &p.TermsURL, &p.AgreedAt, &p.ActiveVersion, &p.NextDue, &p.RetryAt, &p.AttemptedAt, &p.LastError)
+	err := tx.QueryRow(ctx, `SELECT mode,revision,epoch,tls_sequence,names,content_version,terms_url,agreed_at,active_version,next_due,retry_at,attempted_at,last_error,failures,last_error_name,last_problem,last_issued_at,last_issued_names FROM public_tls_profile`).Scan(&p.Mode, &p.Revision, &p.Epoch, &p.Sequence, &p.Names, &p.ContentVersion, &p.TermsURL, &p.AgreedAt, &p.ActiveVersion, &p.NextDue, &p.RetryAt, &p.AttemptedAt, &p.LastError, &p.Failures, &p.LastErrorName, &p.LastProblem, &p.LastIssuedAt, &p.LastIssuedNames)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return s, err
 	}
@@ -104,6 +123,18 @@ func readTLS(ctx context.Context, tx pgx.Tx) (TLSState, error) {
 		s.Certificate = c
 	}
 	err = tx.QueryRow(ctx, `SELECT to_jsonb(o) FROM acme_order o`).Scan(&s.Order)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return s, err
+	}
+	a := new(TLSAccount)
+	err = tx.QueryRow(ctx, `SELECT kid,secret_version FROM acme_account`).Scan(&a.URL, &a.KeyVersion)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return s, err
+	}
+	if err == nil {
+		s.Account = a
+	}
+	err = tx.QueryRow(ctx, `SELECT version FROM control_secrets s WHERE name='tls/edge' AND version=$1 AND NOT EXISTS(SELECT 1 FROM public_tls_certificate c WHERE c.version=s.version)`, s.NextVersion-1).Scan(&s.UnusedVersion)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return s, err
 	}
@@ -179,7 +210,11 @@ func (s TLSState) Answer(id int64) string {
 
 // TLSState reads one consistent bounded snapshot without mutating it.
 func (ss *SecretsSession) TLSState(ctx context.Context) (TLSState, error) {
-	tx, err := ss.conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	return tlsState(ctx, ss.conn)
+}
+
+func tlsState(ctx context.Context, conn *pgx.Conn) (TLSState, error) {
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return TLSState{}, err
 	}
@@ -215,9 +250,15 @@ func tlsEqual(a, b TLSState) bool {
 // the content ID before and after it and raises T itself when they differ, so
 // no caller can forget it.
 func (ss *SecretsSession) tlsWrite(ctx context.Context, expected TLSState, fn func(pgx.Tx) error) error {
+	return tlsWrite(ctx, ss.conn, func(current TLSState) bool { return tlsEqual(current, expected) }, fn)
+}
+
+// tlsWrite writes only if unchanged says that the state the caller has seen
+// still holds; otherwise the error is ErrTLSConflict.
+func tlsWrite(ctx context.Context, conn *pgx.Conn, unchanged func(TLSState) bool, fn func(pgx.Tx) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	tx, err := ss.conn.BeginTx(ctx, readCommitted)
+	tx, err := conn.BeginTx(ctx, readCommitted)
 	if err != nil {
 		return err
 	}
@@ -233,7 +274,7 @@ func (ss *SecretsSession) tlsWrite(ctx context.Context, expected TLSState, fn fu
 	if err != nil {
 		return err
 	}
-	if !tlsEqual(current, expected) {
+	if !unchanged(current) {
 		return ErrTLSConflict
 	}
 	if p := current.Profile; p != nil && (p.Sequence == math.MaxInt64 || p.Revision == math.MaxInt64 || p.Epoch == math.MaxInt64) {
@@ -277,8 +318,8 @@ func validTLSEdges(ctx context.Context, tx pgx.Tx, edges []int64) error {
 	}
 	return nil
 }
-func tlsAudit(ctx context.Context, tx pgx.Tx, action string) error {
-	return db.New(tx).InsertAudit(ctx, db.InsertAuditParams{Actor: "cli", Action: action, Object: "public-tls", Details: []byte(`{}`)})
+func tlsAudit(ctx context.Context, tx pgx.Tx, actor, action string) error {
+	return db.New(tx).InsertAudit(ctx, db.InsertAuditParams{Actor: actor, Action: action, Object: "public-tls", Details: []byte(`{}`)})
 }
 
 // validTLSDrop checks the edges to drop: joined servers that still exist and
@@ -320,12 +361,28 @@ func validTLSDrop(ctx context.Context, tx pgx.Tx, state TLSState, edges, drop []
 	return nil
 }
 
-// ConfigureTLS atomically retains active material while superseding pending
-// work. A changed profile never dirties G or reissues internal CRLs. Edges in
-// drop lose their certificate; that is stored with the T it gets, and it stays
-// until the edge is assigned again. Naming a dropped edge again is a new drop.
-func (ss *SecretsSession) ConfigureTLS(ctx context.Context, expected TLSState, p TLSProfile, edges, drop []int64) error {
+// ConfigureTLS atomically retains active material. Another mode or other names
+// supersede the open order and make a certificate due at once; without either,
+// the order goes on. Every configuration clears the waiting time and the failure
+// count, never the issuance budget. It never dirties G or reissues internal CRLs.
+// Edges in drop lose their certificate; that is stored with the T it gets, and it
+// stays until the edge is assigned again. Naming a dropped edge again is a new
+// drop.
+//
+// account is the account at the issuer, nil to leave the stored one alone. key
+// is its new sealed key, nil when the account keeps the key it has.
+func (ss *SecretsSession) ConfigureTLS(ctx context.Context, expected TLSState, p TLSProfile, edges, drop []int64, account *TLSAccount, key *SecretRow) error {
 	return ss.tlsWrite(ctx, expected, func(tx pgx.Tx) error {
+		if key != nil {
+			if err := insertTLSSecret(ctx, tx, *key); err != nil {
+				return err
+			}
+		}
+		if account != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO acme_account(issuer,kid,status,secret_version) VALUES('https://acme-v02.api.letsencrypt.org/directory',$1,'valid',$2) ON CONFLICT(id) DO UPDATE SET kid=excluded.kid,secret_version=excluded.secret_version`, account.URL, account.KeyVersion); err != nil {
+				return err
+			}
+		}
 		if err := validTLSEdges(ctx, tx, edges); err != nil {
 			return err
 		}
@@ -338,13 +395,13 @@ func (ss *SecretsSession) ConfigureTLS(ctx context.Context, expected TLSState, p
 				return err
 			}
 		} else {
-			_, err := tx.Exec(ctx, `UPDATE public_tls_profile SET mode=$1,names=$2,terms_url=$3,agreed_at=$4,revision=revision+1,epoch=epoch+1,failures=0,last_error=NULL,last_error_name=NULL,last_problem=NULL`, p.Mode, p.Names, p.TermsURL, p.AgreedAt)
+			_, err := tx.Exec(ctx, `UPDATE public_tls_profile SET mode=$1,names=$2,terms_url=$3,agreed_at=$4,revision=revision+1,retry_at=NULL,failures=0,last_error=NULL,last_error_name=NULL,last_problem=NULL`, p.Mode, p.Names, p.TermsURL, p.AgreedAt)
 			if err != nil {
 				return err
 			}
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM acme_order`); err != nil {
-			return err
+			if err := supersedeOrder(ctx, tx, *expected.Profile, p); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM public_tls_edge e USING servers s WHERE s.id=e.server_id AND s.removed_at IS NOT NULL`); err != nil {
 			return err
@@ -360,8 +417,22 @@ func (ss *SecretsSession) ConfigureTLS(ctx context.Context, expected TLSState, p
 		if _, err := tx.Exec(ctx, `INSERT INTO public_tls_edge(server_id,dropped_at,dropped_sequence) SELECT unnest($1::bigint[]),now(),$2 ON CONFLICT(server_id) DO UPDATE SET dropped_at=excluded.dropped_at,dropped_sequence=excluded.dropped_sequence`, drop, sequence); err != nil {
 			return err
 		}
-		return tlsAudit(ctx, tx, "tls.configure")
+		return tlsAudit(ctx, tx, "cli", "tls.configure")
 	})
+}
+
+// supersedeOrder ends the open order when mode or names change: its request is
+// for the old names. Its keys stay for the next order (UnusedVersion). A new
+// epoch discards what the ACME worker is still waiting for.
+func supersedeOrder(ctx context.Context, tx pgx.Tx, old, p TLSProfile) error {
+	if old.Mode == p.Mode && slices.Equal(old.Names, p.Names) {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE public_tls_profile SET epoch=epoch+1,next_due=NULL,attempted_at=NULL`); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM acme_order`)
+	return err
 }
 
 // TLSImport is a local immutable prepared candidate. Fingerprint binds all
@@ -377,6 +448,20 @@ type TLSImport struct {
 // Fingerprint binds all exact candidate bytes, including prepared validity.
 func (c TLSImport) Fingerprint() [32]byte { b, _ := json.Marshal(c); return sha256.Sum256(b) }
 
+func (c TLSImport) validAt(at time.Time) bool {
+	return c.ValidFrom.Before(c.ValidUntil) && !at.Before(c.ValidFrom) && at.Before(c.ValidUntil)
+}
+
+func insertTLSSecret(ctx context.Context, tx pgx.Tx, r SecretRow) error {
+	_, err := tx.Exec(ctx, `INSERT INTO control_secrets(name,version,public,kek_id,sealed) VALUES($1,$2,$3,$4,$5)`, r.Name, r.Version, r.Public, r.KEKID, r.Sealed)
+	return err
+}
+
+func insertTLSCertificate(ctx context.Context, tx pgx.Tx, a TLSCertificate) error {
+	_, err := tx.Exec(ctx, `INSERT INTO public_tls_certificate(version,chain_pem,names,fingerprint,serial,not_before,not_after) VALUES($1,$2,$3,$4,$5,$6,$7)`, a.Version, a.Chain, a.Names, a.Fingerprint, a.Serial, a.NotBefore, a.NotAfter)
+	return err
+}
+
 // ImportTLS atomically selects the preflighted candidate after fencing.
 func (ss *SecretsSession) ImportTLS(ctx context.Context, expected TLSState, c TLSImport, validated [32]byte, now func() time.Time) error {
 	return ss.tlsWrite(ctx, expected, func(tx pgx.Tx) error {
@@ -387,15 +472,14 @@ func (ss *SecretsSession) ImportTLS(ctx context.Context, expected TLSState, c TL
 			return err
 		}
 		// Sample after all fence and recipient locks, immediately before writes.
-		at := now()
-		if !c.ValidFrom.Before(c.ValidUntil) || at.Before(c.ValidFrom) || !at.Before(c.ValidUntil) {
+		if !c.validAt(now()) {
 			return publictls.ErrInvalid
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO control_secrets(name,version,public,kek_id,sealed) VALUES($1,$2,$3,$4,$5)`, c.Secret.Name, c.Secret.Version, c.Secret.Public, c.Secret.KEKID, c.Secret.Sealed); err != nil {
+		if err := insertTLSSecret(ctx, tx, c.Secret); err != nil {
 			return err
 		}
 		a := c.Certificate
-		if _, err := tx.Exec(ctx, `INSERT INTO public_tls_certificate(version,chain_pem,names,fingerprint,serial,not_before,not_after) VALUES($1,$2,$3,$4,$5,$6,$7)`, a.Version, a.Chain, a.Names, a.Fingerprint, a.Serial, a.NotBefore, a.NotAfter); err != nil {
+		if err := insertTLSCertificate(ctx, tx, a); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE public_tls_profile SET mode='imported',active_version=$1,epoch=epoch+1,next_due=NULL,retry_at=NULL,attempted_at=NULL,failures=0,last_error=NULL,last_error_name=NULL,last_problem=NULL`, a.Version); err != nil {
@@ -404,7 +488,7 @@ func (ss *SecretsSession) ImportTLS(ctx context.Context, expected TLSState, c TL
 		if _, err := tx.Exec(ctx, `DELETE FROM acme_order`); err != nil {
 			return err
 		}
-		return tlsAudit(ctx, tx, "tls.import")
+		return tlsAudit(ctx, tx, "cli", "tls.import")
 	})
 }
 
