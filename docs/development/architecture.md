@@ -1542,7 +1542,7 @@ the groupware listeners to the same test.
   decides: such an Engine passes the second line. Neither Compose nor the
   template can check the Engine version at run time, and `./nuntius` starts only
   `postgres` and `nuntius`, never the template, so there is no run-time
-  refusal. The CI `compose` job checks all three conditions (test 9; its
+  refusal. The `template` job of `compose.yml` checks all three conditions (test 9; its
   host-address check covers the internal networks and skips
   edge-public). Test 9 also runs the subnet line above, read from this
   section, with no active profile, and compares its output with the

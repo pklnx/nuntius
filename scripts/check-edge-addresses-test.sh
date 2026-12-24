@@ -2,7 +2,7 @@
 # Tests deploy/edge/check-edge-addresses.sh, the guard that refuses edge
 # addresses meaning every interface (#61). No Docker, no network: each
 # case runs the script with sh and checks its exit status and message.
-# `make image-scripts-test` runs it; the compose job (compose-test.sh,
+# `make image-scripts-test` runs it; the CI job `template` (compose-test.sh,
 # test 14) shows that the guard stops edge-postfix.
 #
 # Usage: sh scripts/check-edge-addresses-test.sh

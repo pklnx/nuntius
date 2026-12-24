@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test 7b (#95 part 2): the operator CLI through ./nuntius in the running
-# Compose template. The CI compose job runs it after test 7 (./nuntius migrate)
+# Compose template. The CI job `template` runs it after test 7 (./nuntius migrate)
 # and before test 7's counter-case, which recreates postgres. It needs the
 # template's control and store roles running (scripts/compose-test.sh
 # leaves them up) and uses `docker compose exec` only, never `compose run`

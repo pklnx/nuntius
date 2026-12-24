@@ -41,10 +41,12 @@ type harness struct {
 	mu     sync.Mutex
 	now    time.Time
 	asked  []string
-	addrs  []string
+	addrs  []string // every port opened, the latest last; one can come twice
+	live   []string // the ports open now, the latest last
 	bind   func(address string) error
 	number uint64
 
+	accepting    int // the listeners that wait for a connection now
 	active, most int
 	changed      testwait.Signal
 }
@@ -118,6 +120,7 @@ func (h *harness) listen(ctx context.Context, address string) (net.Listener, err
 		return nil, err
 	}
 	h.addrs = append(h.addrs, l.Addr().String())
+	h.live = append(h.live, l.Addr().String())
 	return countedListener{l, h}, nil
 }
 
@@ -141,21 +144,33 @@ func (h *harness) want(listening bool, refusal string) Status {
 	if s.Listening != listening || s.RefusalCode != refusal {
 		h.t.Fatalf("status %+v, want listening=%v, refusal %q", s, listening, refusal)
 	}
-	for i, a := range h.open() {
+	// Exactly the two latest ports are open, or none. A closed port is not
+	// dialled: the kernel may have given its number to another listener.
+	open := h.open()
+	if !listening && len(open) != 0 || listening && !slices.Equal(open, h.latest()) {
+		h.t.Fatalf("ports %v are open, want listening=%v", open, listening)
+	}
+	for _, a := range open {
 		c, err := net.DialTimeout("tcp", a, testwait.Limit(h.t))
-		if err == nil {
-			_ = c.Close()
+		if err != nil {
+			h.t.Fatalf("port %s: %v", a, err)
 		}
-		if latest := i >= len(h.open())-2; (err == nil) != (listening && latest) {
-			h.t.Fatalf("port %s: %v, want open=%v", a, err, listening && latest)
-		}
+		_ = c.Close()
 	}
 	return s
 }
 
-func (h *harness) open() []string { h.mu.Lock(); defer h.mu.Unlock(); return slices.Clone(h.addrs) }
+// open gives the ports the responder has open now, in the order it opened them.
+func (h *harness) open() []string { h.mu.Lock(); defer h.mu.Unlock(); return slices.Clone(h.live) }
 
-func (h *harness) address() string { a := h.open(); return a[len(a)-1] }
+// latest gives the ports of the last time the responder opened both addresses.
+func (h *harness) latest() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.addrs[max(0, len(h.addrs)-2):])
+}
+
+func (h *harness) address() string { a := h.latest(); return a[len(a)-1] }
 
 // write publishes as the agent does: the challenge first, generation last.
 // A nil challenge removes the file.
@@ -258,9 +273,8 @@ func TestListensOnlyWithChallenge(t *testing.T) {
 	if s := h.r.Status(); s.Listening || s.RefusalCode != RefusalStopped {
 		t.Fatalf("after the end: %+v", s)
 	}
-	if c, err := net.Dial("tcp", h.address()); err == nil {
-		_ = c.Close()
-		t.Fatal("the port is open after the end")
+	if open := h.open(); len(open) != 0 {
+		t.Fatalf("ports %v are open after the end", open)
 	}
 }
 
@@ -386,10 +400,19 @@ func TestHandshakes(t *testing.T) {
 	}
 }
 
-// countedListener counts the connections that are accepted and not closed.
+// countedListener counts the connections that are accepted and not closed, and
+// records its own close.
 type countedListener struct {
 	net.Listener
 	h *harness
+}
+
+func (l countedListener) Close() error {
+	err := l.Listener.Close()
+	l.h.mu.Lock()
+	l.h.live = slices.DeleteFunc(l.h.live, func(a string) bool { return a == l.Addr().String() })
+	l.h.mu.Unlock()
+	return err
 }
 
 type countedConn struct {
@@ -400,7 +423,14 @@ type countedConn struct {
 func (c *countedConn) Close() error { defer c.closed(); return c.Conn.Close() }
 
 func (l countedListener) Accept() (net.Conn, error) {
+	l.h.mu.Lock()
+	l.h.accepting++
+	l.h.mu.Unlock()
+	l.h.changed.Notify()
 	c, err := l.Listener.Accept()
+	l.h.mu.Lock()
+	l.h.accepting--
+	l.h.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -422,6 +452,13 @@ func TestConnectionBounds(t *testing.T) {
 	b, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
 	h.write(b)
 	h.look()
+	// Each address takes a place before it waits for a connection. Without this
+	// wait, one address could take all 64 before the other has started.
+	testwait.Until(t, &h.changed, "both addresses to wait for a connection", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.accepting == 2
+	})
 	var conns []net.Conn
 	for range maxConns + 8 {
 		c, err := net.Dial("tcp", h.address())
@@ -432,9 +469,16 @@ func TestConnectionBounds(t *testing.T) {
 		conns = append(conns, c)
 	}
 	active := func(n int) func() bool {
-		return func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.active == n }
+		return func() bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.most > maxConns {
+				t.Fatalf("%d connections were open at once, more than %d", h.most, maxConns)
+			}
+			return h.active == n
+		}
 	}
-	// The other address holds one place while it waits for a connection.
+	// The other address holds the last place.
 	testwait.Until(t, &h.changed, "63 open connections", active(maxConns-1))
 	h.write(nil)
 	h.want(false, RefusalWaiting)
@@ -480,23 +524,32 @@ func TestBindFailureAndHealth(t *testing.T) {
 	h.want(false, RefusalWaiting)
 	check(true)
 	h.mu.Lock()
+	// Each attempt opens the IPv4 port, is refused the IPv6 one and must close
+	// the first again. look returns while its second look may still run, with
+	// that port open for a moment, so the test counts the open ports where no
+	// look can be under way: when the next attempt begins.
+	var attempts, left int
 	h.bind = func(a string) error {
 		if strings.HasPrefix(a, "[") {
 			return errors.New("no IPv6")
 		}
+		attempts++
+		left = max(left, len(h.live))
 		return nil
 	}
 	h.mu.Unlock()
 	b, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
 	h.write(b)
-	if s := h.look(); s.Listening || s.RefusalCode != RefusalNotListening {
-		t.Fatalf("status %+v", s)
-	}
-	for _, a := range h.open() {
-		if c, err := net.Dial("tcp", a); err == nil {
-			_ = c.Close()
-			t.Fatal("one address listens alone")
+	for range 2 {
+		if s := h.look(); s.Listening || s.RefusalCode != RefusalNotListening {
+			t.Fatalf("status %+v", s)
 		}
+	}
+	h.mu.Lock()
+	n, alone := attempts, left
+	h.mu.Unlock()
+	if n < 3 || alone != 0 {
+		t.Fatalf("%d attempts, up to %d ports open after one: one address listens alone", n, alone)
 	}
 	check(false)
 	h.mu.Lock()
