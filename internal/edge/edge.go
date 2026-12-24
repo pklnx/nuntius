@@ -1,5 +1,5 @@
 // Package edge serves the private, bounded Dovecot authentication socket,
-// the Postfix socketmaps, the loopback health endpoint and the agent's status
+// the Postfix socketmaps and SMTP logins, the loopback health endpoint and the agent's status
 // socket of `nuntius edge`. It has no database client, no network
 // listener beyond loopback health, and writes no credentials.
 package edge
@@ -27,7 +27,7 @@ import (
 
 const (
 	ioTimeout = 2 * time.Second
-	// mapGroup is Postfix's supplementary group for the map socket.
+	// mapGroup is Postfix's supplementary group for the map and SASL sockets.
 	mapGroup = 2525
 	// authGroup is the dedicated auth-socket group, shared only by the edge
 	// Dovecot and nuntius-edge (not 1000, which owns Dovecot's key files).
@@ -35,6 +35,7 @@ const (
 )
 
 // Config contains only local role paths and addresses, never a database URL.
+// The SASL socket lies beside MapSocket (saslSocketName).
 type Config struct {
 	ReplicaDir   string
 	IdentityFile string
@@ -121,6 +122,7 @@ type service struct {
 	handlers  sync.WaitGroup
 	passwords *passwordAdmission
 	requests  chan struct{}
+	sasl      chan struct{}
 	verify    func(string, []byte) (bool, error)
 }
 
@@ -128,7 +130,7 @@ func newService(clock edgereplica.Clock, gateIP string) *service {
 	if clock == nil {
 		clock = edgereplica.SystemClock{}
 	}
-	return &service{clock: clock, gateIP: gateIP, passwords: defaultPasswordAdmission(), requests: make(chan struct{}, maxAuthRequests), verify: password.Verify}
+	return &service{clock: clock, gateIP: gateIP, passwords: defaultPasswordAdmission(), requests: make(chan struct{}, maxAuthRequests), sasl: make(chan struct{}, maxSASLVerify), verify: password.Verify}
 }
 
 // Run starts private IPC while identity/publication is absent. Health, every
@@ -156,6 +158,11 @@ func run(ctx context.Context, cfg Config, opt Options, bind func(string, socketP
 		return err
 	}
 	defer func() { _ = maps.Close() }()
+	sasl, err := siblingListener(maps, saslSocketName)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = sasl.Close() }()
 	status, err := bind(cfg.StatusSocket, statusPolicy)
 	if err != nil {
 		return err
@@ -169,9 +176,10 @@ func run(ctx context.Context, cfg Config, opt Options, bind func(string, socketP
 	healthServer := s.healthServer()
 	statusServer := s.statusServer()
 	authServer := s.authServer()
-	results := make(chan error, 5)
+	results := make(chan error, 6)
 	go func() { results <- authServer.Serve(s.authListener(auth)) }()
 	go func() { results <- s.serveMaps(ctx, s.mapListener(maps)) }()
+	go func() { results <- s.serveSASL(ctx, sasl) }()
 	go func() { results <- healthServer.Serve(healthListener(health)) }()
 	go func() { results <- statusServer.Serve(newStatusListener(status)) }()
 	go func() { results <- s.load(ctx, cfg) }()
@@ -179,7 +187,7 @@ func run(ctx context.Context, cfg Config, opt Options, bind func(string, socketP
 		opt.Ready(health.Addr())
 	}
 	var failure error
-	remaining := 5
+	remaining := 6
 	select {
 	case <-ctx.Done():
 	case failure = <-results:
@@ -193,6 +201,7 @@ func run(ctx context.Context, cfg Config, opt Options, bind func(string, socketP
 	_ = authServer.Close()
 	_ = healthServer.Close()
 	_ = maps.Close()
+	_ = sasl.Close()
 	if l := s.loader.Load(); l != nil {
 		l.Close()
 	}
