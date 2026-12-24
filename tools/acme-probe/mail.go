@@ -196,7 +196,8 @@ func refuses(ctx context.Context, address string, p mailPort) error {
 	}
 	defer func() { _ = s.Close() }()
 	if !p.startTLS {
-		err := tls.Client(s.Conn, &tls.Config{InsecureSkipVerify: true}).HandshakeContext(ctx) //nolint:gosec // any handshake at all is the fault
+		// A server that shows any certificate, also a bad one, gives another error than a closed connection.
+		err := tls.Client(s.Conn, &tls.Config{ServerName: "probe.example.test", MinVersion: tls.VersionTLS12}).HandshakeContext(ctx)
 		switch {
 		case err == nil:
 			return errors.New("TLS starts without a certificate")
