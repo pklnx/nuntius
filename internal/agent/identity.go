@@ -51,9 +51,14 @@ type identity struct {
 	failed bool
 }
 
+// maxIdentity bounds identity.json.
+const maxIdentity = 256 << 10
+
 func sum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
-func openIdentity(c Config) (*identity, error) {
-	d, e := privatefile.Open(c.IdentityDir)
+
+// openIdentity locks and reads the stored identity, or starts an empty one.
+func openIdentity(path string) (*identity, error) {
+	d, e := privatefile.Open(path)
 	if e != nil {
 		return nil, ErrRecovery
 	}
@@ -67,12 +72,12 @@ func openIdentity(c Config) (*identity, error) {
 		return nil, ErrRecovery
 	}
 	i := &identity{dir: d}
-	raw, e := d.Read("identity.json", 256<<10, 0600)
+	raw, e := d.Read("identity.json", maxIdentity, 0600)
 	if errors.Is(e, fs.ErrNotExist) {
 		if !errors.Is(d.Check("initialized", 0600), fs.ErrNotExist) || !errors.Is(d.Check("identity.json.tmp", 0600), fs.ErrNotExist) {
 			return nil, ErrRecovery
 		}
-		i.state = identityState{Version: 1, Name: c.Name, Roles: slices.Clone(c.Roles), EdgeIP: c.EdgeGateIP, Keys: []localKey{}, Trust: []heldTrust{}}
+		i.state = identityState{Version: 1, Roles: []string{}, Keys: []localKey{}, Trust: []heldTrust{}}
 		if d.Write("initialized", nil, 0600) != nil || i.save() != nil {
 			return nil, ErrRecovery
 		}
@@ -80,7 +85,7 @@ func openIdentity(c Config) (*identity, error) {
 		return nil, ErrRecovery
 	} else {
 		canonical, _ := json.Marshal(i.state)
-		if !bytes.Equal(raw, canonical) || i.state.Version != 1 || i.state.Name != c.Name || i.state.EdgeIP != c.EdgeGateIP || !slices.Equal(i.state.Roles, c.Roles) || d.Check("initialized", 0600) != nil {
+		if !bytes.Equal(raw, canonical) || i.state.Version != 1 || d.Check("initialized", 0600) != nil {
 			return nil, ErrRecovery
 		}
 	}
@@ -146,7 +151,7 @@ func (i *identity) save() error {
 		return ErrRecovery
 	}
 	raw, e := json.Marshal(i.state)
-	if e != nil || len(raw) > 256<<10 {
+	if e != nil || len(raw) > maxIdentity {
 		return ErrRecovery
 	}
 	if i.dir.Write("identity.json", raw, 0600) != nil {

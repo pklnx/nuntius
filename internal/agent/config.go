@@ -11,14 +11,22 @@ import (
 
 	"github.com/pklnx/nuntius/internal/agentprotocol"
 	"github.com/pklnx/nuntius/internal/join"
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 // Config contains operator-owned paths and local private gate addresses only.
 // Bundle data can never supply a path or network endpoint.
 type Config struct {
-	Name                                           string
-	Roles                                          []string
-	Gates                                          []netip.Addr
+	// Name and Roles are what the operator asks for (NUNTIUS_SERVER_NAME,
+	// COMPOSE_PROFILES). Open replaces them by the ones that apply: after a
+	// join was sent, the stored identity decides (enrol.go).
+	Name  string
+	Roles []string
+	// UnknownRoles are entries of the role list that are no template profile.
+	UnknownRoles []string
+	// Gates is the private address of each role's own gate. Those of the roles
+	// that apply are dialed, in the order of agentRoles.
+	Gates                                          map[string]netip.Addr
 	Private                                        []netip.Prefix
 	Mesh                                           []netip.Prefix
 	EdgeGateIP                                     string
@@ -36,7 +44,12 @@ type Config struct {
 	// PostfixSMTP is the edge Postfix's private SMTP address (port 25) for the
 	// banner probe. A missing address, like a missing Status[EdgeReplica], means "unhealthy".
 	PostfixSMTP netip.Addr
+	// HealthListen is the loopback address of /healthz.
+	HealthListen string
 }
+
+// DefaultHealthListen is where /healthz listens.
+const DefaultHealthListen = "127.0.0.1:8084"
 
 // ErrConfig refuses an unsafe operator configuration.
 var ErrConfig = errors.New("invalid agent configuration")
@@ -61,8 +74,8 @@ func ParseFlags(args []string, release string) (Config, error) {
 	c.DovecotAPI = map[Volume]string{}
 	c.DovecotIMAP = map[Volume]netip.Addr{}
 	f.StringVar(&c.Name, "name", "", "local server name")
-	roles := f.String("roles", "", "enabled control,edge,store roles")
-	gates := f.String("gates", "", "local role gate private IP literals")
+	roles := f.String("roles", "", "the server's profiles; control, edge and store count, acme, filter and groupware are ignored; empty: the agent waits")
+	gates := f.String("gates", "", "private IP literal of each role's own gate, as role=address,...; those of the roles that apply are used")
 	private := f.String("private-net", "", "local role private CIDRs")
 	mesh := f.String("mesh-net", "", "store mesh CIDRs for route validation only")
 	f.StringVar(&c.EdgeGateIP, "edge-gate-ipv4", "", "pinned edge private IPv4")
@@ -70,6 +83,7 @@ func ParseFlags(args []string, release string) (Config, error) {
 	f.StringVar(&c.JournalDir, "journal-dir", "/var/lib/nuntius/agent-journal", "private journal directory")
 	f.StringVar(&c.StagingDir, "staging-dir", "/var/lib/nuntius/agent-staging", "private staging directory")
 	f.StringVar(&c.TokenFile, "token-file", "", "private token file; never a token value")
+	f.StringVar(&c.HealthListen, "health-listen", DefaultHealthListen, "loopback address of /healthz")
 	paths := map[Volume]*string{}
 	status := map[Volume]*string{}
 	for _, v := range []Volume{StoreGate, EdgeGate, EdgeReplica, EdgeDovecot, Postfix, EdgeACME, StoreDovecot} {
@@ -93,13 +107,15 @@ func ParseFlags(args []string, release string) (Config, error) {
 	if f.NArg() != 0 {
 		return c, ErrConfig
 	}
-	c.Roles = strings.Split(*roles, ",")
-	for _, s := range strings.Split(*gates, ",") {
-		a, e := netip.ParseAddr(s)
-		if e != nil {
+	c.Roles, c.UnknownRoles = parseRoles(*roles)
+	c.Gates = map[string]netip.Addr{}
+	for _, entry := range strings.Split(*gates, ",") {
+		role, raw, ok := strings.Cut(entry, "=")
+		a, e := netip.ParseAddr(raw)
+		if _, twice := c.Gates[role]; !ok || twice || e != nil {
 			return c, ErrConfig
 		}
-		c.Gates = append(c.Gates, a)
+		c.Gates[role] = a
 	}
 	for _, entry := range []struct {
 		raw string
@@ -139,8 +155,35 @@ func ParseFlags(args []string, release string) (Config, error) {
 		}
 		c.PostfixSMTP = a
 	}
-	return c, c.Check()
+	return c, c.checkPlaces()
 }
+
+// agentRoles are the roles with work for the agent, in the order the agent
+// always uses: another order in COMPOSE_PROFILES is no change.
+var agentRoles = []string{"control", "edge", "store"}
+
+// parseRoles reads the list of Compose profiles. The other roles of the
+// template have no work here; a name that is none of them is returned apart.
+func parseRoles(list string) (roles, unknown []string) {
+	roles = []string{}
+	for _, r := range strings.Split(list, ",") {
+		switch r = strings.TrimSpace(r); {
+		case slices.Contains(agentRoles, r):
+			roles = append(roles, r)
+		case r != "" && r != "acme" && !slices.Contains(pki.Roles, r):
+			unknown = append(unknown, r)
+		}
+	}
+	return sortRoles(roles), unknown
+}
+
+// sortRoles returns roles in the agent's order, each once.
+func sortRoles(roles []string) []string {
+	out := slices.Clone(roles)
+	slices.SortStableFunc(out, func(a, b string) int { return slices.Index(agentRoles, a) - slices.Index(agentRoles, b) })
+	return slices.Compact(out)
+}
+
 func inNetworks(a netip.Addr, nets []netip.Prefix) bool {
 	for _, p := range nets {
 		if p.Contains(a) {
@@ -151,29 +194,43 @@ func inNetworks(a netip.Addr, nets []netip.Prefix) bool {
 }
 func validPath(s string) bool { return filepath.IsAbs(s) && filepath.Clean(s) == s && s != "/" }
 
-// Check refuses public/direct-mesh gates, wildcard networks and overlapping roots.
+// Check refuses an unsafe configuration for the roles that apply.
 func (c Config) Check() error {
-	if join.CheckServerSpec(c.Name, c.Roles) != nil || len(agentprotocol.Compatible(c.Release)) == 0 || len(c.Gates) == 0 || len(c.Gates) > 3 || len(c.Private) == 0 || len(c.Private) > 6 || len(c.Mesh) > 2 {
+	if join.CheckServerSpec(c.Name, c.Roles) != nil {
 		return ErrConfig
 	}
 	for _, r := range c.Roles {
-		if !slices.Contains([]string{"control", "edge", "store"}, r) {
-			return ErrConfig
-		}
-	}
-	for _, p := range append(slices.Clone(c.Private), c.Mesh...) {
-		if !p.IsValid() || p != p.Masked() || !p.Addr().IsPrivate() || p.Bits() == 0 {
-			return ErrConfig
-		}
-	}
-	for i, a := range c.Gates {
-		if !a.IsPrivate() || a.Is4In6() || a.Zone() != "" || !inNetworks(a, c.Private) || inNetworks(a, c.Mesh) || slices.Contains(c.Gates[:i], a) {
+		if _, ok := c.Gates[r]; !ok || !slices.Contains(agentRoles, r) {
 			return ErrConfig
 		}
 	}
 	if slices.Contains(c.Roles, "edge") {
 		a, e := netip.ParseAddr(c.EdgeGateIP)
 		if e != nil || !a.Is4() || !inNetworks(a, c.Private) || a.String() != c.EdgeGateIP {
+			return ErrConfig
+		}
+	}
+	for _, v := range c.requiredVolumes() {
+		if c.Volumes[v] == "" || (v == StoreGate || v == EdgeGate) && c.Status[v] == "" {
+			return ErrConfig
+		}
+	}
+	return c.checkPlaces()
+}
+
+// checkPlaces is the part of Check that no role changes: it refuses
+// public/direct-mesh gates, wildcard networks and overlapping roots.
+func (c Config) checkPlaces() error {
+	if len(agentprotocol.Compatible(c.Release)) == 0 || len(c.Gates) == 0 || len(c.Private) == 0 || len(c.Private) > 6 || len(c.Mesh) > 2 {
+		return ErrConfig
+	}
+	for _, p := range append(slices.Clone(c.Private), c.Mesh...) {
+		if !p.IsValid() || p != p.Masked() || !p.Addr().IsPrivate() || p.Bits() == 0 {
+			return ErrConfig
+		}
+	}
+	for r, a := range c.Gates {
+		if !slices.Contains(agentRoles, r) || !a.IsPrivate() || a.Is4In6() || a.Zone() != "" || !inNetworks(a, c.Private) || inNetworks(a, c.Mesh) {
 			return ErrConfig
 		}
 	}
@@ -185,28 +242,15 @@ func (c Config) Check() error {
 	if c.PostfixSMTP != (netip.Addr{}) && !c.privateProbe(c.PostfixSMTP) {
 		return ErrConfig
 	}
-	paths := []string{c.IdentityDir, c.JournalDir, c.StagingDir}
-	for _, v := range c.requiredVolumes() {
-		if v == EdgeDovecot || v == StoreDovecot {
-			if p, ok := c.DovecotAPI[v]; ok && (!validPath(p) || len(p) > 107) {
-				return ErrConfig
-			}
-		}
-		paths = append(paths, c.Volumes[v])
-		if v == StoreGate || v == EdgeGate {
-			paths = append(paths, c.Status[v])
-		}
-		if p, ok := c.Status[v]; ok && v == EdgeReplica {
-			paths = append(paths, p)
+	for _, p := range c.DovecotAPI {
+		if !validPath(p) || len(p) > 107 {
+			return ErrConfig
 		}
 	}
-	if slices.Contains(c.Roles, "edge") {
-		// Not among the required volumes: without them only the ACME challenges
-		// fail, and the agent says so.
-		for _, dirs := range []map[Volume]string{c.Volumes, c.Status} {
-			if p, ok := dirs[EdgeACME]; ok {
-				paths = append(paths, p)
-			}
+	paths := []string{c.IdentityDir, c.JournalDir, c.StagingDir}
+	for _, dirs := range []map[Volume]string{c.Volumes, c.Status} {
+		for _, p := range dirs {
+			paths = append(paths, p)
 		}
 	}
 	for i, p := range paths {

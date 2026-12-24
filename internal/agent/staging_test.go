@@ -95,7 +95,7 @@ func TestAgentStagingLifetime(t *testing.T) {
 	calls.Store(0)
 	f.a.transport.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
 		// After public TLS (two), the manifest and one bundle.
-		if calls.Add(1) == 5 {
+		if calls.Add(1) >= 5 { // through every gate
 			return nil, errors.New("synthetic role fetch refusal")
 		}
 		return dial(ctx, network, address)

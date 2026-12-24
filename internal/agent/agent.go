@@ -14,6 +14,7 @@ import (
 	"net"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pklnx/nuntius/internal/agentprotocol"
@@ -65,6 +66,11 @@ type Agent struct {
 	edgeWarned bool
 	// routeWarned is the last logged reason for refusing the edge's routes.
 	routeWarned string
+	// unconfigured says what the operator must set before the agent can join;
+	// until then every pass only waits. noticed is the last logged notice.
+	unconfigured, noticed string
+	// passed is when the last pass ended (health.go).
+	passed atomic.Pointer[time.Time]
 	// send posts one report; tests replace it to lose requests and answers.
 	send func(context.Context, agentprotocol.StatusRequest) error
 	// pendingSeen holds, per key kind, the digest of a pending key whose leaf
@@ -84,14 +90,23 @@ type Agent struct {
 
 // Open locks the private identity and staging volumes and recovers durable state.
 func Open(cfg Config, opt Options) (*Agent, error) {
-	if cfg.Check() != nil {
-		return nil, ErrConfig
+	if e := cfg.checkPlaces(); e != nil {
+		return nil, e
 	}
-	id, e := openIdentity(cfg)
+	id, e := openIdentity(cfg.IdentityDir)
 	if e != nil {
 		return nil, e
 	}
-	a := &Agent{cfg: cfg, opt: opt, id: id, now: opt.Now, postfixFiles: postfixFiles}
+	log := opt.Log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	cfg, wait, e := id.settle(cfg, log)
+	if e != nil {
+		_ = id.dir.Close()
+		return nil, e
+	}
+	a := &Agent{cfg: cfg, opt: opt, id: id, now: opt.Now, unconfigured: wait, postfixFiles: postfixFiles}
 	if a.now == nil {
 		a.now = time.Now
 	}
@@ -107,6 +122,7 @@ func Open(cfg Config, opt Options) (*Agent, error) {
 	}
 	a.transport = &transport{cfg: cfg, id: id, now: a.now, dial: opt.Dial}
 	a.send = a.postStatus
+	a.passEnded()
 	if id.state.ServerID > 0 {
 		if e = a.openJournal(); e != nil {
 			_ = a.Close()
@@ -157,6 +173,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	delay := 5 * time.Second
 	for {
 		err := a.Reconcile(ctx)
+		a.passEnded()
 		if a.opt.Result != nil {
 			a.opt.Result(err)
 		}
@@ -203,12 +220,23 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 	}
 	defer a.reconcile.Unlock()
 	if a.id.state.ServerID == 0 {
+		if a.unconfigured != "" {
+			a.notice(slog.LevelWarn, a.unconfigured)
+			return ErrNotReady
+		}
 		if e := a.transport.bootstrap(ctx); e != nil {
+			switch {
+			case errors.Is(e, ErrNotReady):
+				a.notice(slog.LevelWarn, "not enrolled: give this server its token with \"nuntius agent token\"")
+			case errors.Is(e, errTransport):
+				a.notice(slog.LevelWarn, "not enrolled: control cannot be reached through this server's gate, or it is not the one of the token; the agent tries again")
+			}
 			return e
 		}
 		if e := a.openJournal(); e != nil {
 			return e
 		}
+		a.log().Info("enrolled", "server_id", a.id.state.ServerID)
 	}
 	// Before anything that needs control: revoked sessions end without it.
 	if e := a.kickPass(ctx); e != nil {
@@ -225,7 +253,7 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 	if e := a.ensureCertificates(ctx); e != nil {
 		return e
 	}
-	raw, e := a.transport.small(ctx, false, [32]byte{}, nil, "GET", "/agent/v1/manifest", nil, agentprotocol.MaxManifest)
+	raw, e := a.manifest(ctx)
 	if e != nil {
 		return e
 	}
@@ -244,6 +272,10 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 	return a.applyStaged(ctx, manifest)
 }
 
+func (a *Agent) manifest(ctx context.Context) ([]byte, error) {
+	return a.transport.small(ctx, false, [32]byte{}, nil, "GET", "/agent/v1/manifest", nil, agentprotocol.MaxManifest)
+}
+
 func (a *Agent) applyStaged(ctx context.Context, manifest agentprotocol.Manifest) error {
 	c := &candidate{manifest: manifest, certificates: map[string][]byte{}}
 	var e error
@@ -254,6 +286,7 @@ func (a *Agent) applyStaged(ctx context.Context, manifest agentprotocol.Manifest
 			return e
 		}
 	}
+	a.notice(slog.LevelInfo, "")
 	if e = c.buildEdgeSet(a.now()); e != nil {
 		return e
 	}
@@ -441,6 +474,9 @@ func (a *Agent) ensureCertificates(ctx context.Context) error {
 			return ErrPublication
 		}
 		response, e := a.transport.small(ctx, false, [32]byte{}, nil, "POST", "/agent/v1/certificates", raw, agentprotocol.MaxSmallResponse)
+		if errors.Is(e, errForbidden) && kind != "agent" {
+			return a.certificateRefused(ctx, role, e)
+		}
 		if e != nil {
 			return e
 		}

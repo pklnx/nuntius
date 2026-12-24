@@ -70,7 +70,7 @@ func run(ctx context.Context, signals <-chan os.Signal) error {
 		}
 		networks = append(networks, prefix.String())
 	}
-	args := []string{"agent", "--name", "store-one", "--roles", "control,edge,store", "--gates", edge.String(), "--private-net", strings.Join(networks[:3], ","), "--mesh-net", networks[3], "--edge-gate-ipv4", edge.String(), "--token-file", "/var/lib/nuntius/agent-token/token"}
+	args := []string{"agent", "--name", "store-one", "--roles", "control,edge,store", "--gates", "control=" + edge.String() + ",edge=" + edge.String() + ",store=" + edge.String(), "--private-net", strings.Join(networks[:3], ","), "--mesh-net", networks[3], "--edge-gate-ipv4", edge.String(), "--token-file", "/var/lib/nuntius/agent-token/token"}
 	cmd := exec.CommandContext(ctx, "/usr/local/bin/nuntius", args...) // #nosec G204 G702 -- fixed executable/flags; only validated fixture IPs and prefixes vary.
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	probe := exec.CommandContext(ctx, "/agent-resource-probe")
