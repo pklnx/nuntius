@@ -84,7 +84,7 @@ func (p *floodPeer) state() (held, refused, lookups, abandoned int) {
 
 // startProductionDovecot runs nuntius-dovecot with the production
 // dovecot.conf and nuntius.lua under the production runtime (pklnx/nuntius#49),
-// edge-dovecot's Compose limits (256 MiB, pids 128) and nuntius-edge's auth
+// edge-dovecot's Compose limits (384 MiB, pids 200) and nuntius-edge's auth
 // socket volume authVol.
 func startProductionDovecot(t *testing.T, authVol string) *dovecotProbe {
 	t.Helper()
@@ -267,7 +267,7 @@ func TestDovecotLoginFlood(t *testing.T) {
 		t.Fatalf("the flood probe: %v", err)
 	}
 	// nuntius-edge-dovecot's memory with every auth worker started, against
-	// its 256 MiB Compose limit.
+	// its 384 MiB Compose limit.
 	mem := map[string]string{}
 	for _, line := range strings.Fields(must(t, "exec", p.name, "/probe", "-mode", "cgroup")) {
 		k, v, _ := strings.Cut(line, "=")
@@ -275,15 +275,15 @@ func TestDovecotLoginFlood(t *testing.T) {
 	}
 	peak, err1 := strconv.ParseInt(mem["memory.peak"], 10, 64)
 	maximum, err2 := strconv.ParseInt(mem["memory.max"], 10, 64)
-	if err1 != nil || err2 != nil || maximum != 256<<20 || peak <= 0 || peak > maximum*9/10 {
+	if err1 != nil || err2 != nil || maximum != 384<<20 || peak <= 0 || peak > maximum*9/10 {
 		t.Fatalf("edge Dovecot memory: %v", mem)
 	}
 	t.Logf("edge Dovecot memory with %d logins in flight: peak %.1f MiB of %d MiB; pids peak %s of %s", flood, float64(peak)/(1<<20), maximum>>20, mem["pids.peak"], mem["pids.max"])
 	pidsPeak, err1 := strconv.Atoi(mem["pids.peak"])
 	pidsMax, err2 := strconv.Atoi(mem["pids.max"])
 	switch {
-	case err2 != nil || pidsMax != 128:
-		t.Errorf("edge Dovecot pids.max %q, want 128", mem["pids.max"])
+	case err2 != nil || pidsMax != 200:
+		t.Errorf("edge Dovecot pids.max %q, want 200", mem["pids.max"])
 	case err1 != nil:
 		t.Log("pids.peak unavailable (Linux before 6.1): the pids bound is not checked")
 	case pidsPeak > pidsMax*9/10:

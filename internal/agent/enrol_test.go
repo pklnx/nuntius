@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net"
@@ -163,6 +164,11 @@ func TestSettleBeforeJoin(t *testing.T) {
 	f.a.id.state.Pin = strings.Repeat("0", 64)
 	must(t, f.a.id.save())
 	must(t, f.a.transport.bootstrap(context.Background()))
+	token, e := readToken(f.a.cfg.TokenFile)
+	must(t, e)
+	if want := hex.EncodeToString(token.Pin[:]); f.a.id.state.Pin != want {
+		t.Fatalf("stored pin %s, want the token's %s", f.a.id.state.Pin, want)
+	}
 }
 
 // TestSettleAfterJoin: once a join was sent the stored identity decides, also

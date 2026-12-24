@@ -215,10 +215,19 @@ https://github.com/pklnx/nuntius/blob/v$version/docs/development/architecture.md
 shows.
 
 First start:
-  cp .env.example .env            # fill it in (NUNTIUS_POSTGRES_PASSWORD, edge addresses)
+  cp .env.example .env            # fill it in (NUNTIUS_SERVER_NAME, edge addresses,
+                                  # NUNTIUS_POSTGRES_PASSWORD)
   docker compose pull
   ./nuntius migrate
   docker compose up -d --no-build
+Then enrol the server, here with the name mail-one and all roles; until then
+its agent waits and no mail is accepted:
+  (umask 077; ./nuntius server add mail-one --roles control,edge,store > token)
+  ./nuntius server configure mail-one --store-gate-ipv4 172.29.8.40 --edge-gate-ipv4 172.29.2.20
+  docker compose exec -T agent nuntius agent token < token && rm token
+  ./nuntius server list           # STORE becomes active within some minutes
+https://github.com/pklnx/nuntius/blob/v$version/docs/operations/agent.md
+explains each step.
 
 Upgrade: back up first, then extract the newer nuntius-X.Y.Z.tar.gz in
 the directory above this one, so that it replaces these files and keeps

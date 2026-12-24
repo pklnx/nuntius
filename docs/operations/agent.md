@@ -1,58 +1,122 @@
-# Provisioning an agent
+# The agent
 
-`nuntius agent` joins a server and publishes its validated role files. It needs
-neither a database URL nor a KEK. It reloads edge and store Dovecot through their
-doveadm API sockets (pklnx/nuntius#40, "Dovecot apply messages" below). It reports
-to control what each component has applied and whether it is healthy ("Health
-messages" below). Control makes a store active after its first healthy report
-("Store activation" below). See the [agent contract](../development/agent.md) for
-the exact files, permissions and resource limits.
+`nuntius agent` runs once on every server with the role control, edge or store, as
+the service `agent` of `docker-compose.yml`. It joins the server to control, writes
+the configuration of the roles into their volumes, and applies it (the Dovecots
+through their doveadm sockets, "Dovecot apply messages" below). It reports to control
+what each component has applied and whether it is healthy ("Health messages" below).
+Control makes a store active after its first healthy report ("Store activation"
+below). See the [agent contract](../development/agent.md) for the exact files,
+permissions and resource limits.
 
-Prepare separate private identity, journal and staging volumes owned by uid65532,
-mode0700. Give the agent only the role output volumes it manages. Dovecot output
-directories must be0750, uid65532/group1000, with that supplemental group on the
-agent; consumers mount these volumes read-only. The image creates the standard
-mountpoints with these permissions. Never mount control's KEK or gate key into the
-agent, or mount local agent keys into a gate or other consumer.
+The agent needs no database, no KEK and no Docker socket. Its volume `agent-identity`
+holds this server's private keys: nothing else may mount it, and a copy of it is
+this server's identity towards control.
 
-On control, create the server with `server add`, and use `server configure` to
-install its actual role addresses. Put the one-time token into a private0600 file
-inside a0700 directory on the target server. Do not put it in argv, an environment
-variable, logs or a URL. An illustrative private-network invocation is:
+## Enrol a server
+
+Until a server is enrolled, its agent waits and is healthy, `nuntius-edge` is
+unhealthy, logins get "unavailable" and deliveries are deferred. Nothing is lost.
+
+1. **Choose the name and the roles** in `.env`, before the first start:
+
+   ```sh
+   NUNTIUS_SERVER_NAME=mail-one
+   COMPOSE_PROFILES=control,edge,acme,store,filter,groupware
+   ```
+
+   The agent takes the roles control, edge and store from `COMPOSE_PROFILES` and
+   ignores the other profiles. It reads them only from `.env` or the shell: with
+   `docker compose --profile …` alone it sees none.
+2. **Start:** `./nuntius migrate`, then `docker compose up -d --no-build`. Do not
+   use `--wait` yet: it fails, because `nuntius-edge` is not healthy before step 5.
+3. **On control**, add the server with **the same name and the same roles**, and set
+   its gate addresses. Control creates the token once and does not store it:
+
+   ```sh
+   (umask 077; ./nuntius server add mail-one --roles control,edge,store > token)
+   ./nuntius server configure mail-one --store-gate-ipv4 172.29.8.40 --edge-gate-ipv4 172.29.2.20
+   ```
+
+   The addresses are those of `store-gate` in the network `mesh` and of `edge-gate`
+   in `edge-private`; with another `NUNTIUS_SUBNET4` they start with that. Leave out
+   the address of a role that the server does not have.
+4. **On the new server**, give the agent the token, then delete the file:
+
+   ```sh
+   docker compose exec -T agent nuntius agent token < token && rm token
+   ```
+
+   The token goes in only over standard input. Never put it into an argument, an
+   environment variable or a log. It works once and for one hour (`--ttl`).
+5. **Check** `./nuntius server list`: `JOINED` shows a time within a few seconds, and
+   `STORE` becomes `active` within some minutes. `docker compose logs agent` shows
+   `enrolled` and then `agent: ready`.
+
+What the agent's log says while it waits (each line comes once until it changes):
+
+| Message | What to do |
+| --- | --- |
+| `not enrolled: set NUNTIUS_SERVER_NAME`, `not enrolled: set COMPOSE_PROFILES` | Step 1, then `docker compose up -d --no-build` |
+| `not enrolled: give this server its token …` | Steps 3 and 4 |
+| `not enrolled: control cannot be reached through this server's gate, or it is not the one of the token` | Normal for a moment after a start. If it stays, check `control-gate` and `nuntius`, or make a new token (below) |
+| `control refuses the certificate for the role …`, `control sends bundles for the roles …, but this server has …` | The roles in `server add` and `COMPOSE_PROFILES` differ: "Start the enrolment again" |
+| `control knows this server by another name than …` | The name in `server add` and `NUNTIUS_SERVER_NAME` differ: "Start the enrolment again" |
+| `join_outcome_unknown` | Control refused the token (expired or used before), or its answer was lost: "Start the enrolment again" |
+
+Until the agent has sent a token, a new one replaces it:
+`./nuntius server token mail-one`, then step 4.
+
+**After the join, the name and the roles stay.** Until then `.env` decides, and you
+can correct both there. An enrolled agent ignores a changed name or other profiles,
+goes on with what it was enrolled with, and logs an ERROR that names both. It stops
+if the address of the edge gate changes: put the old `NUNTIUS_SUBNET4` back.
+
+### Start the enrolment again
+
+Look at `JOINED` in `./nuntius server list` first.
+
+**`JOINED` is empty (`-`):** control has not taken the token, so only the agent starts
+again. Remove its four private volumes (with the project name in front, here
+`nuntius`), then give it a new token as in step 4:
 
 ```sh
-nuntius agent --name mail-one --roles control,edge,store \
-  --gates 172.29.2.20 \
-  --private-net 172.29.1.0/24,172.29.2.0/24,172.29.4.0/24 \
-  --mesh-net 172.29.8.0/24 --edge-gate-ipv4 172.29.2.20 \
-  --token-file /var/lib/nuntius/agent-token/token
+docker compose rm --stop --force agent
+docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-staging nuntius_agent-token
+docker compose up -d --no-build
 ```
 
-Use the installation's actual private addresses. The agent connects through its
-local gate, never directly to mesh or public endpoints. The default output roots
-are `/var/lib/nuntius/{store-gate,edge-gate,edge-replica,store-dovecot,edge-dovecot,postfix}`
-(an edge needs `postfix`, owned by 65532:65532 with mode 0700; for certificates
-from Let's Encrypt also `edge-acme`, with the same owner and mode);
-identity, journal and staging use `agent-identity`, `agent-journal` and
-`agent-staging`. Each root has a corresponding `--<name>-dir` flag. Gate status
-roots use `--store-gate-status-dir` and `--edge-gate-status-dir`; the status
-directory of `nuntius-edge` is `--edge-replica-status-dir` (default
-`/run/nuntius-edge-status`), and that of the ACME responder is
-`--edge-acme-status-dir` (default `/run/nuntius-acme-status`). Give the agent the private addresses it asks for a
-greeting: `--edge-dovecot-imap` and `--store-dovecot-imap` (IMAP on port 143 and
-LMTP on port 24) and `--edge-postfix-smtp` (port 25). Without an address that
-component is never healthy.
+**`JOINED` shows a time:** this works only for a server that holds **no mail yet**. The
+commands delete all its volumes.
 
-An absent initial token leaves the process waiting. A valid existing identity
-restarts without reading the token. The pinned server name, enabled roles, edge
-private IP, deployment/server identity and accepted store identity cannot be
-silently changed in place.
+- **Control runs on this server** (the one-server template): control cannot remove
+  itself, so start the installation again. This also deletes the database and the
+  key-encryption key:
 
-`join_outcome_unknown` means redemption may have consumed the token. Keep the
-identity volume and its pending key/CSR; do not delete it, supply a new key, or
-repeat an automatic rejoin. Recovery after key loss or an ambiguous join belongs
-to a reviewed rejoin workflow for a lost agent key or certificate (planned,
-not built yet).
+  ```sh
+  docker compose down --volumes
+  ```
+
+  Then begin at step 1.
+- **Control runs on another server:** remove the server there with
+  `./nuntius server remove mail-one`, and run `docker compose down --volumes` on this
+  server. Begin at step 1 with a **new name** and other gate addresses: control
+  keeps those of a removed server and does not give them out again. The edge gate's
+  address changes with `NUNTIUS_SUBNET4`.
+
+For a server that holds mail there is no way yet: keep every volume. A rejoin after a
+lost key is planned.
+
+## Restart, full disk, missing control
+
+Mail does not wait for the agent. While it is stopped, cannot write or does not reach
+control, the services go on with the files they have. Changes (new mailboxes,
+passwords, disabled users) do not arrive meanwhile, and the edge stops accepting
+logins and mail for a store when its last configuration expires
+([edge service](../development/edge-service.md)); mail is then deferred, not refused.
+
+Back up the four `agent-*` volumes only together, and never put back only some of
+them.
 
 `agent journal recovery required` means a durable identity/list/G/counter or file
 invariant failed. Preserve both identity and journal and the role volumes. Do not

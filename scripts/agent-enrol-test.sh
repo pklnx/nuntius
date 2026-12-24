@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# Test 15b (pklnx/nuntius#27, #44): the operator's path. Starts the template or
+# the extracted release bundle in the current directory as the Compose project
+# $1, with fresh volumes, and enrols the server with nothing but the commands
+# of docs/operations/agent.md: `migrate`, `up -d`, `server add`, `server configure`,
+# `agent token`. Run on a host with Docker, with COMPOSE_PROFILES, the edge
+# addresses and the images in the environment.
+#
+#  1. Before the enrolment nothing is accepted; without `server configure` the
+#     joined store stays `joining` and has no route.
+#  2. Then the store becomes active, and every service is healthy.
+#  3. A mailbox: LMTP to edge Dovecot arrives encrypted on the store, and an IMAP
+#     login through the edge reads it.
+#  4. Disabling the mailbox ends its open session, and a new login is refused.
+#  5. After a restart of the agent and with the agent stopped, mail and
+#     logins go on; it does not join a second time, and changed profiles
+#     change nothing.
+#  6. The token and the password are in no log, no argument and no environment;
+#     no container restarted; the test bootstrap refuses this server.
+#  7. Postfix still defers mail from port 25 (pklnx/nuntius#5 changes this on
+#     purpose).
+#
+# Only synthetic data under example.test; no mail leaves the machine.
+set -euo pipefail
+
+: "${1:?the Compose project}"
+export COMPOSE_PROJECT_NAME=$1 NUNTIUS_SERVER_NAME=mail-one
+checkout=$(cd "$(dirname "$0")/.." && pwd)
+failed=0
+pass() { echo "pass 15b: $*"; }
+fail() {
+	echo "FAIL 15b: $*" >&2
+	[ -z "${GITHUB_ACTIONS:-}" ] || echo "::error::test 15b: $*"
+	failed=1
+}
+die() {
+	fail "$*"
+	docker compose ps -a >&2
+	docker compose logs --no-log-prefix --tail 60 agent nuntius >&2
+	exit 1
+}
+
+tmp=$(mktemp -d)
+session=
+cleanup() {
+	[ -z "$session" ] || docker rm -f "$session" >/dev/null 2>&1 || true
+	rm -f "$tmp/token" "$tmp/logs" "$tmp/session"
+	rmdir "$tmp"
+}
+trap cleanup EXIT
+
+config=$(docker compose --profile '*' config --format json)
+helper_image=$(jq -r '.services["groupware-memcached"].image' <<<"$config")
+addr() { jq -r --arg s "$1" --arg n "$2" '.services[$s].networks[$n].ipv4_address' <<<"$config"; }
+edge=$(addr edge-dovecot edge-private)
+password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+
+# until_ok <seconds> <what> <command...>: repeats the command until it is true.
+until_ok() {
+	local end=$((SECONDS + $1)) what=$2 from=$SECONDS
+	shift 2
+	until "$@"; do
+		[ "$SECONDS" -lt "$end" ] || { fail "$what: not within the limit"; return 1; }
+		sleep 1
+	done
+	pass "$what (after $((SECONDS - from)) s)"
+}
+# talk <host> <port> <line...>: SMTP or LMTP, one reply per line; "." ends DATA.
+talk() {
+	timeout 90 docker run --rm --pull never --network "${COMPOSE_PROJECT_NAME}_edge-private" --cap-drop ALL \
+		--security-opt no-new-privileges:true --user 65534:65534 --read-only --entrypoint bash "$helper_image" -c '
+		exec 3<>"/dev/tcp/$1/$2" || exit 0; shift 2
+		reply() { while IFS= read -r -t 40 l <&3; do echo "${l%$'"'\r'"'}"; [[ $l =~ ^[0-9]{3}\  ]] && return; done; exit 0; }
+		reply; for c in "$@"; do printf "%s\r\n" "$c" >&3; reply; done' _ "$@" 2>&1 || true
+}
+deliver() { # <subject>
+	talk "$edge" 24 "LHLO probe.example.test" "MAIL FROM:<sender@example.test>" "RCPT TO:<alice@example.test>" \
+		DATA "Subject: $1"$'\r\n\r\n'"plain text of $1"$'\r\n.' QUIT
+}
+delivered() { grep -q '^250 2\.0\.0 .*Saved' <<<"$(deliver "$1")"; }
+# imap <command...>: a login as alice, then the commands; the password goes in
+# over stdin, so that no argument holds it.
+imap() {
+	timeout 60 docker run --rm -i --pull never --network "${COMPOSE_PROJECT_NAME}_edge-private" --cap-drop ALL \
+		--security-opt no-new-privileges:true --user 65534:65534 --read-only --entrypoint bash "$helper_image" -c '
+		read -r pw; exec 3<>"/dev/tcp/$1/143" || exit 0; shift
+		read -r -t 10 l <&3
+		n=0; for c in "LOGIN alice@example.test $pw" "$@" LOGOUT; do
+			n=$((n + 1)); printf "a%s %s\r\n" "$n" "$c" >&3
+			while IFS= read -r -t 40 l <&3; do echo "${l%$'"'\r'"'}"; [[ $l == "a$n "* ]] && break; done
+		done' _ "$edge" "$@" <<<"$password" 2>&1 || true
+}
+reads() { grep -q "plain text of $1" <<<"$(imap "SELECT INBOX" "FETCH 1:* BODY.PEEK[TEXT]")"; }
+login_is() { grep -q "^a1 $1" <<<"$(imap)"; }
+store_is() { [ "$(./nuntius server list 2>/dev/null | awk '$1 == "mail-one" { print $3 }')" = "$1" ]; }
+agent_log() { docker compose logs --no-log-prefix agent 2>&1 | grep -q -- "$1"; }
+healthy() { [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q "$1")")" = healthy ]; }
+
+echo "---- 15b: start, not enrolled"
+./nuntius migrate
+docker compose up -d --no-build --pull never
+until_ok 60 "the agent waits for its token" agent_log 'not enrolled: ' || die "no waiting agent"
+got=$(deliver early)
+grep -q '^451 4\.3\.0' <<<"$got" && pass "not enrolled: $(grep -m1 '^451' <<<"$got")" || fail "not enrolled: LMTP to the edge answers $(xargs -0 <<<"$got")"
+
+echo "---- 15b: enrol"
+(umask 077 && ./nuntius server add mail-one --roles control,edge,store >"$tmp/token") || die "server add"
+docker compose exec -T agent nuntius agent token <"$tmp/token" || die "agent token"
+until_ok 60 "the agent has joined" agent_log 'msg=enrolled' || die "no join"
+until_ok 60 "without server configure the agent gets no configuration" agent_log 'agent: not ready' || true
+sleep 40 # longer than the agent's report interval of 30 s
+store_is joining && pass "without server configure the store stays joining" || fail "without server configure: $(./nuntius server list 2>/dev/null)"
+./nuntius server configure mail-one --store-gate-ipv4 "$(addr store-gate mesh)" --edge-gate-ipv4 "$(addr edge-gate edge-private)" || die "server configure"
+until_ok 240 "the store is active" store_is active || die "the store never became active"
+until_ok 60 "the agent is ready" agent_log 'agent: ready' || true
+docker compose up -d --wait --wait-timeout 300 --no-build --pull never && pass "every service is healthy" || die "not every service is healthy"
+./nuntius server list 2>/dev/null
+
+echo "---- 15b: mail"
+./nuntius group add ci && ./nuntius domain add example.test --group ci || die "group or domain"
+./nuntius mailbox add alice@example.test --quota 1GiB --password-stdin <<<"$password" || die "mailbox add"
+until_ok 120 "LMTP to the edge reaches the store" delivered first || die "$(deliver again)"
+until_ok 60 "IMAP through the edge reads the mail" reads first || die "$(imap "SELECT INBOX")"
+got=$(docker compose exec -T -u 1000:1000 store-dovecot sh -c '
+	f=$(find /srv/vmail -path "*/Maildir/*/*" -type f \( -path "*/new/*" -o -path "*/cur/*" \)); [ -n "$f" ] || { echo "no mail file"; exit; }
+	for i in $f; do head -c 7 "$i" | grep -q CRYPTED || echo "no mail_crypt header"; done
+	grep -rlF "plain text of" /srv/vmail || true' 2>&1)
+[ -z "$got" ] && pass "the mail is encrypted on the store" || fail "the store's mail files: $got"
+
+echo "---- 15b: revocation"
+session=$COMPOSE_PROJECT_NAME-15b-session
+docker run --rm -i --name "$session" --pull never --network "${COMPOSE_PROJECT_NAME}_edge-private" --cap-drop ALL \
+	--security-opt no-new-privileges:true --user 65534:65534 --read-only --entrypoint bash "$helper_image" -c '
+	exec 3<>"/dev/tcp/$1/143"; read -r l <&3; read -r pw; printf "a LOGIN alice@example.test %s\r\n" "$pw" >&3
+	while IFS= read -r -t 300 l <&3; do echo "${l%$'"'\r'"'}"; [[ $l == "a OK"* ]] && echo OPEN; done; echo CLOSED' _ "$edge" \
+	<<<"$password" >"$tmp/session" 2>&1 &
+said() { grep -qx "$1" "$tmp/session"; }
+until_ok 30 "a session of alice is open" said OPEN || die "no session: $(<"$tmp/session")"
+said CLOSED && fail "the session ended by itself" || true
+./nuntius mailbox set alice@example.test --state disabled || die "mailbox set"
+until_ok 120 "disabling the mailbox ends the open session" said CLOSED || die "the session stays open"
+until_ok 30 "a new login is refused" login_is 'NO \[AUTHENTICATIONFAILED\]' || fail "$(imap)"
+./nuntius mailbox set alice@example.test --state active || die "mailbox set"
+until_ok 120 "active again, alice can log in" login_is OK || die "$(imap)"
+
+echo "---- 15b: the agent restarts and stops"
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+COMPOSE_PROFILES=edge docker compose up -d --no-build --pull never --no-deps agent
+since_log() { docker compose logs --no-log-prefix --since "$since" agent 2>&1 | grep -q -- "$1"; }
+until_ok 90 "recreated with the profile edge alone, the agent is ready" since_log 'agent: ready' || die "not ready after the restart"
+since_log 'the change is ignored' && pass "it keeps its roles and says so" || fail "no message on the changed profiles"
+since_log 'msg=enrolled' && fail "the agent joined again" || pass "it keeps its identity"
+store_is active && delivered second && reads second && pass "mail and logins go on after the restart" || fail "after the restart: $(deliver again) $(imap)"
+docker compose up -d --no-build --pull never --no-deps agent
+docker compose stop agent
+delivered third && reads third && pass "mail and logins go on without the agent" || fail "without the agent: $(deliver again) $(imap)"
+docker compose start agent
+until_ok 90 "the agent is healthy again" healthy agent || true
+
+echo "---- 15b: secrets, restarts and the edge"
+docker compose logs --no-log-prefix >"$tmp/logs" 2>&1
+docker inspect $(docker compose ps -aq) | jq '.[] | [.Config, .Args, .HostConfig]' >>"$tmp/logs"
+if grep -qFf "$tmp/token" "$tmp/logs" || grep -qF "$password" "$tmp/logs"; then
+	fail "the token or the password is in a log, an argument or an environment"
+else
+	pass "neither the token nor the password is in a log, an argument or an environment"
+fi
+got=$(docker inspect -f '{{.Name}} {{.RestartCount}} {{.State.OOMKilled}}' $(docker compose ps -aq) | grep -v ' 0 false$' || true)
+[ -z "$got" ] && pass "no container restarted or ran out of memory" || fail "restarted or out of memory: $got"
+if got=$(bash "$checkout/scripts/edge-bootstrap-test.sh" "$COMPOSE_PROJECT_NAME" 2>&1); then
+	fail "the test bootstrap accepts an enrolled server"
+elif grep -q 'this server is enrolled' <<<"$got"; then
+	pass "the test bootstrap refuses an enrolled server"
+else
+	fail "the test bootstrap: $(tail -c 300 <<<"$got")"
+fi
+reads first && pass "the replica is still the agent's" || fail "login after the test bootstrap: $(imap)"
+got=$(talk "$(addr edge-postfix edge-private)" 25 "EHLO probe.example.test" "MAIL FROM:<sender@example.test>" "RCPT TO:<alice@example.test>" QUIT)
+if grep -Eq '^4[0-9][0-9] ' <<<"$got" && ! grep -q '^250 2\.1\.5' <<<"$got"; then
+	pass "Postfix defers mail: $(grep -Em1 '^4[0-9][0-9] ' <<<"$got")"
+else
+	fail "Postfix does not defer mail: $(xargs -0 <<<"$got")"
+fi
+[ "$failed" = 0 ] && echo "15b passed"
+exit "$failed"

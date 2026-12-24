@@ -103,6 +103,9 @@ services:
       GOMEMLIMIT: 128MiB
       NUNTIUS_CONTROL_PRIVATE_IPS: ${NUNTIUS_SUBNET4:-172.29}.1.10,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::10
       NUNTIUS_CONTROL_GATE_IPS: ${NUNTIUS_SUBNET4:-172.29}.1.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::20
+      # Where `server configure` accepts a store gate and an edge gate.
+      NUNTIUS_MESH_PREFIXES: ${NUNTIUS_SUBNET4:-172.29}.8.0/24,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::/64
+      NUNTIUS_EDGE_PRIVATE_PREFIXES: ${NUNTIUS_SUBNET4:-172.29}.2.0/24,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:2::/64
       # The password must be URL-safe (letters, digits, - . _ ~).
       NUNTIUS_DATABASE_URL: postgres://nuntius:${NUNTIUS_POSTGRES_PASSWORD:-}@${NUNTIUS_SUBNET4:-172.29}.1.11:5432/nuntius?sslmode=disable
     volumes:
@@ -206,6 +209,93 @@ services:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.53
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::53
 
+  # ---- the agent (one per server, for every role on it) ----
+
+  # Joins with a one-time token, pulls this server's configuration from control
+  # through the role gates, writes it into the volumes of the roles and applies
+  # it (docs/operations/agent.md). Without NUNTIUS_SERVER_NAME, a role or a
+  # token it waits and changes nothing. It has no Docker socket, no database, no
+  # listener but its health on loopback, and holds this server's private keys:
+  # nobody else mounts the four agent-* volumes, and every other service
+  # mounts what it writes read-only. Its networks do not depend on the profiles.
+  agent:
+    <<: *service
+    profiles: [control, edge, store]
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
+    build: .
+    user: "65532:65532"
+    # 1000: the files for both Dovecots and the store's doveadm socket;
+    # 2528: the edge's doveadm socket.
+    group_add: ["1000", "2528"]
+    read_only: true
+    # The peak with 20,000 mailboxes is 57 MB (scripts/agent-resource-test.sh).
+    mem_limit: 96m
+    memswap_limit: 96m
+    cpus: 1
+    pids_limit: 64
+    environment:
+      GOMEMLIMIT: 24MiB
+      GOMAXPROCS: "1"
+    # The roles are this server's profiles; the agent ignores acme, filter
+    # and groupware. They come from .env or the shell: with
+    # `docker compose --profile` alone the list is empty.
+    command:
+      - agent
+      - --name
+      - "${NUNTIUS_SERVER_NAME:-}"
+      - --roles
+      - "${COMPOSE_PROFILES:-}"
+      - --gates
+      - control=${NUNTIUS_SUBNET4:-172.29}.1.20,edge=${NUNTIUS_SUBNET4:-172.29}.2.20,store=${NUNTIUS_SUBNET4:-172.29}.4.20
+      - --private-net
+      - ${NUNTIUS_SUBNET4:-172.29}.1.0/24,${NUNTIUS_SUBNET4:-172.29}.2.0/24,${NUNTIUS_SUBNET4:-172.29}.4.0/24
+      - --mesh-net
+      - ${NUNTIUS_SUBNET4:-172.29}.8.0/24,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::/64
+      - --edge-gate-ipv4
+      - ${NUNTIUS_SUBNET4:-172.29}.2.20
+      - --edge-dovecot-imap
+      - ${NUNTIUS_SUBNET4:-172.29}.2.11
+      - --store-dovecot-imap
+      - ${NUNTIUS_SUBNET4:-172.29}.4.10
+      - --edge-postfix-smtp
+      - ${NUNTIUS_SUBNET4:-172.29}.2.10
+      - --token-file
+      - /var/lib/nuntius/agent-token/token
+    volumes:
+      # The keys and the accepted trust, the journal, the work in progress and
+      # the one-time token: private to this service.
+      - agent-identity:/var/lib/nuntius/agent-identity
+      - agent-journal:/var/lib/nuntius/agent-journal
+      - agent-staging:/var/lib/nuntius/agent-staging
+      - agent-token:/var/lib/nuntius/agent-token
+      # What it writes for the roles.
+      - edge-replica:/var/lib/nuntius/edge-replica
+      - edge-gate-pki:/var/lib/nuntius/edge-gate
+      - edge-dovecot:/var/lib/nuntius/edge-dovecot
+      - postfix-config:/var/lib/nuntius/postfix
+      - store-gate-pki:/var/lib/nuntius/store-gate
+      - store-dovecot:/var/lib/nuntius/store-dovecot
+      # What it asks: status sockets, and doveadm of both Dovecots.
+      - edge-status:/run/nuntius-edge-status:ro
+      - edge-gate-status:/var/lib/nuntius/edge-gate-status:ro
+      - store-gate-status:/var/lib/nuntius/store-gate-status:ro
+      - edge-dovecot-api:/run/nuntius/edge-dovecot-api
+      - store-dovecot-api:/run/nuntius/store-dovecot-api
+    healthcheck:
+      <<: *health
+      # Passes go on; also true while the agent waits for its token.
+      test: ["CMD", "/usr/local/bin/nuntius", "healthcheck", "--listen", "127.0.0.1:8084"]
+    networks:
+      control-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.30
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::30
+      edge-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.2.30
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:2::30
+      store-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.4.30
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:4::30
+
   # ---- edge (networks 2: edge-private, 3: edge-public) ----
 
   # Refuses an edge address that means every interface (0.0.0.0, :: and
@@ -261,6 +351,8 @@ services:
     command: ["postfix", "start-fg"]
     environment:
       NUNTIUS_HEALTH_ADDR: ${NUNTIUS_SUBNET4:-172.29}.2.10
+      # The agent's: a new generation there reloads Postfix.
+      NUNTIUS_GENERATION_DIR: /var/lib/nuntius/postfix
       EDGE_IPV4: ${EDGE_IPV4:-192.0.2.10}
       EDGE_IPV6: ${EDGE_IPV6:-2001:db8::10}
     configs:
@@ -274,6 +366,7 @@ services:
       # Postfix's user is in group 2525 (images/postfix/Dockerfile). The
       # production map wiring in main.cf comes with pklnx/nuntius#5.
       - edge-socketmaps:/run/nuntius-edge-maps:ro
+      - postfix-config:/var/lib/nuntius/postfix:ro
     # Only to the edge addresses. Unset, they are documentation addresses
     # (RFC 5737, RFC 3849) that no host has, so nothing is published by
     # accident. A wildcard is refused on `up` by edge-addresses before
@@ -286,6 +379,10 @@ services:
       # Started, not healthy: nuntius-edge's health is readiness (below), and
       # without it Postfix defers, it does not stop.
       nuntius-edge:
+        condition: service_started
+      # Created first, so that a new volume gets its owner and mode from the
+      # Nuntius image; not healthy, so that mail never waits for the agent.
+      agent:
         condition: service_started
     ports:
       - "${EDGE_IPV4:-192.0.2.10}:25:25"
@@ -323,7 +420,7 @@ services:
     command: ["acme-responder", "--listen", "${NUNTIUS_SUBNET4:-172.29}.3.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::20", "--published", "${EDGE_IPV4:-192.0.2.10},${EDGE_IPV6:-2001:db8::10}"]
     volumes:
       # Read-only here; the agent's read-write mount comes with
-      # pklnx/nuntius#44.
+      # pklnx/nuntius#101.
       - edge-acme:/var/lib/nuntius/edge-acme:ro
       - edge-acme-status:/run/nuntius-acme-status
     depends_on:
@@ -343,7 +440,7 @@ services:
   # The edge service (nuntius edge; docs/development/edge-service.md):
   # Dovecot's passdb over edge-auth-http, Postfix's socketmaps over
   # edge-socketmaps and the agent's status over edge-status, all from the
-  # replica the agent writes into edge-replica (pklnx/nuntius#2). No network,
+  # replica the agent writes into edge-replica. No network,
   # no database, no capability. Its supplementary groups are the map
   # socket's 2525 and the auth socket's 2526; in edge Dovecot only the auth
   # workers hold 2526 (pklnx/nuntius#49). The health is readiness: 503 until
@@ -374,11 +471,11 @@ services:
       GOMAXPROCS: "2"
       GOMEMLIMIT: 256MiB
     volumes:
-      # Read-only here; the agent's read-write mount comes with pklnx/nuntius#2.
+      # Read-only here: only the agent writes it.
       - edge-replica:/var/lib/nuntius-edge:ro
       - edge-auth-http:/run/nuntius-edge-auth
       - edge-socketmaps:/run/nuntius-edge-maps
-      # The agent's read-only mount comes with pklnx/nuntius#2.
+      # The agent mounts it read-only.
       - edge-status:/run/nuntius-edge-status
     healthcheck:
       <<: *health
@@ -410,8 +507,10 @@ services:
     tmpfs:
       - /run/dovecot:rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0755
       - /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777
-    mem_limit: 256m
-    pids_limit: 128
+    # Measured with the login limits of dovecot.conf (architecture section 5,
+    # "Edge Dovecot limits").
+    mem_limit: 384m
+    pids_limit: 200
     # file: only: a read-only service refuses configs: content.
     configs:
       - source: edge-dovecot
@@ -426,13 +525,16 @@ services:
       # read-only.
       - edge-vmail:/srv/vmail:ro
       # nuntius-edge's auth socket (65532:2526 0660 in a 0750 parent).
-      # The agent's volume at /var/lib/nuntius/edge-dovecot comes with the
-      # agent service (pklnx/nuntius#44) and must be read-only too.
       - edge-auth-http:/run/nuntius-edge-auth:ro
+      # The agent's: nuntius.conf, the client key and the trust. Empty
+      # without an agent: no login succeeds.
+      - edge-dovecot:/var/lib/nuntius/edge-dovecot:ro
       # Dovecot creates the agent's doveadm socket here.
       - edge-dovecot-api:/run/nuntius/dovecot-api
     depends_on:
       nuntius-edge:
+        condition: service_started
+      agent: # as in edge-postfix
         condition: service_started
     healthcheck:
       <<: *health
@@ -510,6 +612,9 @@ services:
       - store-dovecot:/var/lib/nuntius/store-dovecot:ro
       # Dovecot creates the agent's doveadm socket here.
       - store-dovecot-api:/run/nuntius/dovecot-api
+    depends_on:
+      agent: # as in edge-postfix
+        condition: service_started
     healthcheck:
       <<: *health
       test:
@@ -740,7 +845,8 @@ services:
     build: .
     user: "65532:65532"
     read_only: true
-    mem_limit: 32m
+    # Up to 41 MB with the edge's connections (docs/development/dovecot-reload.md).
+    mem_limit: 64m
     pids_limit: 64
     environment:
       GOMEMLIMIT: 24MiB
@@ -854,6 +960,15 @@ networks:
         - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::/64
 
 volumes:
+  # The agent's own, for no other service: a copy of agent-identity is this
+  # server's identity towards control.
+  agent-identity:
+  agent-journal:
+  agent-staging:
+  agent-token:
+  # Written by the agent, read by one service each.
+  edge-dovecot:
+  postfix-config:
   # nuntius-edge's (above); the first container that mounts a fresh one,
   # nuntius-edge, gives it its image's owner and mode (Dockerfile).
   edge-replica:

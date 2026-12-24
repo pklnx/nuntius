@@ -396,14 +396,14 @@ control refuses `--control`. Host names and wildcard addresses are refused.
 The Compose file supplies these flags; gates never resolve DNS.
 
 The three gates run as 65532 with no capabilities, a read-only root,
-32 MiB memory, 64 pids, `GOMEMLIMIT=24MiB` and `GOMAXPROCS=2`. Connection caps
+32 MiB memory (the edge gate 64 MiB), 64 pids, `GOMEMLIMIT=24MiB` and `GOMAXPROCS=2`. Connection caps
 are control 128, store 192 and edge 512. Raising a cap requires remeasuring
-traffic and stalled-reader cgroup memory against the32 MiB limit; Go heap
+traffic and stalled-reader cgroup memory against the limit; Go heap
 or RSS is insufficient because kernel socket and splice-pipe memory counts.
 
 `control-gate-pki` is writable only by nuntius and read-only in control-gate.
 `store-gate-pki` and `edge-gate-pki` are read-only in their own gate; the
-agent provisions them in #98. The edge contains only `egress.json` and
+agent provisions them. The edge contains only `egress.json` and
 `generation`, never a private key. Store routes use four-port blocks: P
 IMAP, P+1 POP3, P+2 LMTP, P+3 reserved. Writers publish material before a
 strictly increasing generation; readers apply any valid differing value,
@@ -434,7 +434,7 @@ CRL matrix in architecture section4 records corrected native measurements
 with atomic verified publication: all four cases accept with both store
 sessions. Earlier B–D results reused A and are invalid. The accepted-risk
 restrictions remain. Both
-native resource matrices pass under 32 MiB at 192 store and 512 edge sessions;
+native resource matrices passed under 32 MiB at 192 store and 512 edge sessions;
 architecture section 9 records exact cgroup peaks, CPU work and measurement
 limits. A configuration check alone is not a mail-flow result.
 
@@ -779,17 +779,17 @@ prints nothing on any Engine, which is no all-clear.
 ```sh
 cp .env.example .env              # then set NUNTIUS_POSTGRES_PASSWORD and the edge addresses
 make images VERSION=dev           # the own images, tagged as .env's NUNTIUS_VERSION
-docker compose up -d --wait --no-build --pull never
+docker compose up -d --no-build --pull never
 ./nuntius migrate status
 ```
 
-With the edge profile, `--wait` fails until `nuntius-edge` has a replica:
-its health is readiness (a loaded, fresh replica), and the agent that
-writes the replica comes with pklnx/nuntius#2. Until then start the edge
-role with `up -d` and expect `nuntius-edge` unhealthy, every edge lookup
-temporary (`451 4.3.0`, `NO [UNAVAILABLE]`). Tests provision a synthetic
-replica with `scripts/edge-bootstrap-test.sh`
-([edge service](edge-service.md), "Compose service").
+Then enrol the server: [The agent](../operations/agent.md#enrol-a-server). With
+the edge profile, `up --wait` fails while `nuntius-edge` has no fresh replica,
+because its health is readiness: before the enrolment, and again when the replica's
+deadline has passed because the agent did not reach control for that long. Start
+with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
+`NO [UNAVAILABLE]`). The tests' stand-in for the agent is described in
+[edge service](edge-service.md), "Compose service".
 
 | Role | Containers | Network (internal) |
 |---|---|---|
@@ -799,6 +799,7 @@ replica with `scripts/edge-bootstrap-test.sh`
 | filter | `filter-rspamd`, `filter-clamd`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy |
 | groupware | `groupware-sogo`, `groupware-memcached` | `groupware-private` |
 | control, edge, store | `control-gate`, `edge-gate`, `store-gate` | the role's private network and `mesh` |
+| control, edge, store | `agent`, one for all roles of the server | `control-private`, `edge-private` and `store-private`, whatever the profiles are |
 
 - **Only ports 25 and 443 are published**, to `EDGE_IPV4` and `EDGE_IPV6`:
   25 by `edge-postfix`, 443 by `edge-acme`, which listens there only while an
@@ -845,16 +846,26 @@ replica with `scripts/edge-bootstrap-test.sh`
   address is mounted there, which Compose does not allow on a read-only
   root.
 - **Static configuration** lives in [`deploy/`](../../deploy)
-  (`deploy/<role>/<service>/`); the agent replaces it in 0.2.0.
+  (`deploy/<role>/<service>/`); the agent adds what differs per server.
 - **Volumes** are named; every image `VOLUME` is covered, so Compose
-  creates no anonymous volume. The eleven are `nuntius-kek` (the
+  creates no anonymous volume. They are `nuntius-kek` (the
   key-encryption key, mounted only into `nuntius`; see [Control
   secrets](#control-secrets)), `control-gate-pki` (the control gate's
   material, written by `nuntius`; see [The control gate's
   bundle](#the-control-gates-bundle)), `postgres-data`,
   `valkey-data`, `postfix-spool`, `edge-vmail` (stays empty),
   `store-mail`, `store-index`, `store-dovecot` (what the agent writes
-  for store Dovecot, read-only there), `rspamd-data` and `sogo-spool`. Each
+  for store Dovecot, read-only there), `rspamd-data` and `sogo-spool`, the
+  agent's own `agent-identity`, `agent-journal`, `agent-staging` and
+  `agent-token` (mounted nowhere else), and what it writes for one service each:
+  `edge-replica`, `edge-gate-pki`, `edge-dovecot`, `postfix-config` and
+  `store-gate-pki` (all read-only in that service). `edge-status`,
+  `edge-gate-status`, `store-gate-status` and `edge-acme-status` hold status
+  sockets, `edge-auth-http` and `edge-socketmaps` those of `nuntius-edge`, and
+  `edge-acme` the challenge. A new volume gets its owner from the first
+  container created with it, so the services whose own image does not have the
+  mount point (both Dovecots and Postfix) depend on `agent` with
+  `service_started`; they never wait for its health. Each
   Dovecot also has a tmpfs volume for the agent's doveadm socket
   (`edge-dovecot-api`, `store-dovecot-api`). Mail is in `store-mail` at exactly `/srv/vmail`, the
   indexes in `store-index`.
@@ -1047,7 +1058,8 @@ the first release, and `breaking` raises the minor version before 1.0),
 `tools/release-sources` (test 21 in `go test`)
 writes each row's SBOM and source list and the release's `sources.json`
 and `SOURCES.md`. The `template` job of `compose.yml` starts the bundle with the verified
-images in its own project (test 15b).
+images in its own project and enrols it like an operator (test 15b,
+`scripts/agent-enrol-test.sh`).
 
 **R1, no network in RUN.** Every row also checks its Dockerfile: every
 RUN of an image Dockerfile carries `--network=none`, except two forms.

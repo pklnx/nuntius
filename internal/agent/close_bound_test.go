@@ -536,14 +536,18 @@ func TestNeedCloseKeptWhileRefused(t *testing.T) {
 func TestKickCloseKeepsNeed(t *testing.T) {
 	w := kickWorld(t)
 	d := w.dc[EdgeDovecot]
+	w.revoke(0)
+	w.serve()
+	// Only now: serve runs a pass, and that would repeat the need close itself.
 	s := w.a.journal.State()
 	r := s.Dovecot[EdgeDovecot]
 	r.CloseLog = CloseLog{CloseAt: w.now.Add(-closeSpacing).Unix(), CloseCount: 1, CloseStart: r.Start, CloseOpen: true, CloseNeed: true}
 	s.Dovecot[EdgeDovecot] = r
 	must(t, w.a.journal.Update(s))
 	d.stopLost, d.kickErr = true, errRefused
-	w.revoke(0)
-	w.serve()
+	if d.stops != 0 {
+		t.Fatalf("%d stops before the kicks", d.stops)
+	}
 	must(t, w.a.kickPass(context.Background()))
 	if r := w.dovecotRecord(); d.stops != 1 || !r.CloseOpen || !r.CloseNeed {
 		t.Fatalf("%d stops, %+v", d.stops, r)

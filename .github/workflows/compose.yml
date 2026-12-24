@@ -348,13 +348,11 @@ jobs:
       - name: Stop and remove the template
         if: always()
         run: docker compose down --volumes --timeout 30
-      # Test 15b (#27): the release bundle starts healthy, in its own
-      # project after the template is down. release-bundle.sh pins
-      # placeholder digests; the NUNTIUS_*_IMAGE overrides give Compose the
-      # verified image IDs, so nothing is pulled or built. nuntius-edge is
-      # healthy only with a replica, which the agent (pklnx/nuntius#2) will
-      # write: the test-only bootstrap from the checkout provisions a
-      # synthetic one, then starts the bundle with --wait.
+      # Test 15b (#27, #44): the release bundle starts and is enrolled like an
+      # operator does it, in its own project after the template is down.
+      # release-bundle.sh pins placeholder digests; the NUNTIUS_*_IMAGE
+      # overrides give Compose the verified image IDs, so nothing is pulled or
+      # built. scripts/agent-enrol-test.sh from the checkout drives it.
       - name: The release bundle starts (test 15b)
         env:
           NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
@@ -370,9 +368,9 @@ jobs:
           done >"$digests"
           sh scripts/release-bundle.sh 99.0.0 "$RUNNER_TEMP/bundle" "$digests"
           tar -xzf "$RUNNER_TEMP/bundle/nuntius-99.0.0.tar.gz" -C "$RUNNER_TEMP/bundle"
-          edge_bootstrap=$PWD/scripts/edge-bootstrap-test.sh
+          enrol=$PWD/scripts/agent-enrol-test.sh
           cd "$RUNNER_TEMP/bundle/nuntius"
-          bash "$edge_bootstrap" nuntius-bundle
+          bash "$enrol" nuntius-bundle
           docker compose -p nuntius-bundle ps
       - name: Stop and remove the bundle
         if: always()
