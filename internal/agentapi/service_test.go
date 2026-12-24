@@ -206,6 +206,58 @@ func TestManifestPinnedGenerationAndCurrentAuthorization(t *testing.T) {
 	r, b = c.request("GET", "/agent/v1/bundles/agent?generation=2", "", "If-None-Match: "+tag+"\r\n")
 	status(t, r, 403, b)
 }
+
+// A store server that was taken over gets nothing of an edge or of another store
+// (pklnx/nuntius#7): no certificate that opens a store gate, no edge publication,
+// and no request can name another server.
+func TestStoreServerGetsNothingOfOthers(t *testing.T) {
+	f := newFixture(t)
+	_, leaf := f.joined(t, "store-two", []string{"store"})
+	must(t, f.st.ConfigureServer(context.Background(), "store-two", store.DesiredConfig{StoreIPv4: netip.MustParseAddr("10.8.0.31"), Mesh: f.p.Mesh}))
+	_, err := f.p.Publish(context.Background(), f.now())
+	must(t, err)
+	c := f.dial(t, true, leaf)
+	csr, _ := pkitest.CSR(t)
+	before := f.counts(t)
+	for _, role := range []string{"edge-dovecot", "nuntius-edge"} {
+		raw, err := json.Marshal(agentprotocol.CertificateRequest{Version: 1, Purpose: role, Role: role, CSR: base64.StdEncoding.EncodeToString(csr)})
+		must(t, err)
+		r, b := c.request("POST", "/agent/v1/certificates", string(raw), "")
+		status(t, r, 403, b)
+	}
+	if f.counts(t) != before {
+		t.Fatal("a refused certificate changed something")
+	}
+	for path, want := range map[string]int{
+		"store?generation=2":          200,
+		"edge?generation=2":           403,
+		"edge-dovecot?generation=2":   403,
+		"store?generation=2&server=1": 400,
+		"store/1?generation=2":        404,
+	} {
+		r, b := c.request("GET", "/agent/v1/bundles/"+path, "", "")
+		status(t, r, want, b)
+	}
+	r, b := c.request("GET", "/agent/v1/manifest", "", "")
+	status(t, r, 200, b)
+	var m agentprotocol.Manifest
+	must(t, desiredstate.DecodeJSON(b, &m))
+	if len(m.Bundles) != 2 || m.Bundles[0].Kind != "agent" || m.Bundles[1].Kind != "store" {
+		t.Fatalf("manifest names %+v, want agent and store", m.Bundles)
+	}
+	g := int64(2)
+	for _, x := range []struct {
+		kind, component string
+		want            int
+	}{{"edge", "edge", 403}, {"store", "store-gate", 200}} {
+		sum := m.Bundles[1].SHA256
+		raw, err := json.Marshal(agentprotocol.StatusRequest{Version: 1, Generation: 2, RoleDigest: agentprotocol.RoleDigest{Kind: x.kind, SHA256: sum}, Components: []agentprotocol.Component{{Name: x.component, Written: 2, Applied: &g, Counter: 1, SHA256: sum, Healthy: true}}, Healthy: true})
+		must(t, err)
+		r, b := c.request("POST", "/agent/v1/status", string(raw), "")
+		status(t, r, x.want, b)
+	}
+}
+
 func TestBootstrapRouteSeparationAndRedemption(t *testing.T) {
 	f := newFixture(t)
 	c := f.dial(t, false, nil)
