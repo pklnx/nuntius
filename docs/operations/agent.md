@@ -186,8 +186,7 @@ warning: the servers do not have the latest changes (last publication: …): a l
   limits): remove targets with `./nuntius alias set <alias> --remove-target <mailbox>`.
   This also lowers the number of records. Nuntius cannot delete mailboxes or aliases
   yet, so nothing else can be made smaller by command. The
-  [limits](../development/index.md#operator-cli) are 100 targets for one alias, and
-  20,000 mailboxes, 20,000 aliases and 95,904 records for the installation.
+  numbers: [Larger server](larger-server.md#stay-below-these-numbers).
 - **`normal for some seconds after a change`**: run the command again after a minute. If
   the warning stays, control's log has `desired state not ready`; compare the addresses
   of the servers and the prefixes in `.env` ("Store addresses" below).
