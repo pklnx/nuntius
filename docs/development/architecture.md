@@ -959,9 +959,10 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   never kick (Q1 (c)).
 - **Revocation kicks:** users whose password hash, status, protocol flags,
   domain state or route changed, and removed or renamed users, lose their
-  proxied sessions after `nuntius-edge` applies the new replica. The agent
-  keeps a durable index of the applied replica and the set of users still to
-  kick in its journal directory; a lost baseline ends every proxied session
+  proxied sessions after `nuntius-edge` applies the new replica (the kick
+  itself is not built yet). The agent compares the replica on the volume with
+  the new one before it replaces it, and keeps the set of users still to
+  kick in its journal directory (pklnx/nuntius#42); a lost baseline or set ends every proxied session
   once and is logged, never skipped (plan revision 2, design 9).
 - **Edge Dovecot limits:** 384 MiB, pids 200, a 32 MiB `base_dir` tmpfs
   (maintainer, 2026-12-06, supersedes 256 MiB and pids 160), login services
@@ -1678,7 +1679,7 @@ cached yet).
 | groupware | memcached | measured idle 2.1 MiB (#26) | 64 MiB |
 | groupware | groupware-web | predicted | 64 MiB |
 | every role | gate | Go TLS/passthrough proxy; measured store peaks below 19 MiB at 192 sessions and edge peaks below 25 MiB at 512 sessions on native amd64/arm64, including stalled readers (details below). 0.2.0 runs three: control, edge and store. Filter (0.3.0) and groupware (0.5.0) follow. | 32 MiB each, 160 MiB for five roles |
-| every server | agent | predicted | 64 MiB |
+| every server | agent | measured peak up to 67 MB with a replica of 20,000 users (#42) | 96 MiB |
 | edge, filter, control | unbound | measured idle 8.5 MiB each (#26) | 128 MiB each, 384 MiB for three |
 
 
@@ -1722,18 +1723,18 @@ Per role (sum of the limits above, without gate, agent and `unbound`):
 control 896 MiB, edge 896 MiB, store 512 MiB, filter 3840 MiB, groupware
 640 MiB.
 
-- **All roles on one server:** the sum of the limits is **7392 MiB, about
-  7.2 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
+- **All roles on one server:** the sum of the limits is **7424 MiB, about
+  7.25 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
   of it.
 
   Arithmetic: per role 896 + 896 + 512 + 3840 + 640 = 6784, plus gates
-  5 × 32 = 160, the agent 64 and `unbound` 3 × 128 = 384, gives 7392.
+  5 × 32 = 160, the agent 96 and `unbound` 3 × 128 = 384, gives 7424.
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
     plus 128 MiB since `nuntius` went to 256 MiB.
-  - 0.2.0 adds three gates (96 MiB), the agent (64 MiB) and `nuntius-edge`
-    (384 MiB), so the 0.2.0 template totals **7008 MiB**.
+  - 0.2.0 adds three gates (96 MiB), the agent (96 MiB) and `nuntius-edge`
+    (384 MiB), so the 0.2.0 template totals **7040 MiB**.
   - The filter and groupware gates (64 MiB), rspamd-proxy (128 MiB),
     groupware-web (64 MiB) and freshclam (128 MiB) add 384 MiB in later
     milestones.
@@ -1742,7 +1743,7 @@ control 896 MiB, edge 896 MiB, store 512 MiB, filter 3840 MiB, groupware
   each start, before `edge-postfix`, and is not counted.
 
   **A store-only server** (#93's second server) has `store-dovecot`, its
-  gate and the agent: 512 + 32 + 64 = 608 MiB, plus the store's session
+  gate and the agent: 512 + 32 + 96 = 640 MiB, plus the store's session
   scaling below.
 
   Measured idle, the 14 use about 1.2 GiB (1189 MiB), 956 MiB of it clamd
@@ -1751,7 +1752,7 @@ control 896 MiB, edge 896 MiB, store 512 MiB, filter 3840 MiB, groupware
   from 8 GiB with the Argon2id limits), **with Docker Engine 28 or later**
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
-  7392 MiB. The rest is for the host, Docker, the page cache and store
+  7424 MiB. The rest is for the host, Docker, the page cache and store
   sessions beyond about 41 (predicted). Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204

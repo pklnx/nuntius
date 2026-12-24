@@ -10,6 +10,8 @@ type PublicationInfo struct {
 	Mailboxes  int
 	Stores     []Store
 	Material   Material
+	// Users is the publication's user index, 32 bytes per mailbox.
+	Users *UserIndex
 }
 
 // Inspect validates a complete publication using the consumer decoder.
@@ -18,5 +20,5 @@ func Inspect(data []byte, id Identity, now time.Time) (PublicationInfo, error) {
 	if e != nil {
 		return PublicationInfo{}, e
 	}
-	return PublicationInfo{s.generation, len(s.payload.Mailboxes), s.payload.Stores, s.payload.Role.StoreClientMaterial}, nil
+	return PublicationInfo{s.generation, len(s.payload.Mailboxes), s.payload.Stores, s.payload.Role.StoreClientMaterial, s.users()}, nil
 }

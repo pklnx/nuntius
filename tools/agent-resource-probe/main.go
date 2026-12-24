@@ -20,7 +20,7 @@ func measure() error {
 		raw, e := os.ReadFile("/sys/fs/cgroup/" + name) // #nosec G304 -- names are compiled cgroup files, never input.
 		return strings.TrimSpace(string(raw)), e
 	}
-	for name, want := range map[string]string{"memory.max": "67108864", "pids.max": "64", "cpu.max": "100000 100000"} {
+	for name, want := range map[string]string{"memory.max": "100663296", "pids.max": "64", "cpu.max": "100000 100000"} {
 		got, e := read(name)
 		if e != nil || got != want {
 			return fmt.Errorf("wrong %s limit", name)
@@ -31,8 +31,8 @@ func measure() error {
 		return e
 	}
 	n, e := strconv.ParseUint(peak, 10, 64)
-	if e != nil || n == 0 || n >= 64<<20 {
-		return fmt.Errorf("peak outside64MiB: %s", peak)
+	if e != nil || n == 0 || n >= 96<<20 {
+		return fmt.Errorf("peak outside96MiB: %s", peak)
 	}
 	events, e := read("memory.events")
 	if e != nil {
@@ -51,7 +51,7 @@ func measure() error {
 	for _, line := range strings.Split(cpu, "\n") {
 		v := strings.Fields(line)
 		if len(v) == 2 && v[0] == "usage_usec" {
-			fmt.Printf("agent native: peak_bytes=%d cpu_usec=%s memory_limit=67108864 pids=64 cpu=1 oom=0\n", n, v[1])
+			fmt.Printf("agent native: peak_bytes=%d cpu_usec=%s memory_limit=100663296 pids=64 cpu=1 oom=0\n", n, v[1])
 			return nil
 		}
 	}

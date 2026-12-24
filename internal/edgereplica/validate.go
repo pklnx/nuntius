@@ -109,6 +109,11 @@ func validIdentity(id Identity) bool {
 // The caller keeps data unchanged until return. The envelope view is transient;
 // all snapshot fields and indexes own their decoded values.
 func decode(data []byte, id Identity, now time.Time) (*snapshot, error) {
+	return decodeAt(data, id, &now)
+}
+
+// decodeAt is decode; a nil now leaves the dates of the signed material out.
+func decodeAt(data []byte, id Identity, now *time.Time) (*snapshot, error) {
 	if len(data) == 0 || len(data) > MaxBytes || !validIdentity(id) {
 		return nil, errInvalid
 	}

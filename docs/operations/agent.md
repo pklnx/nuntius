@@ -248,6 +248,25 @@ The agent writes the Postfix volume on an edge and logs these on stderr with
   does not know, or a link, a wrong owner or a wrong mode: the agent overwrites
   nothing. Preserve the volume and the journal as for every recovery error.
 
+## Revocation messages
+
+The agent records which users' sessions must end after a change
+(pklnx/nuntius#42). It does not end them yet: that is the next part. Until then a
+session that is open when a password changes or a mailbox is disabled stays open.
+These lines are ERROR on stderr:
+
+- `revocation baseline lost: a kick of every proxied session is recorded`: the replica
+  volume was wiped, changed or restored from a copy, or its file cannot be read.
+  The agent cannot tell whose access changed, so it records every user.
+- `revocation kick set lost: a kick of every proxied session is recorded`:
+  `revocation-kicks.set` in the journal volume is missing or was changed.
+- `too many revoked users at once: a kick of every proxied session is recorded instead` (with
+  `group` and `limit`): more than 20,000 users wait to be disconnected.
+
+There is nothing to repair, and no session ends yet. If you did not
+restore or replace a volume, find out what did: only the agent may have the
+replica and journal volumes writable. Restore a journal volume only as a whole.
+
 ## Dovecot apply messages
 
 The agent logs these on stderr with `volume=edge-dovecot` or
