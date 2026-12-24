@@ -351,6 +351,13 @@ func TLSStatus(ctx context.Context, st *store.Store, c Config) (string, error) {
 	}
 	p := s.Profile
 	var b strings.Builder
+	ahead, err := ss.TLSAhead(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	if ahead != 0 {
+		fmt.Fprintf(&b, "attention edge %d refuses this control: %v\n", ahead, ErrTLSBehind)
+	}
 	content, err := s.ContentID()
 	if err != nil {
 		return "", err

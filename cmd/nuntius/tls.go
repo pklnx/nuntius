@@ -125,7 +125,8 @@ func newTLSCmd(o options) *cobra.Command {
 		Long: "After an older database was restored, every edge refuses control's answers about public TLS, because it has\n" +
 			"seen newer ones. This command raises tls_sequence once above what the edges report. The edges then follow this\n" +
 			"database, also where it is older: its certificate replaces theirs, unless it has expired. Nothing else changes.\n" +
-			"First let every edge report (`tls status`: conflict control_rollback).",
+			"First let every edge report: `tls status` then says which edge is ahead. The steps are in\n" +
+			"docs/operations/tls.md, \"Restore a backup\".",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := openCLI(cmd.Context(), o)
 			if err != nil {
@@ -162,7 +163,7 @@ func newTLSCmd(o options) *cobra.Command {
 		}
 		return secrets.CheckTLS(cmd.Context(), e.st, e.secretsConfig())
 	}}
-	status.Flags().BoolVar(&check, "check", false, "exit 1 when no valid certificate is active or less than a quarter of its lifetime is left")
+	status.Flags().BoolVar(&check, "check", false, "exit 1 when no valid certificate is active, less than a quarter of its lifetime is left, or an edge has seen a newer state than this database")
 	root.AddCommand(terms, configure, renew, imp, restored, status)
 	return root
 }

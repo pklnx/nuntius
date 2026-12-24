@@ -138,11 +138,12 @@ What it does not cover:
 ## Monitor it
 
 `nuntius tls status --check` prints the status and exits 1 when no valid certificate
-is active or less than a quarter of its lifetime is left. **Run it once a day: it is
-the only check that warns before a certificate runs out in every mode.** In the mode
-`acme`, `serve` also logs an ERROR when a try for a new certificate fails in this
-case, at most once a day. Nothing renews an imported certificate, and `serve` logs
-nothing about it.
+is active, less than a quarter of its lifetime is left, or an edge has seen a newer
+state than this database ([Restore a backup](#restore-a-backup)). **Run it once a
+day: it is the only check that warns before a certificate runs out in every mode.**
+In the mode `acme`, `serve` also logs an ERROR when a try for a new certificate fails
+while less than a quarter is left, at most once a day. Nothing renews an imported
+certificate, and `serve` logs nothing about it.
 
 An edge goes on with an expired certificate when it has no other. The agent logs one
 WARN (`the certificate has expired by this server's clock`), and `edge-dovecot`
@@ -155,7 +156,7 @@ that it is still valid.
 | `issuer_rate_limited` | Let's Encrypt asks for a pause; `retry_at` keeps it |
 | `authorization_failed` | Let's Encrypt did not reach an edge for `last_error_name`: check the A, AAAA and CAA records and port 443 |
 | `policy_refused` | Let's Encrypt refuses the names or the request: check the names |
-| `challenge_not_ready` | `edges_not_ready` named edges that did not take the challenge: check them, or take a dead edge out with `tls configure --drop-edge` |
+| `challenge_not_ready` | `edges_not_ready` named edges that did not take the challenge. If the status begins with `attention edge`, see [Restore a backup](#restore-a-backup) first: until then `--drop-edge` has no effect. Otherwise check them, or take a dead edge out with `tls configure --drop-edge` |
 | `terms_changed` | There are new terms. Read them and run `tls configure` with the new URL. Renewal goes on unless Let's Encrypt refuses it |
 | `account_refused` | Let's Encrypt closed the account: run `tls configure` again, which makes a new one |
 | `certificate_refused` | The issued certificate does not pass the check, or this server's clock is wrong; see `waiting_certificate` |
@@ -223,8 +224,8 @@ An import with a warning is done all the same:
   wanted to renew, get the new certificate first.
 
 **Import again before it runs out**, with the command of step 2. Run
-`./nuntius tls status --check` once a day: it exits 1 when less than a quarter of the
-lifetime is left. Step 1 is needed again only when the names or the edges change.
+`./nuntius tls status --check` once a day: it exits 1 for example when less than a
+quarter of the lifetime is left. Step 1 is needed again only when the names or the edges change.
 
 If an import is refused, nothing changes, and for the usual mistakes the message says
 what is wrong. The order in step 2 helps: with the key last, a pipe that ends too early is always
@@ -250,27 +251,37 @@ and has no guide yet.
 
 After an older database was restored, every edge that has seen newer answers refuses
 those of control. It keeps its certificate, but takes no new one and no challenge, so
-no renewal works. This can last for months. To end it:
+no renewal works. `./nuntius tls status` then begins with a line `attention edge …
+refuses this control`, and `--check` exits 1. To end it:
 
 1. Make sure that this control is the one you want. The refusal protects the edges
    from an old copy that was started by mistake.
-2. Wait until every edge has reported: for each, `./nuntius tls status` shows
-   `conflict control_rollback` and a new `observed_at`.
-3. Let the edges follow this database:
+2. A server that you removed since the backup is in the list again, and as an edge it
+   would get the key. Remove it again now, with `./nuntius server
+   remove` and its name.
+3. Wait until `./nuntius tls status` shows a new `observed_at` for every edge that
+   runs. An edge that is ahead shows `conflict control_rollback`; the others do not.
+4. **Did you replace the certificate since the backup because its key had leaked?**
+   The old key is back in the database, and step 5 gives it to the edges.
+   - Imported certificate: import the new one again now, before step 5. The edges then
+     never take the old one.
+   - Let's Encrypt: this cannot be avoided, because the edges take no challenge before
+     step 5. Do steps 5 and 6 without a pause, then run `./nuntius tls renew --new-key`
+     at once. The edges use the old key until the new certificate is there.
+5. Let the edges follow this database:
 
    ```sh
    ./nuntius tls after-restore
    ```
 
    It says `tls_sequence raised` or, if no edge is ahead, `nothing changed`. The
-   edges then take the certificate of the restored database, also if theirs is newer,
-   unless the restored one has expired and theirs has not.
-4. Compare `mode`, `names`, `edges` and `dropped_edges` in the status with what you
+   edges then take the certificate of this database, also if theirs is newer, unless
+   it has expired and theirs has not.
+6. Compare `mode`, `names`, `edges` and `dropped_edges` in the status with what you
    want, and correct them with `tls configure`. An edge that is `not_assigned` or
    shows `certificate_kept` keeps its certificate until you name it with `--edge` or
-   `--drop-edge`. Do this only after step 3.
-5. If you had replaced the certificate since the backup because its key had leaked,
-   the old key is back: run `./nuntius tls renew --new-key`, or import the new
-   certificate again.
+   `--drop-edge`. A `--drop-edge` before step 5 has no effect on an edge that is ahead.
+7. With Let's Encrypt, a try that failed in the meantime can make the worker wait for
+   up to a day (`retry_at`). `./nuntius tls renew` makes the next try due now.
 
-If an edge was off in step 2, repeat step 3 when it is back.
+If an edge was off in step 3, repeat step 5 when it is back.

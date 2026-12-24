@@ -37,10 +37,12 @@ func (f *producerFixture) restore() {
 // Control gets a complete older database, and the edge has seen a newer T. The
 // edge refuses it, also when G has long moved on, until the operator says that
 // this database counts. An edge that lost its certificate in the backup but got
-// it back afterwards keeps it.
+// it back afterwards keeps it. After an import before that word, the certificate of
+// the backup never reaches the edge.
 func TestPublicTLSAfterRestore(t *testing.T) {
-	for _, dropped := range []bool{false, true} {
-		t.Run(map[bool]string{false: "assigned", true: "old drop"}[dropped], func(t *testing.T) {
+	for _, name := range []string{"assigned", "old drop", "import before the raise"} {
+		t.Run(name, func(t *testing.T) {
+			dropped, first := name == "old drop", name == "import before the raise"
 			f := newProducerFixture(t)
 			f.cfg.Volumes[EdgeACME] = ownDir(t)
 			f.provision()
@@ -104,6 +106,12 @@ func TestPublicTLSAfterRestore(t *testing.T) {
 			if f.a.journal.State().HighestGeneration <= g {
 				t.Fatal("fixture: G has not passed the edge's")
 			}
+			want := 1
+			if first { // the way past a leaked key in the backup
+				imported()
+				want = 2
+				pass("unknown", "control_rollback", 3)
+			}
 			r, e := secrets.RaiseTLSAfterRestore(f.ctx, f.st, f.sec)
 			must(t, e)
 			if r.From >= last || r.To != last+1 || r.Edge != sid {
@@ -114,7 +122,7 @@ func TestPublicTLSAfterRestore(t *testing.T) {
 				configure([]int64{900}, []int64{sid})
 				pass("dropped", "", 0)
 			} else {
-				pass("certificate", "", 1)
+				pass("certificate", "", want)
 			}
 			if again, e := secrets.RaiseTLSAfterRestore(f.ctx, f.st, f.sec); e != nil || again.From != again.To {
 				t.Fatalf("a second time: %+v, %v", again, e)

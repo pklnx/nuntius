@@ -504,10 +504,39 @@ const maxTLSRaise = 1_000_000
 // highest report. From and To are equal if no edge is ahead.
 type TLSRaise struct{ From, To, Edge int64 }
 
+// tlsAhead is the server whose report this database cannot explain, 0 for none: it
+// has seen a higher T, or other content under the same T. Only an older copy of
+// the database makes that possible. The report and T are of one snapshot, so a
+// write after s was read is no such case.
+func tlsAhead(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, s TLSState) (edge, seen int64, err error) {
+	if s.Profile == nil {
+		return 0, 0, nil
+	}
+	content, err := s.ContentID()
+	if err != nil {
+		return 0, 0, err
+	}
+	err = q.QueryRow(ctx, `SELECT s.server_id,s.tls_sequence FROM public_tls_profile p CROSS JOIN public_tls_status s JOIN servers v ON v.id=s.server_id
+ WHERE v.removed_at IS NULL AND (s.tls_sequence>p.tls_sequence OR s.tls_sequence=p.tls_sequence AND p.tls_sequence=$1 AND s.content_id<>$2)
+ ORDER BY s.tls_sequence DESC,s.server_id LIMIT 1`, s.Profile.Sequence, content).Scan(&edge, &seen)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, 0, nil
+	}
+	return edge, seen, err
+}
+
+// TLSAhead is the server with the highest report that this database cannot
+// explain, 0 for none. RaiseTLSAfterRestore ends it.
+func (ss *SecretsSession) TLSAhead(ctx context.Context, s TLSState) (int64, error) {
+	edge, _, err := tlsAhead(ctx, ss.conn, s)
+	return edge, err
+}
+
 // RaiseTLSAfterRestore sets T above every T that an edge has reported, if one is
-// ahead of this database or has seen other content under the same T. Only a
-// restored database makes that possible. The content, a drop's own T, the order
-// and the worker's waits stay as they are.
+// ahead of this database (tlsAhead). The content, a drop's own T, the order and
+// the worker's waits stay as they are.
 func (ss *SecretsSession) RaiseTLSAfterRestore(ctx context.Context, expected TLSState) (TLSRaise, error) {
 	var r TLSRaise
 	err := ss.tlsWrite(ctx, expected, func(tx pgx.Tx) error {
@@ -515,20 +544,11 @@ func (ss *SecretsSession) RaiseTLSAfterRestore(ctx context.Context, expected TLS
 			return publictls.ErrInvalid
 		}
 		r.From, r.To = expected.Profile.Sequence, expected.Profile.Sequence
-		content, err := expected.ContentID()
-		if err != nil {
+		edge, seen, err := tlsAhead(ctx, tx, expected)
+		if err != nil || edge == 0 {
 			return err
 		}
-		var seen int64
-		err = tx.QueryRow(ctx, `SELECT s.server_id,s.tls_sequence FROM public_tls_status s JOIN servers v ON v.id=s.server_id
- WHERE v.removed_at IS NULL AND (s.tls_sequence>$1 OR s.tls_sequence=$1 AND s.content_id<>$2)
- ORDER BY s.tls_sequence DESC,s.server_id LIMIT 1`, r.From, content).Scan(&r.Edge, &seen)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
+		r.Edge = edge
 		if seen-r.From > maxTLSRaise {
 			return fmt.Errorf("server %d, T %d: %w", r.Edge, seen, ErrTLSReport)
 		}

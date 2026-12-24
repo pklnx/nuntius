@@ -109,10 +109,13 @@ func TestTLSActualCLI(t *testing.T) {
 	if _, e := db.Exec(ctx, `INSERT INTO public_tls_status(server_id,tls_sequence,content_id,state,conflict,challenge,observed_at) VALUES(102,40,repeat('a',64),'unknown','control_rollback','none',now())`); e != nil {
 		t.Fatal(e)
 	}
+	if out, e := run("tls", "status", "--check"); !errors.Is(e, secrets.ErrTLSBehind) || errors.Is(e, secrets.ErrTLSUnhealthy) || !strings.HasPrefix(out, "attention edge 102 refuses this control: ") {
+		t.Fatal("status does not say that an edge is ahead", e, out)
+	}
 	if out, e := run("tls", "after-restore"); e != nil || !strings.HasSuffix(out, " to 41, above the report of edge 102\n") {
 		t.Fatal("after-restore", e, out)
 	}
-	if out, e := run("tls", "status"); e != nil || !strings.Contains(out, "\ntls_sequence 41\n") {
+	if out, e := run("tls", "status", "--check"); e != nil || strings.Contains(out, "attention") || !strings.Contains(out, "\ntls_sequence 41\n") {
 		t.Fatal("T after a restore", e, out)
 	}
 	if _, e := run("tls", "import", "--bundle-file", file, "extra"); e == nil {

@@ -312,7 +312,7 @@ func TestRaiseTLSAfterRestore(t *testing.T) {
 	ctx := context.Background()
 	exec(t, d.conn, `INSERT INTO servers(id,name,roles,joined_at,removed_at) OVERRIDING SYSTEM VALUE VALUES(13,'tls-removed','{edge}',now(),now());
 		UPDATE public_tls_profile SET tls_sequence=20,failures=3,retry_at=now()+interval '1 day';
-		UPDATE public_tls_edge SET dropped_at=now(),dropped_sequence=7 WHERE server_id=12`)
+		UPDATE public_tls_edge SET dropped_at=now(),dropped_sequence=7 WHERE server_id=12;`+tlsSchemaOrder)
 	report := func(id, sequence int64, content string) {
 		t.Helper()
 		exec(t, d.conn, `INSERT INTO public_tls_status(server_id,tls_sequence,content_id,state,conflict,challenge,observed_at) VALUES($1,$2,$3,'unknown','','none',now())
@@ -321,11 +321,11 @@ func TestRaiseTLSAfterRestore(t *testing.T) {
 	rest := func() string {
 		t.Helper()
 		var s string
-		must(t, d.conn.QueryRow(ctx, `SELECT (SELECT (to_jsonb(p)-'tls_sequence')::text FROM public_tls_profile p)||(SELECT jsonb_agg(e ORDER BY server_id)::text FROM public_tls_edge e)||(SELECT count(*) FROM control_secrets)||(SELECT to_jsonb(h)::text FROM desired_state_head h)`).Scan(&s))
+		must(t, d.conn.QueryRow(ctx, `SELECT (SELECT (to_jsonb(p)-'tls_sequence')::text FROM public_tls_profile p)||(SELECT jsonb_agg(e ORDER BY server_id)::text FROM public_tls_edge e)||(SELECT count(*) FROM control_secrets)||(SELECT to_jsonb(h)::text FROM desired_state_head h)||(SELECT to_jsonb(o)::text FROM acme_order o)`).Scan(&s))
 		return s
 	}
 	own, other := readTLSMark(t, d, ss).id, strings.Repeat("a", 64)
-	before := rest()
+	before, audited := rest(), 0
 	for _, step := range []struct {
 		name           string
 		eleven, twelve int64
@@ -345,6 +345,11 @@ func TestRaiseTLSAfterRestore(t *testing.T) {
 		report(13, 500, other)
 		state, err := ss.TLSState(ctx)
 		must(t, err)
+		ahead, err := ss.TLSAhead(ctx, state)
+		must(t, err)
+		if wantAhead := step.edge != 0 || step.err != nil; (ahead != 0) != wantAhead {
+			t.Errorf("%s: ahead is %d", step.name, ahead)
+		}
 		r, err := ss.RaiseTLSAfterRestore(ctx, state)
 		if !errors.Is(err, step.err) {
 			t.Fatalf("%s: %v, want %v", step.name, err, step.err)
@@ -352,6 +357,13 @@ func TestRaiseTLSAfterRestore(t *testing.T) {
 		want := step.want
 		if want == 0 {
 			want = 20
+		} else {
+			audited++
+		}
+		var audits int
+		must(t, d.conn.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE actor='cli' AND action='tls.after-restore' AND object='public-tls'`).Scan(&audits))
+		if audits != audited {
+			t.Errorf("%s: %d audit entries, want %d", step.name, audits, audited)
 		}
 		if got := readTLSMark(t, d, ss).t; got != want || err == nil && (r.To != want || r.From != 20 || r.Edge != step.edge) {
 			t.Errorf("%s: T %d, result %+v, want T %d above edge %d", step.name, got, r, want, step.edge)

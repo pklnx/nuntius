@@ -207,7 +207,11 @@ certificate, perhaps with a key that has leaked. Control cannot tell such a copy
 a restore that is meant, and an edge can only tell that T went back. So an operator
 says it ([Restore a backup](../operations/tls.md#restore-a-backup)). Only then
 assign or drop edges: a drop made before stays without effect on an edge whose
-certificate has a higher T.
+certificate has a higher T. An import before it is fine: the edge then goes straight
+to that certificate.
+
+Control does say it: `tls status` begins with `attention edge …` and `--check` fails
+while a server that is not removed is ahead in this sense.
 
 Delivery has no clock. An expired certificate, or one with the names from before
 a configuration, is still delivered: the challenge that replaces it travels in
