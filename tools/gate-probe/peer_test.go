@@ -79,6 +79,9 @@ func TestPeer(t *testing.T) {
 		{"no certificate served", "none", "s1.store.nuntius.internal", "accept", false},
 		{"agent served", "agent", "s1.store.nuntius.internal", "accept", false},
 		{"gate served", "store-gate", "s1.store.nuntius.internal", "accept", false},
+		{"no certificate served, target down", "none", "s1.store.nuntius.internal", "accept and close", false},
+		{"agent served, target down", "agent", "s1.store.nuntius.internal", "accept and close", false},
+		{"gate served, target down", "store-gate", "s1.store.nuntius.internal", "accept and close", false},
 		{"other gate", "agent", "s2.store.nuntius.internal", "verify", false},
 		{"unknown kind", "edge", "s1.store.nuntius.internal", "verify", false},
 	} {
@@ -101,7 +104,7 @@ func TestPeer(t *testing.T) {
 					Certificates: []tls.Certificate{{Certificate: [][]byte{bundle.Chain[0].Raw, bundle.Chain[1].Raw}, PrivateKey: bundle.Key}}}
 				cfg.VerifyConnection = func(cs tls.ConnectionState) error {
 					switch tc.gate {
-					case "accept":
+					case "accept", "accept and close":
 						return nil
 					case "refuse":
 						return os.ErrPermission
@@ -111,7 +114,7 @@ func TestPeer(t *testing.T) {
 				}
 				server := tls.Server(c, cfg)
 				defer server.Close()
-				if server.HandshakeContext(ctx) == nil && tc.gate != "close" {
+				if server.HandshakeContext(ctx) == nil && tc.gate != "close" && tc.gate != "accept and close" {
 					_, _ = io.WriteString(server, "* OK ready\r\n")
 				}
 			}()
