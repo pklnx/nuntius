@@ -63,6 +63,10 @@ func runServe(ctx context.Context, cfg config.Config, logw io.Writer, o options)
 		return err
 	}
 	log := newLogger(logw, level)
+	issuer, err := tlsIssuer(cfg, o)
+	if err != nil {
+		return err
+	}
 
 	st, err := store.Open(ctx, dbURL, append([]store.Option{store.ForMigrations()}, o.storeOptions...)...)
 	if err != nil {
@@ -125,6 +129,18 @@ func runServe(ctx context.Context, cfg config.Config, logw io.Writer, o options)
 		publisherDone := make(chan struct{})
 		go func() { defer close(publisherDone); _ = publisher.Run(ctx, nil, log) }()
 		defer func() { cancel(); <-publisherDone }()
+		if issuer != nil {
+			workerStore, err := store.Open(ctx, dbURL, store.WithMaxConnections(1))
+			if err != nil {
+				return err
+			}
+			defer workerStore.Close()
+			worker := &secrets.TLSWorker{Store: workerStore, Keyring: kr, Issuer: issuer, Log: log}
+			workerDone := make(chan struct{})
+			go func() { defer close(workerDone); worker.Run(ctx) }()
+			defer func() { cancel(); <-workerDone }()
+			log.Info("ACME worker started")
+		}
 		ticks := o.gateTicks
 		if ticks == nil {
 			t := time.NewTicker(controlgate.TickInterval)
