@@ -299,7 +299,7 @@ crosses 90 %. A second worker raises the map and LMTP maximum from about
 sets the 256 MiB limit itself when `GOMEMLIMIT` is unset and keeps an
 explicit value, `off` included.
 
-The script runs these variants on every CI run in the `compose` job,
+The script runs these variants on every CI run in the `edge` job of `compose.yml`,
 natively on amd64 and arm64; the chosen variant must pass, with the
 384 MiB limit and a nonzero peak read from the cgroup, and the others are
 reported. `memory.peak` includes building the replica fixture, so it is
@@ -827,7 +827,7 @@ recipient semantics above); an alias with an unroutable target (451 as a
 whole, a healthy recipient 250); a publication past its store deadline
 (every map `TEMP`, every recipient 451, status `expired`); renewal; and a
 stopped and restarted service. CI runs it natively on amd64 and arm64 in
-the `compose` job with the verified Nuntius, Postfix and Dovecot images:
+the `edge` job of `compose.yml` with the verified Nuntius, Postfix and Dovecot images:
 
 ```sh
 NUNTIUS_EDGE_TEST_IMAGE=sha256:<verified nuntius image ID> \
@@ -883,8 +883,8 @@ NUNTIUS_EDGE_TEST_IMAGE=sha256:<verified nuntius image ID> bash scripts/edge-thr
 
 `scripts/edge-throughput-test.sh` runs `TestEdgeThroughput` and
 `scripts/edge-workload-test.sh` runs `TestEdgeWorkload` (above). CI runs
-all four scripts natively on amd64 and arm64 in the `compose` job, and
-`scripts/compose-test.sh` there checks the Compose service (tests 12 and
+all four scripts natively on amd64 and arm64 in the jobs `edge` and `template`
+of `compose.yml`, and `scripts/compose-test.sh` in `template` checks the Compose service (tests 12 and
 22, "Compose service").
 
 ```sh
