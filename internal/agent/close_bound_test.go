@@ -420,16 +420,22 @@ func TestNoEffectFailedSetLoaded(t *testing.T) {
 // set, no need signal is left, but the old session is open: the role stays
 // unhealthy, also after an agent restart, and the close is repeated under the
 // bound until S changes. If the old set stays loaded, its need signal asks
-// again, and kicks that work end it without another close.
+// again, and kicks that work end it without another close, also when nobody
+// knew at first which set was loaded.
 func TestNeedCloseWithoutEffect(t *testing.T) {
-	for _, name := range []string{"closed again", "restarted by hand", "kicked"} {
+	for _, name := range []string{"closed again", "restarted by hand", "kicked", "kicked after no greeting"} {
 		t.Run(name, func(t *testing.T) {
 			f, pki := needFixture(t)
 			f.dc.OpenOld("old@example.test", "192.0.2.1")
 			f.dc.stopLost = true
-			if name != "kicked" {
-				f.once("stop", func() { f.dc.loadConf(f.pointer()) })
-			}
+			kicked := strings.HasPrefix(name, "kicked")
+			f.once("stop", func() {
+				if !kicked {
+					f.dc.loadConf(f.pointer())
+				} else if name != "kicked" {
+					f.dc.greetErr = dovecotapi.ErrUnavailable
+				}
+			})
 			m, tr, err := f.needClose(pki)
 			must(t, err)
 			for i := range 3 {
@@ -440,12 +446,12 @@ func TestNeedCloseWithoutEffect(t *testing.T) {
 					t.Fatalf("pass %d: %d stops, %+v, %d sessions", i, f.dc.stops, f.status(), len(f.dc.sessions))
 				}
 				f.reopen()
-				if name == "kicked" {
+				if kicked {
 					break
 				}
 			}
 			stops := 1
-			f.dc.stopLost = false
+			f.dc.stopLost, f.dc.greetErr = false, nil
 			switch name {
 			case "closed again":
 				f.now, stops = f.now.Add(closeSpacing), 2

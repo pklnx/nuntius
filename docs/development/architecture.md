@@ -1611,6 +1611,9 @@ From #3 and #4.
 
     Until the first export, every start of `serve` repeats it, and every
     `secrets` and `server` command prints it to stderr.
+- **mail_crypt covers the message files, not the indexes** (measured,
+  pklnx/nuntius#118): `dovecot.index.cache` in the volume `store-index` holds
+  header fields of stored mail, such as `From` and `Subject`, in plain text.
 - **Indexes are rebuildable** (#4 F2, measured): `mail_index_path` is
   on a separate volume that moves and backups may skip.
 - **Integrity is never inferred from Dovecot read errors** (#13

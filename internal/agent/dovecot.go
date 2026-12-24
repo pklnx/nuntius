@@ -856,7 +856,6 @@ func (p *apply) deferredBack() error {
 		return err
 	}
 	if p.rec.Set != p.rec.Previous {
-		p.rec.CloseNeed = false // the set to replace is loaded: its need signal asks again
 		p.rec.FailedSet, p.rec.FailedMarker = 0, ""
 	}
 	p.rec.Set, p.rec.Marker, p.rec.SetSHA256 = p.rec.Previous, p.rec.PreviousMarker, d
@@ -1216,8 +1215,8 @@ func (p *apply) anvilBaseline(start string, anvil int) (restarted bool, err erro
 		restarted = p.rec.AnvilPID != anvil
 	default:
 		if restarted = p.rec.AnvilPID != anvil; !restarted {
-			// The baseline's pid again: the container restarted and kept
-			// S (a Docker restart), so no session is hidden.
+			// The baseline's pid under the same S: this is the anvil of the
+			// baseline. (A restarted container has another S.)
 			p.mem.anvilS = ""
 		}
 	}
