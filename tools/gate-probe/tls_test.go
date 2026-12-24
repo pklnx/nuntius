@@ -139,13 +139,14 @@ func TestTLSIdentityOutcomes(t *testing.T) {
 		name, identity, behavior string
 		pop, lmtp, wantOK        bool
 	}{
-		{"pop-good", "good", "close", true, false, true},
+		{"pop-good", "good", "pop", true, false, true},
+		{"pop-no-backend", "good", "close", true, false, false},
 		{"imap-good", "good", "imap", false, false, true},
 		{"lmtp-good", "good", "lmtp", false, true, true},
 		{"pop-no-handshake", "good", "raw-close", true, false, false},
 		{"negative-raw-close", "service", "raw-close", false, false, false},
 		{"negative-unexpected-accept", "service", "accept", false, false, false},
-		{"pop-greeting", "good", "imap", true, false, false},
+		{"pop-imap-greeting", "good", "imap", true, false, false},
 		{"pop-alert", "good", "reject", true, false, false},
 		{"none-alert", "none", "verify", false, false, true},
 		{"service-alert", "service", "verify", false, false, true},
@@ -193,6 +194,8 @@ func TestTLSIdentityOutcomes(t *testing.T) {
 				switch tc.behavior {
 				case "imap":
 					_, _ = io.WriteString(server, "* OK ready\r\n")
+				case "pop":
+					_, _ = io.WriteString(server, "+OK ready\r\n")
 				case "lmtp":
 					_, _ = io.WriteString(server, "220 ready\r\n")
 				}

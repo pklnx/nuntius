@@ -188,8 +188,12 @@ schemes, if the dry run finds any, are MQ7.
 Facts: F4, F5, F7. Dovecot 2.4 renames folder directories with `~` at the
 start of a non-first hierarchy part, and stores new ones in that form; 2.3
 opens them only after a rename back by rule. Indexes move with the mail, or
-QRESYNC clients keep stale state. How migration and the way back treat this
-is MQ1 on the migration issue. The dry run lists the affected folders locally; only "none" or
+QRESYNC clients keep stale state. An index from mailcow can hold the first
+words of mails in plain text; [one command](mail.md#an-index-from-elsewhere)
+removes them. How migration and the way back treat this
+is MQ1 on the migration issue. mailcow allows 500 connections per user and
+address, Nuntius [20 for IMAP and 3 for POP3](mail.md#number-of-connections).
+The dry run lists the affected folders locally; only "none" or
 "some" is posted.
 
 ## 3. Filters and security
