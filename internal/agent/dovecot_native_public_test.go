@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,11 +25,19 @@ func (n *native) publicPhase(phase string) bool {
 	t := n.t
 	switch phase {
 	case "public-first":
+		// Dovecot answers OK to STARTTLS also without a certificate, and then
+		// ends the handshake without showing one.
 		c := n.dial(EdgeDovecot)
-		if r := c.cmd("STARTTLS"); strings.HasPrefix(r, "a OK") {
-			t.Fatalf("TLS without a certificate: %s", r)
+		if r := c.cmd("STARTTLS"); !strings.HasPrefix(r, "a OK") {
+			t.Fatalf("STARTTLS: %s", r)
 		}
-		c.logout()
+		tc := tls.Client(c.c, &tls.Config{ServerName: tlsTestNames[0], MinVersion: tls.VersionTLS12})
+		must(t, tc.SetDeadline(time.Now().Add(testwait.Limit(t))))
+		var shown *tls.CertificateVerificationError
+		if err := tc.HandshakeContext(t.Context()); err == nil || errors.As(err, &shown) || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("TLS without a certificate: %v", err)
+		}
+		_ = tc.Close()
 		one := n.publicCert(1, 90*24*time.Hour)
 		n.publicStep("public", one)
 		n.observed(EdgeDovecot, 0)
