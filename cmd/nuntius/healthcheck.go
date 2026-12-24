@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/pklnx/nuntius/internal/acmeresponder"
 	"github.com/pklnx/nuntius/internal/config"
 )
 
@@ -18,14 +19,18 @@ const healthcheckTimeout = 5 * time.Second
 
 // newHealthcheckCmd is the container's health probe (the image has no
 // curl): it asks the local serve's /healthz and exits 0 on 200, 1
-// otherwise. It needs no database URL.
+// otherwise. It needs no database URL. With --acme-status-dir it asks the ACME
+// responder's status socket instead, which has no TCP health port.
 func newHealthcheckCmd() *cobra.Command {
-	var listen string
+	var listen, acmeStatusDir string
 	cmd := &cobra.Command{
 		Use:   "healthcheck",
 		Short: "Ask the local serve's /healthz; exit 0 when it answers 200",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if acmeStatusDir != "" {
+				return acmeresponder.CheckHealth(cmd.Context(), acmeStatusDir)
+			}
 			addr := config.Load(os.Getenv).Listen
 			if cmd.Flags().Changed("listen") {
 				addr = listen
@@ -53,6 +58,8 @@ func newHealthcheckCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&listen, "listen", "", "serve's listen address host:port (default $"+config.EnvListen+" or "+config.DefaultListen+")")
+	cmd.Flags().StringVar(&acmeStatusDir, "acme-status-dir", "", "ask the ACME responder's status socket in this directory instead")
+	cmd.MarkFlagsMutuallyExclusive("listen", "acme-status-dir")
 	return cmd
 }
 

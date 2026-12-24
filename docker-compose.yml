@@ -1,7 +1,7 @@
 # Nuntius: one Compose file for every role (architecture section 7),
 # here as the template "all roles on one server" (#5 plan, part 3):
 #
-#   COMPOSE_PROFILES=control,edge,store,filter,groupware
+#   COMPOSE_PROFILES=control,edge,acme,store,filter,groupware
 #
 # Copy .env.example to .env and fill it in first. The own images
 # (ghcr.io/pklnx/nuntius*) come from `make images` locally, with the tag
@@ -35,8 +35,8 @@
 #
 # Networks: one internal network per role (<role>-private), plus
 # filter-olefy, an internal network for rspamd and olefy only, and
-# edge-public, the only network with a way out: Postfix on port 25, which
-# is the only published port. The internal networks use the gateway mode
+# edge-public, the only network with a way out: Postfix on port 25 and the
+# ACME responder on port 443, the only published ports. The internal networks use the gateway mode
 # isolated: their bridge has no address on the host, so host processes
 # cannot reach memcached, olefy, clamd or rspamd, which have no
 # authentication, and no container reaches a host service through the
@@ -210,11 +210,11 @@ services:
 
   # Refuses an edge address that means every interface (0.0.0.0, :: and
   # their other spellings; deploy/edge/check-edge-addresses.sh, #61). It
-  # runs once on every `up`; there, edge-postfix starts, and publishes port
-  # 25, only after it exited 0. It runs in the nuntius-dovecot image, which the
+  # runs once on every `up`; there, edge-postfix and edge-acme start, and
+  # publish ports 25 and 443, only after it exited 0. It runs in the nuntius-dovecot image, which the
   # edge role has anyway, with no network. A start that skips the dependency (`restart`,
   # `docker start`, `up --no-deps`) does not run it; edge-postfix's own
-  # first step does (below).
+  # first step does (below), and edge-acme's command checks them itself.
   edge-addresses:
     <<: *service
     profiles: [edge]
@@ -298,6 +298,47 @@ services:
       edge-public:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.3.10
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::10
+
+  # The ACME responder (nuntius acme-responder; docs/development/public-tls.md):
+  # answers the CA's TLS-ALPN-01 validations, and has port 443 open only while
+  # the agent has put a challenge into edge-acme (pklnx/nuntius#100). Its own
+  # profile, next to edge: a server that only imports certificates leaves
+  # `acme` out and publishes no 443. It is on edge-public only and holds no key
+  # but the challenge's. Its health asks the status socket, so it is healthy
+  # with 443 closed.
+  edge-acme:
+    <<: *service
+    profiles: [acme]
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
+    build: .
+    user: "65532:65532"
+    read_only: true
+    mem_limit: 32m
+    cpus: 0.5
+    pids_limit: 64
+    environment:
+      GOMEMLIMIT: 24MiB
+    # --published repeats the addresses of ports: below, so that the command
+    # refuses a wildcard however the container is started, like edge-postfix.
+    command: ["acme-responder", "--listen", "${NUNTIUS_SUBNET4:-172.29}.3.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::20", "--published", "${EDGE_IPV4:-192.0.2.10},${EDGE_IPV6:-2001:db8::10}"]
+    volumes:
+      # Read-only here; the agent's read-write mount comes with
+      # pklnx/nuntius#100.
+      - edge-acme:/var/lib/nuntius/edge-acme:ro
+      - edge-acme-status:/run/nuntius-acme-status
+    depends_on:
+      edge-addresses:
+        condition: service_completed_successfully
+    ports:
+      - "${EDGE_IPV4:-192.0.2.10}:443:443"
+      - "[${EDGE_IPV6:-2001:db8::10}]:443:443"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/usr/local/bin/nuntius", "healthcheck", "--acme-status-dir", "/run/nuntius-acme-status"]
+    networks:
+      edge-public:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.3.20
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::20
 
   # The edge service (nuntius edge; docs/development/edge-service.md):
   # Dovecot's passdb over edge-auth-http, Postfix's socketmaps over
@@ -810,6 +851,8 @@ volumes:
   edge-auth-http:
   edge-socketmaps:
   edge-status:
+  edge-acme:
+  edge-acme-status:
   control-gate-status:
   store-gate-status:
   edge-gate-status:

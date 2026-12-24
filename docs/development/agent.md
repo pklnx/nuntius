@@ -679,7 +679,7 @@ respecting an explicitly lower memory limit. The soft target leaves room for fil
 pages and other memory outside Go within the96MiB hard budget; it is
 not a guarantee of native fit. Startup logs query the actual runtime
 values. No new capability, Docker socket, host/public route or mesh attachment is
-permitted for the agent. The0.2 all-role total is7040MiB, the eventual one7424MiB and
+permitted for the agent. The0.2 all-role total is7072MiB with `edge-acme`, the eventual one7456MiB and
 store-only640MiB.
 
 The hard budget was64MiB until pklnx/nuntius#42. Since then the agent also reads

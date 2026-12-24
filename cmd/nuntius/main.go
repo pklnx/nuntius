@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/pklnx/nuntius/internal/acmeresponder"
 	"github.com/pklnx/nuntius/internal/edge"
 	"github.com/pklnx/nuntius/internal/gate"
 	"github.com/pklnx/nuntius/internal/store"
@@ -37,6 +38,9 @@ func main() {
 type options struct {
 	// edgeOptions changes only the edge service's clock and ready hook.
 	edgeOptions edge.Options
+	// acmeResponderOptions changes only the ACME responder's clock, ticker and
+	// listeners.
+	acmeResponderOptions acmeresponder.Options
 	// gateOptions changes only runtime dependencies in command tests;
 	// the command always uses the real generation and bundle readers.
 	gateOptions gate.Options
@@ -78,6 +82,7 @@ func newRootCmd(o options) *cobra.Command {
 		newTLSCmd(o),
 		newGateCmd(o),
 		newEdgeCmd(o),
+		newACMEResponderCmd(o),
 		newAgentCmd(),
 	)
 	setUsageErrors(root)
