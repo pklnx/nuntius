@@ -57,6 +57,11 @@ x-service: &service
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   restart: unless-stopped
+  # No core file: a crashed process would write its memory, with mail or keys
+  # in plain text, to a volume or to the host's disk. Docker's default is often
+  # unlimited.
+  ulimits:
+    core: 0
   # journald with the host's 30-day retention (architecture section 7);
   # NUNTIUS_LOG_DRIVER=local where the host has no journald.
   logging:

@@ -819,6 +819,11 @@ for s in "${expected_services[@]}"; do
 		fail "test 10: $s has PidsLimit $pids, want the template's pids_limit ($want_pids, above 0)"
 		ok=false
 	fi
+	cores=$(jq -r '[.Ulimits[]? | select(.Name == "core") | "\(.Soft) \(.Hard)"] | join(",")' <<<"$hc")
+	if [ "$cores" != "0 0" ]; then
+		fail "test 10: $s may write core files (core limit [$cores], want [0 0]): they hold mail and keys in plain text"
+		ok=false
+	fi
 	# Every process's uid, read on the host. Only Postfix's master (and
 	# tini, the scripts that start it and their inotifywait on the agent's
 	# volume) runs as root, and its health probe, which Docker runs as the image's user.
