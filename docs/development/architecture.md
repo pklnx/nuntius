@@ -298,6 +298,9 @@ their source and the milestone test that proves them.
     and a retry does not send the whole mail again. The driver is `count`, and
     the limit is `userdb_quota_storage_size` in the agent's `users` (0:
     unlimited).
+  - The usual trash folders have 100 MB of room above the limit
+    (`quota_storage_extra`), together and not each, so that a mail program can
+    delete by a move. Delivery stays refused.
   - The mail that crosses the limit is accepted if it ends at most 10 MB above
     it (`quota_storage_grace`). A mail larger than the quota plus 10 MB can
     never arrive: it is refused after DATA until the queue lifetime ends.
@@ -1637,11 +1640,18 @@ From #3 and #4.
   `compose-test.sh`, test 25, searches the store's files.
 - **A large mail is in plain text for a moment** (measured, plan review of
   pklnx/nuntius#5): during a delivery the store writes it to a file without a
-  name in the container's `/tmp`, which is on the host's disk.
+  name in the container's `/tmp`, which is on the host's disk. Such files also
+  appear while a large mail is read (measured; their content was not looked at).
+- **No core files:** every service has `ulimits: core: 0`. A crashed Dovecot
+  wrote its memory with the text of a mail into `store-mail` (measured, review
+  of pklnx/nuntius#123); Docker's default is often "unlimited".
+- **A copy of the private mail key** is in `/run/dovecot/dovecot.conf.binary`
+  (0600) in the container's own layer, until the container is made again.
 - **Another or a missing mail key loses nothing** (measured,
   pklnx/nuntius#5): without a key a delivery gets 451 and nothing is written;
   with a key file that is missing Dovecot does not start; with another key the
   old mail cannot be read, no file changes, and the old key opens it again.
+  Mail that arrived meanwhile needs the other key, so both must be kept.
   Mail that was stored in plain text or compressed stays readable.
   `compose-test.sh`, test 25, checks the last two.
 - **Indexes are rebuildable** (#4 F2, measured): `mail_index_path` is
@@ -1811,8 +1821,8 @@ control 896 MiB, edge 1056 MiB, store 1024 MiB, filter 3840 MiB, groupware
   | Limit | Value | Where |
   |---|---:|---|
   | IMAP / POP3 / LMTP sessions | 200 / 20 / 20 | `process_limit`, `deploy/store/dovecot/dovecot.conf` |
-  | Sessions per user, client address and protocol | 20 | `mail_max_userip_connections`, same file |
-  | Connections of the store gate | 256: the 240 sessions and 16 logins in progress, so open IMAP sessions never keep mail out | `DefaultMaxConns`, `internal/gate/config.go` |
+  | Sessions per user and client address | 20 IMAP, 3 POP3; no limit per user until part 3 of pklnx/nuntius#5 | `mail_max_userip_connections`, same file |
+  | Connections of the store gate | 256: the 240 sessions and 16 logins in progress, so open sessions alone do not keep mail out. Logins that wait count too: with 200 IMAP sessions, 56 of them delay a delivery (451) | `DefaultMaxConns`, `internal/gate/config.go` |
   | Processes | 512: one per connection of the gate, and Dovecot's own (measured peak 256 with 200 logins at once) | `pids_limit` |
   | Memory | 1 GiB | `mem_limit` |
 

@@ -441,7 +441,8 @@ limits. A configuration check alone is not a mail-flow result.
 
 Compose test 25 (`scripts/compose-store-test.sh`, pklnx/nuntius#5) checks the
 store's Dovecot: its session limits against the gate's cap and `pids_limit`,
-a full mailbox (452, never a bounce), POP3 over the master user, compressed
+a full mailbox (452, never a bounce, and the move to the trash), the limit per
+user and address, POP3 over the master user, compressed
 mail from another writer, another mail key, that no text of a mail is in plain
 text in the store's files, and the memory held while test 19
 opens every session.
