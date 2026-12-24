@@ -1,7 +1,9 @@
 #!/bin/bash
 # Native part-1 resource fixture. Called by full Compose after verified images
-# and its isolated control network exist. Every benchmark owns/drops its DB.
+# and its isolated control network exist (sizes: resource-sizes.sh). Every benchmark owns/drops its DB.
 set -euo pipefail
+# shellcheck source=scripts/resource-sizes.sh
+. "$(dirname "$0")/resource-sizes.sh"
 : "${PUBLICATION_IMAGE:?verified Nuntius image ID required}"
 : "${PUBLICATION_NETWORK:?existing control-private network required}"
 : "${PUBLICATION_PROJECT:?fixture namespace required}"
@@ -47,7 +49,7 @@ for benchmark in '^BenchmarkPublicationMaximum$/^edges-1$' '^BenchmarkPublicatio
   --memory "${memory_mib}m" --memory-swap "${memory_mib}m" --cpus 2 --pids-limit 128 \
   --tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777 \
   --env TEST_DATABASE_URL --env CI=true --env GOMAXPROCS=2 --env GOMEMLIMIT="$CONTROL_GOMEMLIMIT" \
-  --env NUNTIUS_PUBLICATION_RESOURCE_NATIVE=1 \
+  --env NUNTIUS_RESOURCE_SIZE --env NUNTIUS_PUBLICATION_RESOURCE_NATIVE=1 \
   --entrypoint /publication-test \
   -v "$publication_tmp/publication-test:/publication-test:ro" \
   "$PUBLICATION_IMAGE" -test.run '^$' \
@@ -63,4 +65,4 @@ for benchmark in '^BenchmarkPublicationMaximum$/^edges-1$' '^BenchmarkPublicatio
  fi
  docker rm "$publication_name" >/dev/null
 done
-echo 'ok publication resource: one/64-edge candidates and bounded64-edge reader/hash/export/operator overlap passed under control256MiB/2CPU/pids128'
+echo "ok publication resource: size=$NUNTIUS_RESOURCE_SIZE, one/64-edge candidates and bounded64-edge reader/hash/export/operator overlap passed under control256MiB/2CPU/pids128"

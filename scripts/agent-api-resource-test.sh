@@ -1,7 +1,9 @@
 #!/bin/bash
-# Actual API TCP writers plus maximum publication/hash/export/operator overlap.
+# Actual API TCP writers plus publication (sizes: resource-sizes.sh)/hash/export/operator overlap.
 # Image/network/database belong to the calling synthetic Compose fixture.
 set -euo pipefail
+# shellcheck source=scripts/resource-sizes.sh
+. "$(dirname "$0")/resource-sizes.sh"
 : "${AGENT_API_IMAGE:?verified Nuntius image ID required}"
 : "${AGENT_API_NETWORK:?existing control-private network required}"
 : "${AGENT_API_PROJECT:?fixture namespace required}"
@@ -34,7 +36,7 @@ if timeout 240 docker run --name "$api_resource_name" --pull never \
  --memory 256m --memory-swap 256m --cpus 2 --pids-limit 128 \
  --tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777 \
  --env TEST_DATABASE_URL --env CI=true --env GOMAXPROCS=2 --env GOMEMLIMIT="$CONTROL_GOMEMLIMIT" \
- --env NUNTIUS_AGENT_API_RESOURCE_NATIVE=1 --env NUNTIUS_TLS_RESOURCE_CLI=/nuntius \
+ --env NUNTIUS_RESOURCE_SIZE --env NUNTIUS_AGENT_API_RESOURCE_NATIVE=1 --env NUNTIUS_TLS_RESOURCE_CLI=/nuntius \
  --entrypoint /api-test -v "$api_resource_tmp/api-test:/api-test:ro" -v "$api_resource_tmp/nuntius:/nuntius:ro" \
  "$AGENT_API_IMAGE" -test.run '^$' \
  -test.bench '^Benchmark(AgentAPI|PublicTLS)Overlap$/^edges-64$' \
@@ -61,4 +63,4 @@ if [ "$api_limits" != '268435456 268435456 2000000000 128' ]; then
  exit 1
 fi
 docker rm -v "$api_resource_name" >/dev/null
-echo 'ok agent API resource: real slow TCP readers and64-edge hash/export/operator overlap under256MiB/2CPU/pids128'
+echo "ok agent API resource: size=$NUNTIUS_RESOURCE_SIZE, real slow TCP readers and64-edge hash/export/operator overlap under256MiB/2CPU/pids128"

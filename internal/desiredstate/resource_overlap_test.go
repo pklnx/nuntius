@@ -58,7 +58,7 @@ type overlapOperation struct {
 
 type overlapSample struct{ before, after time.Time }
 type overlapMeasurement struct {
-	exportHashObserved                           bool
+	exportHashObserved, operatorsWaited          bool
 	hashFirst, hashLast, exportFirst, exportLast time.Time
 	started, finished                            time.Time
 	grant, release                               overlapSample
@@ -88,7 +88,8 @@ func BenchmarkPublicationOverlap(b *testing.B) {
 			}
 			b.StopTimer()
 			fixture := &overlapFixtureTB{TB: b}
-			p, url, dbBytes, now := publicationMaximumFixture(fixture, edges)
+			p, f := publicationMaximumFixture(fixture, edges)
+			url, dbBytes, now := f.URL, f.DBBytes, f.Now
 			if len(fixture.dirs) != 1 {
 				b.Fatalf("fixture bootstrap directory contract changed: %d directories", len(fixture.dirs))
 			}
@@ -114,12 +115,13 @@ func BenchmarkPublicationOverlap(b *testing.B) {
 			if err := conn.QueryRow(ctx, `SELECT data_revision,generation FROM desired_state_head WHERE id`).Scan(&revision, &generation); err != nil {
 				b.Fatal(err)
 			}
+			release := f.HoldPublication(ctx, b)
 			var before syscall.Rusage
 			if err := syscall.Getrusage(syscall.RUSAGE_SELF, &before); err != nil {
 				b.Fatal(err)
 			}
 			b.StartTimer()
-			measured := measurePublicationOverlap(b, p, conn, url, config, now)
+			measured := measurePublicationOverlap(b, p, conn, url, config, now, release)
 			b.StopTimer()
 			if measured.finished.IsZero() {
 				runtime.KeepAlive(retained)
@@ -214,10 +216,12 @@ func overlapResponses(tb testing.TB, p *Publisher, now time.Time) [2][]byte {
 	return out
 }
 
-// The observer only reads pg_locks/pg_stat_activity. It neither takes 9801 nor
-// pauses the publisher. Each query brackets its snapshot; the previous absent
+// The observer only reads pg_locks/pg_stat_activity and does not take 9801. It
+// calls release, which lets the held publication write, once the hash is done,
+// the export's hash was seen and the twenty operators wait for the publication.
+// Each query brackets its snapshot; the previous absent
 // and final present observations bound acquisition and release respectively.
-func measurePublicationOverlap(tb testing.TB, p *Publisher, obs *pgx.Conn, databaseURL string, config secrets.Config, now time.Time) overlapMeasurement {
+func measurePublicationOverlap(tb testing.TB, p *Publisher, obs *pgx.Conn, databaseURL string, config secrets.Config, now time.Time, release func()) overlapMeasurement {
 	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), testwait.Limit(tb))
 	var wg sync.WaitGroup
@@ -264,6 +268,7 @@ func measurePublicationOverlap(tb testing.TB, p *Publisher, obs *pgx.Conn, datab
 		}
 	}
 	operations := make(chan overlapOperation, 22)
+	var hashDone atomic.Bool
 	launch := func(name string, fn func(*store.Store) (int, error)) {
 		wg.Go(func() {
 			start := time.Now()
@@ -281,6 +286,9 @@ func measurePublicationOverlap(tb testing.TB, p *Publisher, obs *pgx.Conn, datab
 				}
 			}
 			operations <- overlapOperation{name: name, start: start, end: time.Now(), err: err, bytes: n}
+			if name == "hash" {
+				hashDone.Store(true)
+			}
 		})
 	}
 	launch("hash", func(st *store.Store) (int, error) {
@@ -305,15 +313,23 @@ func measurePublicationOverlap(tb testing.TB, p *Publisher, obs *pgx.Conn, datab
 	for i := 0; i < 20; i++ {
 		launch(fmt.Sprintf("operator-%02d", i), func(st *store.Store) (int, error) { return 0, st.SetDomainActive(ctx, "example.test", false) })
 	}
-	for {
+	for ready, released := false, false; ; {
+		// One sample after the state was seen, so that the lock's lower release
+		// bound is later than the end of the hash.
+		if ready && !released {
+			release()
+			released = true
+		}
+		ready = hashDone.Load() && result.exportHashObserved && result.operatorsWaited
 		sample := overlapSample{before: time.Now()}
 		var held, hash, exportHash bool
-		var connections int
+		var connections, waiting int
 		err := obs.QueryRow(ctx, `SELECT
    EXISTS(SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE pid=$1 AND a.xact_start=$2 AND locktype='advisory' AND classid=9801 AND objid=0 AND objsubid=2 AND granted),
    EXISTS(SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE locktype='advisory' AND classid=$3 AND objid=0 AND objsubid=2 AND granted AND a.datname=current_database() AND a.application_name='overlap-hash'),
    EXISTS(SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE locktype='advisory' AND classid=$3 AND objid=0 AND objsubid=2 AND granted AND a.datname=current_database() AND a.application_name='overlap-export'),
-   (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database())`, publisherPID, publisherStart, store.LockClassHash).Scan(&held, &hash, &exportHash, &connections)
+   (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()),
+   (SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE locktype='advisory' AND classid=9801 AND objid=0 AND objsubid=2 AND NOT granted AND a.datname=current_database() AND a.application_name LIKE 'overlap-operator-%')`, publisherPID, publisherStart, store.LockClassHash).Scan(&held, &hash, &exportHash, &connections, &waiting)
 		sample.after = time.Now()
 		result.observations++
 		result.connections = max(result.connections, connections)
@@ -328,6 +344,7 @@ func measurePublicationOverlap(tb testing.TB, p *Publisher, obs *pgx.Conn, datab
 		result.releaseLower = sample.before
 		result.hashObserved = result.hashObserved || hash
 		result.exportHashObserved = result.exportHashObserved || exportHash
+		result.operatorsWaited = result.operatorsWaited || waiting == 20
 		if hash {
 			if result.hashFirst.IsZero() {
 				result.hashFirst = sample.before

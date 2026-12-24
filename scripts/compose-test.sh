@@ -1208,13 +1208,13 @@ CONTROL_GOMEMLIMIT=$(jq -er '.services.nuntius.environment.GOMEMLIMIT' <<<"$conf
 TEST_DATABASE_URL=$(jq -r '.services.nuntius.environment.NUNTIUS_DATABASE_URL' <<<"$config") \
 bash scripts/agent-resource-test.sh || fail 'actual agent native resource acceptance'
 
-# Measure the maximum publication in a fresh control-budget cgroup per case.
+# Measure the publication in a fresh control-budget cgroup per case.
 # The fixture mounts no production key/material volume and creates its own DBs.
 PUBLICATION_IMAGE=$(jq -r '.services.nuntius.image' <<<"$config") \
 PUBLICATION_NETWORK="${project}_control-private" PUBLICATION_PROJECT="$project" \
 CONTROL_GOMEMLIMIT=$(jq -er '.services.nuntius.environment.GOMEMLIMIT' <<<"$config") \
 TEST_DATABASE_URL=$(jq -r '.services.nuntius.environment.NUNTIUS_DATABASE_URL' <<<"$config") \
-bash scripts/publication-resource-test.sh || fail 'maximum publication resource acceptance'
+bash scripts/publication-resource-test.sh || fail 'publication resource acceptance'
 
 # ---- resources ----------------------------------------------------------------
 

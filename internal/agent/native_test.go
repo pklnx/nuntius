@@ -39,8 +39,8 @@ import (
 // Native proof processes use the real API and role gates in distinct containers.
 // The actual command, its test-only observer and the read-only resource probe
 // share the 96MiB cgroup; all observation overhead is included.
-// The fixture stalls only a successful authenticated edge response after a
-// quarter-MiB body write. Connection EOF is the signal of real client timeout
+// The fixture stalls only a successful authenticated edge response after 64 KiB
+// of its body (about 190 KB at the target size, publicationfixture.Mailboxes). Connection EOF is the signal of real client timeout
 // or SIGTERM cancellation; no sleep or production agent hook is involved.
 type nativeStreams struct {
 	ctx                 context.Context
@@ -96,8 +96,8 @@ func (c *responseSignal) Write(p []byte) (int, error) {
 	}
 	mode := c.stream.arm.Load()
 	// API CopyN writes bounded chunks. Count actual completed writes, including
-	// at most4KiB headers, before holding at least256KiB of the maximum body.
-	if c.slow && c.edge.Load() && c.success.Load() && c.sent >= 260<<10 && mode > 0 && c.stream.arm.CompareAndSwap(mode, 0) {
+	// at most4KiB headers, before holding at least 64 KiB of the body.
+	if c.slow && c.edge.Load() && c.success.Load() && c.sent >= 68<<10 && mode > 0 && c.stream.arm.CompareAndSwap(mode, 0) {
 		c.stream.started.Store(mode)
 		c.stream.notify()
 		timer := time.NewTimer(testwait.Limit(c.stream.tb))
@@ -161,6 +161,7 @@ func BenchmarkAgentNativeController(b *testing.B) {
 		b.Fatal("native controller requires bounded dedicated invocation")
 	}
 	b.StopTimer()
+	mailboxes, aliases := publicationfixture.Mailboxes(b)
 	f := publicationfixture.MaximumLongInDatabase(b, 0, nativeDatabase(b, false), time.Now().Add(-20*24*time.Hour))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -242,7 +243,7 @@ func BenchmarkAgentNativeController(b *testing.B) {
 		case <-events:
 			deadline.Reset(testwait.Limit(b))
 		case <-deadline.C:
-			b.Fatal("native agent did not finish its complete maximum publications")
+			b.Fatal("native agent did not finish its complete publications")
 		}
 		select {
 		case err := <-streams.failure:
@@ -251,7 +252,7 @@ func BenchmarkAgentNativeController(b *testing.B) {
 		}
 		if n := streams.started.Load(); n > seenStarted {
 			seenStarted = n
-			fmt.Printf("native-agent-stream-start mode=%d partial_bytes=262144 authenticated_edge=true\n", n)
+			fmt.Printf("native-agent-stream-start mode=%d partial_bytes=65536 authenticated_edge=true\n", n)
 			switch n {
 			case 2:
 				fmt.Println("native-agent-cancel-ready")
@@ -318,14 +319,14 @@ func BenchmarkAgentNativeController(b *testing.B) {
 		must(b, json.Unmarshal(envelope.Payload, &payload))
 		list, e := base64.StdEncoding.DecodeString(payload.Role.StoreClientMaterial.CRLDER)
 		must(b, e)
-		if len(payload.Mailboxes) != 20000 || len(payload.Aliases) != 19960 || len(raw) < 7<<20 || pub.Generation != high {
-			b.Fatal("maximum real producer shape or G missing")
+		if len(payload.Mailboxes) != mailboxes || len(payload.Aliases) != aliases || len(raw) < mailboxes*360 || pub.Generation != high {
+			b.Fatal("real producer shape or G missing")
 		}
 		storeWire, e := pub.Bundle("store", sid, f.Keyring, now())
 		must(b, e)
 		storeBytes := len(storeWire)
-		if storeBytes < 6<<20 {
-			b.Fatal("maximum store byte dimension missing")
+		if storeBytes < mailboxes*310 {
+			b.Fatal("store byte dimension missing")
 		}
 		proof := nativeProof{pub.DeploymentID, sid, edge.String(), uint64(high), sum(raw), sum(list), len(raw), storeBytes, len(payload.Mailboxes), len(payload.Aliases)}
 		encoded, e := json.Marshal(proof)
@@ -363,19 +364,20 @@ func BenchmarkAgentNativeController(b *testing.B) {
 			b.Fatal("native agent did not renew exactly one due bootstrap key")
 		}
 		fmt.Printf("native-agent-complete first=%d second=%d third=%d restored=%d renewal_due_keys=%d renewal_new_keys=%d timeout=true cancellation=true\n", firstG, secondG, thirdG, high, oldKeys, newKeys)
-		b.Logf("native agent producer: generations=%d,%d,%d,%d mailboxes=20000 aliases=19960 edge_bytes=%d store_bytes=%d db_bytes=%d roles=3 healthy=false", firstG, secondG, thirdG, high, len(raw), storeBytes, f.DBBytes)
+		b.Logf("native agent producer: generations=%d,%d,%d,%d mailboxes=%d aliases=%d edge_bytes=%d store_bytes=%d db_bytes=%d roles=3 healthy=false", firstG, secondG, thirdG, high, mailboxes, aliases, len(raw), storeBytes, f.DBBytes)
 		return
 	}
 }
 
 // nativeRevokeAll changes every password hash, and replaces every second
 // mailbox by one with a new address (an address is immutable, so a rename is a
-// delete and a create; the three alias targets stay). All 20,000 users of the
-// replica on the volume lose their sessions.
+// delete and a create; the three alias targets stay). All users of the replica on the
+// volume lose their sessions.
 func nativeRevokeAll(ctx context.Context, b *testing.B, st *store.Store, round int) {
 	b.Helper()
 	hash := "{SSHA256}" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{byte(round)}, 36)) // #nosec G115 -- a test's small number.
-	for first := 1; first <= 20000; first += 250 {
+	mailboxes, _ := publicationfixture.Mailboxes(b)
+	for first := 1; first <= mailboxes; first += 250 {
 		must(b, st.PublicationTransaction(ctx, func(ctx context.Context, tx *store.PublicationTx) error {
 			if _, e := tx.Tx.Exec(ctx, `UPDATE mailboxes SET password_hash=$1 WHERE right(local_part,5)::integer BETWEEN $2 AND $3`, hash, first, first+249); e != nil {
 				return e
@@ -394,8 +396,8 @@ func nativeRevokeAll(ctx context.Context, b *testing.B, st *store.Store, round i
 // BenchmarkAgentNativeRevocation checks the kick set an agent phase left and
 // prepares the journal for the next one, with no agent running
 // (pklnx/nuntius#42). "strip": the record goes, as in the journal of an
-// earlier build. "bound": the set file is full, 20,000 users each in the
-// closing and the next group and two entries for each of 20,000 waiting ones.
+// earlier build. "bound": the set file is full at every size, 20,000 users each in
+// the closing and the next group and two entries for each of 20,000 waiting ones.
 func BenchmarkAgentNativeRevocation(b *testing.B) {
 	if b.N != 1 || os.Getenv("NUNTIUS_AGENT_NATIVE") != "1" {
 		b.Fatal("native revocation step requires bounded dedicated invocation")
@@ -423,9 +425,10 @@ func BenchmarkAgentNativeRevocation(b *testing.B) {
 	}
 	mode := os.Getenv("AGENT_NATIVE_REVOCATION")
 	fmt.Printf("agent native kicks: mode=%s entries=%d bytes=%d newest=%d groups=%v journal_bytes=%d\n", mode, len(set), len(file), newest, groups, len(raw))
-	// The last G adds 10,000 users the full waiting group does not have, so
-	// that group becomes "every user" at its oldest and newest G.
-	wantSet, wantNewest := 20000, 20000
+	// The last G adds users the full waiting group does not have (half of the
+	// mailboxes), so that group becomes "every user" at its oldest and newest G.
+	mailboxes, _ := publicationfixture.Mailboxes(b)
+	wantSet, wantNewest := mailboxes, mailboxes
 	if mode == "check" {
 		wantSet, wantNewest = 2*maxKickUsers+2, 0
 	}
@@ -443,6 +446,10 @@ func BenchmarkAgentNativeRevocation(b *testing.B) {
 		all := make([]kick, 0, maxKicks)
 		for _, k := range set {
 			all = append(all, newKick(k.user(), 3), newKick(k.user(), 4))
+		}
+		for i := len(set); i < maxKickUsers; i++ {
+			user := edgereplica.UserKeyOf(fmt.Sprintf("waiting-%d", i))
+			all = append(all, newKick(user, 3), newKick(user, 4))
 		}
 		for i := range maxKickUsers {
 			all = append(all, newKick(edgereplica.UserKeyOf(fmt.Sprintf("closing-%d", i)), 1), newKick(edgereplica.UserKeyOf(fmt.Sprintf("next-%d", i)), 2))
@@ -497,7 +504,7 @@ func BenchmarkAgentNativeConsumer(b *testing.B) {
 	if dir.Write("replica.json", replica, 0400) == nil {
 		b.Fatal("consumer volume is writable")
 	}
-	b.Logf("native consumer: exact G=%d bytes=%d signed_list=true maximum_rows=true read_only=true", proof.Generation, proof.Bytes)
+	b.Logf("native consumer: exact G=%d bytes=%d mailboxes=%d signed_list=true read_only=true", proof.Generation, proof.Bytes, proof.Mailboxes)
 }
 
 // The shell fixture supplies an unpredictable per-run name and always invokes
