@@ -1412,6 +1412,10 @@ to the inter-role network directly, or give a multi-homed store `listen = *`
 and probe it from an egress peer (B8's probe), and the test fails. 0.5.0 adds
 the groupware listeners to the same test.
 
+In CI, `scripts/compose-test.sh` (tests 8 and 19) does this for one server with all
+roles, and `scripts/two-stores-test.sh` (test 29) for two servers in one mesh, with the
+second counter-proof in every run.
+
 ## 6. Shared state: Postgres and Valkey only
 
 - **Postgres** on the control role holds all authoritative data. Only
