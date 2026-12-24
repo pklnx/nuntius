@@ -24,8 +24,8 @@ var errNoMaterial = errors.New("no material for this listener")
 var errHandshakeTimeout = errors.New("handshake timeout")
 
 // release frees a connection's slot of the cap.
-func (g *Gate) release() {
-	g.conns.release()
+func (g *Gate) release(grp *group) {
+	g.conns.release(grp.clients())
 	if h := g.hooks.released; h != nil {
 		h()
 	}
@@ -102,7 +102,7 @@ func (g *Gate) accept(grp *group, ln net.Listener) {
 			continue
 		}
 		backoff = 0
-		if !g.conns.acquire() {
+		if !g.conns.acquire(grp.clients()) {
 			g.rate.warn(grp.spec.Name, "connection refused: the connection cap is reached", "peer", c.RemoteAddr().String(), "max", g.cfg.MaxConns)
 			_ = c.Close()
 			continue
@@ -222,7 +222,7 @@ func refusalClass(err error) string {
 // serveIngress terminates mTLS on raw and forwards the session (G4).
 func (g *Gate) serveIngress(grp *group, raw net.Conn) {
 	defer g.wg.Done()
-	defer g.release()
+	defer g.release(grp)
 	start := g.clock.Now()
 	peer := raw.RemoteAddr().String()
 	h := &handshake{g: g, spec: grp.spec}

@@ -8,7 +8,8 @@
 # 26  on control-egress are exactly nuntius and control-unbound, and nothing of
 #     theirs listens there (test 8). A listener on the host's own edge
 #     addresses is reachable from these two, over IPv4 and IPv6, and from no
-#     other container but those of edge-public. The bridge has the fixed name,
+#     other container but those of edge-public (edge-dovecot among them:
+#     pklnx/nuntius#133). The bridge has the fixed name,
 #     and the names and addresses in deploy/control/egress.nft are the
 #     template's: what that file then blocks is shown by
 #     scripts/egress-firewall-test.sh, never on this host.
@@ -66,7 +67,7 @@ signal.pause()' "$EDGE_IPV4" "$EDGE_IPV6" >"$listener/port" &
 			[ "$line" = "$s" ] || reached+=("$line")
 		done
 		got=$(printf '%s\n' "${reached[@]}" | sort)
-		want=$(printf "%s $EDGE_IPV4 $EDGE_IPV6\n" nuntius control-unbound edge-postfix edge-acme | sort)
+		want=$(printf "%s $EDGE_IPV4 $EDGE_IPV6\n" nuntius control-unbound edge-postfix edge-dovecot edge-acme | sort)
 		[ "$got" = "$want" ] && pass "test 26: only nuntius, control-unbound and the containers of edge-public have a way out of their networks" ||
 			fail "test 26: a listener on the host is reached by [$(paste -sd ';' - <<<"$got")], want [$(paste -sd ';' - <<<"$want")]"
 	else

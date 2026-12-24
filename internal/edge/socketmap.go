@@ -117,6 +117,12 @@ func (s *service) mapConnection(c net.Conn) {
 }
 
 func (s *service) serveMaps(ctx context.Context, listener net.Listener) error {
+	return serveConnections(ctx, listener, s.mapConnection)
+}
+
+// serveConnections runs handle for every connection of one of Postfix's
+// sockets until ctx ends, which closes them all.
+func serveConnections(ctx context.Context, listener net.Listener, handle func(net.Conn)) error {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	connections := map[net.Conn]bool{}
@@ -143,7 +149,7 @@ func (s *service) serveMaps(ctx context.Context, listener net.Listener) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return fmt.Errorf("map listener unavailable: %w", err)
+			return fmt.Errorf("a listener for Postfix is unavailable: %w", err)
 		}
 		mu.Lock()
 		connections[c] = true
@@ -155,7 +161,7 @@ func (s *service) serveMaps(ctx context.Context, listener net.Listener) error {
 		go func() {
 			defer wg.Done()
 			defer func() { mu.Lock(); delete(connections, c); mu.Unlock() }()
-			s.mapConnection(c)
+			handle(c)
 		}()
 	}
 }

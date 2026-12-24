@@ -154,8 +154,12 @@ gate_mounts() {
  # -c reads to the end; -q would end the pipe at a hit, and pipefail would hide it.
  if [ "$(docker cp "$(container edge-gate):/var/lib/nuntius" - | tar -xOf - 2>/dev/null | grep -c 'PRIVATE KEY' || true)" != 0 ]; then fail 'test 18: private key in edge image directory';fi
  trusted=$(docker exec "$(container store-dovecot)" doveconf -h login_trusted_networks)
- expected="$(jq -r '.services["store-gate"].networks["store-private"].ipv4_address' <<<"$config")/32 $(jq -r '.services["store-gate"].networks["store-private"].ipv6_address' <<<"$config")/128"
- [ "$trusted" = "$expected" ] && pass "test 18: exact trusted gate addresses $trusted" || fail "test 18: trusted [$trusted], want [$expected]"
+ # Otherwise the store would take the client address that the edge sends, and
+ # its limit per user would count per address (pklnx/nuntius#5).
+ [ -z "$trusted" ] && pass 'test 18: the store trusts no client address' || fail "test 18: login_trusted_networks [$trusted], want none"
+ # And with one address for everybody no delay after failed logins.
+ got=$(docker exec "$(container store-dovecot)" doveconf -h service/anvil/unix_listener/anvil-auth-penalty/mode)
+ [[ $got =~ ^0+$ ]] && pass 'test 18: the store has no login penalty per address' || fail "test 18: the login penalty socket has mode [$got], want 0"
 }
 gate_matrix() {
  local s l proto net port fam addr n rows='[]' direct
@@ -189,9 +193,10 @@ gate_resources() {
  gate_log_wait "${project}-gate-backend" 'READY synthetic' || { fail 'test 19: synthetic edge backend';return; }
  for mode in store edge stalled; do
   role=store;net=mesh;addr=$(jq -r '.services["store-gate"].networks.mesh.ipv4_address' <<<"$config"):7143;probe_mode=load
-  # Every session store Dovecot allows, and 16 logins in progress: the gate's cap.
+  # Every session store Dovecot allows and 16 more LMTP connections: the gate's
+  # cap. The edge's load runs on an IMAP route, which gets all but 36 of 512.
   count=$gate_store_imap;extra=(-pop3 "$gate_store_pop3" -lmtp "$gate_store_lmtp" -spare "$((gate_store_cap-gate_store_imap-gate_store_pop3-gate_store_lmtp))")
-  if [ "$mode" != store ]; then role=edge;net=edge-private;addr=$(jq -r '.services["edge-gate"].networks["edge-private"].ipv4_address' <<<"$config"):20004;count=512;probe_mode=raw-load;extra=();fi
+  if [ "$mode" != store ]; then role=edge;net=edge-private;addr=$(jq -r '.services["edge-gate"].networks["edge-private"].ipv4_address' <<<"$config"):20004;count=476;probe_mode=raw-load;extra=();fi
   c=$(container "$role-gate");before=$(docker inspect -f '{{.RestartCount}} {{.State.OOMKilled}}' "$c")
   # Read the actual container cgroup, not RSS or docker stats' cache-subtracted value.
   cg=$(awk -F: '$1=="0"{print $3}' "/proc/$(docker inspect -f '{{.State.Pid}}' "$c")/cgroup")

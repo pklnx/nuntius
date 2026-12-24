@@ -27,7 +27,8 @@
 # writable, 1000:1000 0700; nuntius-edge's auth
 # socket directory 65532:2526 0750; the agent directory, when present,
 # readable by the config process's identity; NUNTIUS_DOVECOT_LISTEN one IPv4
-# address; the image's users and groups. The check runs only as the
+# address and NUNTIUS_DOVECOT_PUBLIC one IPv4 and one IPv6 address; the image's
+# users and groups. The check runs only as the
 # container's command: a command override skips it (compose-test.sh,
 # test 10, checks the command).
 set -uf
@@ -63,6 +64,17 @@ check_listen() {
 		esac
 	done
 	[ "$listen" != 0.0.0.0 ] || refuse listen "$name [$listen], want the container's own address"
+}
+
+# check_listen6 <name> <address>: loopback, or one IPv6 address with a hex digit
+# other than 0 before its "::", so no wildcard in any spelling.
+check_listen6() {
+	case $2 in
+	::1) return ;;
+	*[!0-9A-Fa-f:]* | *:::* | *::*::* | *[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]*) ;;
+	*:*) case ${2%%::*} in *[!0:]*) return ;; esac ;;
+	esac
+	refuse listen "$1 [$2], want the container's own IPv6 address"
 }
 
 caps=00000000000400e1 # CHOWN KILL SETGID SETUID SYS_CHROOT
@@ -147,6 +159,7 @@ while read -r _ _ _ mroot point options rest; do
 		[ "$point" = /tmp ] && tmp_ok=1 || run_ok=1
 		;;
 	/srv/vmail | /run/nuntius-edge-auth | /var/lib/nuntius/edge-dovecot | /etc/dovecot/dovecot.conf | /etc/dovecot/nuntius.lua | \
+		/etc/nuntius/check-edge-addresses.sh | \
 		/etc/hosts | /etc/hostname | /etc/resolv.conf)
 		[ -n "$ro" ] || refuse mounts "$point is $options, want ro"
 		;;
@@ -328,8 +341,15 @@ EOF_CONF
 	[ -n "$ca" ] || refuse agent "nuntius.conf not read (ssl_client_ca_file empty)"
 fi
 
-# 7: the listen address (docker-compose.yml: one IPv4 literal).
+# 7: the listen addresses (docker-compose.yml): one IPv4 literal on
+# edge-private; one IPv4 and one IPv6 literal on edge-public.
 check_listen NUNTIUS_DOVECOT_LISTEN "${NUNTIUS_DOVECOT_LISTEN:-}"
+public=${NUNTIUS_DOVECOT_PUBLIC:-}
+set -- $public
+[ "$#" = 2 ] && [ "$1 $2" = "$public" ] || refuse listen "NUNTIUS_DOVECOT_PUBLIC [$public], want an IPv4 and an IPv6 address"
+public4=$1 public6=$2
+check_listen NUNTIUS_DOVECOT_PUBLIC "$public4"
+check_listen6 NUNTIUS_DOVECOT_PUBLIC "$public6"
 
 # 8: the image's names and ids, which dovecot.conf uses by name.
 for want in passwd:vmail:1000:1000 passwd:dovenull:2527:2527 group:nuntius-edge-auth:2526 group:nuntius-dovecot-api:2528; do

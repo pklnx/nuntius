@@ -35,7 +35,7 @@ func number(t *testing.T, text, pattern string) int {
 // than one file and must fit together (pklnx/nuntius#5).
 func TestReceivingNumbers(t *testing.T) {
 	compose, master := file(t, "docker-compose.yml"), file(t, "deploy/edge/postfix/master.cf")
-	connections := number(t, master, `(?m)^smtp +inet .* (\d+) +smtpd$`)
+	connections := number(t, master, `(?m)^smtp +inet .* (\d+) +smtpd$`) + number(t, master, `(?m)^submissions +inet .* (\d+) +smtpd$`) + number(t, master, `(?m)^submission +inet .* (\d+) +smtpd$`)
 	deliveries := number(t, master, `(?m)^lmtp +unix .* (\d+) +lmtp$`)
 	if n := number(t, compose, `(?m)^ +lmtp_destination_concurrency_limit = (\d+)$`); n != deliveries {
 		t.Errorf("main.cf allows %d deliveries at once, master.cf %d", n, deliveries)
@@ -93,6 +93,14 @@ func TestReceivingSettings(t *testing.T) {
 		{"main.cf", main, "      smtpd_client_ipv6_prefix_length = 64"},
 		{"main.cf", main, "      smtpd_per_request_deadline = yes"},
 		{"main.cf", main, "      smtpd_peername_lookup = no"},
+		// The login ports. TestSubmission passes without these: other settings, or
+		// OpenSSL itself, refuse the same clients.
+		{"main.cf", main, "      smtpd_tls_auth_only = yes"},
+		{"main.cf", main, "      smtpd_tls_protocols = >=TLSv1.2"},
+		{"main.cf", main, "      smtpd_tls_mandatory_protocols = >=TLSv1.2"},
+		{"main.cf", main, "      smtpd_sasl_security_options = noanonymous"},
+		// The pause of a login port after an outage of nuntius-edge.
+		{"main.cf", main, "      service_throttle_time = 5s"},
 		{"main.cf", main, "      notify_classes ="},
 	} {
 		if !strings.Contains("\n"+c.text+"\n", "\n"+c.line+"\n") {

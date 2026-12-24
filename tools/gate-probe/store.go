@@ -59,7 +59,10 @@ func imapFull(ctx context.Context, s settings) error {
 }
 
 // fillStore opens the sessions of the other services, each with a process of
-// its own on the store, and the spare connections, which only read the greeting.
+// its own on the store, and the spare connections on the LMTP port: the gate has a place for them, Dovecot
+// has no process left, so they get no greeting. With them the gate's cap is full.
+// IMAP and POP3 together have the smaller cap that the IMAP and POP3 sessions
+// fill (aboveCap).
 func fillStore(ctx context.Context, s settings) ([]net.Conn, error) {
 	var conns []net.Conn
 	pop, e := storePort(s, "7110")
@@ -88,21 +91,22 @@ func fillStore(ctx context.Context, s settings) ([]net.Conn, error) {
 		}
 		conns = append(conns, c)
 	}
+	lmtp, e := storePort(s, "7024")
+	if e != nil {
+		return conns, e
+	}
 	for i := range s.spare {
-		c, e := connectTLS(ctx, s, s.address, "good", storeTLS)
+		c, e := connectTLS(ctx, s, lmtp, "good", storeTLS)
 		if e != nil {
 			return conns, fmt.Errorf("spare connection %d: %w", i, e)
 		}
 		conns = append(conns, c)
-		if line, e := bufio.NewReader(c).ReadString('\n'); e != nil || !strings.HasPrefix(line, "* OK") {
-			return conns, fmt.Errorf("spare connection %d: %q %w", i, line, e)
-		}
 		_ = c.SetDeadline(time.Time{})
 	}
 	return conns, nil
 }
 
-// aboveCap expects the gate to close one connection more than its cap.
+// aboveCap expects the gate to close one more connection of a mail program.
 func aboveCap(ctx context.Context, s settings) error {
 	c, e := connectTLS(ctx, s, s.address, "good", storeTLS)
 	if e != nil {
@@ -317,8 +321,8 @@ func storeProbe(ctx context.Context, s settings) error {
 		}
 		return nil
 	case "users":
-		// One user from one address: the login above the limit is refused, and
-		// another user still gets in.
+		// One user, logging in one after another: the login above the limit is
+		// refused, and another user still gets in.
 		imap := func(user string) (net.Conn, error) {
 			c, r, e := dial("143")
 			if e != nil {

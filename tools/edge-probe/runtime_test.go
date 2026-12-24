@@ -141,7 +141,7 @@ func startEdgeDovecot(t *testing.T, d edgeDovecot) *dovecotProbe {
 		args = append(args, "--ip", d.ip)
 	}
 	args = append(args, edgeRuntime...)
-	args = append(args, "--memory", d.memory, "--memory-swap", d.memory, "--pids-limit", d.pids, "-e", "NUNTIUS_DOVECOT_LISTEN="+d.ip,
+	args = append(args, "--memory", d.memory, "--memory-swap", d.memory, "--pids-limit", d.pids, "-e", "NUNTIUS_DOVECOT_LISTEN="+d.ip, "-e", "NUNTIUS_DOVECOT_PUBLIC="+d.ip+" ::1",
 		"-v", vmail+":/srv/vmail:ro", "-v", d.authVol+":/run/nuntius-edge-auth:ro", "-v", probe+":/probe:ro",
 		"-v", apiVolume(t)+":/run/nuntius/dovecot-api:nocopy", "-v", newVolume(t, "lmtp-temp")+":/var/lib/nuntius-lmtp-temp",
 		"-v", filepath.Join(etc, "dovecot.conf")+":/etc/dovecot/dovecot.conf:ro", "-v", filepath.Join(etc, "nuntius.lua")+":/etc/dovecot/nuntius.lua:ro")

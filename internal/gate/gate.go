@@ -137,6 +137,17 @@ type group struct {
 	conns map[*proxied]struct{}
 }
 
+// clients tells whether the group carries mail programs' connections: IMAP or
+// POP3, at the store or on a store route, whose place in its block of four
+// tells the service.
+func (grp *group) clients() bool {
+	port := grp.spec.Port
+	if i := int(port % 4); port >= RouteBase && port <= RouteLast && i < len(routeRemotePort) {
+		port = routeRemotePort[i]
+	}
+	return port == PortIMAP || port == PortPOP3
+}
+
 // New checks cfg and opt and returns a gate that Run starts.
 func New(cfg Config, opt Options) (*Gate, error) {
 	if err := cfg.Check(); err != nil {
