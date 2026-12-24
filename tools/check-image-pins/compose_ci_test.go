@@ -93,7 +93,7 @@ func TestComposeJobs(t *testing.T) {
 			"bash scripts/agent-postfix-test.sh", "bash scripts/acme-test.sh",
 			"bash scripts/compose-test.sh", "./nuntius migrate", "bash scripts/nuntius-cli-test.sh",
 			"sh scripts/nuntius-failure-cause.sh", "docker compose down --volumes",
-			"sh scripts/release-bundle.sh 99.0.0", "docker compose -p nuntius-bundle down --volumes",
+			"sh scripts/release-bundle.sh 99.0.0", `bash "$GITHUB_WORKSPACE/scripts/store-only-test.sh" nuntius-bundle`, "docker compose -p nuntius-bundle down --volumes",
 			"bash scripts/protection-contracts-test.sh",
 		},
 	}
