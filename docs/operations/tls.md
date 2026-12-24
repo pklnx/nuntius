@@ -102,9 +102,10 @@ You can use a certificate of your own instead. nuntius does **not** renew it.
    cat fullchain.pem privkey.pem | ./nuntius tls import --bundle-stdin
    ```
 
-   The key goes only into the memory of `nuntius`, which stores it encrypted. It
-   does not become a file in a container, an argument or a variable. Do not type
-   the key on a command line.
+   On the way in, the key goes only into the memory of `nuntius`, which stores it
+   encrypted. It is never an argument or a variable. The edges you named in step 1
+   then get the key and keep it on their disk. Do not type the key on a command
+   line.
 3. Read the line that the import prints: the names, `expires`, the number of
    certificates and `certificate_version`. `./nuntius tls status` shows them later.
 
