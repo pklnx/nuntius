@@ -144,6 +144,7 @@ func TestTLSImportStdin(t *testing.T) {
 		{"a whole block with half a key", "refused", chain + cutKey},
 		{"two keys", "more than one private key", chain + key + otherKey},
 		{"an Ed25519 key", "key type is not supported", chain + secretPEM(c, "PRIVATE KEY", edDER)},
+		{"a block of another kind", "refused", chain + key + strings.ReplaceAll(leaf, "CERTIFICATE", "PUBLIC KEY")},
 		{"the issuer first", "your own must come first", root + leaf + key},
 		{"another issuer", "not the issuer of the one before", leaf + otherChain[strings.Index(otherChain, end)+len(end):] + key},
 		{"a self-signed certificate", "refused", selfSigned(t, name)},
