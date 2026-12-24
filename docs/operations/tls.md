@@ -4,37 +4,40 @@
 takes one that you import. How it works inside: [Public mail TLS
 state](../development/public-tls.md).
 
-ACME is off until you switch it on with the steps below. Until then `nuntius`
-contacts neither Let's Encrypt nor a name server.
+ACME, the protocol of Let's Encrypt, is off until you switch it on with the steps below.
+Until then `nuntius` contacts neither Let's Encrypt nor a name server.
 
-## Get a certificate
+The way to a certificate from Let's Encrypt, in this order: [prepare the
+server](#before-the-first-certificate), [limit control's way
+out](#limit-controls-way-out), [get the certificate](#get-a-certificate), [check it from
+outside](#check-it-from-outside), and [look at it once a day](#monitor-it). If you have a
+certificate of your own, [import it](#import-a-certificate) instead of getting one.
 
-1. Point the names' A and AAAA records at your edges, and only there. Let's
-   Encrypt asks one of these addresses on port 443. So each of these servers needs
-   the profile `acme` in `COMPOSE_PROFILES`, port 443 open from the Internet, and
-   an [enrolled agent](agent.md#enrol-a-server). Without the profile, or without
-   the agent, no try is made that Let's Encrypt would count: the status shows
-   `challenge_not_ready`, or an old `observed_at` when the agents have stopped.
-2. Best before the first contact: [limit control's way out](#limit-controls-way-out).
-   Then print the URL of the terms, and read them:
+## Before the first certificate
 
-   ```sh
-   nuntius tls terms
-   ```
+**What users see without a certificate:** nobody can log in. 465, 993 and 995 close the
+connection, and 587 offers no login and answers `454` to STARTTLS. Port 25 takes mail from
+other servers all the same, unencrypted. So get the certificate before you give the server
+to users.
 
-3. Agree with exactly this URL. `--edge` takes the column `ID` of
-   `server list`:
+1. **Enrol the server**: `./nuntius server list` shows a time under `JOINED`
+   ([agent](agent.md#enrol-a-server)).
+2. **Point the names at your edges.** Every name of the certificate needs an A record,
+   an AAAA record or both, with the addresses `EDGE_IPV4` and `EDGE_IPV6` of an edge, **and
+   no other address**: Let's Encrypt asks any one of them. Look also for an old AAAA
+   record that leads elsewhere.
+3. **Have the profile `acme`** in `COMPOSE_PROFILES` on each of these servers. If you add
+   it now, run `docker compose up -d --no-build` afterwards.
+4. **Open the ports in the firewall** of your provider, for IPv4 and IPv6:
 
-   ```sh
-   nuntius tls configure --dns-name mail.example.org --edge 1 --agree-terms <URL>
-   ```
+   | Port | For |
+   |---:|---|
+   | 25 | mail from other servers |
+   | 465, 587 | mail programs, sending |
+   | 993, 995 | mail programs, reading |
+   | 443 | the validation by Let's Encrypt, at each renewal too. Leave it open: it is closed on the server itself except during a validation |
 
-   `--contact-email` is optional. Let's Encrypt sends no expiry mail since June 2025,
-   so set up the check below instead.
-4. Watch `nuntius tls status`. The worker starts within a minute.
-5. Publish the `caa_record` lines of the status in your DNS. Then no other
-   account can get a certificate for these names, not even at Let's Encrypt. After
-   a change of the account (`caa_record` shows another number) change them too.
+   The host also needs ways out: port 443, and port 53 over UDP and TCP.
 
 ## Limit control's way out
 
@@ -44,8 +47,9 @@ but it cannot limit where it leads. Someone who has taken over the control proce
 could also reach **this host and its local network** through it. The firewall file
 `deploy/control/egress.nft` prevents that: only port 443 for `nuntius` and port 53
 for `control-unbound` stay open, and only to public addresses. It is recommended,
-also if you only import certificates: the network is there in any case. `nuntius`
-cannot check whether it is loaded.
+best before the first contact with Let's Encrypt, and also if you only import
+certificates: the network is there in any case. `nuntius` cannot check whether it is
+loaded.
 
 You need `nft` (package `nftables`), also when Docker itself uses iptables.
 
@@ -135,9 +139,109 @@ What it does not cover:
 - Rootless Docker and Docker Desktop: there the bridge is not in the host's network,
   and the file does nothing.
 
+## Get a certificate
+
+1. Print the URL of the terms, and read them. This is the first contact with Let's
+   Encrypt:
+
+   ```sh
+   ./nuntius tls terms
+   ```
+
+2. Agree with exactly this URL. `--dns-name` is a name from your DNS, and `--edge` the number in
+   the last column, `ID`, of `./nuntius server list`. Repeat both as needed, and name every
+   edge that the names lead to:
+
+   ```sh
+   ./nuntius tls configure --dns-name mail.example.org --edge 1 --agree-terms <URL>
+   ```
+
+   `--contact-email` is optional. Let's Encrypt sends no expiry mail since June 2025,
+   so set up the [daily check](#monitor-it) instead.
+3. Watch the status. The worker starts within a minute, and the whole way takes a few
+   minutes:
+
+   ```sh
+   ./nuntius tls status
+   ```
+
+   It is done when `certificate_version` shows a number and the line of **every** edge
+   shows the same number twice:
+
+   ```text
+   certificate_version 1
+   edge 1 assigned … postfix_version 1 dovecot_version 1 …
+   ```
+
+   If `last_error` appears, look into [the table below](#monitor-it). You need not start
+   again. Find and correct the cause first, then `./nuntius tls renew` makes the next try
+   due now: Let's Encrypt allows only five failed validations of a name per hour.
+4. [Check it from outside](#check-it-from-outside).
+5. Publish the `caa_record` lines of the status in your DNS. Then no other
+   account can get a certificate for these names, not even at Let's Encrypt. After
+   a change of the account (`caa_record` shows another number) change them too.
+   Such a record also holds for every name **below** it without a CAA record of its own. If
+   your mail name is the domain itself, `example.org`, it stops the certificates that other
+   services get for `www.example.org`, so do not publish it there without a look at those.
+
+**The renewal comes by itself**, when about a third of the lifetime is left (`next_due` in
+the status). Users notice nothing: open connections stay, and new ones get the new
+certificate. `postfix_version` follows within a minute. `dovecot_version` can stay behind for
+days, because edge Dovecot takes a new certificate only when the connections from before its
+last change have ended. That is normal, and the agent ends them in time, 72 hours before the
+old certificate runs out ([agent](agent.md#public-tls-messages)). If you do not want
+to wait, for example after a [leaked key](#a-leaked-key), run
+`docker compose restart edge-dovecot`: that ends every open connection, and mail programs
+connect again.
+
+## Check it from outside
+
+Run this on **another computer, outside of the server's network**, with your mail name.
+It works with OpenSSL, and with the LibreSSL of macOS:
+
+```sh
+name=mail.example.org
+check() {
+  out=$(openssl s_client "$@" -servername "$name" -verify_return_error </dev/null 2>&1)
+  names=$(printf '%s\n' "$out" | openssl x509 -noout -text 2>/dev/null | grep DNS: | tr -d ' ')
+  if printf '%s\n' "$out" | grep -q 'Verify return code: 0 ' &&
+    printf '%s\n' "$names," | grep -qF "DNS:$name,"; then
+    echo "OK $*" $(printf '%s\n' "$out" | openssl x509 -noout -serial -enddate)
+  else
+    echo "FAILED $*"
+    printf '%s\n' "$out" "names in the certificate: $names" |
+      grep -iE 'error|errno|refused|timed out|no route|no peer|option|verify return code|names in'
+  fi
+}
+for ip in -4 -6; do
+  for port in 465 993 995; do check $ip -connect $name:$port; done
+  for port in 25 587; do check $ip -connect $name:$port -starttls smtp; done
+done
+```
+
+Each of the ten must say `OK`: then the chain and the name are right. `serial` and
+`notAfter` must have the values of `serial` and `expires` in `./nuntius tls status`
+(openssl writes the serial in capital letters, and perhaps with a 0 in front). Repeat it
+for every name of the certificate.
+
+After `FAILED` come the messages of openssl:
+
+- **No connection**: a firewall, or the name leads elsewhere. Many home and
+  office networks block port 25 on the way out: if only 25 fails, try from a server
+  elsewhere. A computer without IPv6 fails all five with `-6`, and a name without an AAAA
+  record too: then the way over IPv6 is not checked, and you need a computer that has it.
+- **`unable to get local issuer certificate`** (or `unable to verify the first
+  certificate`): an imported certificate without its
+  intermediate certificates ([import](#import-a-certificate)).
+- **`Verify return code: 0`, but the name is not among the names in the certificate**: compare
+  with `names` in the status.
+- **`no peer certificate available` with `Verify return code: 0`**, and no
+  `unable to get local issuer certificate`: the server has no certificate yet.
+- **Another serial only on 993 and 995**: edge Dovecot still waits, see above.
+
 ## Monitor it
 
-`nuntius tls status --check` prints the status and exits 1 when no valid certificate
+`./nuntius tls status --check` prints the status and exits 1 when no valid certificate
 is active, less than a quarter of its lifetime is left, or an edge has seen a newer
 state than this database ([Restore a backup](#restore-a-backup)). **Run it once a
 day: it is the only check that warns before a certificate runs out in every mode.**
@@ -156,6 +260,9 @@ Dovecot of this edge still has another certificate. That is normal for a few min
 after a change, and for Dovecot as long as old sessions are open. `--check` does not
 fail because of it.
 
+When no assigned edge has reported for 10 minutes, the worker waits without an error: then
+`observed_at` in the status is old, and the agents of the edges need a look.
+
 An edge goes on with an expired certificate when it has no other. The agent logs one
 WARN (`the certificate has expired by this server's clock`), and `edge-dovecot`
 stays healthy: its health says that the certificate the edge holds is loaded, not
@@ -167,19 +274,19 @@ that it is still valid.
 | `issuer_rate_limited` | Let's Encrypt asks for a pause; `retry_at` keeps it |
 | `authorization_failed` | Let's Encrypt did not reach an edge for `last_error_name`: check the A, AAAA and CAA records and port 443 |
 | `policy_refused` | Let's Encrypt refuses the names or the request: check the names |
-| `challenge_not_ready` | `edges_not_ready` named edges that did not take the challenge. If the status begins with `attention edge`, see [Restore a backup](#restore-a-backup) first: until then `--drop-edge` has no effect. Otherwise check them, or take a dead edge out with `tls configure --drop-edge` |
-| `terms_changed` | There are new terms. Read them and run `tls configure` with the new URL. Renewal goes on unless Let's Encrypt refuses it |
-| `account_refused` | Let's Encrypt closed the account: run `tls configure` again, which makes a new one |
+| `challenge_not_ready` | `edges_not_ready` named edges that did not take the challenge. If the status begins with `attention edge`, see [Restore a backup](#restore-a-backup) first: until then `--drop-edge` has no effect. Otherwise check them, or take a dead edge out with `./nuntius tls configure --drop-edge` |
+| `terms_changed` | There are new terms. Read them and run `./nuntius tls configure` with the new URL. Renewal goes on unless Let's Encrypt refuses it |
+| `account_refused` | Let's Encrypt closed the account: run `./nuntius tls configure` again, which makes a new one |
 | `certificate_refused` | The issued certificate does not pass the check, or this server's clock is wrong; see `waiting_certificate` |
 
-After you have repaired something, `nuntius tls renew` makes the next try due now.
+After you have repaired something, `./nuntius tls renew` makes the next try due now.
 It still keeps 56 hours between two certificates for the same names
 (`no_new_order_before`), because Let's Encrypt allows only five in a week.
 
 Two waits show no error:
 
 - If this server's clock was ahead for a while, `retry_at` can lie far in the
-  future. `--check` fails in time; after you have set the clock, `nuntius tls renew`
+  future. `--check` fails in time; after you have set the clock, `./nuntius tls renew`
   ends the wait.
 - `order processing` can stay for hours when Let's Encrypt is slow. nuntius asks
   once a minute, and starts again by itself when Let's Encrypt gives the order up.
@@ -187,14 +294,15 @@ Two waits show no error:
 ## A leaked key
 
 ```sh
-nuntius tls renew --new-key
+./nuntius tls renew --new-key
 ```
 
 This orders a certificate with a new key at once, without the 56 hours. Use it
 only for this: after five certificates in a week Let's Encrypt refuses more. The old
 certificate is served until the new one is ready. nuntius does not revoke it.
 Dovecot on an edge takes the new one when its old sessions have ended
-([agent](agent.md#public-tls-messages)). To have it at once, restart edge Dovecot.
+([agent](agent.md#public-tls-messages)). To have it at once, run
+`docker compose restart edge-dovecot` there.
 An edge that you drop or remove can still have the key on its disk: use this
 command if you do not trust that host any more.
 
@@ -251,7 +359,8 @@ the permissions of your files. Keep the key readable only for you or root
 and permissions it checks. In the template this does not work, because `nuntius`
 runs in a container that does not see your files.
 
-An import ends the mode `acme`. Go back with `tls configure --agree-terms`.
+An import ends the mode `acme`. Go back with `./nuntius tls configure --agree-terms`,
+as in [Get a certificate](#get-a-certificate).
 
 ## Restore a backup
 

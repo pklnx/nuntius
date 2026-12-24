@@ -34,6 +34,47 @@ func openPipes(t *testing.T) int {
 	return n
 }
 
+// checkBuffers: the socket of c has the gate's buffer sizes, doubled by Linux.
+func checkBuffers(t *testing.T, side string, c net.Conn) {
+	t.Helper()
+	rc, err := c.(*net.TCPConn).SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, o := range map[string]struct{ opt, want int }{
+		"receive": {unix.SO_RCVBUF, 2 * recvBuffer}, "send": {unix.SO_SNDBUF, 2 * sendBuffer},
+	} {
+		var got int
+		if cerr := rc.Control(func(fd uintptr) { got, err = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, o.opt) }); cerr != nil || err != nil {
+			t.Fatal(cerr, err)
+		}
+		if got != o.want {
+			t.Errorf("the %s buffer of the %s's side has %d bytes, want %d", name, side, got, o.want)
+		}
+	}
+}
+
+// The gate's own way to connect gives the same buffers. The harness replaces
+// Options.Dial, so only this test runs the one of the real program.
+func TestDefaultDialIsBounded(t *testing.T) {
+	h := newHarness(t, RoleStore)
+	g, err := New(h.cfg, Options{ReadGeneration: readGeneration, LoadBundle: h.load})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote, err := net.Listen("tcp", net.JoinHostPort(h.tgtIP.String(), "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = remote.Close() }()
+	c, err := g.opt.Dial(t.Context(), "tcp", remote.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	checkBuffers(t, "target", c)
+}
+
 // What one connection can hold in the gate is fixed (pklnx/nuntius#143): the
 // socket buffers of both sides have the gate's size and did not grow while
 // 8 MiB went each way, and there is no pipe. Linux grows the buffers of a
@@ -100,21 +141,7 @@ func TestConnectionMemoryIsBounded(t *testing.T) {
 			target := p.target
 			p.mu.Unlock()
 			for side, conn := range map[string]net.Conn{"client": p.raw, "target": target} {
-				rc, err := conn.(*net.TCPConn).SyscallConn()
-				if err != nil {
-					t.Fatal(err)
-				}
-				for name, o := range map[string]struct{ opt, want int }{
-					"receive": {unix.SO_RCVBUF, 2 * recvBuffer}, "send": {unix.SO_SNDBUF, 2 * sendBuffer},
-				} {
-					var got int
-					if cerr := rc.Control(func(fd uintptr) { got, err = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, o.opt) }); cerr != nil || err != nil {
-						t.Fatal(cerr, err)
-					}
-					if got != o.want {
-						t.Errorf("the %s buffer of the %s's side has %d bytes, want %d", name, side, got, o.want)
-					}
-				}
+				checkBuffers(t, side, conn)
 			}
 			if n := openPipes(t); n > before {
 				t.Errorf("the connection opened %d pipes, want none", n-before)

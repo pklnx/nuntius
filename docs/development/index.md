@@ -983,7 +983,7 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   (a failed, cancelled, skipped or missing result turns them red). The call
   is skipped, and so the check red, when a `docker-build` row failed.
 - **`compose-tests-<arch> / <job>`** (`.github/workflows/compose.yml`,
-  called once per architecture): four jobs side by side, so the wall time is
+  called once per architecture): five jobs side by side, so the wall time is
   that of the longest one.
   - `reload`: the Dovecot reload measurement (about 17 minutes).
   - `edge`: the Postfix checks with its login ports, the edge Dovecot matrix, workload and
@@ -992,6 +992,7 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
     the Compose template and everything that needs it running, the release
     bundle and the protection fixtures (about 16 minutes).
   - `two-stores`: one edge and two mail stores (test 29, about 7 minutes).
+  - `tls`: public TLS on the whole template against Pebble (about 5 minutes).
 
   A new test goes into the shortest job, unless it needs the state of
   another step; `TestComposeJobs` (`tools/check-image-pins`) lists which test
@@ -999,8 +1000,8 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   job can still end as `success`.
 
   Each job downloads the artifacts of the images it needs for its native
-  architecture and `docker load`s them: no second build. `template` and
-  `two-stores` also pull the upstream images by digest
+  architecture and `docker load`s them: no second build. `template`,
+  `two-stores` and `tls` also pull the upstream images by digest
   (`scripts/ci-pull-images.sh`). For each
   image, `-verify-built`
   with that build's `metadata.json` checks the loaded image and puts out
@@ -1062,7 +1063,7 @@ network.
 test) are byte-identical copies of pklnx/archivum's; `scripts/ci-pull-images.sh`
 is derived from pklnx/archivum's and differs from it in one comment only (the
 name of the image variable). Change them there first. `ci-pull-images.sh` is
-used by the jobs `template` and `two-stores` of `compose.yml`.
+used by the jobs `template`, `two-stores` and `tls` of `compose.yml`.
 
 `scripts/next-version.sh` is byte-identical with pklnx/archivum's at
 `a5f19db` (sha256 `e030c0ac6503f5fd60e55d611e273eff8452a5fadbf71e3030a870cdea3e02fe`,
@@ -1133,6 +1134,11 @@ The test leaves out:
 - how long a store that hangs delays the mail for the others;
 - a wall between the stores by encryption: both hold the same `mail_crypt` key by design, so
   the check shows only that the text is not stored in the clear.
+
+**Public TLS on the whole template** (pklnx/nuntius#103): `scripts/tls-acceptance-test.sh`
+starts and enrols a server in a job of its own and gets its first certificate and a renewal
+from Pebble. What it shows, where its Internet stands and how it keeps every packet away from
+the real Let's Encrypt: [public TLS](public-tls.md#the-acceptance-on-the-whole-template).
 
 **R1, no network in RUN.** Every row also checks its Dockerfile: every
 RUN of an image Dockerfile carries `--network=none`, except two forms.

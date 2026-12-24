@@ -1806,7 +1806,7 @@ cached yet).
 | groupware | sogo | measured idle 24 MiB without a database (#26) | 512 MiB |
 | groupware | memcached | measured idle 2.1 MiB (#26) | 64 MiB |
 | groupware | groupware-web | predicted | 64 MiB |
-| every role | gate | Go TLS and passthrough proxy: at most 256 KiB in socket buffers for each connection, and Go's memory ("The gates' limits" below). 0.2.0 runs three: control, edge and store. Filter (0.3.0) and groupware (0.5.0) follow. | 32 MiB; the edge gate 192 MiB, the store gate 128 MiB; 416 MiB for five roles |
+| every role | gate | Go TLS and passthrough proxy: about 256 KiB in socket buffers for each connection, and Go's memory ("The gates' limits" below). 0.2.0 runs three: control, edge and store. Filter (0.3.0) and groupware (0.5.0) follow. | 32 MiB; the edge gate 192 MiB, the store gate 128 MiB; 416 MiB for five roles |
 | every server | agent | measured peak up to 67 MB with a replica of 20,000 users (#42) | 96 MiB |
 | edge, filter, control | unbound | measured idle 8.5 MiB each (#26) | 128 MiB each, 384 MiB for three |
 
@@ -1857,12 +1857,14 @@ about 6.7 MiB during these probes; this is not a saturated control benchmark.
 - Linux charges socket buffers to the container and lets them grow to several MiB. The
   gates set them: 32 KiB each for receiving and sending (`recvBuffer`, `sendBuffer`,
   `internal/gate/buffers.go`), which Linux doubles to 64 KiB. A direction whose reader is
-  slow holds 64 KiB before and 64 KiB behind the gate, so a connection holds at most
+  slow holds 64 KiB before and 64 KiB behind the gate, so a connection holds about
   2 × 128 = 256 KiB. The gates copy through a buffer of 4 KiB and do not use `splice`,
   whose pipe holds up to 1 MiB more.
 - Measured with a peer that sends without end and a reader that never reads: 2.7 to
   4.4 MiB for each connection before, 120 KiB now; in both directions up to 8.7 MiB
   before, 240 KiB now. Before, 20 connections held 67 MiB, and one user may have that many.
+- Linux may finish a segment above the send buffer's size. With 476 connections full in
+  both directions the edge gate held 125 MiB: 268 KiB for each on average, 378 KiB at most.
 - Go holds about 59 KiB for a connection with TLS and about 20 KiB for a passthrough. Its
   soft limit is 24 MiB (`GOMEMLIMIT`).
 
@@ -1872,8 +1874,9 @@ about 6.7 MiB during these probes; this is not a saturated control benchmark.
 | store | 256 | 64 MiB | 24 MiB | 88 MiB | 128 MiB |
 | control | 128 | 32 MiB | 24 MiB | 56 MiB | 32 MiB |
 
-The rest is for the kernel's own data about each connection. `TestGateMemory` checks edge
-and store. One user has at most 39 IMAP and 7 POP3 connections, 12 MiB. Above its
+The rest is for what the kernel keeps besides. `TestGateMemory` checks edge and store
+with a quarter more, 320 KiB for each connection. One user has at most 39 IMAP and 7
+POP3 connections, about 12 MiB. Above its
 number of connections a gate closes new ones and goes on. The control gate keeps
 32 MiB: only agents connect to it, up to 32 of them, with small messages.
 

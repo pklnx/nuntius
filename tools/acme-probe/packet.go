@@ -53,6 +53,23 @@ func describe(p []byte) []string {
 	return []string{fmt.Sprintf("OUT protocol %d %s", proto, dst)}
 }
 
+// describeFrom is describe for packets of more than one sender, as on a bridge:
+// each line begins with the source address instead of OUT.
+func describeFrom(p []byte) []string {
+	lines := describe(p)
+	src := "unreadable"
+	switch {
+	case len(p) >= 20 && p[0]>>4 == 4:
+		src = netip.AddrFrom4([4]byte(p[12:16])).String()
+	case len(p) >= 40 && p[0]>>4 == 6:
+		src = netip.AddrFrom16([16]byte(p[8:24])).String()
+	}
+	for i, line := range lines {
+		lines[i] = src + " " + strings.TrimPrefix(line, "OUT ")
+	}
+	return lines
+}
+
 // question is the lower-case name of the first question of a DNS message.
 func question(m []byte) string {
 	if len(m) < 13 {

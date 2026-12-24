@@ -910,7 +910,7 @@ services:
     build: .
     user: "65532:65532"
     read_only: true
-    # 512 connections with up to 256 KiB each in socket buffers, and 24 MiB for
+    # 512 connections with about 256 KiB each in socket buffers, and 24 MiB for
     # Go (docs/development/architecture.md, section 9).
     mem_limit: 192m
     pids_limit: 64

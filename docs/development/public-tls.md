@@ -177,6 +177,42 @@ issuer.
 test server, on an internal network, and records every host and name that
 `nuntius` and its resolver contact. No test reaches Let's Encrypt.
 
+## The acceptance on the whole template
+
+`scripts/tls-acceptance-test.sh` (pklnx/nuntius#103, job `tls` in CI) runs
+`docker-compose.yml` with the profiles `control`, `edge`, `acme` and `store`, enrolled as an
+operator does it. Its override `scripts/testdata/acme/acceptance.yml` changes two things: which
+CA `nuntius` trusts for the issuer, and with which root zone `control-unbound` begins.
+
+**The test's Internet** is one container without a Docker network, joined to the host by a
+veth pair: name server, issuer (Pebble behind a front) and a mail client. Its addresses are
+documentation addresses, because `control-unbound` takes private ones out of every answer. So
+`nuntius` and its resolver leave through their bridge, forwarding and NAT as on a server, and
+validation and mail clients come in through the published ports.
+
+**The block.** Before the template starts, the script loads an nftables table that drops
+everything the host forwards except the ways above, and tests it: foreign addresses, which
+end in the same container, answer without the table and not with it. The shipped
+`deploy/control/egress.nft` is loaded next to it, unchanged.
+
+**Shown:** no login before the first certificate; the first certificate and a renewal on 25,
+465, 587, 993 and 995 over IPv4 and IPv6, by chain, names and Pebble's serial; a validation over
+each family for both certificates; a logged-in IMAP and SMTP session that live through the renewal; and who contacts
+whom, as a closed list. For that list one recorder stands on the host's side of the
+bridge `nuntius-egress`, from before the first container starts, and one in each network
+namespace of `nuntius` and `control-unbound`, for `lo` and `control-private`.
+
+**Not shown:**
+
+- the first packets of the two containers on `lo` and `control-private`: Compose makes the
+  namespace together with the container, so no recorder can be there before.
+  `scripts/acme-test.sh` shows them for the same image in a namespace of its own;
+- the way from `nuntius` to the issuer over IPv6: it may take either family, and took IPv4 in
+  the runs so far;
+- the date of the automatic renewal: the test orders with `tls renew --new-key`. The date is
+  covered by unit tests;
+- the real Let's Encrypt. That is a manual check by a person.
+
 ## What control answers an edge
 
 `GET /agent/v1/tls` ([agent API](agent-api.md)) gives one of four states. No
@@ -409,6 +445,9 @@ normal state. It is red when there is no answer, and on `not_listening`.
 the host addresses that Docker publishes the port to. The command refuses a
 wildcard in either (exit 64), because Docker would then publish 443 on every
 interface.
+
+**A later HTTPS front** on port 443 (0.4.0) must share the port with `edge-acme` or take
+over its validations: two containers cannot publish the same port of one address.
 
 **What remains possible:**
 
