@@ -323,7 +323,7 @@ services:
     command: ["acme-responder", "--listen", "${NUNTIUS_SUBNET4:-172.29}.3.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::20", "--published", "${EDGE_IPV4:-192.0.2.10},${EDGE_IPV6:-2001:db8::10}"]
     volumes:
       # Read-only here; the agent's read-write mount comes with
-      # pklnx/nuntius#100.
+      # pklnx/nuntius#44.
       - edge-acme:/var/lib/nuntius/edge-acme:ro
       - edge-acme-status:/run/nuntius-acme-status
     depends_on:
