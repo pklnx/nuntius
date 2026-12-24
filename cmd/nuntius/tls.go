@@ -87,8 +87,18 @@ func newTLSCmd(o options) *cobra.Command {
 		}}
 	renew.Flags().BoolVar(&newKey, "new-key", false, "order with a new key at once and discard a waiting certificate")
 	var file string
-	imp := &cobra.Command{Use: "import", Args: cobra.NoArgs, Short: "Import a private regular PEM bundle file", RunE: func(cmd *cobra.Command, _ []string) error {
-		bundle, err := readTLSBundle(file)
+	var stdin bool
+	imp := &cobra.Command{Use: "import", Args: cobra.NoArgs, Short: "Import a certificate chain and its private key as one PEM bundle", RunE: func(cmd *cobra.Command, _ []string) error {
+		var bundle []byte
+		var err error
+		switch {
+		case stdin == (file != ""):
+			return usagef("give exactly one of --bundle-file and --bundle-stdin")
+		case stdin:
+			bundle, err = readTLSBundleStdin(o)
+		default:
+			bundle, err = readTLSBundle(file)
+		}
 		if err != nil {
 			return err
 		}
@@ -100,6 +110,7 @@ func newTLSCmd(o options) *cobra.Command {
 		return secrets.RetryTLSConflict(func() error { return secrets.ImportTLS(cmd.Context(), e.st, e.secretsConfig(), bundle) })
 	}}
 	imp.Flags().StringVar(&file, "bundle-file", "", "private regular file containing one key and a leaf-first chain (at most 64 KiB)")
+	imp.Flags().BoolVar(&stdin, "bundle-stdin", false, "read the same bundle from a pipe on stdin")
 	var check bool
 	status := &cobra.Command{Use: "status", Args: cobra.NoArgs, Short: "Show public TLS state and observations without secret values", RunE: func(cmd *cobra.Command, _ []string) error {
 		e, err := openCLI(cmd.Context(), o)
@@ -122,6 +133,22 @@ func newTLSCmd(o options) *cobra.Command {
 }
 
 var errTLSFile = errors.New("TLS bundle file refused: require an owned private regular file of at most 64 KiB")
+
+// readTLSBundleStdin reads the bundle from a pipe to its end, so that the key
+// touches no file system of the container. Its errors never quote the input.
+func readTLSBundleStdin(o options) ([]byte, error) {
+	if o.tty().IsTerminal() {
+		return nil, usagef("--bundle-stdin reads a pipe, not a terminal")
+	}
+	b, err := io.ReadAll(io.LimitReader(o.input(), publictls.MaxBundle+1))
+	if err != nil {
+		return nil, fmt.Errorf("read the TLS bundle from stdin: %w", err)
+	}
+	if len(b) > publictls.MaxBundle {
+		return nil, usagef("the TLS bundle on stdin is larger than 64 KiB")
+	}
+	return b, nil
+}
 
 func readTLSBundle(path string) ([]byte, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)

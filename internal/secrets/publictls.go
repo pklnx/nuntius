@@ -244,7 +244,10 @@ func ImportTLS(ctx context.Context, st *store.Store, c Config, bundle []byte) er
 	if err != nil {
 		return err
 	}
-	if before.Profile == nil || before.NextVersion > math.MaxInt32 || before.Profile.Sequence == math.MaxInt64 || before.Profile.Epoch == math.MaxInt64 {
+	if before.Profile == nil {
+		return fmt.Errorf("%w: run tls configure first", publictls.ErrInvalid)
+	}
+	if before.NextVersion > math.MaxInt32 || before.Profile.Sequence == math.MaxInt64 || before.Profile.Epoch == math.MaxInt64 {
 		return publictls.ErrInvalid
 	}
 	if len(before.Edges) == 0 {

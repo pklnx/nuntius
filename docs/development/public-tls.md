@@ -27,7 +27,9 @@ drop is stored, and it stays until the edge is assigned again. Naming a dropped
 edge again is a new drop with a new T. A server that was removed needs neither. `tls import` refuses while no edge is assigned.
 
 The file must be a regular, owned, private file (no group/other access, symlink,
-FIFO, device or multiple hard links), at most 64 KiB. It contains exactly one
+FIFO, device or multiple hard links), at most 64 KiB. `--bundle-stdin` reads the
+same bundle from a pipe and refuses a terminal; it cannot check the source's owner
+or mode, everything else is the same. The bundle contains exactly one
 unencrypted P-256/P-384 ECDSA or RSA2048–4096 private key and a leaf-first chain
 of at most five certificates. Every configured name must be covered and no extra
 SAN is permitted. Wildcards, IPs and internal identifiers are refused. Signatures,

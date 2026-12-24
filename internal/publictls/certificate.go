@@ -11,6 +11,7 @@ import (
 	"encoding/asn1"
 	"encoding/hex"
 	"encoding/pem"
+	"fmt"
 	"slices"
 	"time"
 )
@@ -63,10 +64,14 @@ func ParseBundle(bundle []byte, names []string, now time.Time) (*Material, error
 		return nil, &NotYetValidError{From: m.ValidFrom}
 	}
 	if !now.Before(m.ValidUntil) {
-		return nil, ErrInvalid
+		return nil, refused("expired")
 	}
 	return m, nil
 }
+
+// refused is an ErrInvalid that says what is wrong with a bundle. The reason is a
+// fixed text: it never quotes the bundle, which holds a private key.
+func refused(reason string) error { return fmt.Errorf("%w: %s", ErrInvalid, reason) }
 
 // NotYetValidError is the one refusal that time alone repairs: everything else
 // about the bundle is in order. It is an ErrInvalid.
@@ -84,19 +89,22 @@ func parseBundle(bundle []byte, names []string) (*Material, error) {
 	if err != nil || !slices.Equal(canonical, names) {
 		return nil, ErrInvalid
 	}
+	if len(bytes.TrimSpace(bundle)) == 0 {
+		return nil, refused("the bundle is empty")
+	}
 	var certs []*x509.Certificate
 	var key crypto.Signer
 	for len(bytes.TrimSpace(bundle)) > 0 {
 		bundle = bytes.TrimSpace(bundle)
 		if !bytes.HasPrefix(bundle, []byte("-----BEGIN ")) {
-			return nil, ErrInvalid
+			return nil, refused("the bundle has text outside its PEM blocks")
 		}
 		b, rest := pem.Decode(bundle)
 		// pem.Decode may otherwise skip malformed leading PEM and find a later
 		// block. Admit exactly the first BEGIN/END pair in the consumed prefix.
 		consumed := bundle[:len(bundle)-len(rest)]
 		if b == nil || len(b.Headers) != 0 || bytes.Count(consumed, []byte("-----BEGIN ")) != 1 || bytes.Count(consumed, []byte("-----END ")) != 1 {
-			return nil, ErrInvalid
+			return nil, refused("a PEM block is cut off or damaged")
 		}
 		bundle = rest
 		switch b.Type {
@@ -134,20 +142,26 @@ func parseBundle(bundle []byte, names []string) (*Material, error) {
 			return nil, ErrInvalid
 		}
 	}
-	if key == nil || len(certs) == 0 {
-		return nil, ErrInvalid
+	if key == nil {
+		return nil, refused("the bundle has no private key")
+	}
+	if len(certs) == 0 {
+		return nil, refused("the bundle has no certificate")
 	}
 	leaf := certs[0]
 	if !dnsOnlySAN(leaf) {
 		return nil, ErrInvalid
 	}
 	got, e := Names(leaf.DNSNames)
-	if e != nil || !slices.Equal(got, names) || len(leaf.IPAddresses) > 0 || len(leaf.EmailAddresses) > 0 || len(leaf.URIs) > 0 || leaf.IsCA || !leaf.BasicConstraintsValid || leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 || !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) || len(leaf.UnknownExtKeyUsage) > 0 {
+	if e != nil || !slices.Equal(got, names) {
+		return nil, refused("the certificate's names are not exactly the configured ones")
+	}
+	if len(leaf.IPAddresses) > 0 || len(leaf.EmailAddresses) > 0 || len(leaf.URIs) > 0 || leaf.IsCA || !leaf.BasicConstraintsValid || leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 || !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) || len(leaf.UnknownExtKeyUsage) > 0 {
 		return nil, ErrInvalid
 	}
 	pub, e := x509.MarshalPKIXPublicKey(key.Public())
 	if e != nil || !bytes.Equal(pub, leaf.RawSubjectPublicKeyInfo) {
-		return nil, ErrInvalid
+		return nil, refused("the private key does not belong to the first certificate")
 	}
 	seen := map[[32]byte]bool{}
 	for i, c := range certs {
