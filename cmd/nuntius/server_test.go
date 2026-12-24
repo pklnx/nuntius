@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/pklnx/nuntius/internal/config"
 	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/join"
@@ -48,6 +50,46 @@ func deployment(t *testing.T) string {
 }
 
 const warningLine = "warning: control secrets never exported: "
+
+// server list tells on stderr that the servers do not get the current data, and
+// why if a limit is the reason; stdout stays the table.
+func TestServerListWarnsWhenPublicationIsStuck(t *testing.T) {
+	deployment(t)
+	ctx := t.Context()
+	conn, err := pgx.Connect(ctx, os.Getenv(config.EnvDatabaseURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	const head = "UPDATE desired_state_head SET "
+	for _, c := range []struct {
+		name, sql string
+		want      []string
+	}{
+		{"never published", head + "data_revision=1,published_revision=0,generation=0,published_at=NULL", []string{"last publication: never", "normal for some seconds"}},
+		{"published", head + "published_revision=1,generation=1,published_at=now()", nil},
+		{"change waits", head + "data_revision=2", []string{"last publication: 20", "normal for some seconds", "desired state not ready"}},
+		{"renewal overdue", head + "published_revision=2,published_at=now()-interval '25 hours'", []string{"last publication: 20"}},
+		{"limit", "INSERT INTO customer_groups(name) SELECT 'fill-'||n FROM generate_series(1,96000) n", []string{"a limit is exceeded: 96000 records, the limit is 95904"}},
+		{"above the limit but published", head + "published_at=now()", nil},
+	} {
+		if _, err := conn.Exec(ctx, c.sql); err != nil {
+			t.Fatal(err)
+		}
+		out, errOut, err := execute(ctx, options{}, "server", "list")
+		if err != nil || !strings.HasPrefix(out, "NAME") || strings.Contains(out, "warning") {
+			t.Fatalf("%s: %v\n%s", c.name, err, out)
+		}
+		if got := strings.Contains(errOut, "the servers do not have the latest changes"); got != (c.want != nil) {
+			t.Errorf("%s: stderr %q", c.name, errOut)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(errOut, w) {
+				t.Errorf("%s: stderr %q, want %q", c.name, errOut, w)
+			}
+		}
+	}
+}
 
 // J1, L3: server add prints one token on stdout and only the warning on
 // stderr; server list shows the server and no secret.
@@ -230,7 +272,7 @@ func TestSecretsCommands(t *testing.T) {
 	if strings.Contains(errOut, warningLine) {
 		t.Errorf("export warned: %q", errOut)
 	}
-	if _, errOut, err := execute(ctx, options{}, "server", "list"); err != nil || errOut != "" {
+	if _, errOut, err := execute(ctx, options{}, "server", "list"); err != nil || strings.Contains(errOut, warningLine) {
 		t.Errorf("after the export, server list's stderr: %q, %v", errOut, err)
 	}
 	_, stop, log := startServeLog(t)
