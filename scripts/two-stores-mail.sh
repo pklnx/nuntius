@@ -154,10 +154,10 @@ fi
 outage() {
 	accept "$2" team@example.test || return 0
 	waiting=$id
-	waits "$1: the mail to both" "$waiting" bob
-	sent "$1: the mail to both" "$waiting" alice
 	accept "$2-one" alice@example.test || return 0
 	sent "$1: a mail for mail-one" "$id" alice
+	waits "$1: the mail to both" "$waiting" bob
+	sent "$1: the mail to both" "$waiting" alice
 }
 # over <what> <mail>
 over() {
