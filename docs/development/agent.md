@@ -148,7 +148,10 @@ unfinished enrolment.
 no `nuntius.conf` and no key of the agent. `dovecot.conf` sets a fixed start key
 (`dovecotset.StartKey`, 64 zeros) before the include. While the greeting carries no
 marker and no set was ever observed, the agent uses it to ask for the reload that
-loads the first set; after that only the key in `nuntius.conf` works. The start key is
+loads the first set; after that only the key in `nuntius.conf` works, until Dovecot
+starts without that file. This happens only when `nuntius.conf` is lost and Dovecot
+restarts, and it opens nothing to anyone new. The agent writes the file again, the role
+reads unhealthy, and one more restart of that Dovecot loads the key. The start key is
 no secret: the socket's directory is the boundary, and only the agent mounts it.
 
 ## Role volumes
@@ -534,6 +537,12 @@ template's two services fails until it is mirrored or listed here.
 Not in this fixture: the real control API and the agent's 96 MiB cgroup
 around these phases. `scripts/agent-enrol-test.sh` (test 15b) runs the agent
 service with both.
+
+**Limits (pklnx/nuntius#45).** The script reads the cgroups of both Dovecots before
+each restart of its own, which ends the cgroup, and at the end: the peaks of memory and
+pids are at most 90 % of the limits, with no out-of-memory and no pids event. A forced
+close by the agent also ends the edge's cgroup; what ran before it is not read. The load itself is
+not repeated here ([Dovecot reload](dovecot-reload.md#deviations-from-the-plan)).
 
 The restart policy is the template's (`unless-stopped`); the script fails if
 that would not start Dovecot again after `stop`, which exits 0.

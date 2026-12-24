@@ -144,7 +144,7 @@ jobs:
   # The short native tests, then the template "all roles on one server":
   # scripts/compose-test.sh starts every role (tests 6, 8-14) and leaves it
   # running (and the edge addresses on the runner's loopback) for the steps
-  # after it, up to the release bundle. About 16 minutes.
+  # after it, up to the release bundle and the store server. About 20 minutes.
   template:
     name: template
     runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
@@ -376,6 +376,21 @@ jobs:
           cd "$RUNNER_TEMP/bundle/nuntius"
           bash "$enrol" nuntius-bundle
           docker compose -p nuntius-bundle ps
+      # Test 28 (pklnx/nuntius#45): a second server with the role store alone,
+      # as its own Compose project in the mesh of the enrolled bundle, and an
+      # outage of control. It removes its project itself; control still lists
+      # that store as active, so only the bundle's removal comes after it.
+      - name: A store server of its own, and control's outage (test 28)
+        env:
+          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
+          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
+          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
+          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
+          NUNTIUS_SOGO_IMAGE: ${{ steps.sogo.outputs.image }}
+          NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
+        run: |
+          cd "$RUNNER_TEMP/bundle/nuntius"
+          bash "$GITHUB_WORKSPACE/scripts/store-only-test.sh" nuntius-bundle
       - name: Stop and remove the bundle
         if: always()
         run: docker compose -p nuntius-bundle down --volumes --timeout 30

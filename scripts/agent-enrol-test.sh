@@ -8,7 +8,8 @@
 #
 #  1. Before the enrolment nothing is accepted; without `server configure` the
 #     joined server gets no configuration and no store.
-#  2. Then the store becomes active, and every service is healthy.
+#  2. Then the store becomes active, and every service is healthy. The public
+#     start key opens both doveadm APIs before the first set and neither after it.
 #  3. A mailbox: LMTP to edge Dovecot arrives encrypted on the store, and an IMAP
 #     login through the edge reads it.
 #  4. Disabling the mailbox ends its open session, and a new login is refused.
@@ -93,7 +94,34 @@ imap() {
 reads() { grep -q "plain text of $1" <<<"$(imap "SELECT INBOX" "FETCH 1:* BODY.PEEK[TEXT]")"; }
 login_is() { grep -q "^a1 $1" <<<"$(imap)"; }
 store_is() { [ "$(./nuntius server list 2>/dev/null | awk '$1 == "mail-one" { print $3 }')" = "$1" ]; }
-agent_log() { docker compose logs --no-log-prefix agent 2>&1 | grep -q -- "$1"; }
+# agent_log <pattern> [since]: the log goes into a variable first. In a pipe,
+# grep -q can end `logs` early, and pipefail then turns the hit into a miss.
+agent_log() {
+	local log
+	log=$(docker compose logs --no-log-prefix ${2:+--since "$2"} agent 2>&1) && grep -q -- "$1" <<<"$log"
+}
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# start_key <edge|store>: the HTTP status of an empty request with the start key
+# to that Dovecot's doveadm API, as the agent's user. Without `Connection: close`: a
+# refused request would hang with it.
+start_key() {
+	local key
+	key=$(printf '%064d' 0 | base64 | tr -d '\n')
+	timeout 30 docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges:true \
+		--user 65532:65532 --group-add 1000 --group-add 2528 --read-only --entrypoint perl \
+		--mount "type=volume,src=${COMPOSE_PROJECT_NAME}_$1-dovecot-api,dst=/api,readonly,volume-nocopy" "$helper_image" -MIO::Socket::UNIX -e '
+		$s = IO::Socket::UNIX->new("/api/doveadm.sock") or die "no socket: $!\n";
+		print $s "POST /doveadm/v1 HTTP/1.1\r\nHost: doveadm\r\nAuthorization: X-Dovecot-API $ARGV[0]\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n[]";
+		print((split / /, <$s>)[1])' "$key" 2>&1 || true
+}
+start_key_opens() { [ "$(start_key "$1")" = 200 ]; }
+start_key_is() { # <status> <when>
+	local r got
+	for r in edge store; do
+		got=$(start_key "$r")
+		[ "$got" = "$1" ] && pass "$2 the start key gets $got from the $r API" || fail "$2 the start key gets [$got] from the $r API, want $1"
+	done
+}
 healthy() { [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q "$1")")" = healthy ]; }
 
 echo "---- 15b: start, not enrolled"
@@ -102,18 +130,24 @@ docker compose up -d --no-build --pull never
 until_ok 60 "the agent waits for its token" agent_log 'not enrolled: ' || die "no waiting agent"
 got=$(deliver early)
 grep -q '^451 4\.3\.0' <<<"$got" && pass "not enrolled: $(grep -m1 '^451' <<<"$got")" || fail "not enrolled: LMTP to the edge answers $(xargs -0 <<<"$got")"
+for r in edge store; do # the store's Dovecot starts last
+	until_ok 60 "before the first set the start key opens the $r API" start_key_opens "$r" || start_key "$r"
+done
 
 echo "---- 15b: enrol"
 (umask 077 && ./nuntius server add mail-one --roles control,edge,store >"$tmp/token") || die "server add"
 docker compose exec -T agent nuntius agent token <"$tmp/token" || die "agent token"
 until_ok 60 "the agent has joined" agent_log 'msg=enrolled' || die "no join"
-until_ok 60 "without server configure the agent gets no configuration" agent_log 'agent: not ready' || true
-sleep 40 # longer than the agent's report interval of 30 s
+# A new process says how its first pass ended: enrolled, it has asked control.
+since=$(now)
+docker compose restart agent
+until_ok 60 "without server configure the agent gets no configuration" agent_log 'agent: not ready' "$since" || true
 store_is - && pass "without server configure there is no store" || fail "without server configure: $(./nuntius server list 2>/dev/null)"
 ./nuntius server configure mail-one --store-gate-ipv4 "$(addr store-gate mesh)" --edge-gate-ipv4 "$(addr edge-gate edge-private)" || die "server configure"
 until_ok 240 "the store is active" store_is active || die "the store never became active"
-until_ok 60 "the agent is ready" agent_log 'agent: ready' || true
+until_ok 60 "the agent is ready" agent_log 'agent: ready' "$since" || true
 docker compose up -d --wait --wait-timeout 300 --no-build --pull never && pass "every service is healthy" || die "not every service is healthy"
+start_key_is 401 "after the first set"
 ./nuntius server list 2>/dev/null
 
 echo "---- 15b: mail"
@@ -144,12 +178,11 @@ until_ok 30 "a new login is refused" login_is 'NO \[AUTHENTICATIONFAILED\]' || f
 until_ok 120 "active again, alice can log in" login_is OK || die "$(imap)"
 
 echo "---- 15b: the agent restarts and stops"
-since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+since=$(now)
 COMPOSE_PROFILES=edge docker compose up -d --no-build --pull never --no-deps agent
-since_log() { docker compose logs --no-log-prefix --since "$since" agent 2>&1 | grep -q -- "$1"; }
-until_ok 90 "recreated with the profile edge alone, the agent is ready" since_log 'agent: ready' || die "not ready after the restart"
-since_log 'the change is ignored' && pass "it keeps its roles and says so" || fail "no message on the changed profiles"
-since_log 'msg=enrolled' && fail "the agent joined again" || pass "it keeps its identity"
+until_ok 90 "recreated with the profile edge alone, the agent is ready" agent_log 'agent: ready' "$since" || die "not ready after the restart"
+agent_log 'the change is ignored' "$since" && pass "it keeps its roles and says so" || fail "no message on the changed profiles"
+agent_log 'msg=enrolled' "$since" && fail "the agent joined again" || pass "it keeps its identity"
 store_is active && delivered second && reads second && pass "mail and logins go on after the restart" || fail "after the restart: $(deliver again) $(imap)"
 docker compose up -d --no-build --pull never --no-deps agent
 docker compose stop agent

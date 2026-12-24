@@ -84,8 +84,8 @@ gate_init() {
   c=$(container "$s")
   output=$(docker exec "$c" /usr/local/bin/nuntius healthcheck 2>&1) || return 1
   gate_log_wait "$c" 'waiting for material' || { docker logs --tail 100 "$c"; return 1; }
-  if docker logs "$c" 2>&1 | grep -q 'applied generation'; then fail "material precondition: $s was already provisioned"; return 1; fi
-  if [ "$s" = store-gate ] && socket_tables "$c" | grep -Eq ':(1BE7|1BC6|1B70) '; then fail "waiting store gate opened ingress"; return 1; fi
+  if grep -q 'applied generation' <<<"$(docker logs "$c" 2>&1)"; then fail "material precondition: $s was already provisioned"; return 1; fi
+  if [ "$s" = store-gate ] && grep -Eq ':(1BE7|1BC6|1B70) ' <<<"$(socket_tables "$c")"; then fail "waiting store gate opened ingress"; return 1; fi
   gate_status "${s%-gate}" waiting || return 1
   pass "material precondition: $s healthy, waiting WARN, no applied generation"
  done
@@ -151,7 +151,8 @@ gate_mounts() {
  got=$(helper --network none --user 65532:65532 --entrypoint sh -v "${project}_edge-gate-pki:/g:ro" "$helper_image" -c 'find /g -type f -exec grep -l "PRIVATE KEY" {} +') || true
  [ -z "$got" ] && pass 'test 18: edge material has no private key' || fail "test 18: edge key material in $got"
  # Scan the image directory as well, without opening another role's volume.
- if docker cp "$(container edge-gate):/var/lib/nuntius" - | tar -xOf - 2>/dev/null | grep -q 'PRIVATE KEY'; then fail 'test 18: private key in edge image directory';fi
+ # -c reads to the end; -q would end the pipe at a hit, and pipefail would hide it.
+ if [ "$(docker cp "$(container edge-gate):/var/lib/nuntius" - | tar -xOf - 2>/dev/null | grep -c 'PRIVATE KEY' || true)" != 0 ]; then fail 'test 18: private key in edge image directory';fi
  trusted=$(docker exec "$(container store-dovecot)" doveconf -h login_trusted_networks)
  expected="$(jq -r '.services["store-gate"].networks["store-private"].ipv4_address' <<<"$config")/32 $(jq -r '.services["store-gate"].networks["store-private"].ipv6_address' <<<"$config")/128"
  [ "$trusted" = "$expected" ] && pass "test 18: exact trusted gate addresses $trusted" || fail "test 18: trusted [$trusted], want [$expected]"

@@ -69,6 +69,11 @@
 #          closed: the mail waits in the queue, then it arrives once, encrypted,
 #          and nothing bounces.
 #
+#   limits (pklnx/nuntius#45) before each restart by this script, which ends
+#          the cgroup, and at the end: the peak of memory and pids of both
+#          Dovecots is at most 90 % of the limit, with no out-of-memory and no
+#          pids event. What ran before a forced close by the agent is not read.
+#
 # Every start of a Dovecot container must show a new S, a Docker restart
 # included, and the first one that the agent did not cause resets its count of
 # forced closes.
@@ -294,11 +299,13 @@ mail_conns() {
 	docker exec "$p-postfix" cat /proc/net/tcp | awk '$3 ~ /:0018$/ && $4 == "01" { n++ } END { print n + 0 }'
 }
 
-# mail_log <pattern>: waits (at most 60 s) for a line of Postfix's log.
+# mail_log <pattern>: waits (at most 60 s) for a line of Postfix's log. Never
+# `docker logs | grep -q`: grep ends the pipe at the first hit, and with pipefail
+# docker's SIGPIPE turns the hit into a miss.
 mail_log() {
 	local i
 	for i in $(seq 300); do
-		! docker logs "$p-postfix" 2>&1 | grep -q -- "$1" || return 0
+		! grep -q -- "$1" <<<"$(docker logs "$p-postfix" 2>&1)" || return 0
 		sleep 0.2
 	done
 	return 1
@@ -384,10 +391,32 @@ edge_service() {
 	docker start "$p-nuntius-edge" >/dev/null
 }
 
-# edge_restart: a Docker restart that the agent did not cause: a new S.
+# edge_restart: a Docker restart that the agent did not cause: a new S. It ends
+# the cgroup, so the limits are read first.
 edge_restart() {
+	limits edge "before a restart"
 	docker restart "$p-edge" >/dev/null
 	phase edge-up "after a Docker restart edge Dovecot shows the set on disk under a new S"
+}
+
+# limits <edge|store> <when>: the container's cgroup since its start. A peak
+# includes the page cache, so it is never too low.
+limits() {
+	local got v mem mem_max pids pids_max events
+	got=$(docker exec "$p-$1" sh -c 'cd /sys/fs/cgroup && cat memory.peak memory.max pids.peak pids.max &&
+		awk '"'"'$1 ~ /^(max|oom|oom_kill|oom_group_kill)$/ { n += $2 } END { print n + 0 }'"'"' pids.events &&
+		awk '"'"'$1 ~ /^(oom|oom_kill|oom_group_kill)$/ { n += $2 } END { print n + 0 }'"'"' memory.events' 2>&1 | xargs)
+	if ! [[ $got =~ ^([0-9]+\ ){5}[0-9]+$ ]]; then
+		fail "limits: $1 $2: the cgroup reads [$got]"
+		return
+	fi
+	read -r mem mem_max pids pids_max v events <<<"$got"
+	events=$((events + v))
+	if [ "$((mem * 10))" -le "$((mem_max * 9))" ] && [ "$((pids * 10))" -le "$((pids_max * 9))" ] && [ "$events" = 0 ]; then
+		pass "limits: $1 $2: memory $((mem / 1048576)) of $((mem_max / 1048576)) MiB, pids $pids of $pids_max, no event"
+	else
+		fail "limits: $1 $2: memory $mem of $mem_max, pids $pids of $pids_max (at most 90 %), events $events"
+	fi
 }
 
 # api_volume <role>: the template's doveadm socket volume.
@@ -578,6 +607,7 @@ phase refused "the previous marker stays, nuntius.conf restored byte for byte, n
 echo '---- N7: API key'
 phase key-running "nuntius.conf lost while the agent runs: the same key"
 phase key-down "nuntius.conf lost while the agent is down: a new key, 401, unhealthy"
+limits store "after its first reloads"
 docker restart "$p-store" >/dev/null
 phase key-after-restart "the Docker restart gives a new S and loads the new key: observed"
 
@@ -673,7 +703,7 @@ mail_log 'daemon started' || fail "mail: Postfix did not start"
 phase mail "the forced close runs while a delivery waits for the store"
 mail_log 'to=<neighbour@example.test>.*status=deferred' && pass "mail: deferred in the queue" || fail "mail: not deferred"
 docker exec "$p-postfix" postqueue -f
-if mail_log 'to=<neighbour@example.test>.*status=sent' && ! docker logs "$p-postfix" 2>&1 | grep -q 'status=bounced' &&
+if mail_log 'to=<neighbour@example.test>.*status=sent' && log=$(docker logs "$p-postfix" 2>&1) && ! grep -q 'status=bounced' <<<"$log" &&
 	[ "$(docker exec "$p-store" sh -c 'grep -rl CRYPTED /srv/vmail/example.test/neighbour/Maildir/new | wc -l')" = 1 ]; then
 	pass "mail: it arrived once, encrypted, and nothing bounced"
 else
@@ -688,6 +718,8 @@ docker rm -f -v "$p-postfix" >/dev/null
 edge_conf production 's/^login_proxy_timeout = .*/login_proxy_timeout = 10 mins/'
 edge_restart
 phase revoke-late "a login accepted before the change ends in pass 2"
+limits edge "at the end"
+limits store "at the end"
 echo "RECORD revoke: $((SECONDS - revoke_start)) s"
 
 echo "---- $failures failure(s)"
