@@ -85,14 +85,14 @@ func (f *tlsFixture) reopen() error {
 		if f.away {
 			return nil, errTransport
 		}
+		if f.raw != nil {
+			return f.raw, nil
+		}
 		if etag == fmt.Sprintf("%q", fmt.Sprintf("%d-%s", f.answer.Sequence, f.answer.ContentID)) {
 			f.conditional++
 			return nil, errUnchanged
 		}
 		f.full++
-		if f.raw != nil {
-			return f.raw, nil
-		}
 		return publictls.Validate(f.answer)
 	}
 	f.a.tls.send = func(_ context.Context, b []byte) error {
