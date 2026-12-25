@@ -1086,7 +1086,8 @@ the first release, and `breaking` raises the minor version before 1.0),
 `scripts/release-bundle.sh VERSION OUTDIR DIGESTS [SOURCES_MD]` (the bundle
 `nuntius-VERSION.tar.gz`: Compose with every own image as
 `${NUNTIUS_<NAME>_IMAGE:-ghcr.io/pklnx/nuntius-<name>:VERSION@sha256:…}` and no
-`build:`) and `scripts/release-notes.sh VERSION LAST DIGESTS LICENCES`.
+`build:`) and `scripts/release-notes.sh VERSION LAST DIGESTS LICENCES` (it
+refuses a 0.x version whose minor release has no text of its own).
 `tools/release-sources` (test 21 in `go test`)
 writes each row's SBOM and source list and the release's `sources.json`
 and `SOURCES.md`. The `template` job of `compose.yml` starts the bundle with the verified
