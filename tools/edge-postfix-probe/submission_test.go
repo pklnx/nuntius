@@ -128,6 +128,7 @@ func (r *receiving) senders(addresses []string) {
 			{"one@example.test", "one@example.test", "missing@other.test", "550 5.1.1 "},
 			// Nothing goes to other servers before 0.3.0: the mail program keeps it.
 			{"one@example.test", "one@example.test", "someone@foreign.test", "450 4.4.1 "},
+			{"one@example.test", "one@example.test", "postmaster", "450 4.4.1 "},
 		} {
 			got := r.talk(r.client, address, login(address, mechanism, c.user, "short", from(c.sender, c.to)...))[0]
 			if !strings.HasPrefix(last(got), c.want) || !strings.HasPrefix(got[len(got)-3], "235 2.7.0 ") {
@@ -165,8 +166,8 @@ func (r *receiving) guarded(addresses []string) {
 		}
 		without := slices.DeleteFunc(login(address, "PLAIN", "", ""), func(s string) bool { return strings.HasPrefix(s, "AUTH") })
 		for _, sender := range []string{"one@example.test", "outside@sender.test"} {
-			for _, to := range []string{"one@example.test", "someone@foreign.test"} {
-				if got = r.talk(r.client, address, append(slices.Clone(without), from(sender, to)...))[0]; !strings.HasPrefix(last(got), "55") {
+			for _, to := range []string{"one@example.test", "someone@foreign.test", "postmaster", `"postmaster"`, "@example.test:postmaster", `"x@y> " <postmaster>`, "postmaster(@y", "double-bounce@mail.example.org"} {
+				if got = r.talk(r.client, address, append(slices.Clone(without), from(sender, to)...))[0]; !strings.HasPrefix(last(got), "5") {
 					r.t.Errorf("%s to %s over %s without a login: %q", sender, to, address, got)
 				}
 			}
