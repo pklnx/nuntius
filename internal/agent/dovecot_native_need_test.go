@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -356,14 +359,48 @@ func (n *native) closeLate(step string, reloads int64) {
 	n.untilNoOld()
 }
 
-// closedByPeer reads the session until the server ends it; false at the
-// connection's deadline.
+// closedByPeer reads the session until the server ends it; false if it does not
+// within testwait.Limit. The wait starts here: the deadline from the login may
+// have passed during a slow restart of the container, and then a read fails
+// without a look at the connection.
 func closedByPeer(s *imapConn) bool {
+	_ = s.c.SetDeadline(time.Now().Add(testwait.Limit(s.t)))
 	for {
 		if _, err := s.r.ReadString('\n'); err != nil {
 			_ = s.c.Close()
-			return errors.Is(err, io.EOF) || errors.Is(err, unix.ECONNRESET)
+			if errors.Is(err, io.EOF) || errors.Is(err, unix.ECONNRESET) {
+				return true
+			}
+			s.t.Logf("the session did not end: %v", err)
+			return false
 		}
+	}
+}
+
+// shortWait makes testwait.Limit short for a wait that must run out.
+type shortWait struct{ testing.TB }
+
+func (shortWait) Deadline() (time.Time, bool) { return time.Now().Add(time.Second), true }
+
+// TestClosedByPeer: a session whose own deadline has passed is still looked at,
+// and one that the server keeps open does not count as closed.
+func TestClosedByPeer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	defer func() { _ = ln.Close() }()
+	for ends, tb := range map[bool]testing.TB{true: t, false: shortWait{t}} {
+		c, err := net.Dial("tcp", ln.Addr().String())
+		must(t, err)
+		server, err := ln.Accept()
+		must(t, err)
+		if ends {
+			must(t, server.Close())
+		}
+		must(t, c.SetDeadline(time.Now().Add(-time.Second)))
+		if got := closedByPeer(&imapConn{tb, c, bufio.NewReader(c)}); got != ends {
+			t.Errorf("the server ended the session: %v, closedByPeer: %v", ends, got)
+		}
+		_ = server.Close()
 	}
 }
 
