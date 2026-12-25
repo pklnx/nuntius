@@ -624,6 +624,8 @@ phase public-first "no TLS without a certificate; the first one loads"
 edge_restart
 phase public "a TLS session survives a renewal, new connections get the new certificate; in the last 72 h only the old session ends"
 phase public-close "anvil restarts in the last 72 h: one container restart, the new certificate, no second one"
+# Tells a slow Docker from an edge that runs but cannot be reached.
+echo "RECORD public-close: edge Dovecot $(docker inspect -f 'ended {{.State.FinishedAt}}, started {{.State.StartedAt}}' "$p-edge")"
 # The login processes serve the certificate from memory; none can read the key.
 if docker exec --user dovenull "$p-edge" sh -c 'cat /var/lib/nuntius/edge-dovecot/sets/*/server.pem' >/dev/null 2>&1; then
 	fail "public: dovenull reads server.pem"
