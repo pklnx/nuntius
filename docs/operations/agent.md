@@ -292,6 +292,53 @@ container is recreated. **If you are not sure, or a command fails, keep every vo
   keeps those of a removed server and does not give them out again. An edge would refuse
   the new ID, because its replica volume keeps the old one.
 
+## Accounts of the host
+
+The containers run under fixed user numbers. A person or program on the host whose
+account has the same number can read what that container can read: mail, keys or the
+database. So give no account of the host, also none from a directory such as LDAP, one of
+these numbers:
+
+| Number | Container | What it could read |
+|---|---|---|
+| 61143 | `store-dovecot`, `edge-dovecot` | all mail, the mail key, the edge's key for the stores |
+| 65532 | the agent, control, the gates, `nuntius-edge` | keys, the database password |
+| 999 | `postgres`, `valkey` | the database: addresses and password hashes |
+| 10025, 2527 | `edge-postfix`, the login processes of `edge-dovecot` | mail that waits, passwords while people log in |
+| 10053, 10055, 10060, 11211, 11333, 1000 | the resolvers and the roles filter and groupware | no mail before 0.3.0 |
+
+61143 and 65532 are outside the numbers that Debian gives to accounts. **999 is not**: it
+is often the first system account that a package creates on the host, and 1000 is
+usually the first person. This command shows such accounts; it should print nothing, or
+only 1000, which is harmless until 0.3.0 sends mail through the virus scanner:
+
+```sh
+getent passwd 61143 65532 999 10025 2527 10053 10055 10060 11211 11333 1000
+```
+
+If 999 belongs to a program on the host, run nothing under that account that you would not
+trust with the database, or keep Nuntius on a server of its own. The numbers 999 and 1000 come
+from the official images of PostgreSQL, Valkey and ClamAV.
+
+## Volumes of an earlier test version
+
+Before 0.2.0 the mail volumes belonged to the number 1000, now they belong to 61143. Nuntius does
+not change old volumes. With them these containers stop at every start and change nothing
+in them; the log says `this volume is from a test version before 0.2.0`:
+
+- `agent`, so no configuration is written;
+- `store-dovecot`, so nobody can read mail, and new mail waits on the edge;
+- `edge-dovecot`, so nobody can log in.
+
+No mail is deleted. Start with new volumes:
+
+1. If you need the mail, copy it with a mail program **before** you update, while the old
+   version still runs.
+2. On every server: `docker compose down --volumes`. **This deletes everything:** all
+   mail, the mail queue, the database with all domains, mailboxes and passwords, and
+   all keys.
+3. Begin at step 1 of "Enrol a server".
+
 ## Restart, full disk, missing control
 
 Mail does not wait for the agent. While it is stopped, cannot write or does not reach

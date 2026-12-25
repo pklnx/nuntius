@@ -184,8 +184,8 @@ on() {
 	local server=$1
 	shift
 	case $server in
-	mail-one) docker compose exec -T -u 1000:1000 store-dovecot "$@" ;;
-	store-two) store2 exec -T -u 1000:1000 store-dovecot "$@" ;;
+	mail-one) docker compose exec -T -u 61143:61143 store-dovecot "$@" ;;
+	store-two) store2 exec -T -u 61143:61143 store-dovecot "$@" ;;
 	esac
 }
 # where <mail>: every "<server> <mailbox>" that holds a mail with that name.

@@ -34,7 +34,7 @@ import (
 const publicName = "mail.example.test"
 
 func writeFile(dir, name string, b []byte) error {
-	return os.WriteFile(filepath.Join(dir, name), b, 0o640) //nolint:gosec // group-readable for the Dovecot and gate users (gid 1000)
+	return os.WriteFile(filepath.Join(dir, name), b, 0o640) //nolint:gosec // group-readable for the Dovecot and gate users (gid 61143)
 }
 
 func keyPEM(k *ecdsa.PrivateKey) ([]byte, error) {
@@ -249,7 +249,7 @@ func leafCheck(ctx context.Context, s settings) error {
 // s1.store.nuntius.internal, three edge-Dovecot client leaves and three
 // store gate bundles whose store-client lists revoke none (1), leaf 1 (2)
 // and leaves 1 and 2 (3). The leaves and the service anchor are readable
-// by group 1000 (Dovecot); bundles and keys of the gates stay 0600.
+// by group 61143 (Dovecot); bundles and keys of the gates stay 0600.
 func writeGatePKI(dir string) error {
 	now := time.Now()
 	anchors := map[pki.AnchorName]*pki.Anchor{}

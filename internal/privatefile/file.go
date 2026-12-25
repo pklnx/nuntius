@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/pklnx/nuntius/internal/vmail"
 )
 
 // ErrRefused is a sanitized file, permission or durability failure.
@@ -38,11 +40,11 @@ type Dir struct {
 func Open(path string) (*Dir, error) { return open(path, 0o700, -1) }
 
 // OpenDovecot pins the separately approved Dovecot output directory: owner uid,
-// group1000 and exactly0750. It never relaxes private journal/gate directories.
-func OpenDovecot(path string) (*Dir, error) { return open(path, 0o750, 1000) }
+// group vmail and exactly 0750. It never relaxes private journal/gate directories.
+func OpenDovecot(path string) (*Dir, error) { return open(path, 0o750, vmail.ID) }
 
 // OpenGroup is OpenDovecot with an explicit service group. Production callers
-// pass 1000; tests pass a group the test process owns. The mode stays 0750.
+// pass vmail.ID; tests pass a group the test process owns. The mode stays 0750.
 func OpenGroup(path string, group int) (*Dir, error) {
 	if group < 0 {
 		return nil, ErrRefused

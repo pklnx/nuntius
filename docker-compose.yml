@@ -260,9 +260,9 @@ services:
     image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
     build: .
     user: "65532:65532"
-    # 1000: the files for both Dovecots and the store's doveadm socket;
+    # 61143: the files for both Dovecots and the store's doveadm socket;
     # 2528: the edge's doveadm socket.
-    group_add: ["1000", "2528"]
+    group_add: ["61143", "2528"]
     read_only: true
     # The peak with 20,000 mailboxes is 57 MB (scripts/agent-resource-test.sh).
     mem_limit: 96m
@@ -540,7 +540,7 @@ services:
     # Dovecot's privilege split (pklnx/nuntius#49; edge-service.md,
     # "Privileges"): a root master with exactly these five capabilities
     # starts the login processes as dovenull (2527), chrooted, and the rest
-    # as vmail (1000); only the auth workers get the auth socket's group 2526
+    # as vmail (61143); only the auth workers get the auth socket's group 2526
     # (dovecot.conf), so there is no group_add. nuntius-dovecot-start refuses
     # any other user, capability set, mount or listen address, and the
     # command must stay. Read-only root and read-only mounts: root without
@@ -665,7 +665,7 @@ services:
     build:
       context: images
       dockerfile: dovecot/Dockerfile
-    user: "1000:1000"
+    user: "61143:61143"
     # Makes the per-start token S and starts Dovecot; the command must stay
     # (pklnx/nuntius#44).
     command: ["/usr/local/bin/nuntius-dovecot-start", "store"]
@@ -1091,7 +1091,7 @@ volumes:
     driver_opts:
       type: tmpfs
       device: tmpfs
-      o: nosuid,nodev,noexec,size=1m,uid=1000,gid=1000,mode=0750
+      o: nosuid,nodev,noexec,size=1m,uid=61143,gid=61143,mode=0750
   store-mail:
   store-index:
   store-dovecot:

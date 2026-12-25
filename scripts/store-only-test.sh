@@ -174,9 +174,9 @@ until_ok 120 "a mailbox on the first server works too" delivered carol first || 
 # files: the mail files of bob and how many of them are not encrypted.
 files='find /srv/vmail -path "*/bob/Maildir/*" -type f \( -path "*/new/*" -o -path "*/cur/*" \) | {
 	n=0 plain=0; while read -r f; do n=$((n + 1)); head -c 7 "$f" | grep -q CRYPTED || plain=$((plain + 1)); done; echo "$n $plain"; }'
-got=$(store2 exec -T -u 1000:1000 store-dovecot sh -c "$files")
+got=$(store2 exec -T -u 61143:61143 store-dovecot sh -c "$files")
 [[ $got =~ ^[1-9][0-9]*\ 0$ ]] && pass "the mail is encrypted on the store server" || fail "bob's files on the store server and the plain ones: $got"
-got=$(docker compose exec -T -u 1000:1000 store-dovecot sh -c "$files")
+got=$(docker compose exec -T -u 61143:61143 store-dovecot sh -c "$files")
 [ "$got" = "0 0" ] && pass "the first server's store does not have it" || fail "bob's files on the first server: $got"
 
 echo "---- 28: control is away"

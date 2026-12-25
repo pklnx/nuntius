@@ -2,7 +2,7 @@
 # The agent's Dovecot apply against real edge and store Dovecots
 # (pklnx/nuntius#40). Each phase runs TestDovecotApplyNative
 # (internal/agent/dovecot_native_test.go) as a new agent, as the agent runs:
-# uid 65532 with groups 1000 and 2528, no capabilities, read-only root, the
+# uid 65532 with groups 61143 and 2528, no capabilities, read-only root, the
 # role volumes read-write and the doveadm API sockets read-only. Between
 # phases this script starts, restarts and signals the Dovecots.
 #
@@ -202,7 +202,7 @@ new_network() {
 agent_create() {
 	docker rm -f "$p-$1" >/dev/null 2>&1 || :
 	docker create --name "$p-$1" --init --pull never --network "$p-edge" --ip "$3" --user 65532:65532 \
-		--group-add 1000 --group-add 2528 --cap-drop ALL \
+		--group-add 61143 --group-add 2528 --cap-drop ALL \
 		--security-opt no-new-privileges:true --read-only --tmpfs /tmp:rw,size=16m -v "$p-bin:/probe:ro" \
 		-v "$p-state:/state" -v "$p-edge-dovecot:/var/lib/nuntius/edge-dovecot" \
 		-v "$p-store-dovecot:/var/lib/nuntius/store-dovecot" \
@@ -331,7 +331,7 @@ store_create() {
 	while IFS= read -r x; do args+=("$x"); done < <(runtime "$store_svc")
 	while IFS= read -r x; do cmd+=("$x"); done < <(jq -r '.command[]' <<<"$store_svc")
 	docker create --name "$p-store" --pull never --network "$p-store" --ip "$store_ip" "${args[@]}" \
-		--tmpfs /srv/vmail:uid=1000,gid=1000,mode=0750,size=16m --tmpfs /var/lib/dovecot:uid=1000,gid=1000,mode=0750,size=16m \
+		--tmpfs /srv/vmail:uid=61143,gid=61143,mode=0750,size=16m --tmpfs /var/lib/dovecot:uid=61143,gid=61143,mode=0750,size=16m \
 		--mount "type=volume,src=$p-store-conf,dst=/etc/dovecot/dovecot.conf,volume-subpath=dovecot.conf,readonly" \
 		--mount "type=volume,src=$p-store-conf,dst=/etc/dovecot/nuntius-listen.conf,volume-subpath=nuntius-listen.conf,readonly" \
 		-v "$p-store-dovecot:/var/lib/nuntius/store-dovecot:ro" -v "$p-store-api:/run/nuntius/dovecot-api" \
@@ -533,14 +533,14 @@ done
 own bin 0:0 0755
 own state 65532:65532 0700
 own edge-conf 0:0 0755
-own edge-vmail 1000:1000 0750
-own edge-lmtp-temp 1000:1000 0700
+own edge-vmail 61143:61143 0750
+own edge-lmtp-temp 61143:61143 0700
 own edge-auth 65532:2526 0750
 own edge-replica 65532:65532 0700
 own edge-maps 65532:2525 0750
 own edge-status 65532:65532 0700
 own store-conf 0:0 0755
-for r in edge store; do own "$r-dovecot" 65532:1000 0750; done
+for r in edge store; do own "$r-dovecot" 65532:61143 0750; done
 containers+=("$p-init")
 docker create --name "$p-init" --pull never --network none -v "$p-bin:/probe" "$dimg" >/dev/null
 docker cp -q "$tmp/agent.test" "$p-init:/probe/agent.test"

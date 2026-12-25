@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/pklnx/nuntius/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/vmail"
 )
 
 // ErrRefused is an unsafe or unexpected volume state, or a failed write. The
@@ -25,11 +26,11 @@ func refused(what string, err error) error {
 // previous set and at most one in progress (plan, design 2).
 const MaxSets = 3
 
-// fileMode is the mode of every file Dovecot reads (owner agent, group 1000).
+// fileMode is the mode of every file Dovecot reads (owner agent, group vmail).
 const fileMode fs.FileMode = 0o440
 
 // Volume is one role's Dovecot output volume, opened by the agent (owner
-// 65532, group 1000, directory 0750).
+// 65532, group vmail, directory 0750).
 type Volume struct {
 	dir  *privatefile.Dir
 	role Role
@@ -53,8 +54,8 @@ func setEntries(r Role) []string {
 	return n
 }
 
-// Open opens the role's volume with the production group 1000.
-func Open(path string, r Role) (*Volume, error) { return open(path, r, 1000) }
+// Open opens the role's volume with the production group, vmail.
+func Open(path string, r Role) (*Volume, error) { return open(path, r, vmail.ID) }
 
 func open(path string, r Role, group int) (*Volume, error) {
 	if r != Edge && r != Store {

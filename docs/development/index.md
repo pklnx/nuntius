@@ -72,9 +72,9 @@ database test creates a database of its own, `nuntius_test_<hex>`, and drops
 it when it ends (`internal/store/storetest`). Without `TEST_DATABASE_URL`
 the database tests skip, except in CI (`CI` set): there they fail, so CI
 never passes with them skipped. The tests of `internal/agent` that write a
-Dovecot volume need group 1000 and follow the same rule: without it they
+Dovecot volume need group 61143 and follow the same rule: without it they
 skip, in CI they fail. The CI job `test` adds the group with `setpriv`; in a
-container use `--group-add 1000`. It also puts the tests' temporary files on
+container use `--group-add 61143`. It also puts the tests' temporary files on
 a 2 GiB tmpfs (`TMPDIR`), because the agent tests fsync a lot, and Go's build
 files on the disk (`GOTMPDIR`; the test binaries run without it, because
 `t.TempDir` prefers it to `TMPDIR`). So a test must not need a real disk under
@@ -663,7 +663,7 @@ release (#5):
 | `ghcr.io/pklnx/nuntius-unbound` | [`images/unbound/Dockerfile`](../../images/unbound/Dockerfile) | 10053, no capabilities | `unbound-control status` |
 | `ghcr.io/pklnx/nuntius-olefy` | [`images/olefy/Dockerfile`](../../images/olefy/Dockerfile) | 10055, no capabilities | olefy's `PING` answered by `PONG` |
 | `ghcr.io/pklnx/nuntius-sogo` | [`images/sogo/Dockerfile`](../../images/sogo/Dockerfile) | 10060, no capabilities | `GET /SOGo/` answered by an HTTP status line |
-| `ghcr.io/pklnx/nuntius-dovecot` (edge and store Dovecot, `edge-addresses`; pklnx/nuntius#38) | [`images/dovecot/Dockerfile`](../../images/dovecot/Dockerfile) | 1000:1000, no setuid or setgid file; edge Dovecot runs `nuntius-dovecot-start edge` as 0:0 with five capabilities (pklnx/nuntius#49) | IMAP `* OK ` and LMTP `220 ` greetings |
+| `ghcr.io/pklnx/nuntius-dovecot` (edge and store Dovecot, `edge-addresses`; pklnx/nuntius#38) | [`images/dovecot/Dockerfile`](../../images/dovecot/Dockerfile) | 61143:61143, no setuid or setgid file; edge Dovecot runs `nuntius-dovecot-start edge` as 0:0 with five capabilities (pklnx/nuntius#49) | IMAP `* OK ` and LMTP `220 ` greetings |
 
 Each Debian-based image lists its installed packages in
 `/usr/share/nuntius/packages.txt`; the Nuntius image has none, because it is

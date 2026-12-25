@@ -3,7 +3,7 @@
 # (pklnx/nuntius#39, part 3 of #2; plan of #2, revision 2, part 3). The probe
 # (tools/dovecot-primitives-probe, the agent's internal/dovecotset and
 # internal/dovecotapi) writes material sets and nuntius.conf into the agent's
-# volumes as uid 65532 with group 1000, and talks to the doveadm HTTP API on
+# volumes as uid 65532 with group 61143, and talks to the doveadm HTTP API on
 # the agent-only Unix socket of an edge and a store Dovecot:
 #
 #   - doveconf -n with the agent's nuntius.conf adds no filter or other block
@@ -105,26 +105,26 @@ new_network() {
 	return 1
 }
 
-# probe <role> <args…>: the probe as the agent runs: uid 65532, group 1000
+# probe <role> <args…>: the probe as the agent runs: uid 65532, group 61143
 # added, no capabilities, read-only root; the role's material volume RW and
 # its API socket volume RO.
 probe() {
 	local role=$1
 	shift
-	docker run --rm --pull never --network "$p-net" --user 65532:65532 --group-add 1000 --cap-drop ALL \
+	docker run --rm --pull never --network "$p-net" --user 65532:65532 --group-add 61143 --cap-drop ALL \
 		--security-opt no-new-privileges:true --read-only -v "$p-bin:/probe:ro" \
 		-v "$p-$role-dovecot:/var/lib/nuntius/$role-dovecot" -v "$p-$role-api:/run/nuntius/dovecot-api:ro" \
 		--entrypoint /probe/dovecot-primitives-probe "$gimg" -role "$role" -dir "/var/lib/nuntius/$role-dovecot" "$@"
 }
 
-# dovecot_create <role> <ip>: uid 1000, no capabilities, read-only root,
+# dovecot_create <role> <ip>: uid 61143, no capabilities, read-only root,
 # started through the fixture's nuntius-dovecot-start (per-start token).
 dovecot_create() {
 	local mail=()
-	[ "$1" != store ] || mail=(--tmpfs /srv/vmail:uid=1000,gid=1000,mode=0750,size=16m)
-	docker create --name "$p-$1" --pull never --network "$p-net" --ip "$2" --user 1000:1000 \
+	[ "$1" != store ] || mail=(--tmpfs /srv/vmail:uid=61143,gid=61143,mode=0750,size=16m)
+	docker create --name "$p-$1" --pull never --network "$p-net" --ip "$2" --user 61143:61143 \
 		--cap-drop ALL --security-opt no-new-privileges:true --read-only --memory 256m --pids-limit 128 \
-		--tmpfs /run/dovecot:uid=1000,gid=1000,mode=0700,size=32m --tmpfs /tmp:uid=1000,gid=1000,mode=0700,size=16m \
+		--tmpfs /run/dovecot:uid=61143,gid=61143,mode=0700,size=32m --tmpfs /tmp:uid=61143,gid=61143,mode=0700,size=16m \
 		${mail[@]+"${mail[@]}"} -v "$p-$1-static:/etc/dovecot:ro" -v "$p-$1-dovecot:/var/lib/nuntius/$1-dovecot:ro" \
 		-v "$p-$1-api:/run/nuntius/dovecot-api" "$dimg" sh /etc/dovecot/nuntius-dovecot-start >/dev/null
 	containers+=("$p-$1")
@@ -210,8 +210,8 @@ for v in bin edge-static store-static edge-dovecot store-dovecot edge-api store-
 own bin 0:0 0755
 for r in edge store; do
 	own "$r-static" 0:0 0755
-	own "$r-dovecot" 65532:1000 0750
-	own "$r-api" 1000:1000 0750
+	own "$r-dovecot" 65532:61143 0750
+	own "$r-api" 61143:61143 0750
 done
 containers+=("$p-init")
 docker create --name "$p-init" --pull never --network none -v "$p-bin:/probe" "$dimg" >/dev/null

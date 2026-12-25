@@ -3,11 +3,14 @@ package agent
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/pklnx/nuntius/internal/agentprotocol"
 	"github.com/pklnx/nuntius/internal/join"
@@ -265,6 +268,32 @@ func (c Config) checkPlaces() error {
 	}
 	if c.TokenFile != "" && !validPath(c.TokenFile) {
 		return ErrConfig
+	}
+	return nil
+}
+
+// oldVmail is the group of the Dovecot volumes in test versions before 0.2.0.
+const oldVmail = 1000
+
+// ErrOldVolume is a Dovecot volume of a test version before 0.2.0. The agent
+// stops before it changes anything; there is no migration.
+var ErrOldVolume = errors.New("this volume is from a test version before 0.2.0 and cannot be used: see \"Volumes of an earlier test version\" in docs/operations/agent.md")
+
+// checkOldVolumes names such a volume at the start. Otherwise the agent would
+// stop only at its first write, with the message of a damaged journal.
+func (c Config) checkOldVolumes() error {
+	return c.checkVolumeGroup(oldVmail)
+}
+
+func (c Config) checkVolumeGroup(old uint32) error {
+	for _, v := range []Volume{EdgeDovecot, StoreDovecot} {
+		info, e := os.Lstat(c.Volumes[v])
+		if e != nil {
+			continue // Not mounted, or judged where it is opened.
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Gid == old {
+			return fmt.Errorf("volume %s has group %d: %w", v, old, ErrOldVolume)
+		}
 	}
 	return nil
 }

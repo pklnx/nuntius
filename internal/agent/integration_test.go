@@ -33,6 +33,7 @@ import (
 	"github.com/pklnx/nuntius/internal/store"
 	"github.com/pklnx/nuntius/internal/store/storetest"
 	"github.com/pklnx/nuntius/internal/testwait"
+	"github.com/pklnx/nuntius/internal/vmail"
 )
 
 func must(t testing.TB, e error) {
@@ -53,7 +54,7 @@ func configFixture(t testing.TB, roles []string) Config {
 		p := ownDir(t)
 		if v == EdgeDovecot || v == StoreDovecot {
 			needDovecotGroup(t)
-			must(t, os.Chown(p, -1, 1000))
+			must(t, os.Chown(p, -1, vmail.ID))
 			must(t, os.Chmod(p, 0750))
 		}
 		c.Volumes[v] = p

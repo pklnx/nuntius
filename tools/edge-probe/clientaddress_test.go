@@ -51,13 +51,13 @@ func TestEdgeDovecotClientAddress(t *testing.T) {
 	must(t, "network", "create", "--internal", "--subnet", "172.30.1.0/24", network)
 	t.Cleanup(func() { _, _ = docker(t, "network", "rm", network) })
 	agent, pki := newVolume(t, "agent"), newTestPKI(t)
-	initVolume(t, agent, "65532:1000", "0750", map[string]fixtureFile{
-		"ca.pem":     {pki.ca, "0640", "65532:1000"},
-		"client.crt": {pki.clientCert, "0640", "65532:1000"},
-		"client.key": {pki.clientKey, "0640", "65532:1000"},
-		"server.pem": {publictlsfixture.BundleAt(t, publictlsfixture.Key(t), []string{"mail.example.test"}, 0, time.Now()), "0640", "65532:1000"},
+	initVolume(t, agent, "65532:61143", "0750", map[string]fixtureFile{
+		"ca.pem":     {pki.ca, "0640", "65532:61143"},
+		"client.crt": {pki.clientCert, "0640", "65532:61143"},
+		"client.key": {pki.clientKey, "0640", "65532:61143"},
+		"server.pem": {publictlsfixture.BundleAt(t, publictlsfixture.Key(t), []string{"mail.example.test"}, 0, time.Now()), "0640", "65532:61143"},
 		"nuntius.conf": {[]byte("ssl_client_ca_file = /var/lib/nuntius/edge-dovecot/ca.pem\nssl_client_cert_file = /var/lib/nuntius/edge-dovecot/client.crt\nssl_client_key_file = /var/lib/nuntius/edge-dovecot/client.key\n" +
-			"ssl_server_cert_file = /var/lib/nuntius/edge-dovecot/server.pem\nssl_server_key_file = /var/lib/nuntius/edge-dovecot/server.pem\n"), "0640", "65532:1000"},
+			"ssl_server_cert_file = /var/lib/nuntius/edge-dovecot/server.pem\nssl_server_key_file = /var/lib/nuntius/edge-dovecot/server.pem\n"), "0640", "65532:61143"},
 	})
 	production := productionFile(t, "dovecot.conf")
 	for _, c := range []struct{ name, ip, more string }{

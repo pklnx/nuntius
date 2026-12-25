@@ -91,7 +91,7 @@ for the agent's authenticated replica delivery. All records are synthetic.
   read-only and `lo` the only interface, in edge Dovecot the process table
   of pklnx/nuntius#49 (root only tini, the master, `config` and
   `doveadm-server` with exactly the five capabilities, everything else
-  without; login processes 2527:2527 [2527]; anvil 1000; group 2526 only on
+  without; login processes 2527:2527 [2527]; anvil 61143; group 2526 only on
   the auth workers; `scripts/compose-edge-test.sh`, test 22).
 - `-mode identities [-user U] [-agent-dir D] [-api-socket S -api-key K]`
   runs as root inside edge Dovecot, checks the same process table and
@@ -150,7 +150,7 @@ checkout. The tests of the production `dovecot.conf` start it as Compose
 does since pklnx/nuntius#49 (`runtime_test.go`: 0:0 with CHOWN KILL SETGID
 SETUID SYS_CHROOT, read-only with the two tmpfs, `edge-vmail` and the auth
 directory read-only, `nuntius-dovecot-start edge`). The adapter and soak
-tests run a rootless fixture configuration as 1000 with only the auth
+tests run a rootless fixture configuration as 61143 with only the auth
 socket's group (2526, or the test's own group against the fake peer),
 read-only, `network=none`, without capabilities. The Lua script is always
 `deploy/edge/dovecot/nuntius.lua`; fixture-only suffixes wrap its functions

@@ -18,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/pklnx/nuntius/internal/vmail"
 )
 
 // Edge Dovecot's privilege split (pklnx/nuntius#49; edge-service.md,
@@ -26,7 +28,7 @@ import (
 const (
 	rootCaps   = "00000000000400e1" // CHOWN KILL SETGID SETUID SYS_CHROOT
 	noCaps     = "0000000000000000"
-	vmailUID   = 1000
+	vmailUID   = vmail.ID
 	loginUID   = 2527 // dovenull
 	authGroup  = 2526 // nuntius-edge-auth
 	apiGroup   = 2528 // nuntius-dovecot-api

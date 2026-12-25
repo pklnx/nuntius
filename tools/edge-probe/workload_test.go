@@ -47,7 +47,7 @@ func TestDovecotWorkload(t *testing.T) {
 		go func() {
 			// As vmail: the auth flood uses Dovecot's auth-client socket, which
 			// the container's root (no DAC_OVERRIDE) cannot open.
-			out, code := docker(t, append([]string{"exec", "-u", "1000:1000", p.name, "/probe"}, args...)...)
+			out, code := docker(t, append([]string{"exec", "-u", "61143:61143", p.name, "/probe"}, args...)...)
 			c <- result{out, code}
 		}()
 		return c

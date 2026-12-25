@@ -12,7 +12,7 @@
 #     agent-* volumes nobody else; what it writes read-only everywhere else; the
 #     status volumes read-only here; and nothing else, above all not the KEK,
 #     the control gate's key, the mail or the database. Its runtime (uid,
-#     groups 1000 and 2528, read-only, no capability, 96 MiB without swap, one
+#     groups 61143 and 2528, read-only, no capability, 96 MiB without swap, one
 #     CPU, pids 64, GOMEMLIMIT, GOMAXPROCS). It and both Dovecots restart after
 #     a crash. Edge Dovecot's limits and login_proxy_timeout, on which the
 #     agent's bounds rest. It has not restarted.
@@ -22,8 +22,8 @@ agent_unenrolled() {
 	local c v got want mounts=() names=() log
 	c=$(container agent)
 	want=$'agent-identity 65532:65532 700\nagent-journal 65532:65532 700\nagent-staging 65532:65532 700\nagent-token 65532:65532 700
-edge-acme 65532:65532 700\nedge-dovecot 65532:1000 750\nedge-gate-pki 65532:65532 700\nedge-replica 65532:65532 700\npostfix-config 65532:65532 700
-store-dovecot 65532:1000 750\nstore-gate-pki 65532:65532 700'
+edge-acme 65532:65532 700\nedge-dovecot 65532:61143 750\nedge-gate-pki 65532:65532 700\nedge-replica 65532:65532 700\npostfix-config 65532:65532 700
+store-dovecot 65532:61143 750\nstore-gate-pki 65532:65532 700'
 	for v in $(cut -d ' ' -f 1 <<<"$want"); do
 		# nocopy: the helper's image must not give an empty volume its owner.
 		mounts+=(--mount "type=volume,src=${project}_$v,dst=/v/$v,readonly,volume-nocopy")
@@ -40,7 +40,7 @@ store-dovecot 65532:1000 750\nstore-gate-pki 65532:65532 700'
 	else
 		fail "test 12: the agent's log without a name: $(tr '\n' ' ' <<<"$log" | cut -c1-600)"
 	fi
-	got=$(helper --network none --user 65532:1000 --entrypoint bash "${mounts[@]}" "$helper_image" \
+	got=$(helper --network none --user 65532:61143 --entrypoint bash "${mounts[@]}" "$helper_image" \
 		-c 'cd /v && find edge-* store-* postfix-config agent-token -mindepth 1' 2>&1 || true)
 	[ -z "$got" ] && pass "test 12: the waiting agent has written nothing for the roles" || fail "test 12: files before the enrolment: $(xargs <<<"$got")"
 	edge_unjoined && pass "test 12: the test bootstrap accepts a server that is not enrolled" || fail "test 12: the test bootstrap refuses a server that is not enrolled"
@@ -84,7 +84,7 @@ agent_checks() {
 	got=$(docker inspect "$c" | jq -c '.[0] | [.Config.User, (.HostConfig.GroupAdd | sort), .HostConfig.ReadonlyRootfs, .HostConfig.CapAdd,
 		.HostConfig.Memory, .HostConfig.MemorySwap, .HostConfig.NanoCpus, .HostConfig.PidsLimit, (.HostConfig.PortBindings | length),
 		([.Config.Env[] | select(startswith("PATH=") or startswith("SSL_CERT_FILE=") | not)] | sort)]')
-	want='["65532:65532",["1000","2528"],true,null,100663296,100663296,1000000000,64,0,["GOMAXPROCS=1","GOMEMLIMIT=24MiB"]]'
+	want='["65532:65532",["61143","2528"],true,null,100663296,100663296,1000000000,64,0,["GOMAXPROCS=1","GOMEMLIMIT=24MiB"]]'
 	[ "$got" = "$want" ] && pass "test 24: the agent's runtime $got" || fail "test 24: the agent's runtime $got, want $want"
 	for s in agent edge-dovecot store-dovecot; do
 		got=$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$(container "$s")")

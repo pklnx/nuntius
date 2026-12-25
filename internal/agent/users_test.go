@@ -31,7 +31,7 @@ func TestAgentUsersStreaming(t *testing.T) {
 			size := 0
 			for i := range users {
 				users[i] = desiredstate.User{ID: int64(i + 1), Address: fmt.Sprintf("%064d@%s.test", i, strings.Repeat("a", 59)+"."+strings.Repeat("b", 59)+"."+strings.Repeat("c", 59)), Quota: int64(i) * 1024}
-				n, e := fmt.Fprintf(expected, "%s::1000:1000::::userdb_quota_storage_size=%d\n", users[i].Address, users[i].Quota)
+				n, e := fmt.Fprintf(expected, "%s::61143:61143::::userdb_quota_storage_size=%d\n", users[i].Address, users[i].Quota)
 				must(t, e)
 				size += n
 			}

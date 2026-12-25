@@ -169,7 +169,7 @@ setup() {
 			-v "$p-$g-status:/var/lib/nuntius/gate-status" "$gimg" >/dev/null
 		docker rm "$p-init" >/dev/null
 	done
-	for v in state edge-agent store-agent sink-agent; do own "$v" 65532:1000 0750; done
+	for v in state edge-agent store-agent sink-agent; do own "$v" 65532:61143 0750; done
 	own bin 0:0 0755
 	for v in edge-static store-static sink-static; do own "$v" 0:0 0755; done
 	docker create --name "$p-init" --pull never --network none -v "$p-bin:/probe" "$dimg" >/dev/null
@@ -178,12 +178,12 @@ setup() {
 	unlink "$tmp/dovecot-reload-probe"
 
 	# Synthetic PKI, password, API key.
-	probe_run --network none --user 65532:1000 -v "$p-state:/state" "$gimg" -mode pki -dir /state
+	probe_run --network none --user 65532:61143 -v "$p-state:/state" "$gimg" -mode pki -dir /state
 	password=$(rand_hex)
 	master_password=$(rand_hex)
 	api_key=$(rand_hex)
-	printf '%s\n' "$password" | put "$p-state" password 65532:1000 0400
-	printf '%s\n' "$api_key" | put "$p-state" api.key 65532:1000 0400
+	printf '%s\n' "$password" | put "$p-state" password 65532:61143 0400
+	printf '%s\n' "$api_key" | put "$p-state" api.key 65532:61143 0400
 	# Edge hashes cost about as much as a real verification does, so a
 	# login burst queues work for the auth-workers; the store's are cheap.
 	edge_hash=$(docker run --rm --pull never --network none --entrypoint doveadm "$dimg" -O pw -s SHA512-CRYPT -r 50000 -p "$password")
@@ -210,8 +210,8 @@ setup() {
 	users_file=$(for u in "${store_users[@]}" "${sink_users[@]}"; do printf '%s:%s::::::\n' "$u" "$store_hash"; done)
 	master_file=$(printf 'nuntius-proxy:%s::::::\nnuntius-probe:%s::::::\n' "$master_hash" "$master_hash")
 	for r in store sink; do
-		printf '%s\n' "$users_file" | put "$p-$r-agent" users 65532:1000 0440
-		printf '%s\n' "$master_file" | put "$p-$r-agent" master 65532:1000 0440
+		printf '%s\n' "$users_file" | put "$p-$r-agent" users 65532:61143 0440
+		printf '%s\n' "$master_file" | put "$p-$r-agent" master 65532:61143 0440
 	done
 	put "$p-edge-static" nuntius-dovecot-start 0:0 0555 <"$fixture/nuntius-dovecot-start"
 	for r in store sink; do put "$p-$r-static" nuntius-dovecot-start 0:0 0555 <"$fixture/nuntius-dovecot-start"; done
@@ -312,7 +312,7 @@ gate_applied() {
 # material set (client.pem and public.pem hold certificate and key).
 new_edge_set() {
 	edge_set=$((edge_set + 1))
-	helper --user 65532:1000 -v "$p-state:/state:ro" -v "$p-edge-agent:/v" --entrypoint sh "$dimg" -c '
+	helper --user 65532:61143 -v "$p-state:/state:ro" -v "$p-edge-agent:/v" --entrypoint sh "$dimg" -c '
 		set -e
 		umask 027
 		d=/v/sets/$1
@@ -338,11 +338,11 @@ write_edge_conf() {
 	printf '%s\n' "ssl_client_cert_file = $d/$set/client.pem" "ssl_client_key_file = $d/$set/client.pem" \
 		"ssl_client_ca_file = $d/$set/trust.pem" "ssl_server_cert_file = $d/$set/public.pem" \
 		"ssl_server_key_file = $d/$set/public.pem" "doveadm_api_key = $api_key" \
-		"login_greeting = Nuntius ready $edge_t $token" | put "$p-edge-agent" nuntius.conf 65532:1000 0440
+		"login_greeting = Nuntius ready $edge_t $token" | put "$p-edge-agent" nuntius.conf 65532:61143 0440
 }
 write_store_conf() {
 	printf '%s\n' "doveadm_api_key = $api_key" "login_greeting = Nuntius ready $2 %{env:NUNTIUS_START}" |
-		put "$p-$1-agent" nuntius.conf 65532:1000 0440
+		put "$p-$1-agent" nuntius.conf 65532:61143 0440
 }
 # dovecot_static <yes|no>: the static dovecot.conf with shutdown_clients.
 dovecot_static() {
@@ -353,7 +353,7 @@ dovecot_static() {
 		"$fixture/store.conf" | put "$p-sink-static" dovecot.conf 0:0 0444
 }
 # dovecot_create <role> <prefix> <ip> <memory> <pids>: production limits
-# (plan, step 1): cpus 2, no capabilities but SYS_CHROOT, uid 1000,
+# (plan, step 1): cpus 2, no capabilities but SYS_CHROOT, uid 61143,
 # read-only root, no swap; started through nuntius-dovecot-start.
 dovecot_create() {
 	local role=$1 dir=store-dovecot x
@@ -364,10 +364,10 @@ dovecot_create() {
 		# The template's socket buffers (x-client-sockets).
 		while IFS= read -r x; do mail+=(--sysctl "$x"); done < <(sed -nE 's/^  (net\.ipv4\.tcp_[rw]mem): (.*)$/\1=\2/p' docker-compose.yml)
 	fi
-	docker create --name "$p-$role" --pull never --network "$p-$role" --ip "$3" --user 1000:1000 \
+	docker create --name "$p-$role" --pull never --network "$p-$role" --ip "$3" --user 61143:61143 \
 		--cap-drop ALL --cap-add SYS_CHROOT --security-opt no-new-privileges:true --read-only \
 		--memory "$4" --memory-swap "$4" --pids-limit "$5" --cpus 2 \
-		--tmpfs /run/dovecot:uid=1000,gid=1000,mode=0700,size="$base_dir_size" --tmpfs /tmp:uid=1000,gid=1000,mode=0700,size=16m \
+		--tmpfs /run/dovecot:uid=61143,gid=61143,mode=0700,size="$base_dir_size" --tmpfs /tmp:uid=61143,gid=61143,mode=0700,size=16m \
 		-v "$p-$role-static:/etc/dovecot:ro" -v "$p-$role-agent:/var/lib/nuntius/$dir:ro" "${mail[@]}" \
 		"$dimg" sh /etc/dovecot/nuntius-dovecot-start >/dev/null
 	containers+=("$p-$role")
@@ -1102,7 +1102,7 @@ m2_recover() {
 # leaf_ctl <leaf> <refused|accepted>: one handshake with a client leaf at
 # the store gate, as the gate's positive control.
 leaf_ctl() {
-	probe_run --network "$p-mesh" --user 65532:1000 -v "$p-state:/state:ro" "$gimg" -mode leaf \
+	probe_run --network "$p-mesh" --user 65532:61143 -v "$p-state:/state:ro" "$gimg" -mode leaf \
 		-cert "/state/$1.pem" -key "/state/$1.key" -ca /state/service-ca.pem -address "$store_gate_mesh:7143" -expect "$2"
 }
 newlogin() { ctl "$(cmd --argjson u "$(uj "$1" "$2" "$2")" --arg n "${3:-}" '{cmd:"newconn",proto:"imap",users:$u,name:$n}')"; }
@@ -1229,7 +1229,7 @@ put_users() {
 	local h
 	h=$(docker run --rm --pull never --network none --entrypoint doveadm "$dimg" -O pw -s SSHA256 -p "$1")
 	{ printf '%s\n' "$users_file" | grep -v '^s063@'; printf 's063@example.org:%s::::::\n' "$h"; } |
-		helper -i --user 65532:1000 -v "$p-store-agent:/v" --entrypoint sh "$dimg" -c \
+		helper -i --user 65532:61143 -v "$p-store-agent:/v" --entrypoint sh "$dimg" -c \
 			'umask 077; cat >/v/users.tmp && chmod 0440 /v/users.tmp && touch -d "@$1" /v/users.tmp && mv -f /v/users.tmp /v/users' _ "$2"
 }
 login_as() { ctl "$(cmd --arg u "$1" --arg pw "$2" '{cmd:"login",users:[$u],password:$pw}')" | jq -r .result; }
@@ -1264,7 +1264,7 @@ m3d() {
 	m2=$(rand_hex)
 	local mh
 	mh=$(docker run --rm --pull never --network none --entrypoint doveadm "$dimg" -O pw -s SSHA256 -p "$m2")
-	printf 'nuntius-proxy:%s::::::\nnuntius-probe:%s::::::\n' "$master_hash" "$mh" | put "$p-store-agent" master 65532:1000 0440
+	printf 'nuntius-proxy:%s::::::\nnuntius-probe:%s::::::\n' "$master_hash" "$mh" | put "$p-store-agent" master 65532:61143 0440
 	if login_poll 's000@example.org*nuntius-probe' "$m2"; then
 		pass "M3d: new master password used without a reload (after $login_s s)"
 	else

@@ -36,7 +36,7 @@ func doveconf(t *testing.T, nuntiusConf string, args ...string) string {
 		}
 	}
 	run := []string{"run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777",
-		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "128m", "--pids-limit", "32", "--user", "1000:1000", "--group-add", strconv.Itoa(os.Getgid()), "-e", "NUNTIUS_DOVECOT_LISTEN=127.0.0.1",
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "128m", "--pids-limit", "32", "--user", "61143:61143", "--group-add", strconv.Itoa(os.Getgid()), "-e", "NUNTIUS_DOVECOT_LISTEN=127.0.0.1",
 		"-v", etc + ":/etc/dovecot:ro", "-v", agent + ":/var/lib/nuntius/edge-dovecot:ro", "--entrypoint", "doveconf", image}
 	out, code := docker(t, append(run, args...)...)
 	if code != 0 {

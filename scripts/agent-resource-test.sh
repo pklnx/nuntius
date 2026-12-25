@@ -115,7 +115,7 @@ create_agent() {
  [ "$phase" != refusal ] || edge_gate_mode=ro
  agent="$agent_prefix-worker-$phase"
 docker create --name "$agent" --pull never --network "${AGENT_PROJECT}_control-private" --ip "$agent_control" \
- --user 65532:65532 --group-add 1000 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
+ --user 65532:65532 --group-add 61143 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
  --entrypoint /agent-native-supervisor --env NUNTIUS_AGENT_NATIVE=1 --env AGENT_NATIVE_PHASE="$phase" \
  --env AGENT_EDGE_PRIVATE="$edge_ip" --env AGENT_CONTROL_PREFIX="$control_net" --env AGENT_EDGE_PREFIX="$edge_net" --env AGENT_STORE_PREFIX="$store_net" --env AGENT_MESH_PREFIX="$mesh_net" \
  --memory 96m --memory-swap 96m --cpus 1 --pids-limit 64 --env GOMEMLIMIT=24MiB --env GOMAXPROCS=1 \

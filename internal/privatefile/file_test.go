@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pklnx/nuntius/internal/testwait"
+	"github.com/pklnx/nuntius/internal/vmail"
 
 	"golang.org/x/sys/unix"
 )
@@ -216,14 +217,14 @@ func TestDovecotOutputPermissions(t *testing.T) {
 		t.Fatal("private opener accepted service-readable directory")
 	}
 	// Exercise the shared writer with a group the test process owns. Hosted
-	// runners need not belong to production group 1000. The native image probe
-	// separately exercises OpenDovecot and exact 65532:1000 ownership.
+	// runners need not belong to production group 61143. The native image probe
+	// separately exercises OpenDovecot and exact 65532:61143 ownership.
 	group := os.Getegid()
 	if e := os.Chown(p, -1, group); e != nil {
 		t.Fatal(e)
 	}
 	typed, e := OpenDovecot(p)
-	if group == 1000 {
+	if group == vmail.ID {
 		if e != nil {
 			t.Fatal(e)
 		}

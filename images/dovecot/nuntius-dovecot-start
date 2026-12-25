@@ -15,7 +15,8 @@
 # the root master. Process state comes from /proc/self by shell redirection;
 # any helper that fails is a refusal.
 #
-# store: rootless, so it only checks uid 1000 and the listen address.
+# store: rootless, so it only checks the uid of vmail, the owners of its
+# volumes and the listen address.
 #
 # The runtime the edge requires (docker-compose.yml, edge-dovecot): uid and gid 0
 # with no supplementary group; exactly CHOWN KILL SETGID SETUID SYS_CHROOT
@@ -23,8 +24,8 @@
 # no-new-privileges; a read-only root file system; /run/dovecot (0:0 0755)
 # and /tmp as nosuid,nodev,noexec tmpfs; only the expected mounts (check 3),
 # read-only; tini as pid 1 of the container's own pid namespace; the empty
-# edge-vmail (1000:1000, no group or other write); edge-lmtp-temp on disk,
-# writable, 1000:1000 0700; nuntius-edge's auth
+# edge-vmail (vmail, no group or other write); edge-lmtp-temp on disk,
+# writable, vmail 0700; nuntius-edge's auth
 # socket directory 65532:2526 0750; the agent directory, when present,
 # readable by the config process's identity; NUNTIUS_DOVECOT_LISTEN one IPv4
 # address and NUNTIUS_DOVECOT_PUBLIC one IPv4 and one IPv6 address; the image's
@@ -36,6 +37,19 @@ set -uf
 refuse() {
 	printf 'nuntius-dovecot-start: %s: %s\n' "$1" "$2" >&2
 	exit 1
+}
+
+# The uid and gid of vmail (internal/vmail); check 8 compares it with the image's.
+vmail=61143
+
+# old_volume <owner>: what to do about a volume of a test version before 0.2.0,
+# where vmail had the ids 1000.
+old_volume() {
+	case $1 in
+	1000:1000* | 65532:1000*)
+		printf '%s' '; this volume is from a test version before 0.2.0 and cannot be used: see "Volumes of an earlier test version" in docs/operations/agent.md'
+		;;
+	esac
 }
 
 role=${1:-}
@@ -97,7 +111,18 @@ while IFS= read -r line; do
 done </proc/self/status || refuse identity "/proc/self/status unreadable"
 set -- $uid
 if [ "$role" = store ]; then
-	[ "$*" = '1000 1000 1000 1000' ] || refuse identity "uid $*, want 1000"
+	[ "$*" = "$vmail $vmail $vmail $vmail" ] || refuse identity "uid $*, want $vmail"
+	# With another owner Dovecot would start and put off every mail (451).
+	for dir in /srv/vmail /var/lib/dovecot /run/nuntius/dovecot-api; do
+		[ -e "$dir" ] || continue
+		owner=$(stat -c '%u:%g' "$dir") || refuse volumes "$dir: stat failed"
+		[ "$owner" = "$vmail:$vmail" ] || refuse volumes "$dir is $owner, want $vmail:$vmail$(old_volume "$owner")"
+	done
+	dir=/var/lib/nuntius/store-dovecot
+	if [ -e "$dir" ] && ! [ -x "$dir" ]; then
+		owner=$(stat -c '%u:%g' "$dir") || refuse volumes "$dir: stat failed"
+		refuse volumes "$dir is $owner, not searchable by vmail$(old_volume "$owner")"
+	fi
 	# As Dovecot will read it: Compose writes it into nuntius-listen.conf.
 	listen=$(doveconf -c /etc/dovecot/dovecot.conf -h listen 2>&1) ||
 		refuse listen "doveconf: $(printf '%s\n' "$listen" | head -n 1 | cut -b 1-200)"
@@ -251,7 +276,7 @@ owner=$(stat -c '%u:%g %a' /run/dovecot) || refuse mounts "/run/dovecot: stat fa
 # Not writable for vmail, Dovecot would keep mails in memory without a word.
 # Whether it is empty does not matter: a leftover file must not stop the edge.
 owner=$(stat -c '%u:%g %a' /var/lib/nuntius-lmtp-temp) || refuse mounts "/var/lib/nuntius-lmtp-temp: stat failed"
-[ "$owner" = '1000:1000 700' ] || refuse mounts "/var/lib/nuntius-lmtp-temp is $owner, want 1000:1000 700"
+[ "$owner" = "$vmail:$vmail 700" ] || refuse mounts "/var/lib/nuntius-lmtp-temp is $owner, want $vmail:$vmail 700$(old_volume "$owner")"
 if [ -n "$api" ]; then
 	owner=$(stat -c '%u:%g %a' /run/nuntius/dovecot-api) || refuse mounts "/run/nuntius/dovecot-api: stat failed"
 	[ "$owner" = '0:2528 750' ] || refuse mounts "/run/nuntius/dovecot-api is $owner, want 0:2528 750"
@@ -265,15 +290,15 @@ read -r comm </proc/1/comm || refuse pid-namespace "/proc/1/comm unreadable"
 set -- $ppid
 [ "${1:-}" = 1 ] || refuse pid-namespace "parent pid ${1:-none}, want 1 (tini)"
 
-# 4: edge-vmail stays empty (R-EDGE-NO-STORAGE): owner 1000:1000, no group
+# 4: edge-vmail stays empty (R-EDGE-NO-STORAGE): owner vmail, no group
 # or other write, nothing in it that vmail can see. Both historical shapes
 # (0700, 0750) pass.
 owner=$(stat -c '%u:%g %a' /srv/vmail) || refuse vmail "/srv/vmail: stat failed"
 case $owner in
-'1000:1000 '[0-7][0145][0145]) ;;
-*) refuse vmail "/srv/vmail is $owner, want 1000:1000 without group or other write" ;;
+"$vmail:$vmail "[0-7][0145][0145]) ;;
+*) refuse vmail "/srv/vmail is $owner, want $vmail:$vmail without group or other write$(old_volume "$owner")" ;;
 esac
-found=$(setpriv --reuid=1000 --regid=1000 --clear-groups find /srv/vmail -mindepth 1 -print -quit 2>&1) ||
+found=$(setpriv --reuid=$vmail --regid=$vmail --clear-groups find /srv/vmail -mindepth 1 -print -quit 2>&1) ||
 	refuse vmail "find as vmail failed: $(printf '%s\n' "$found" | head -n 1 | cut -b 1-200)"
 [ -z "$found" ] || refuse vmail "/srv/vmail is not empty"
 
@@ -283,7 +308,7 @@ owner=$(stat -c '%u:%g %a' /run/nuntius-edge-auth) || refuse auth-socket "/run/n
 
 # 6: the agent directory (pklnx/nuntius#44), checked only with the config
 # process's identity (uid 0, groups 0 and vmail), its presence included:
-# the root shell itself cannot see into a 65532:1000 0750 directory. Check 3
+# the root shell itself cannot see into a 65532:vmail 0750 directory. Check 3
 # refuses any mount under /var/lib/nuntius but exactly this one.
 #
 # From the first reload on, the master takes its settings from the config
@@ -293,13 +318,13 @@ owner=$(stat -c '%u:%g %a' /run/nuntius-edge-auth) || refuse auth-socket "/run/n
 # block, no include, no other setting. A refusal names the line number,
 # never the content.
 agent=/var/lib/nuntius/edge-dovecot
-seen=$(setpriv --groups=0,1000 sh -c 'if [ -e "$1" ]; then echo present; else echo absent; fi' sh "$agent" 2>&1)
+seen=$(setpriv --groups=0,$vmail sh -c 'if [ -e "$1" ]; then echo present; else echo absent; fi' sh "$agent" 2>&1)
 case $seen in
 absent) ;;
 present)
-	setpriv --groups=0,1000 test -x "$agent" ||
-		refuse agent "agent directory not searchable by the config identity"
-	seen=$(setpriv --groups=0,1000 sh -c 'if [ -e "$1" ]; then echo present; else echo absent; fi' sh "$agent/nuntius.conf" 2>&1)
+	setpriv --groups=0,$vmail test -x "$agent" ||
+		refuse agent "agent directory not searchable by the config identity$(old_volume "$(stat -c '%u:%g' "$agent")")"
+	seen=$(setpriv --groups=0,$vmail sh -c 'if [ -e "$1" ]; then echo present; else echo absent; fi' sh "$agent/nuntius.conf" 2>&1)
 	case $seen in absent | present) ;; *) refuse agent "nuntius.conf presence unknown" ;; esac
 	;;
 *) refuse agent "agent directory presence unknown" ;;
@@ -307,14 +332,14 @@ esac
 if [ "$seen" = present ]; then
 	# Size and NUL bytes first: the shell drops NULs from a command
 	# substitution, so a NUL-padded file would read shorter than it is.
-	size=$(setpriv --groups=0,1000 sh -c 'wc -c <"$1"' sh "$agent/nuntius.conf" 2>/dev/null) ||
+	size=$(setpriv --groups=0,$vmail sh -c 'wc -c <"$1"' sh "$agent/nuntius.conf" 2>/dev/null) ||
 		refuse agent "nuntius.conf not readable by the config identity"
 	size=$((size + 0))
 	[ "$size" -le 65536 ] || refuse agent "nuntius.conf larger than 64 KiB"
-	text=$(setpriv --groups=0,1000 sh -c 'tr -d "\\000" <"$1" | wc -c' sh "$agent/nuntius.conf" 2>/dev/null) ||
+	text=$(setpriv --groups=0,$vmail sh -c 'tr -d "\\000" <"$1" | wc -c' sh "$agent/nuntius.conf" 2>/dev/null) ||
 		refuse agent "nuntius.conf not readable by the config identity"
 	[ "$((text + 0))" = "$size" ] || refuse agent "nuntius.conf contains a NUL byte"
-	conf=$(setpriv --groups=0,1000 cat "$agent/nuntius.conf" 2>/dev/null) ||
+	conf=$(setpriv --groups=0,$vmail cat "$agent/nuntius.conf" 2>/dev/null) ||
 		refuse agent "nuntius.conf not readable by the config identity"
 	[ "${#conf}" -le 65536 ] || refuse agent "nuntius.conf larger than 64 KiB"
 	n=0
@@ -334,9 +359,9 @@ if [ "$seen" = present ]; then
 	done <<EOF_CONF
 $conf
 EOF_CONF
-	err=$(setpriv --groups=0,1000 doveconf -x -c /etc/dovecot/dovecot.conf 2>&1 >/dev/null) ||
+	err=$(setpriv --groups=0,$vmail doveconf -x -c /etc/dovecot/dovecot.conf 2>&1 >/dev/null) ||
 		refuse agent "doveconf: $(printf '%s\n' "$err" | head -n 1 | cut -b 1-200)"
-	ca=$(setpriv --groups=0,1000 doveconf -c /etc/dovecot/dovecot.conf -h ssl_client_ca_file 2>/dev/null) ||
+	ca=$(setpriv --groups=0,$vmail doveconf -c /etc/dovecot/dovecot.conf -h ssl_client_ca_file 2>/dev/null) ||
 		refuse agent "doveconf -h ssl_client_ca_file failed"
 	[ -n "$ca" ] || refuse agent "nuntius.conf not read (ssl_client_ca_file empty)"
 fi
@@ -352,7 +377,7 @@ check_listen NUNTIUS_DOVECOT_PUBLIC "$public4"
 check_listen6 NUNTIUS_DOVECOT_PUBLIC "$public6"
 
 # 8: the image's names and ids, which dovecot.conf uses by name.
-for want in passwd:vmail:1000:1000 passwd:dovenull:2527:2527 group:nuntius-edge-auth:2526 group:nuntius-dovecot-api:2528; do
+for want in "passwd:vmail:$vmail:$vmail" passwd:dovenull:2527:2527 group:nuntius-edge-auth:2526 group:nuntius-dovecot-api:2528; do
 	db=${want%%:*}
 	rest=${want#*:}
 	name=${rest%%:*}

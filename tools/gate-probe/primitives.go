@@ -11,12 +11,13 @@ import (
 	"github.com/pklnx/nuntius/internal/agent"
 	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/vmail"
 )
 
 // primitivesProbe runs in the verified mail image at its production uid. It
 // touches only its own synthetic named volume; no identity or service is joined.
 func primitivesProbe(s settings) error {
-	if os.Geteuid() != 65532 || os.Getegid() != 1000 {
+	if os.Geteuid() != 65532 || os.Getegid() != vmail.ID {
 		return errors.New("primitive probe uid or service group differs")
 	}
 	journal := filepath.Join(s.state, "journal")
@@ -103,10 +104,10 @@ func primitivesProbe(s settings) error {
 		if !ok || owner.Uid != 65532 {
 			return errors.New("primitive file owner differs")
 		}
-		if (p == dovecot || p == filepath.Join(dovecot, "users")) && owner.Gid != 1000 {
+		if (p == dovecot || p == filepath.Join(dovecot, "users")) && owner.Gid != vmail.ID {
 			return errors.New("dovecot output group differs")
 		}
 	}
-	fmt.Printf("agent primitives image uid=65532 gid=1000 phase=%s reserved=11 written_counter=11 keyless_routes=true dovecot_mode=0440\n", s.phase)
+	fmt.Printf("agent primitives image uid=65532 gid=61143 phase=%s reserved=11 written_counter=11 keyless_routes=true dovecot_mode=0440\n", s.phase)
 	return nil
 }

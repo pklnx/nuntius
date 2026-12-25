@@ -734,7 +734,7 @@ These risks are accepted by the maintainer: M1 (comment
   so the agent treats it as untrusted, and kick type A is self-reported:
   a compromised login process can drop a session from `who`
   (`DISCONNECT`) or answer a kick as done without closing it. A forged
-  pid there lets a kick signal any uid 1000 process, anvil itself
+  pid there lets a kick signal any uid 61143 process, anvil itself
   included, which empties `who`. So a kick is best effort. The forced
   close (doveadm `stop`: the container ends and its restart policy starts
   it again; section 5, "Dovecot reload and apply") does not depend on
@@ -745,7 +745,7 @@ These risks are accepted by the maintainer: M1 (comment
   processes: `login/stats-writer` (stats), `login/dns-client`
   (dns-client) and `login/login` (the auth process, which takes the
   login processes' authentication requests); a defect in one of them
-  gives uid 1000, and as its owner the auth process could query
+  gives uid 61143, and as its owner the auth process could query
   `auth-userdb` with `PASS`. Also known and unchanged by pklnx/nuntius#49:
   each login process's anvil connection (fd 3, `anvil-connect-limit`;
   its `LOOKUP` tells whether a user has sessions), its log pipe (stderr)
@@ -1053,7 +1053,7 @@ Dovecot 2.4.5, no source patch (maintainer, 2026-12-03).
   the agent (`group_add: ["2528"]`) shares; `service doveadm` stays root
   (`reload` needs it). The login processes (uid 2527, chrooted) and the
   vmail processes get `EACCES` (pklnx/nuntius#49). The agent's volume with `nuntius.conf` and the
-  client key is 65532:1000 0750 with files 0640, read-only in edge
+  client key is 65532:61143 0750 with files 0640, read-only in edge
   Dovecot, read there by the root `config` process through its vmail
   group. A kick reaches proxied sessions over each login process's own
   connection to anvil (`anvil-connect-limit`, kick type A; not the
@@ -1115,7 +1115,7 @@ crash tables: `docs/development/agent.md`, "Dovecot apply".
   server certificates (the `store-client` anchor issues the edge leaf and
   verifies nothing for it). The store set is the PKCS#8 mail_crypt pair.
   `users` lines have no password and no home
-  (`address::1000:1000::::userdb_quota_storage_size=N`): every direct login
+  (`address::61143:61143::::userdb_quota_storage_size=N`): every direct login
   is refused, master logins work, home comes from `mail_home`. A rewrite
   raises the file's mtime to at least the previous one plus 1 s.
 - **Rollback by the pointer, never by a reload:** a reload whose marker does

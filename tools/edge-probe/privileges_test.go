@@ -133,7 +133,7 @@ func runDoveconf(t *testing.T, config []byte, args ...string) string {
 		}
 	}
 	return must(t, append([]string{"run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--user", "1000:1000", "--memory", "128m", "--pids-limit", "32", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "-e", "NUNTIUS_DOVECOT_LISTEN=127.0.0.1", "-e", "NUNTIUS_DOVECOT_PUBLIC=127.0.0.1 ::1",
+		"--user", "61143:61143", "--memory", "128m", "--pids-limit", "32", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "-e", "NUNTIUS_DOVECOT_LISTEN=127.0.0.1", "-e", "NUNTIUS_DOVECOT_PUBLIC=127.0.0.1 ::1",
 		"-v", etc + ":/etc/dovecot:ro", "--entrypoint", "doveconf", image, "-c", "/etc/dovecot/dovecot.conf"}, args...)...)
 }
 
@@ -421,9 +421,9 @@ func startStore(t *testing.T, network, ip, config string, pki testPKI) string {
 		}
 	}
 	storeName := fixtureName("store")
-	must(t, "run", "-d", "--pull", "never", "--name", storeName, "--network", network, "--ip", ip, "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--read-only", "--no-healthcheck", "--memory", "384m", "--pids-limit", "256", "--tmpfs", "/run/dovecot:uid=1000,gid=1000,mode=0755,size=16m", "--tmpfs", "/tmp:size=8m,mode=1777",
-		"--tmpfs", "/srv/vmail:uid=1000,gid=1000,mode=0750,size=16m", "-v", store+":/fixture:ro", "--entrypoint", "dovecot", image, "-F", "-c", "/fixture/dovecot.conf")
+	must(t, "run", "-d", "--pull", "never", "--name", storeName, "--network", network, "--ip", ip, "--user", "61143:61143", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--read-only", "--no-healthcheck", "--memory", "384m", "--pids-limit", "256", "--tmpfs", "/run/dovecot:uid=61143,gid=61143,mode=0755,size=16m", "--tmpfs", "/tmp:size=8m,mode=1777",
+		"--tmpfs", "/srv/vmail:uid=61143,gid=61143,mode=0750,size=16m", "-v", store+":/fixture:ro", "--entrypoint", "dovecot", image, "-F", "-c", "/fixture/dovecot.conf")
 	t.Cleanup(func() {
 		if t.Failed() {
 			out, _ := docker(t, "logs", storeName)
@@ -464,11 +464,11 @@ func TestEdgeDovecotPrivileges(t *testing.T) {
 	agent := newVolume(t, "agent")
 	apiKey := randomHex(t, 16)
 	nuntiusConf := fmt.Sprintf("login_greeting = %s\ndoveadm_api_key = %s\nssl_client_ca_file = /var/lib/nuntius/edge-dovecot/ca.pem\nssl_client_cert_file = /var/lib/nuntius/edge-dovecot/client.crt\nssl_client_key_file = /var/lib/nuntius/edge-dovecot/client.key\n", marker, apiKey)
-	initVolume(t, agent, "65532:1000", "0750", map[string]fixtureFile{
-		"nuntius.conf": {[]byte(nuntiusConf), "0640", "65532:1000"},
-		"ca.pem":       {pki.ca, "0640", "65532:1000"},
-		"client.crt":   {pki.clientCert, "0640", "65532:1000"},
-		"client.key":   {pki.clientKey, "0640", "65532:1000"},
+	initVolume(t, agent, "65532:61143", "0750", map[string]fixtureFile{
+		"nuntius.conf": {[]byte(nuntiusConf), "0640", "65532:61143"},
+		"ca.pem":       {pki.ca, "0640", "65532:61143"},
+		"client.crt":   {pki.clientCert, "0640", "65532:61143"},
+		"client.key":   {pki.clientKey, "0640", "65532:61143"},
 	})
 	p := startEdgeDovecot(t, edgeDovecot{authVol: e.authVol, agentVol: agent, network: network, ip: edgeIP})
 	start := time.Now()
@@ -626,7 +626,7 @@ func TestEdgeDovecotPrivileges(t *testing.T) {
 	}
 	at = time.Now()
 	forge(anvil[0], "forged-anvil@invalid")
-	if !waitLogWithin(t, p.name, "anvil: Warning: Killed with signal 15 (by pid="+anvil[0]+" uid=1000", at, 10*time.Second) {
+	if !waitLogWithin(t, p.name, "anvil: Warning: Killed with signal 15 (by pid="+anvil[0]+" uid=61143", at, 10*time.Second) {
 		t.Fatalf("a forged CONNECT with anvil's pid %s did not make anvil kill itself", anvil[0])
 	}
 	// The master starts a new anvil. Neither the master nor anvil logs

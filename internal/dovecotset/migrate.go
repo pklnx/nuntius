@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/pklnx/nuntius/internal/privatefile"
+	"github.com/pklnx/nuntius/internal/vmail"
 )
 
 // The two nuntius.conf renderings of the flat writer before pklnx/nuntius#40
@@ -38,7 +39,7 @@ func flatNames(r Role) []string {
 // Each removed file must be the agent's regular 0440 file; the removal is
 // fsynced and idempotent. Any other root entry is ErrRefused. A volume without
 // flat files is left unchanged.
-func MigrateFlat(path string, r Role) error { return migrateFlat(path, r, 1000) }
+func MigrateFlat(path string, r Role) error { return migrateFlat(path, r, vmail.ID) }
 
 func migrateFlat(path string, r Role, group int) error {
 	if r != Edge && r != Store {
