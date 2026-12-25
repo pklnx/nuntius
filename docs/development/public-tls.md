@@ -423,7 +423,11 @@ the challenge's names with them.
 one protocol, `acme-tls/1`, and a name that has a challenge. This is checked
 before a certificate is chosen, so every other client gets a TLS alert and no
 certificate. After the handshake the connection is closed; no application data is
-read. There are at most 64 connections at once, each for at most five seconds.
+read. There are at most 64 connections at once, each for at most five seconds, and
+at most 16 of them from one IPv4 address or IPv6 /64. Every connection is accepted
+at once and closed if there is no place for it, so none stands in the kernel's queue
+before a validation. 16 is enough for the CA: it validates from several addresses, and
+one of them asks for at most the ten names of a certificate at the same time.
 Connections are counted in the status and never logged.
 
 **Status:** `GET /status` on `/run/nuntius-acme-status/status.sock` (0600 in a
@@ -457,7 +461,9 @@ over its validations: two containers cannot publish the same port of one address
   connections leave from the edge addresses that SPF names, so it could send mail
   that passes SPF. It holds no
   mail key, no password and no path to another role.
-- Anyone can fill the 64 connections during a challenge, and the validation then
-  fails. The next try has a new challenge.
+- One client cannot keep the CA out: it gets 16 of the 64 connections. Four or more
+  addresses (for IPv6, four /64) can fill them all during a challenge, and the
+  validation then fails. The next try has a new challenge. Where Docker hides the
+  clients' addresses (no DNAT), all clients share the 16, and one can fill them.
 - From 0.4.0 the HTTPS front needs port 443 of the same addresses. It then has to
   pass `acme-tls/1` handshakes on to this responder.

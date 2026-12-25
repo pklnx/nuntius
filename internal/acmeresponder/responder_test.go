@@ -47,9 +47,8 @@ type harness struct {
 	bind   func(address string) error
 	number uint64
 
-	accepting    int // the listeners that wait for a connection now
-	active, most int
-	changed      testwait.Signal
+	active  int // open connections
+	changed testwait.Signal
 }
 
 func privateDir(t *testing.T) string {
@@ -224,7 +223,17 @@ func (h *harness) challenge(epoch int64, expires time.Time, names ...string) ([]
 // dial does one handshake. cert says whether the server sent a certificate.
 func (h *harness) dial(name string, protocols ...string) (state tls.ConnectionState, cert bool, err error) {
 	h.t.Helper()
-	d := &net.Dialer{Timeout: testwait.Limit(h.t)}
+	return h.dialFrom(1, name, protocols...)
+}
+
+// from gives the dialer of one of several clients: 127.0.0.<client>.
+func (h *harness) from(client byte) *net.Dialer {
+	return &net.Dialer{Timeout: testwait.Limit(h.t), LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, client)}}
+}
+
+func (h *harness) dialFrom(client byte, name string, protocols ...string) (state tls.ConnectionState, cert bool, err error) {
+	h.t.Helper()
+	d := h.from(client)
 	c, err := tls.DialWithDialer(d, "tcp", h.address(), &tls.Config{ServerName: name, NextProtos: protocols, InsecureSkipVerify: true, //nolint:gosec // the certificate itself is compared
 		VerifyConnection: func(tls.ConnectionState) error { cert = true; return nil }})
 	if err != nil {
@@ -436,21 +445,13 @@ type countedConn struct {
 func (c *countedConn) Close() error { defer c.closed(); return c.Conn.Close() }
 
 func (l countedListener) Accept() (net.Conn, error) {
-	l.h.mu.Lock()
-	l.h.accepting++
-	l.h.mu.Unlock()
-	l.h.changed.Notify()
 	c, err := l.Listener.Accept()
-	l.h.mu.Lock()
-	l.h.accepting--
-	l.h.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
 	add := func(n int) {
 		l.h.mu.Lock()
 		l.h.active += n
-		l.h.most = max(l.h.most, l.h.active)
 		l.h.mu.Unlock()
 		l.h.changed.Notify()
 	}
@@ -458,53 +459,97 @@ func (l countedListener) Accept() (net.Conn, error) {
 	return &countedConn{Conn: c, closed: sync.OnceFunc(func() { add(-1) })}, nil
 }
 
-// At most 64 connections are open at once; the others wait. The end of the
-// challenge closes them all.
+// silent opens n connections of one client that say nothing.
+func (h *harness) silent(client byte, n int) []net.Conn {
+	h.t.Helper()
+	conns := make([]net.Conn, n)
+	for i := range conns {
+		c, err := h.from(client).Dial("tcp", h.address())
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		h.t.Cleanup(func() { _ = c.Close() })
+		conns[i] = c
+	}
+	return conns
+}
+
+// closed waits until the responder has closed c.
+func (h *harness) closed(c net.Conn, what string) {
+	h.t.Helper()
+	_ = c.SetReadDeadline(time.Now().Add(testwait.Limit(h.t)))
+	if n, err := io.Copy(io.Discard, c); n != 0 || errors.Is(err, os.ErrDeadlineExceeded) {
+		h.t.Fatalf("%s: got %d bytes, %v, want it closed", what, n, err)
+	}
+}
+
+func (h *harness) waitActive(n int) {
+	h.t.Helper()
+	testwait.Until(h.t, &h.changed, strconv.Itoa(n)+" open connections", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.active == n
+	})
+}
+
+// At most 64 connections are open at once; the others are closed at once. The
+// end of the challenge closes them all.
 func TestConnectionBounds(t *testing.T) {
 	h := start(t)
 	b, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
 	h.write(b)
 	h.look()
-	// Each address takes a place before it waits for a connection. Without this
-	// wait, one address could take all 64 before the other has started.
-	testwait.Until(t, &h.changed, "both addresses to wait for a connection", func() bool {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		return h.accepting == 2
-	})
 	var conns []net.Conn
-	for range maxConns + 8 {
-		c, err := net.Dial("tcp", h.address())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = c.Close() }()
-		conns = append(conns, c)
+	for client := range byte(maxConns / maxSource) {
+		conns = append(conns, h.silent(client+1, maxSource)...)
 	}
-	active := func(n int) func() bool {
-		return func() bool {
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			if h.most > maxConns {
-				t.Fatalf("%d connections were open at once, more than %d", h.most, maxConns)
-			}
-			return h.active == n
-		}
+	h.waitActive(maxConns)
+	for _, c := range h.silent(100, 8) {
+		h.closed(c, "a connection above 64")
 	}
-	// The other address holds the last place.
-	testwait.Until(t, &h.changed, "63 open connections", active(maxConns-1))
+	h.waitActive(maxConns)
 	h.write(nil)
 	h.want(false, RefusalWaiting)
-	testwait.Until(t, &h.changed, "no open connection", active(0))
-	for i, c := range conns {
-		_ = c.SetReadDeadline(time.Now().Add(testwait.Limit(t)))
-		if _, err := io.ReadAll(c); errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Fatalf("connection %d is open after the challenge", i)
-		}
+	h.waitActive(0)
+	for _, c := range conns {
+		h.closed(c, "a connection after the challenge")
 	}
-	h.stop()
-	if h.most > maxConns {
-		t.Fatalf("%d connections were open at once, more than %d", h.most, maxConns)
+}
+
+// One client that opens far more connections than there are places keeps 16.
+// The others are closed at once and wait nowhere, so a certificate's ten names
+// can still be validated at the same time from another address.
+func TestOneSourceLeavesRoom(t *testing.T) {
+	h := start(t)
+	b, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
+	h.write(b)
+	h.look()
+	flood := h.silent(1, 5*maxConns)
+	h.waitActive(maxSource)
+	for _, c := range flood[maxSource:] {
+		h.closed(c, "a connection above the client's 16")
+	}
+	var validations sync.WaitGroup
+	for range 10 {
+		validations.Go(func() {
+			if _, cert, err := h.dialFrom(2, mail, publictls.ACMEProtocol); err != nil || !cert {
+				t.Errorf("a validation beside the flood: certificate=%v, %v", cert, err)
+			}
+		})
+	}
+	validations.Wait()
+	if _, _, err := h.dial(mail, publictls.ACMEProtocol); err == nil {
+		t.Error("the client got a 17th place")
+	}
+	_ = flood[0].Close()
+	h.waitActive(maxSource - 1)
+	// The place is given back a moment after the connection is closed.
+	for deadline := time.Now().Add(testwait.Limit(t)); ; runtime.Gosched() {
+		if _, _, err := h.dial(mail, publictls.ACMEProtocol); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("a place given back is not free: %v", err)
+		}
 	}
 }
 

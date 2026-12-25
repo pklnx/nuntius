@@ -100,7 +100,7 @@ The log of `edge-postfix` (`authentication failed`) and of `edge-dovecot` names 
 and the account of a failed login. `not-an-address` means that the user name was no plain
 mail address.
 
-One address may try 30 SMTP logins a minute on each of the ports 465 and 587. There are no bans yet; they come with 0.3.0.
+One address may try 30 SMTP logins a minute on each of the ports 465 and 587. One address (for IPv6 one /64) also gets at most 6 of the 10 places for password checks, so many people behind one address may need a second try when all their mail programs connect at once. There are no bans yet; they come with 0.3.0.
 
 ### Known limits
 

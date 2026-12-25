@@ -26,6 +26,7 @@ import (
 	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/privatefile"
 	"github.com/pklnx/nuntius/internal/publictls"
+	"github.com/pklnx/nuntius/internal/sourcelimit"
 )
 
 const (
@@ -33,7 +34,10 @@ const (
 	// challenge one hour; a host clock that is behind must not extend that.
 	MaxOpen = time.Hour
 	// maxConns and connTimeout bound all connections together and each one.
-	maxConns    = 64
+	maxConns = 64
+	// maxSource of them are for one client address (IPv6: one /64) at most. One
+	// validation server can ask for all ten names of a certificate at once.
+	maxSource   = 16
 	connTimeout = 5 * time.Second
 	// lookEvery is how often the volume and the deadline are looked at.
 	lookEvery = time.Second
@@ -77,6 +81,7 @@ type Responder struct {
 	status            atomic.Pointer[Status]
 	answered, refused atomic.Uint64
 	slots             chan struct{}
+	sources           *sourcelimit.Limit
 	timeout           time.Duration // connTimeout, except in a test
 	wg                sync.WaitGroup
 }
@@ -97,7 +102,7 @@ func New(cfg Config, opt Options) (*Responder, error) {
 			return new(net.ListenConfig).Listen(ctx, "tcp", address)
 		}
 	}
-	r := &Responder{cfg: cfg, opt: opt, slots: make(chan struct{}, maxConns), timeout: connTimeout}
+	r := &Responder{cfg: cfg, opt: opt, slots: make(chan struct{}, maxConns), sources: sourcelimit.New(maxSource), timeout: connTimeout}
 	r.status.Store(&Status{Schema: StatusSchema, RefusalCode: RefusalWaiting})
 	return r, nil
 }
@@ -255,19 +260,13 @@ func (r *Responder) shut() {
 	}
 }
 
-// accept takes a connection only when there is room for it; the others wait in
-// the kernel's bounded queue.
+// accept takes every connection at once and closes the ones without a place.
+// None waits in the kernel's queue, where one source could stand before others.
 func (r *Responder) accept(ctx context.Context, l net.Listener, config *tls.Config) {
 	defer r.wg.Done()
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case r.slots <- struct{}{}:
-		}
 		conn, err := l.Accept()
 		if err != nil {
-			<-r.slots
 			// Out of descriptors or memory for a moment, or closed.
 			select {
 			case <-ctx.Done():
@@ -276,12 +275,37 @@ func (r *Responder) accept(ctx context.Context, l net.Listener, config *tls.Conf
 				continue
 			}
 		}
+		leave, ok := r.place(conn)
+		if !ok {
+			_ = conn.Close()
+			r.refused.Add(1)
+			continue
+		}
 		r.wg.Add(1)
 		go func() {
 			defer r.wg.Done()
-			defer func() { <-r.slots }()
+			defer leave()
 			r.serve(ctx, conn, config)
 		}()
+	}
+}
+
+// place takes a place for conn, of all and of its source's.
+func (r *Responder) place(conn net.Conn) (leave func(), ok bool) {
+	var client netip.Addr // zero, one source, if there is no address
+	if a, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+		client = a.AddrPort().Addr()
+	}
+	leaveSource, ok := r.sources.Take(client)
+	if !ok {
+		return nil, false
+	}
+	select {
+	case r.slots <- struct{}{}:
+		return func() { <-r.slots; leaveSource() }, true
+	default:
+		leaveSource()
+		return nil, false
 	}
 }
 

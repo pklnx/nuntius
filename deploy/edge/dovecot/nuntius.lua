@@ -172,6 +172,11 @@ local function exchange(req, pass, lookup)
   if not encoded or type(payload) ~= "string" or #payload > 4096 then return unavailable("request") end
   local request = client:request({url="http://nuntius-edge.invalid/v1/" .. (lookup and "lookup" or "auth"), method="POST"})
   request:add_header("Content-Type", "application/json")
+  -- The address of the client's connection, for nuntius-edge's limit per source.
+  -- real_remote_ip is the TCP peer: no command of a client changes it.
+  if not lookup and type(req.real_remote_ip) == "string" then
+    request:add_header("Nuntius-Client", req.real_remote_ip)
+  end
   request:set_payload(payload, true)
   local response = request:submit()
   local status = response:status()
