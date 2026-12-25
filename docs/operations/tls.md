@@ -26,6 +26,10 @@ to users.
    an AAAA record or both, with the addresses `EDGE_IPV4` and `EDGE_IPV6` of an edge, **and
    no other address**: Let's Encrypt asks any one of them. Look also for an old AAAA
    record that leads elsewhere.
+
+   **If your provider translates the IPv4 address**, `ip -br addr` on the server shows only
+   a private one, such as `10.0.0.5`, and the public one stands in the provider's console.
+   Then `EDGE_IPV4` is the private address, and the A record has the public one.
 3. **Have the profile `acme`** in `COMPOSE_PROFILES` on each of these servers. If you add
    it now, run `docker compose up -d --no-build` afterwards.
 4. **Open the ports in the firewall** of your provider, for IPv4 and IPv6:
