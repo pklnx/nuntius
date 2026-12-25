@@ -492,6 +492,19 @@ func (h *harness) waitActive(n int) {
 	})
 }
 
+// validates waits until client's validation succeeds: a place is given back a
+// moment after its connection is closed.
+func (h *harness) validates(client byte) {
+	h.t.Helper()
+	for deadline := time.Now().Add(testwait.Limit(h.t)); ; runtime.Gosched() {
+		if _, _, err := h.dialFrom(client, mail, publictls.ACMEProtocol); err == nil {
+			return
+		} else if time.Now().After(deadline) {
+			h.t.Fatalf("a place given back is not free: %v", err)
+		}
+	}
+}
+
 // At most 64 connections are open at once; the others are closed at once. The
 // end of the challenge closes them all.
 func TestConnectionBounds(t *testing.T) {
@@ -504,10 +517,16 @@ func TestConnectionBounds(t *testing.T) {
 		conns = append(conns, h.silent(client+1, maxSource)...)
 	}
 	h.waitActive(maxConns)
-	for _, c := range h.silent(100, 8) {
+	// More than its own 16, none of which it may keep.
+	for _, c := range h.silent(100, maxSource+1) {
 		h.closed(c, "a connection above 64")
 	}
 	h.waitActive(maxConns)
+	_ = conns[0].Close()
+	h.waitActive(maxConns - 1)
+	h.validates(100)
+	conns = conns[1:]
+	h.waitActive(maxConns - 1)
 	h.write(nil)
 	h.want(false, RefusalWaiting)
 	h.waitActive(0)
@@ -543,14 +562,7 @@ func TestOneSourceLeavesRoom(t *testing.T) {
 	}
 	_ = flood[0].Close()
 	h.waitActive(maxSource - 1)
-	// The place is given back a moment after the connection is closed.
-	for deadline := time.Now().Add(testwait.Limit(t)); ; runtime.Gosched() {
-		if _, _, err := h.dial(mail, publictls.ACMEProtocol); err == nil {
-			break
-		} else if time.Now().After(deadline) {
-			t.Fatalf("a place given back is not free: %v", err)
-		}
-	}
+	h.validates(1)
 }
 
 // A silent client is cut off by the connection's own deadline.

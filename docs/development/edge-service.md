@@ -225,8 +225,9 @@ refused a ninth waiter now and then). A refused queue or an expired wait is
 the LMTP lookup, health and status need no worker and stay answered during a
 login flood.
 
-**One source** gets at most 6 of the 10 places, so a single client cannot keep
-the others from logging in. Dovecot's auth penalty alone does not stop it: it
+**One source** gets at most 6 of the 10 places, so a single client cannot take
+all password places. That bounds the password checks only, not the connections
+(see "What still works for an attacker"). Dovecot's auth penalty alone does not stop it: it
 delays each login of an address after failures, but not how many run side by side.
 Measured once each with 300 and 700 connections from one address: without the limit 16 and
 22 of 100 logins from other addresses failed for now, with it none.
@@ -234,9 +235,11 @@ Measured once each with 300 and 700 connections from one address: without the li
 - Six, not fewer: a mail program opens several connections at once, and five
   logins at the same moment from one address all succeed.
 - An office behind one address shares the 6. After a restart of all its mail
-  programs most logins are refused for now and succeed on a later try; the
-  checks run as fast as before, because 6 places keep both workers busy
-  (`TestOfficeBehindOneAddress`: 50 users with 4 connections each). A refusal
+  programs most logins are refused for now and succeed on a later try
+  (`TestOfficeBehindOneAddress`). Measured once with real Dovecot, 50 users with
+  4 connections each, all at once, a new try 10 s after each refusal: everybody
+  had a first connection after 88 s and all 200 after 139 s, with up to 12 tries.
+  With all 10 places it took 62 s and 77 s, with up to 7 tries. A refusal
   is temporary, so Dovecot adds no penalty, and nobody is locked out.
 - A login over the limit is refused at once and does not wait, because it holds
   one of the 16 auth workers that everybody shares.
@@ -245,10 +248,17 @@ Measured once each with 300 and 700 connections from one address: without the li
   is true where Docker hides the addresses (no DNAT): everybody then shares 6.
 - The service remembers a source only while it holds a place, so at most 10.
 
-**What still works for an attacker:** two addresses, or two /64 of a larger IPv6
-network, can fill all 10 places. Other users' logins are then temporary failures
-while it lasts; bans come with 0.3.0. An attacker behind the same address as an
-office can take that office's 6.
+**What still works for an attacker:**
+
+- One address can keep all others out of IMAP and POP3 by the number of its
+  connections, which is not limited. The login processes take 768 connections on
+  993 and 256 on 995. In one run with 1,500 connections from one address to 993,
+  all 40 connections from another one were closed before the login; with 300, all 40
+  logins succeeded. 995 was not measured.
+- Two addresses, or two /64 of a larger IPv6 network, can fill all 10 password
+  places. Other users' logins are then temporary failures while it lasts; bans come
+  with 0.3.0.
+- An attacker behind the same address as an office can take that office's 6.
 
 Dovecot runs the Lua passdb in auth workers (`passdb_use_worker` defaults
 to yes), one nuntius-edge request at a time each, and password
@@ -465,10 +475,13 @@ Postfix allows one client 30 logins a minute on each of the ports 465 and 587
 
 Postfix sends the client's address with every login (`rip=`), and it counts for the
 6 places per source together with the client's IMAP and POP3 logins. No client can
-change it: `XCLIENT` and the PROXY protocol are off. So one source cannot keep others
-from logging in here. At most it takes the 4 verifications for the few seconds that its
-20 connections need, once, and then the rate limit holds it back; a login that waits
-longer than 4 s meanwhile gets `454`. Two addresses can take all 15 connections of a port.
+change it: `XCLIENT` and the PROXY protocol are off. So one source can hold neither all
+password places nor all 15 connections of a port. It can take the 4 verifications for the
+few seconds that its 20 connections need, once, and then the rate limit holds it back; a
+login that waits longer than 4 s meanwhile gets `454` (calculated, not measured). A
+connection above the 10 gets `421`, but it needs one of the port's 15 processes until then;
+what many of them do to others was not measured. Two addresses can take all 15 connections
+of a port.
 
 ## Postfix socketmaps
 

@@ -461,7 +461,7 @@ over its validations: two containers cannot publish the same port of one address
   connections leave from the edge addresses that SPF names, so it could send mail
   that passes SPF. It holds no
   mail key, no password and no path to another role.
-- One client cannot keep the CA out: it gets 16 of the 64 connections. Four or more
+- One client cannot fill the connections: it gets 16 of the 64. Four or more
   addresses (for IPv6, four /64) can fill them all during a challenge, and the
   validation then fails. The next try has a new challenge. Where Docker hides the
   clients' addresses (no DNAT), all clients share the 16, and one can fill them.

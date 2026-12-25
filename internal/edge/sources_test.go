@@ -3,6 +3,7 @@
 package edge
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"runtime"
@@ -89,6 +90,52 @@ func TestOneSourceLeavesPasswordPlaces(t *testing.T) {
 					t.Fatalf("an admitted login of the client: %s", v)
 				}
 			}
+		})
+	}
+}
+
+// A login that is refused after it took its source's place gives it back. A
+// lost one would be lost until the restart, and six would lock the source out.
+func TestRefusedLoginGivesPlaceBack(t *testing.T) {
+	for name, refuse := range map[string]func(a *passwordAdmission, c *counters) context.Context{
+		"every place taken": func(a *passwordAdmission, _ *counters) context.Context {
+			for len(a.admitted) < cap(a.admitted) {
+				a.admitted <- struct{}{}
+			}
+			return t.Context()
+		},
+		"the wait ends": func(a *passwordAdmission, _ *counters) context.Context {
+			a.wait = time.Millisecond
+			return t.Context()
+		},
+		"the caller leaves": func(a *passwordAdmission, c *counters) context.Context {
+			a.wait = testwait.Limit(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			c.changed = cancel // runs when the login begins to wait
+			return ctx
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newPasswordAdmission(1, func() {})
+			var c counters
+			busy, ok := a.acquire(t.Context(), testClient(1), &c)
+			if !ok {
+				t.Fatal("an idle service refuses")
+			}
+			for range maxSourcePasswords + 1 {
+				if _, ok := a.acquire(refuse(a, &c), testClient(2), &c); ok {
+					t.Fatal("admitted without a free worker")
+				}
+			}
+			for len(a.admitted) > 1 {
+				<-a.admitted
+			}
+			busy()
+			release, ok := a.acquire(t.Context(), testClient(2), &c)
+			if !ok {
+				t.Fatal("the client is locked out")
+			}
+			release()
 		})
 	}
 }

@@ -2039,7 +2039,9 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   One source (an IPv4 address or an IPv6 /64) gets at most 6 of the 10 places
   of the two workers and the queue of eight. A wrong-password flood from two or
   more sources can fill them; other users' logins then wait up to 5 s or fail
-  temporarily until it stops (bans come with 0.3.0). Maps, health and, because edge Dovecot
+  temporarily until it stops (bans come with 0.3.0). The number of connections of
+  one source to 993 and 995 is not limited, so one alone can still keep others from
+  logging in there ([Every limit](#every-limit)). Maps, health and, because edge Dovecot
   runs 16 auth workers against the edge's admission of 10, the LMTP
   lookup stay answered.
 
@@ -2073,7 +2075,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Logins of one user in 30 s: IMAP | 20 | `imapPlaces`, `internal/edge/places.go` | The login fails for now. A place comes back after 30 s ([edge service](edge-service.md)) |
 | Logins of one user in 30 s: POP3 | 5 | `pop3Places`, same file | As for IMAP |
 | `nuntius-edge`: map connections | 128 | `maxMapConnections`, `internal/edge/socketmap.go` | Further ones wait |
-| Edge Dovecot: IMAP login processes | 12 | `imap-login`, `deploy/edge/dovecot/dovecot.conf` | With 64 connections each: 768. What a client sees above that is not measured |
+| Edge Dovecot: IMAP login processes | 12 | `imap-login`, `deploy/edge/dovecot/dovecot.conf` | With 64 connections each: 768, with no limit for one client. Above that, connections are closed before the login, other clients' too (measured once with 1,500 from one address, [edge service](edge-service.md#admission-and-resource-limits)) |
 | Edge Dovecot: POP3 login processes | 4 | `pop3-login`, same file | 256 connections. Together with IMAP 1024, the most the agent can list ([agent](agent.md)) |
 | Edge Dovecot: deliveries | 12 | `lmtp`, same file | No greeting for a further one. The agent and the health check need a place each, so Postfix stays at 8 (below) |
 | Port 25: connections | 40 | `smtp`, `deploy/edge/postfix/master.cf` | Further ones wait without a greeting. Connections that start then have much shorter time limits (section 3, "Receiving mail") |
