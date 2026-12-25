@@ -126,10 +126,10 @@ func (r *receiving) delivered(n int) {
 	r.until(fmt.Sprintf("%d mails delivered and the queue empty", n), func() bool { return len(r.mails()) == n && r.queue() == "" })
 }
 
-func (r *receiving) publish(generation string) {
+func (r *receiving) publish(generation string, more ...string) {
 	r.t.Helper()
-	r.must("run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "128m", "--user", "65532:65532",
-		"-v", r.fixture+":/fixture-probe:ro", "-v", r.prefix+"-replica:/var/lib/nuntius/kek", "--entrypoint", "/fixture-probe", r.nuntius, "-mode", "init-local", "-dir", "/var/lib/nuntius/kek", "-generation", generation)
+	r.must(append([]string{"run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "128m", "--user", "65532:65532",
+		"-v", r.fixture + ":/fixture-probe:ro", "-v", r.prefix + "-replica:/var/lib/nuntius/kek", "--entrypoint", "/fixture-probe", r.nuntius, "-mode", "init-local", "-dir", "/var/lib/nuntius/kek", "-generation", generation}, more...)...)
 	r.must("exec", r.edge, "/fixture-probe", "-mode", "health", "-phase", "ready", "-generation", generation)
 }
 
@@ -260,6 +260,7 @@ func TestReceiving(t *testing.T) {
 		r.must("exec", r.edge, "/fixture-probe", "-mode", "health", "-phase", "ready", "-generation", "1")
 		r.answers(addresses)
 	})
+	step("the mail name is a domain here", func(t *testing.T) { r.ownDomain(addresses[0]) })
 	step("a full disk", func(t *testing.T) {
 		r.must("rm", "-f", "-v", r.post)
 		for spool, want := range map[string]string{"7g": "452 4.3.1 ", "10g": "250 2.1.0 "} {
@@ -317,6 +318,12 @@ func (r *receiving) noRelay(addresses []string) {
 		"<foreign@foreign.test.>", "<foreign@[192.0.2.1]>", "<foreign@[IPv6:2001:db8::1]>", "<foreign@192.0.2.1>", "<one@[127.0.0.1]>", "<one@[IPv6:::1]>",
 		"<one@[NET4.3.10]>", "<one@[NET4.2.10]>", "<one@[IPv6:NET6:3::10]>", "<one@localhost>", "<foreign@mail.example.org>", "<root>", "<foreign@foreign.test,one@example.test>",
 		"<foreign@sub.example.test>", "<foreign@example.test.foreign.test>", "<foreign:foreign.test@example.test>", "<foreign@foreign.test\t@example.test>",
+		// Names that Postfix accepts by itself, in every spelling that it reads
+		// (main.cf, smtpd_command_filter), and others that every server has.
+		"<postmaster>", "<POSTMASTER>", "postmaster", `<"postmaster">`, `<"post\master">`, "<@example.test:postmaster>", "<(x)postmaster>", "<postmaster(@example.test)>",
+		`"@example.test" <postmaster>`, "<@example.test=@x@example.test\f<postmaster>>", "<postmaster@>", "<postmaster@mail.example.org>", "<postmaster@[NET4.3.10]>",
+		"<abuse>", "<mailer-daemon>", "<MAILER-DAEMON@mail.example.org>",
+		"<double-bounce@mail.example.org>", "<Double-Bounce@MAIL.example.org>", "<@example.test:double-bounce@mail.example.org>", "<double-bounce>",
 	}
 	before := len(r.mails())
 	for _, address := range addresses {
@@ -529,19 +536,64 @@ func (r *receiving) noReload(address string) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	// The same file (not a new one): it is mounted. On a Mac the container can see
-	// the new text cut off for a moment.
-	write := func(text string) {
-		if err := os.WriteFile(r.mainCF, []byte(text), 0o644); err != nil { // #nosec G306 -- public configuration
-			r.t.Fatal(err)
-		}
-		r.until("the container sees main.cf", func() bool {
-			return r.must("exec", r.post, "cat", "/etc/postfix/main.cf") == strings.TrimSpace(text)
-		})
-	}
-	write(strings.Replace(string(data), "smtpd_banner = ", "smtpd_banner = changed.example.org and ", 1))
+	r.writeMain(strings.Replace(string(data), "smtpd_banner = ", "smtpd_banner = changed.example.org and ", 1))
 	if got := r.talk(r.client, address, []string{"QUIT"})[0][0]; !strings.HasPrefix(got, "220 changed.example.org ") {
 		r.t.Errorf("greeting after a change without a reload: %q", got)
 	}
-	write(string(data))
+	r.writeMain(string(data))
+}
+
+// writeMain changes main.cf. The same file (not a new one): it is mounted. On a
+// Mac the container can see the new text cut off for a moment.
+func (r *receiving) writeMain(text string) {
+	r.t.Helper()
+	if err := os.WriteFile(r.mainCF, []byte(text), 0o644); err != nil { // #nosec G306 -- public configuration
+		r.t.Fatal(err)
+	}
+	r.until("the container sees main.cf", func() bool {
+		return r.must("exec", r.post, "cat", "/etc/postfix/main.cf") == strings.TrimSpace(text)
+	})
+}
+
+// ownDomain: when the mail name is itself a domain of this server, its
+// postmaster and double-bounce are names like any other, and no mail is lost.
+func (r *receiving) ownDomain(address string) {
+	data, err := os.ReadFile(r.mainCF)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	rename := func(name string) {
+		r.writeMain(strings.Replace(string(data), "myhostname = mail.example.org", "myhostname = "+name, 1))
+		r.must("restart", r.post)
+		r.until("Postfix greets", func() bool { _, code := docker(r.t, "exec", r.post, "nuntius-health"); return code == 0 })
+		if got := r.talk(r.client, address, []string{"QUIT"})[0][0]; !strings.HasPrefix(got, "220 "+name+" ") {
+			r.t.Fatalf("greeting %q, want %s", got, name)
+		}
+	}
+	arrives := func(to, want string) {
+		before := r.mails()
+		r.send(to, 1000)
+		r.delivered(len(before) + 1)
+		if got := last(r.mails()); got != want {
+			r.t.Errorf("mail to <%s> went to %s, want %s", to, got, want)
+		}
+	}
+	rename("other.test") // no catch-all
+	for _, to := range []string{"postmaster", "postmaster@other.test", "double-bounce@other.test"} {
+		if got := last(r.talk(r.client, address, envelope("outside@sender.test", "<"+to+">"))[0]); !strings.HasPrefix(got, "550 5.1.1 ") {
+			r.t.Errorf("<%s> without such a name: %q, want 550", to, got)
+		}
+	}
+	rename("example.test") // with a catch-all
+	for _, to := range []string{"postmaster", "double-bounce@example.test"} {
+		arrives(to, "one@example.test")
+	}
+	r.publish("2", "-postmaster")
+	for _, to := range []string{"postmaster", "PostMaster", "postmaster@example.test"} {
+		arrives(to, "noimap@example.test") // an alias
+	}
+	rename("other.test")
+	for _, to := range []string{"postmaster", "postmaster@other.test"} {
+		arrives(to, "postmaster@other.test") // a mailbox
+	}
 }

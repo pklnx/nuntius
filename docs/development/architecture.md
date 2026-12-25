@@ -554,6 +554,21 @@ the settings.
   for an unknown or disabled recipient, `554 5.7.1` for a foreign one. Without an
   answer every recipient gets `451`. Mail that is accepted is never returned because
   of an answer from behind (`soft_bounce` on `lmtp`).
+- **Two recipients that Postfix accepts by itself.** It asks no restriction about
+  `postmaster` without a domain (RFC 5321, 4.5.1) and about its own address
+  `double-bounce@<mail name>`, on every port, with or without a login. There is no such
+  mailbox, so their mail would fill the queue for 30 days.
+  - `smtpd_command_filter` turns `postmaster` into `postmaster@<mail name>`, which is
+    what Postfix makes of it later anyway. It is then looked up like every name: if the
+    mail name is a domain here with a `postmaster`, or a catch-all, the mail arrives;
+    if not, it is refused. RFC 5321 wants it accepted always. An honest refusal is
+    better than a `250` for a mail that nobody reads, and `discard` for this address
+    would throw away the mail of a real `postmaster@<mail name>`.
+  - Postfix finds `postmaster` also in quotes, comments and source routes. So the filter
+    lets only recipients through that plainly end in `@domain`; the rest gets `501`.
+  - An empty `address_verify_sender` ends the special case for `double-bounce`. Postfix's
+    own notices still use that address as their sender, and one that cannot be delivered
+    is still dropped.
 - **`name+word@` arrives at `name@`** (maintainer, 2026-12-24).
 - **8 deliveries at once.** Edge Dovecot has 12 LMTP places; the agent and the health
   check need one each, and up to two are just closing.
@@ -576,7 +591,8 @@ the settings.
   another client got no greeting for 325 s, the whole test; with 5000 it was always
   greeted within 8 s. While places are free, 1 MB still arrives from an honest
   sender with 3 kB per second. 465 and 587 keep Postfix's 500: a mail program can
-  have a slow uplink, and without a login nobody gets as far as sending a mail.
+  have a slow uplink, and without a login nobody gets as far as sending a mail: every
+  recipient is refused, and `smtpd_data_restrictions` refuses the text as well.
 - **Four clients can still hold port 25** if they send faster, or a valid command
   every few seconds. Mail is then late, not lost. Shared protection against this
   comes with 0.3.0 (pklnx/nuntius#8).

@@ -1147,6 +1147,20 @@ configs:
       mynetworks =
       smtpd_relay_restrictions = reject_unauth_destination
       smtpd_recipient_restrictions = reject_unlisted_recipient
+      # Postfix asks none of these restrictions about two recipients, on no port:
+      # `postmaster` without a domain, and its own double-bounce address. Their
+      # mail would wait here for 30 days. So `postmaster` gets the domain that
+      # Postfix would add later, and is a name like any other: accepted if it
+      # exists. Postfix also reads `postmaster` out of quotes, comments and source
+      # routes; therefore everything that does not plainly end in @domain is a
+      # syntax error (501). Without address_verify_sender, double-bounce is
+      # unknown too; Postfix's own notices do not need it.
+      smtpd_command_filter = regexp:{
+        {if !/^RCPT[[:space:]]+TO:[[:space:]]*(<[^<>()]*@[^<>()",;:@\[:space:]]+>|[^][<>()",;:@\[:space:]]+@[^<>()",;:@\[:space:]]+)([[:blank:]]|$$$$)/}
+        {/^RCPT[[:space:]]+TO:[[:space:]]*<?postmaster>?[[:space:]]*$$$$/ RCPT TO:<postmaster@$$myhostname>}
+        {/^[[:space:]]*RCPT/ RCPT TO:<>}
+        {endif}}
+      address_verify_sender =
       virtual_mailbox_domains = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:domains
       virtual_mailbox_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:mailboxes
       virtual_alias_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:aliases

@@ -76,7 +76,15 @@ func TestReceivingSettings(t *testing.T) {
 	main, _, _ = strings.Cut(main, "\n  edge-postfix-master:\n")
 	smtp := regexp.MustCompile(`(?m)^smtp +inet .*\n(?:  -o .*\n)+`).FindString(master)
 	lmtp := regexp.MustCompile(`(?m)^lmtp +unix .*\n(?:  -o .*\n)+`).FindString(master)
+	submissions := regexp.MustCompile(`(?m)^submissions +inet .*\n(?:  -o .*\n)+`).FindString(master)
+	submission := regexp.MustCompile(`(?m)^submission +inet .*\n(?:  -o .*\n)+`).FindString(master)
 	for _, c := range []struct{ in, text, line string }{
+		// The second lock behind the refusal at RCPT, which TestSubmission shows.
+		{"submissions inet", submissions, "  -o smtpd_data_restrictions=permit_sasl_authenticated,reject"},
+		{"submission inet", submission, "  -o smtpd_data_restrictions=permit_sasl_authenticated,reject"},
+		// The smtpd_tls_mandatory_* settings below count only with these.
+		{"submissions inet", submissions, "  -o smtpd_tls_security_level=encrypt"},
+		{"submission inet", submission, "  -o smtpd_tls_security_level=encrypt"},
 		// No reload, because a new smtpd for each connection reads all files.
 		{"edge-postfix", postfix, `      NUNTIUS_RELOAD_COMMAND: "true"`},
 		{"smtp inet", smtp, "  -o max_use=1"},
