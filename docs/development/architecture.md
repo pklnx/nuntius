@@ -911,6 +911,11 @@ maintainer (M1, 6816994463).
   join listener (join call and lists fetch) is the one control listener
   without a client certificate. Control checks the server
   row on every request, so removing a server revokes its agent at once.
+- **Rejoin** (pklnx/nuntius#12): an agent whose key is lost, or whose certificate has
+  expired, joins again in the same way, with empty private volumes and a token from
+  `nuntius server token <name> --rejoin`. The redeem revokes every earlier
+  certificate of the server in the same transaction
+  ([join tokens](index.md#servers-and-join-tokens)).
 - **The control gate's own material** (#96 CD34, CD35): `serve` issues the
   control gate's server certificate itself, without a join, because that
   gate must serve the join listener before any agent exists.

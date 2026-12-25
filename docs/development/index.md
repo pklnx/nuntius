@@ -1108,7 +1108,9 @@ images in its own project and enrols it like an operator (test 15b,
 `scripts/agent-enrol-test.sh`). Next to it, `scripts/store-only-test.sh` (test 28,
 pklnx/nuntius#45) starts a server with the role store alone as a second Compose project
 in the first one's mesh (`scripts/testdata/store-only`), delivers and logs in through the
-first server's edge, and stops and starts control.
+first server's edge, stops and starts control, and lets the first server rejoin with the
+commands of [Rejoin a server](../operations/agent.md#rejoin-a-server) (pklnx/nuntius#12). Each
+of these commands must stand there word for word.
 
 **One edge and two stores** (test 29, pklnx/nuntius#7): `scripts/two-stores-test.sh` starts
 and enrols the same two servers from nothing in a job of its own, without the profiles
