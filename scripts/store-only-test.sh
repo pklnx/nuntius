@@ -252,7 +252,7 @@ cp token "$tmp/rejoin"
 documented 'docker compose exec -T agent nuntius agent token < token && rm token'
 until_ok 60 "it has joined again" first_says 'msg=enrolled' || die "no rejoin"
 until_ok 180 "with Postfix stopped, its store gate and both Dovecots run the new files" roles agent store edge-dovecot || fail "$(docker compose logs --tail 40 agent 2>&1)"
-until_ok 60 "its agent is ready with Postfix stopped" first_says 'agent: ready' || true
+until_ok 60 "and its agent names the stopped Postfix" first_says 'component=postfix cause="Postfix does not greet' || true
 sql_is "SELECT count(*) FROM ($valid) v(serial) WHERE serial IN ($old)" 0 &&
 	pass "none of its old certificates is valid" || fail "an old certificate is not revoked"
 until_ok 120 "the disabled dave cannot log in any more" login_is dave 'NO \[AUTHENTICATIONFAILED\]' || fail "$(imap dave)"
@@ -261,7 +261,7 @@ for m in bob carol; do
 done
 mail_works rejoin
 documented 'docker compose start edge-postfix'
-until_ok 120 "with Postfix every role is healthy" roles agent store edge edge-dovecot || fail "$(docker compose logs --tail 40 agent 2>&1)"
+until_ok 120 "with Postfix every role is healthy" roles agent store edge edge-dovecot && until_ok 60 "and the agent is ready" first_says 'agent: ready' || fail "$(docker compose logs --tail 40 agent 2>&1)"
 got=$(kept | diff "$tmp/kept" - 2>&1) && pass "the other volumes are still the same" || fail "the other volumes changed: $got"
 
 echo "---- 28: secrets and restarts"

@@ -160,8 +160,9 @@ Nobody can undo that. Check the name twice.
 
    Always remove all four, and before the token: the agent does not start with only some
    of them. **Never use `docker compose down` here, no `prune` and no wildcard.** While
-   the other containers exist, Docker refuses to remove their volumes, so a wrong name
-   does no harm. After `down` nothing protects the mail.
+   the other containers of this server exist, Docker refuses to remove their volumes.
+   After `down` nothing protects the mail, and nothing protects another project whose
+   containers are gone.
 
    If you had to correct `.env`, run `docker compose up -d --no-build` without `agent` at
    the end of step 7, so that the other services get the change too.
@@ -173,14 +174,16 @@ Nobody can undo that. Check the name twice.
    ```
 
    Treat this token like a password: whoever uses it becomes this server.
-7. **Check.** `docker compose logs agent` shows `enrolled` and later `agent: ready`, and
-   `./nuntius server list` a new date under `AGENT CERTIFICATE EXPIRES`. With Postfix
-   stopped, `agent: ready` still comes, together with a warning about the role `edge`.
-   When a login over IMAP works, start Postfix again if you stopped it:
+7. **Check.** `docker compose logs agent` shows `enrolled`, and `./nuntius server list` a new
+   date under `AGENT CERTIFICATE EXPIRES`. If you stopped Postfix, start it again when a
+   login over IMAP works. Until then the agent warns that Postfix does not greet, and is
+   not ready:
 
    ```sh
    docker compose start edge-postfix
    ```
+
+   Then the log shows `agent: ready`.
 
 All sessions on this server's edge end once; mail programs log in again. For some seconds
 stores may refuse this edge, and its mail waits.
@@ -192,7 +195,8 @@ It does not change what the thief may already have:
   the hash of the master password. Nuntius cannot replace these yet;
 - from an edge: the password hashes of the mailboxes, the master password, and the key of
   the public certificate, which is also in the volume `agent-journal`. Set new passwords
-  (`./nuntius mailbox set`) and renew the certificate ([Public mail certificate](tls.md));
+  (`./nuntius mailbox set`) and get a certificate with a new key ([A leaked
+  key](tls.md#a-leaked-key));
 - the old key of a store gate. A rejoin revokes its certificate, but the edges do not check
   that. Whoever has the key **and** can take over that gate's address in the mesh could
   still use it until it expires, at most 30 days. They would get the mail of that store
