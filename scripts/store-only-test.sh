@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Test 28 (pklnx/nuntius#45): a second server with the role store alone, and
-# control's outage. Runs after scripts/agent-enrol-test.sh, against its running
+# Test 28 (pklnx/nuntius#45): a second server with the role store alone,
+# control's outage, and a server that loses its agent's volumes and rejoins. Runs after scripts/agent-enrol-test.sh, against its running
 # and enrolled project $1 with the server mail-one, in the same directory and
 # environment. The second server is another Compose project of the same
 # docker-compose.yml (scripts/testdata/store-only).
@@ -16,8 +16,13 @@
 #     and logins go on, on both stores. After control's start, disabling a
 #     mailbox takes effect, and so does enabling it again, and a new mailbox
 #     reaches the store server.
-#  5. No container restarted by itself or ran out of memory; the token and the
-#     password are in no log of the store server, no argument and no environment.
+#  5. The first server's agent loses its four volumes and rejoins
+#     (pklnx/nuntius#12), with nothing but the commands of
+#     docs/operations/agent.md and with Postfix stopped: no other volume changes,
+#     old mail is readable, new mail arrives, and a mailbox that was disabled
+#     meanwhile cannot log in any more.
+#  6. No container restarted by itself or ran out of memory; the tokens and the
+#     password are in no log, no argument and no environment.
 #
 # The store server is removed at the end, also after a failure: its gate must leave
 # the mesh before the first project can go down. Control keeps store-two as an
@@ -29,6 +34,7 @@ set -euo pipefail
 : "${1:?the Compose project of the enrolled server}"
 export COMPOSE_PROJECT_NAME=$1 NUNTIUS_SERVER_NAME=mail-one
 . "$(dirname "$0")/testdata/store-only/lib.sh"
+docs=$(cd "$(dirname "$0")/.." && pwd)/docs/operations/agent.md
 store2() { store_server store-two 41 "$@"; }
 failed=0
 pass() { echo "pass 28: $*"; }
@@ -51,7 +57,7 @@ cleanup() {
 		docker compose logs --no-log-prefix --tail 40 agent nuntius edge-gate control-gate >&2
 	fi
 	store2 down --volumes --timeout 10 >/dev/null 2>&1 || rc=1
-	rm -f "$tmp/token" "$tmp/logs"
+	rm -f "$tmp/token" "$tmp/rejoin" "$tmp/kept" "$tmp/logs" token
 	rmdir "$tmp"
 	exit "$rc"
 }
@@ -198,13 +204,73 @@ mail_works recovery
 ./nuntius mailbox add dave@example.test --store store-two.store.nuntius.internal --quota 1GiB --password-stdin <<<"$password" || die "mailbox add"
 until_ok 120 "a new mailbox reaches the store server after the outage" delivered dave new || fail "$(deliver dave again)"
 
+echo "---- 28: a server without its agent's volumes rejoins"
+# documented <command>: runs a command of the docs, which must stand there as a line
+# of its own, with this project's name in the place of `nuntius`.
+documented() {
+	grep -qxF -- "$1" < <(sed 's/^ *//' "$docs") || die "not in docs/operations/agent.md: $1"
+	eval "${1//nuntius_agent-/${COMPOSE_PROJECT_NAME}_agent-}" || die "$1"
+}
+# kept: every volume of this project but the agent's four, with its creation time.
+kept() {
+	docker volume ls --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" | grep -v "^${COMPOSE_PROJECT_NAME}_agent-" |
+		xargs docker volume inspect -f '{{.Name}} {{.CreatedAt}}' | sort
+}
+# roles <role...>: these roles of the first server report healthy at the current
+# publication. The rejoin deletes the old reports.
+roles() {
+	sql_is "SELECT count(*) FROM agent_status a JOIN servers s ON s.id = a.server_id, desired_state_head h
+		WHERE s.name = 'mail-one' AND a.role IN ('$(sed "s/ /','/g" <<<"$*")') AND a.healthy AND a.generation = h.generation" $#
+}
+valid="SELECT encode(c.serial, 'hex') FROM certificates c JOIN servers s ON s.id = c.server_id WHERE s.name = 'mail-one' AND c.revoked_at IS NULL"
+old=$(control_sql "$valid" | sed "s/.*/'&'/" | paste -sd, -)
+[ -n "$old" ] || die "the first server has no certificate"
+kept >"$tmp/kept"
+grep -q "^${COMPOSE_PROJECT_NAME}_store-mail " "$tmp/kept" || die "no volume of the mail: $(<"$tmp/kept")"
+documented 'docker compose stop edge-postfix'
+got=$(documented 'docker volume ls --quiet --filter name=_agent-' | grep "^${COMPOSE_PROJECT_NAME}_agent-" | xargs)
+want=$(printf "${COMPOSE_PROJECT_NAME}_agent-%s " identity journal staging token)
+[ "$got " = "$want" ] && pass "the docs find the agent's four volumes" || fail "the agent's volumes are [$got]"
+documented 'docker volume ls --quiet --filter name=_store-mail' | grep -qx "${COMPOSE_PROJECT_NAME}_store-mail" && pass "and the volume of the mail" || fail "store-mail is not listed"
+got=$(documented 'docker compose exec -T store-dovecot find /srv/vmail -type f -print -quit')
+[[ $got == /srv/vmail/* ]] && pass "and a file of the mail" || fail "find prints [$got]"
+since=$(now)
+documented 'docker compose rm --stop --force agent'
+documented 'docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-staging nuntius_agent-token'
+documented 'docker compose up -d --no-build agent'
+until_ok 60 "the new agent waits for a token" first_says 'not enrolled: give this server its token' || die "$(docker compose logs --tail 20 agent 2>&1)"
+got=$(docker compose ps --services --status running)
+grep -qx edge-postfix <<<"$got" && fail "the agent's start has started Postfix again" || pass "Postfix stays stopped"
+got=$(kept | diff "$tmp/kept" - 2>&1) && pass "no other volume of the project has changed" || fail "the other volumes changed: $got"
+# Counter-proof for the mailbox below: without an agent the edge does not learn it.
+./nuntius mailbox set dave@example.test --state disabled || die "mailbox set"
+until_ok 60 "control has published the disabled mailbox" sql_is "SELECT published_revision = data_revision FROM desired_state_head" t || true
+login_is dave OK && pass "without an agent the disabled dave can still log in" || fail "dave before the rejoin: $(imap dave)"
+got=$(./nuntius server token mail-one 2>&1) && fail "a joined server gets a normal token" || pass "a normal token is refused: $(tail -n 1 <<<"$got")"
+documented '(umask 077; ./nuntius server token mail-one --rejoin > token)'
+cp token "$tmp/rejoin"
+documented 'docker compose exec -T agent nuntius agent token < token && rm token'
+until_ok 60 "it has joined again" first_says 'msg=enrolled' || die "no rejoin"
+until_ok 180 "with Postfix stopped, its store gate and both Dovecots run the new files" roles agent store edge-dovecot || fail "$(docker compose logs --tail 40 agent 2>&1)"
+until_ok 60 "and its agent names the stopped Postfix" first_says 'component=postfix cause="Postfix does not greet' || true
+sql_is "SELECT count(*) FROM ($valid) v(serial) WHERE serial IN ($old)" 0 &&
+	pass "none of its old certificates is valid" || fail "an old certificate is not revoked"
+until_ok 120 "the disabled dave cannot log in any more" login_is dave 'NO \[AUTHENTICATIONFAILED\]' || fail "$(imap dave)"
+for m in bob carol; do
+	until_ok 60 "$m reads the mail from before" reads "$m" "recovery-$m" || fail "$(imap "$m" "SELECT INBOX")"
+done
+mail_works rejoin
+documented 'docker compose start edge-postfix'
+until_ok 120 "with Postfix every role is healthy" roles agent store edge edge-dovecot && until_ok 60 "and the agent is ready" first_says 'agent: ready' || fail "$(docker compose logs --tail 40 agent 2>&1)"
+got=$(kept | diff "$tmp/kept" - 2>&1) && pass "the other volumes are still the same" || fail "the other volumes changed: $got"
+
 echo "---- 28: secrets and restarts"
-store2 logs --no-log-prefix >"$tmp/logs" 2>&1
-docker inspect $(store2 ps -aq) | jq '.[] | [.Config, .Args, .HostConfig]' >>"$tmp/logs"
-if grep -qFf "$tmp/token" "$tmp/logs" || grep -qF "$password" "$tmp/logs"; then
-	fail "the token or the password is in a log, an argument or an environment"
+{ store2 logs --no-log-prefix; docker compose logs --no-log-prefix; } >"$tmp/logs" 2>&1
+docker inspect $(store2 ps -aq) $(docker compose ps -aq) | jq '.[] | [.Config, .Args, .HostConfig]' >>"$tmp/logs"
+if grep -qFf "$tmp/token" "$tmp/logs" || grep -qFf "$tmp/rejoin" "$tmp/logs" || grep -qF "$password" "$tmp/logs"; then
+	fail "a token or the password is in a log, an argument or an environment"
 else
-	pass "neither the token nor the password is in a log, an argument or an environment"
+	pass "neither a token nor the password is in a log, an argument or an environment"
 fi
 got=$(docker inspect -f '{{.Name}} {{.RestartCount}} {{.State.OOMKilled}}' $(docker compose ps -aq) $(store2 ps -aq) | grep -v ' 0 false$' || true)
 [ -z "$got" ] && pass "no container restarted by itself or ran out of memory" || fail "restarted or out of memory: $got"

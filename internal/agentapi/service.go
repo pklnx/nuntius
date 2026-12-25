@@ -474,6 +474,9 @@ func (s *Service) redeem(w http.ResponseWriter, r *http.Request) {
 		fixed(w, 403, "join_refused")
 		return
 	}
+	if j := resp.Rejoin; j != nil && s.Log != nil {
+		s.Log.Warn("a server joined again; its earlier certificates are revoked", "server", j.Server, "serial", j.Serial, "revoked_certificates", j.Revoked)
+	}
 	enc := base64.StdEncoding.EncodeToString
 	b, err := jsonBytes(agentprotocol.RedeemResponse{Version: 1, DeploymentID: hex.EncodeToString(s.Keyring.DeploymentID()), ServerID: resp.ServerID, AgentCert: enc(resp.AgentCert), AgentAnchor: enc(resp.AgentAnchor), AgentCRL: enc(resp.AgentCRL), ServiceAnchor: enc(resp.ServiceAnchor), ServiceCRL: enc(resp.ServiceCRL)}, agentprotocol.MaxSmallResponse)
 	if err != nil {

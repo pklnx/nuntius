@@ -37,7 +37,10 @@ fetch, signature/number/leaf-revocation checks, then token and CSR. Each new TLS
 connection repeats the relevant verification. Before the token-bearing request,
 a durable sent marker records ambiguity. A lost acknowledgement or an invalid
 response preserves the key and returns `join_outcome_unknown`, including after
-restart. It never retries with a new key or invokes rejoin. Complete agent leaf
+restart. It never retries with a new key or rejoins by itself: the operator removes the
+four private volumes and gives the agent a token from `server token --rejoin`
+([Rejoin a server](../operations/agent.md#rejoin-a-server), pklnx/nuntius#12). The gate
+counters then continue from the volumes of the gates. Complete agent leaf
 profile, chain, server ID, deployment and local public-key checks precede identity
 installation.
 

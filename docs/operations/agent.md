@@ -63,6 +63,7 @@ What the agent's log says while it waits (each line comes once until it changes)
 | `control refuses the certificate for the role …`, `control sends bundles for the roles …, but this server has …` | The roles in `server add` and `COMPOSE_PROFILES` differ: "Start the enrolment again" |
 | `control knows this server by another name than …` | The name in `server add` and `NUNTIUS_SERVER_NAME` differ: "Start the enrolment again" |
 | `join_outcome_unknown` | Control refused the token (expired, or used before, perhaps by another server), or its answer was lost: "Start the enrolment again" |
+| `this server's certificate expired at …` | Compare the time with a clock. If the server's clock is right: "Rejoin a server" |
 
 Until the agent has sent a token, a new one replaces it:
 `./nuntius server token mail-one`, then step 4.
@@ -86,6 +87,136 @@ agent). The store server's agent needs no change. `scripts/store-only-test.sh` i
 source repository tests only the store server's side, with two Compose projects that
 share one network on one host.
 
+### Rejoin a server
+
+A server that has joined gets new keys for its agent, its store gate and its edge
+Dovecot. Name, ID, roles, addresses, mailboxes and the stored mail stay.
+
+**Use it when**
+
+- **the certificate has expired.** It lasts 30 days, and the agent renews it from day 10
+  on. So this happens when the server was off, or did not reach control, for 30 days;
+  in the worst case 20 days are enough. It also happens when **control runs on this same
+  server**. The agent's log says `this server's certificate expired at …`;
+- volumes of the agent are lost, while the volume with the mail is still there;
+- "Start the enrolment again" sends you here.
+
+**Do not use it**
+
+- for a server whose mail volume `store-mail` is lost: a rejoin cannot bring back mail. It
+  would put an empty store in the place of the full one;
+- if control's database is lost, or its key-encryption key and there is no export of it.
+  In the one-server template this means: if *all* volumes are lost, there is nothing to
+  rejoin;
+- for `control_rollback`, or an `agent journal recovery required` with an unclear cause.
+  The journal also protects against an old copy of control, and a rejoin removes it;
+- as the only answer to a **stolen** key or volume: see the end of this section.
+
+**It locks out the running agent** of the server you name, as soon as the token is used.
+Nobody can undo that. Check the name twice.
+
+1. **Was the server off for a long time?** First of all stop Postfix on an edge. Mail that
+   has waited for 30 days is deleted when its next try fails, and it does fail until the
+   server has joined again. Postfix starts with the machine, so this only makes the loss
+   less likely:
+
+   ```sh
+   docker compose stop edge-postfix
+   ```
+
+2. **Compare** `NUNTIUS_SERVER_NAME` and `COMPOSE_PROFILES` in `.env` with the name and the
+   roles in `./nuntius server list` on control. They must be the same. Do not change
+   `NUNTIUS_SUBNET4`.
+3. **Look at the names of the volumes** on the server:
+
+   ```sh
+   docker volume ls --quiet --filter name=_agent-
+   docker volume ls --quiet --filter name=_store-mail
+   ```
+
+   The part before `_` is the name of the Compose project, normally `nuntius`. The lists
+   also show volumes of other projects on this machine: **use only those with the prefix
+   of this server's `store-mail`** (without the role store: the prefix that
+   `docker compose ls -a` shows for this folder). There are four: `agent-identity`,
+   `agent-journal`, `agent-staging` and `agent-token`, or fewer if some are lost.
+   **If a server with the role store has no `store-mail` here, stop**: on a new machine
+   Docker would create an empty one without a word.
+
+   There is one exception: the role `store` was missing in `COMPOSE_PROFILES` ever since
+   this server was set up, **and** `STORE` is `joining` for it in `./nuntius server list`.
+   Then there has never been a `store-mail`. Leave out step 4, and run
+   `docker compose up -d --no-build` right after step 6: it makes the volume. In every
+   other case the volume is lost, so stop: if `STORE` is `active`, if this server has
+   ever held mail, if you are not sure, or if control's database was restored from a copy.
+4. **Is the mail there?** On a server with the role store that has mailboxes with mail,
+   this must print the name of a file:
+
+   ```sh
+   docker compose exec -T store-dovecot find /srv/vmail -type f -print -quit
+   ```
+
+   If it prints nothing or fails, stop. Bring the volume back first.
+5. **Remove the agent and its four volumes**, with the prefix from step 3, and start it
+   again. Leave out a name that is already gone:
+
+   ```sh
+   docker compose rm --stop --force agent
+   docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-staging nuntius_agent-token
+   docker compose up -d --no-build agent
+   ```
+
+   Always remove all four, and before the token: the agent does not start with only some
+   of them. **Never use `docker compose down` here, no `prune` and no wildcard.** While
+   the other containers of this server exist, Docker refuses to remove their volumes.
+   After `down` nothing protects the mail, and nothing protects another project whose
+   containers are gone.
+
+   If you had to correct `.env`, run `docker compose up -d --no-build` without `agent` at
+   the end of step 7, so that the other services get the change too.
+6. **On control**, make the token. **On the server**, give it to the agent:
+
+   ```sh
+   (umask 077; ./nuntius server token mail-one --rejoin > token)
+   docker compose exec -T agent nuntius agent token < token && rm token
+   ```
+
+   Treat this token like a password: whoever uses it becomes this server. **If the second
+   command fails, or the name was wrong, delete the file `token` yourself**: it stays
+   usable for up to an hour. A new token with `--rejoin` for the same server also makes an
+   unused one worthless.
+
+   `join_outcome_unknown` after this step can also mean that somebody else used the token.
+   Control's log then has the warning `a server joined again`, as it also has when only the
+   answer to this agent was lost. In both cases rejoin again with a new token. If others
+   could have read the old one, treat it as a theft (below).
+7. **Check.** `docker compose logs agent` shows `enrolled`, and `./nuntius server list` a new
+   date under `AGENT CERTIFICATE EXPIRES`. If you stopped Postfix, start it again when a
+   login over IMAP works. Until then the agent warns that Postfix does not greet, and is
+   not ready:
+
+   ```sh
+   docker compose start edge-postfix
+   ```
+
+   Then the log shows `agent: ready`.
+
+All sessions on this server's edge end once; mail programs log in again. For some seconds
+stores may refuse this edge, and its mail waits.
+
+**After a theft a rejoin is not enough.** It stops new access with the stolen keys.
+It does not change what the thief may already have:
+
+- from a store: the key for the stored mail, which is the same for **all** stores, and
+  the hash of the master password. Nuntius cannot replace these yet;
+- from an edge: the password hashes of the mailboxes, the master password, and the key of
+  the public certificate, which is also in the volume `agent-journal`. Set new passwords
+  (`./nuntius mailbox set`) and get a certificate with a new key ([A leaked
+  key](tls.md#a-leaked-key));
+- the old key of a store gate. A rejoin revokes its certificate, but the edges do not check
+  that. Whoever has the key **and** can take over that gate's address in the mesh could
+  still use it until it expires, at most 30 days. They would get the mail of that store
+  and the master password.
+
 ### Start the enrolment again
 
 Look at `JOINED` in `./nuntius server list` first.
@@ -95,24 +226,27 @@ joined and works. The second one's agent stops with `join_outcome_unknown` at ev
 start (`docker compose logs agent` there), while `JOINED` shows the time of the first;
 an enrolled agent never logs that. A missing `enrolled` in a log proves nothing: the
 log starts again when the container is recreated, as in every update. Do **not** remove
-the first server or its volumes. Only the second server starts again: remove the four
+the first server or its volumes, and do not make a token with `--rejoin`: it would lock
+out the first server. Only the second server starts again: remove the four
 `agent-*` volumes as below, only on the server whose agent logs `join_outcome_unknown`.
 Set a `NUNTIUS_SERVER_NAME` of its own there, and begin at step 3 with a `server add` for
 that name.
 
 **`JOINED` is empty (`-`):** control has not taken the token, so only the agent starts
-again. Remove its four private volumes (with the project name in front, here
-`nuntius`), then give it a new token as in step 4. They hold this server's keys towards
-control and the agent's notes, no mail:
+again. Remove its private volumes with steps 3 and 5 of "Rejoin a server", then give it a
+new token as in step 4 of "Enrol a server". The volumes hold this server's keys towards
+control and the agent's notes, no mail.
 
-```sh
-docker compose rm --stop --force agent
-docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-staging nuntius_agent-token
-docker compose up -d --no-build
-```
+**`JOINED` shows a time, and it was this server that joined:**
 
-**`JOINED` shows a time, and it was this server that joined:** this works only for a
-server that has **never held mail**. Check all three signs before you remove anything.
+- **The answer was lost** (`join_outcome_unknown`), **or `.env` was wrong** (name or
+  roles): correct `.env`, then "Rejoin a server".
+- **`server add` was wrong** (name or roles): a rejoin does not help, because it keeps what
+  control knows, and no command changes the roles. If this server has **never held
+  mail**, begin again as below. If it holds mail, or has held some, there is no way
+  yet: keep every volume.
+
+Check all three signs before you remove anything.
 The first two commands run on control, the third on the server itself. This server must
 be in the list of the first one; if it is missing, you are not on control:
 
@@ -147,25 +281,16 @@ container is recreated. **If you are not sure, or a command fails, keep every vo
   docker compose down --volumes
   ```
 
-  Then begin at step 1.
+  Then begin at step 1 of "Enrol a server".
 - **Control runs on another server** (only with a changed template, see "A store on
-  another server"): remove the server there with
+  another server"; for a server with the role store alone): remove the server there with
   `./nuntius server remove mail-one`; this refuses while the store has mailboxes. On this
-  server only the agent's four volumes have to go, with the project name in front as
-  above. Never use `down --volumes` here:
+  server only the agent and its four volumes have to go: step 3 and the first two commands
+  of step 5 of "Rejoin a server". Never use `docker compose down` here.
 
-  ```sh
-  docker compose down
-  docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-staging nuntius_agent-token
-  ```
-
-  Begin at step 1 with a **new name** and other gate addresses: control
-  keeps those of a removed server and does not give them out again. The edge gate's
-  address changes with `NUNTIUS_SUBNET4`. In the unchanged template this also changes
-  the address at which the server looks for control.
-
-For a server that holds mail, or has held some, there is no way yet: keep every
-volume. A rejoin after a lost key is planned.
+  Begin at step 1 of "Enrol a server" with a **new name** and other gate addresses: control
+  keeps those of a removed server and does not give them out again. An edge would refuse
+  the new ID, because its replica volume keeps the old one.
 
 ## Restart, full disk, missing control
 
@@ -203,10 +328,10 @@ them.
 Check the free space first: once there is some, the agent recovers by itself.
 One exception: if the disk was full while the server enrolled, the agent could not
 write its journal for the first time and stays at this error also with free space.
-This is the case only if the server has never held mail: check the three signs under
-"Start the enrolment again", case "`JOINED` shows a time, and it was this server that
-joined", and then follow that case. A damaged journal on a server full of mail gives
-the same error, and a log without `enrolled` does not tell them apart. **If you are not
+Then follow "Rejoin a server". Do this only if the error has been there since the
+enrolment, so `STORE` is still `joining` (or `-`) in `./nuntius server list`, or since a
+rejoin that you have just done. A damaged journal on a server that worked before gives the
+same error, and a log without `enrolled` does not tell them apart. **If you are not
 sure, keep every volume.**
 
 In every other case `agent journal recovery required` means a durable identity/list/G/counter or file

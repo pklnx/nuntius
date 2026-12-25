@@ -95,14 +95,15 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
 			t.Errorf("unreviewed %s entry points: got %v, want %v", operation, got[operation], names)
 		}
 	}
-	// Classify every mutating sqlc statement as source data, atomic audit, or
-	// excluded retention. SELECT ... FOR UPDATE is a lock, not a mutation.
+	// Classify every mutating sqlc statement as source data, atomic audit,
+	// excluded retention or agent reports. SELECT ... FOR UPDATE is a lock, not a mutation.
 	queryWant := strings.Fields(`InsertGroup RenameGroup InsertDomain SetDomainActive InsertAliasDomain UpdateAliasDomain
         InsertServer SetServerRoles InsertStore SetStoreState SetStoreRouting InsertMailbox UpdateMailbox
         InsertAlias SetAliasActive InsertAliasTarget DeleteAliasTarget InsertSendAs SetSendAsActive
         SetServerRemoved SetServerJoined InsertCertificate RevokeServerCertificates UpsertCRL InsertJoinToken InvalidateServerTokens MarkJoinTokenUsed
         DirtyDesiredState SetDesiredServerConfig InsertAudit PurgeAudit
-        RaisePublicTLS RaisePublicTLSForRemovedServer`)
+        RaisePublicTLS RaisePublicTLSForRemovedServer
+        DeleteAgentStatus`) // reports, no source data: part of a rejoin's source write
 	var queryGot []string
 	files, err := filepath.Glob("queries/*.sql")
 	must(t, err)

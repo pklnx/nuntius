@@ -112,9 +112,9 @@ func record(ctx context.Context, tx *store.PKITx, anchor AnchorName, serverID in
 //  3. the CRL lock (LockClassCRL);
 //  4. the mailboxes on the server's stores are counted: a store that
 //     still holds mailboxes is refused (ErrStoreHoldsMailboxes);
-//  5. every certificate of the server is revoked (cessationOfOperation),
-//     its unused tokens are invalidated, and removed_at is set;
-//  6. all four lists are reissued (Reissue's steps 3-6).
+//  5. every certificate of the server is revoked (cessationOfOperation) and
+//     all four lists are reissued (RevokeInTx);
+//  6. its unused tokens are invalidated, and removed_at is set.
 //
 // Statement 4 runs after the row lock is granted, so under READ
 // COMMITTED it sees a mailbox committed while it waited. A failure
@@ -144,8 +144,7 @@ func RevokeServer(ctx context.Context, st *store.Store, a AnchorKeys, serverName
 			return "", nil, fmt.Errorf("server %s: %w (%d)", serverName, ErrStoreHoldsMailboxes, n)
 		}
 		h.call(h.afterMailboxCount)
-		serials, err := tx.RevokeServerCertificates(ctx, sv.ID, now, ReasonCessationOfOperation)
-		if err != nil {
+		if revoked, err = RevokeInTx(ctx, tx, a, sv.ID, ReasonCessationOfOperation, now); err != nil {
 			return "", nil, err
 		}
 		tokens, err := tx.InvalidateServerTokens(ctx, sv.ID, now)
@@ -155,11 +154,25 @@ func RevokeServer(ctx context.Context, st *store.Store, a AnchorKeys, serverName
 		if err := tx.SetServerRemoved(ctx, sv.ID, now); err != nil {
 			return "", nil, err
 		}
-		if err := reissueLocked(ctx, tx, a, now, h); err != nil {
-			return "", nil, err
-		}
-		revoked = len(serials)
-		return serverName, map[string]any{"revoked_certificates": len(serials), "invalidated_tokens": tokens}, nil
+		return serverName, map[string]any{"revoked_certificates": revoked, "invalidated_tokens": tokens}, nil
 	})
-	return revoked, err
+	if err != nil {
+		return 0, err
+	}
+	return revoked, nil
+}
+
+// RevokeInTx revokes every unrevoked certificate of the server and reissues
+// all four lists (Reissue's steps 3-6). Its caller holds the server row FOR
+// UPDATE and then the CRL lock, and commits or rolls back both together:
+// `server remove` above, and the redeem of a rejoin.
+func RevokeInTx(ctx context.Context, tx *store.PKITx, a AnchorKeys, serverID int64, reason int16, now time.Time) (int, error) {
+	serials, err := tx.RevokeServerCertificates(ctx, serverID, now, reason)
+	if err != nil {
+		return 0, err
+	}
+	if err := reissueLocked(ctx, tx, a, now, hooksFrom(ctx)); err != nil {
+		return 0, err
+	}
+	return len(serials), nil
 }

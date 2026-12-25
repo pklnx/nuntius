@@ -750,7 +750,8 @@ These risks are accepted by the maintainer: M1 (comment
     gate's address on the mesh. They get that store's mail (LMTP, and IMAP
     through the proxy) and the master credential, which alone opens no
     store. The name check stops the key from standing in for another store.
-  - **No trigger in 0.2.0:** a renewal revokes nothing, and there is no
+  - **One trigger in 0.2.0, the rejoin** (the exception below). Nothing else
+    triggers it: a renewal revokes nothing, and there is no
     key-compromise command. `server remove` refuses a store that holds
     mailboxes; for any other store it removes the routes and the egress
     listener in the same generation.
@@ -770,6 +771,17 @@ These risks are accepted by the maintainer: M1 (comment
        key-compromise command, or removing a store that still holds mail)
        without either that check, or a re-key under a new gate name and
        route in the same generation.
+  - **Exception to condition 2, for the rejoin only** (maintainer, 2026-12-25,
+    pklnx/nuntius#12): `server token --rejoin` revokes every unrevoked
+    certificate of the server, also that of a store gate whose store holds mail.
+    *Remaining risk:* the exposure above. A stolen key of that gate still works at
+    the edge until it expires, at most 30 days, for someone who also takes the
+    gate's address on the mesh. Without the revocation the risk would be the same.
+    With it, control's record is true, and every client that checks the list
+    refuses the old key. The condition stays in force for everything else, first of
+    all for a key-compromise command: a rejoin is for lost keys, and
+    [the operator docs](../operations/agent.md#rejoin-a-server) say that it is no
+    answer to a theft.
 
 
 The pinned Dovecot 2.4.5 client was measured through the real edge passthrough
@@ -899,6 +911,11 @@ maintainer (M1, 6816994463).
   join listener (join call and lists fetch) is the one control listener
   without a client certificate. Control checks the server
   row on every request, so removing a server revokes its agent at once.
+- **Rejoin** (pklnx/nuntius#12): an agent whose key is lost, or whose certificate has
+  expired, joins again in the same way, with empty private volumes and a token from
+  `nuntius server token <name> --rejoin`. The redeem revokes every earlier
+  certificate of the server in the same transaction
+  ([join tokens](index.md#servers-and-join-tokens)).
 - **The control gate's own material** (#96 CD34, CD35): `serve` issues the
   control gate's server certificate itself, without a join, because that
   gate must serve the join listener before any agent exists.

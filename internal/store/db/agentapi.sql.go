@@ -81,6 +81,17 @@ func (q *Queries) AgentCurrentCertificate(ctx context.Context, arg AgentCurrentC
 	return der, err
 }
 
+const deleteAgentStatus = `-- name: DeleteAgentStatus :exec
+DELETE FROM agent_status WHERE server_id = $1
+`
+
+// A server that joins again starts its counters again: its old reports, with
+// their components (ON DELETE CASCADE), would refuse every new one.
+func (q *Queries) DeleteAgentStatus(ctx context.Context, serverID int64) error {
+	_, err := q.db.Exec(ctx, deleteAgentStatus, serverID)
+	return err
+}
+
 const serverStoreJoining = `-- name: ServerStoreJoining :one
 SELECT EXISTS (SELECT 1 FROM stores WHERE server_id = $1 AND state = 'joining')
 `

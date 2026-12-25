@@ -14,6 +14,9 @@ import (
 const (
 	// ReasonKeyCompromise is reserved: no command revokes for it yet.
 	ReasonKeyCompromise = 1
+	// ReasonSuperseded is the reason of a rejoin (pklnx/nuntius#12): the server
+	// stays and gets new keys.
+	ReasonSuperseded = 4
 	// ReasonCessationOfOperation is the reason of a server removal.
 	ReasonCessationOfOperation = 5
 )

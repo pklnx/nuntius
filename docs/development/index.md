@@ -289,15 +289,29 @@ locked state above.
   logs the token. `--ttl` is 1 h by default, from 5 min to 24 h.
 - **`./nuntius server token <name> [--ttl]`** prints a new token for a server
   that has not joined and was not removed; its older unused tokens stop
-  working.
+  working. With `--rejoin` (pklnx/nuntius#12) it does so for a server that has
+  joined, and prints on stderr that the present agent of that server is locked
+  out as soon as the token is used. The token has no mark of its own: without
+  the flag a joined server gets none, and a redeem refuses a token from before
+  `joined_at`. So `--rejoin` refuses while the clock is before `joined_at`.
 - **A redeem** (N4's join handler calls `join.Redeem`) locks the server row,
   then the token row (the order of `server remove`, so the two never
   deadlock), checks that the token is unused, valid and unexpired and the
-  server neither removed nor joined, compares the secret in constant time,
+  server not removed, compares the secret in constant time,
   and only then marks the token used, issues the agent certificate (URI
   `nuntius:agent:<server-id>`) and sets `joined_at`. A wrong secret does not
   consume the token. It returns the agent certificate, the service anchor
   and the service list.
+- **A redeem for a server that has joined** (a rejoin) also takes the CRL lock,
+  between the server row and the token row. In the same transaction it revokes
+  every unrevoked certificate of the server (`superseded`), reissues all four
+  lists, and deletes the server's rows in `agent_status`, because the new agent
+  counts its reports from 1 again. `joined_at` stays. Control logs a WARN with
+  the server, the new serial and the number of revoked certificates; the audit
+  row has them too. For a read of the old agent that waits for the server row
+  meanwhile, the second check of the lists in `authorize` is the only
+  protection (`TestReadDuringRejoinIsRefused`). Store gate certificates are
+  revoked too, by an [exception of the maintainer](architecture.md#accepted-risks-of-m1).
 - **The agent's side** (`join.Join`, for N4's agent): it checks that the
   join listener's leaf chains to the pinned anchor with the name
   `control.nuntius.internal`, fetches the lists without sending anything,
@@ -1095,7 +1109,9 @@ images in its own project and enrols it like an operator (test 15b,
 `scripts/agent-enrol-test.sh`). Next to it, `scripts/store-only-test.sh` (test 28,
 pklnx/nuntius#45) starts a server with the role store alone as a second Compose project
 in the first one's mesh (`scripts/testdata/store-only`), delivers and logs in through the
-first server's edge, and stops and starts control.
+first server's edge, stops and starts control, and lets the first server rejoin with the
+commands of [Rejoin a server](../operations/agent.md#rejoin-a-server) (pklnx/nuntius#12). Each
+of these commands must stand there word for word.
 
 **One edge and two stores** (test 29, pklnx/nuntius#7): `scripts/two-stores-test.sh` starts
 and enrols the same two servers from nothing in a job of its own, without the profiles
