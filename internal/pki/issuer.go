@@ -29,7 +29,30 @@ var (
 	// ErrStoreHoldsMailboxes: a store server that still holds mailboxes
 	// cannot be removed; moving mailboxes comes in 1.1.0 (CD23).
 	ErrStoreHoldsMailboxes = errors.New("the server's stores still hold mailboxes")
+	// ErrTooManyCertificates: the server has MaxNewCertificates unrevoked
+	// certificates of the purpose that are younger than RenewAfter.
+	ErrTooManyCertificates = errors.New("the server has too many new certificates")
 )
+
+// MaxNewCertificates bounds the unrevoked certificates that one server gets for
+// one purpose within RenewAfter (10 days). Without a bound, removing one server
+// could put more serials on a revocation list than a publication or a gate's
+// bundle can carry, and then no change reaches any server.
+//
+// An honest agent needs one: it renews at RenewAfter and asks again with the
+// saved key when an answer is lost, which gives it the same certificate. The
+// others are for a restored identity volume. A count over time, not of all
+// valid certificates, lets every server out again by itself: the certificate
+// in use still has 20 days when its renewal is due, and after 10 days without
+// an issuance nothing counts any more, however many there are. A rejoin
+// revokes all of them, so it always works at once.
+const MaxNewCertificates = 4
+
+// MaxServerCertificates is what follows for the unrevoked, unexpired
+// certificates of one server and purpose, and so for what one removal or rejoin
+// adds to a list: LeafLifetime (30 days) touches at most four periods of
+// RenewAfter less LeafBackdate.
+const MaxServerCertificates = 4 * MaxNewCertificates
 
 // Purpose names in the certificates table: a Purpose, or this one for the
 // control gate's certificate, which has no server (CD34).
@@ -58,7 +81,9 @@ func IssueForServer(ctx context.Context, st *store.Store, a AnchorKeys, serverNa
 }
 
 // IssueInTx is IssueForServer inside a transaction that already locked
-// the server row sv (a join's redeem, which locks it FOR UPDATE).
+// the server row sv (a join's redeem, which locks it FOR UPDATE). It refuses a
+// certificate beyond MaxNewCertificates. The desired-state lock, which every
+// caller's transaction holds, keeps two issuances from counting at once.
 func IssueInTx(ctx context.Context, tx *store.PKITx, a AnchorKeys, sv store.Server, purpose Purpose, role string, pub crypto.PublicKey, now time.Time) (*x509.Certificate, error) {
 	if sv.RemovedAt != nil {
 		return nil, fmt.Errorf("server %s: %w", sv.Name, ErrServerRemoved)
@@ -82,6 +107,13 @@ func IssueInTx(ctx context.Context, tx *store.PKITx, a AnchorKeys, sv store.Serv
 	anchor := a.Anchor(anchorName)
 	if anchor == nil {
 		return nil, fmt.Errorf("no anchor %s", anchorName)
+	}
+	n, err := tx.CountServerCertificates(ctx, sv.ID, string(l.Purpose), now.Add(-RenewAfter))
+	if err != nil {
+		return nil, err
+	}
+	if n >= MaxNewCertificates {
+		return nil, fmt.Errorf("server %s: %s: %w", sv.Name, l.Purpose, ErrTooManyCertificates)
 	}
 	cert, err := Issue(anchor, l, pub, now)
 	if err != nil {
@@ -113,7 +145,8 @@ func record(ctx context.Context, tx *store.PKITx, anchor AnchorName, serverID in
 //  4. the mailboxes on the server's stores are counted: a store that
 //     still holds mailboxes is refused (ErrStoreHoldsMailboxes);
 //  5. every certificate of the server is revoked (cessationOfOperation) and
-//     all four lists are reissued (RevokeInTx);
+//     all four lists are reissued (RevokeInTx). Lists that cannot be published
+//     refuse the removal (ErrListsTooLarge);
 //  6. its unused tokens are invalidated, and removed_at is set.
 //
 // Statement 4 runs after the row lock is granted, so under READ
@@ -121,6 +154,19 @@ func record(ctx context.Context, tx *store.PKITx, anchor AnchorName, serverID in
 // anywhere rolls back the revocation together with its lists. The row is
 // kept, for the lists' entries.
 func RevokeServer(ctx context.Context, st *store.Store, a AnchorKeys, serverName string, now time.Time) (revoked int, err error) {
+	revoked, _, err = removeServer(ctx, st, a, serverName, false, now)
+	return revoked, err
+}
+
+// ForceRevokeServer is RevokeServer that also commits lists that cannot be
+// published. unpublished then says why, and who does not get them until enough
+// revoked certificates have expired, at most LeafLifetime. A gate without new
+// lists goes on with its old ones and stops when those expire.
+func ForceRevokeServer(ctx context.Context, st *store.Store, a AnchorKeys, serverName string, now time.Time) (revoked int, unpublished, err error) {
+	return removeServer(ctx, st, a, serverName, true, now)
+}
+
+func removeServer(ctx context.Context, st *store.Store, a AnchorKeys, serverName string, force bool, now time.Time) (revoked int, unpublished, err error) {
 	h := hooksFrom(ctx)
 	err = st.PKIWrite(ctx, "server.remove", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, error) {
 		sv, err := tx.LockServer(ctx, serverName, true)
@@ -145,7 +191,10 @@ func RevokeServer(ctx context.Context, st *store.Store, a AnchorKeys, serverName
 		}
 		h.call(h.afterMailboxCount)
 		if revoked, err = RevokeInTx(ctx, tx, a, sv.ID, ReasonCessationOfOperation, now); err != nil {
-			return "", nil, err
+			if !force || !errors.Is(err, ErrListsTooLarge) {
+				return "", nil, err
+			}
+			unpublished = err
 		}
 		tokens, err := tx.InvalidateServerTokens(ctx, sv.ID, now)
 		if err != nil {
@@ -157,15 +206,34 @@ func RevokeServer(ctx context.Context, st *store.Store, a AnchorKeys, serverName
 		return serverName, map[string]any{"revoked_certificates": revoked, "invalidated_tokens": tokens}, nil
 	})
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return revoked, nil
+	return revoked, unpublished, nil
+}
+
+// CheckRevocable tells whether the server's certificates could be revoked now
+// with lists that can be published. It revokes them in a transaction that it
+// rolls back; the lists it signs are dropped.
+func CheckRevocable(ctx context.Context, st *store.Store, a AnchorKeys, serverName string, now time.Time) error {
+	return st.PKIWriteChanged(ctx, "server.check", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, bool, error) {
+		sv, err := tx.LockServer(ctx, serverName, true)
+		if err != nil {
+			return "", nil, false, err
+		}
+		if err := tx.LockCRL(ctx); err != nil {
+			return "", nil, false, err
+		}
+		_, err = RevokeInTx(ctx, tx, a, sv.ID, ReasonSuperseded, now)
+		return "", nil, false, err
+	})
 }
 
 // RevokeInTx revokes every unrevoked certificate of the server and reissues
 // all four lists (Reissue's steps 3-6). Its caller holds the server row FOR
 // UPDATE and then the CRL lock, and commits or rolls back both together:
-// `server remove` above, and the redeem of a rejoin.
+// `server remove` above, and the redeem of a rejoin. When the new lists cannot
+// be published it returns the count and ErrListsTooLarge: a caller that commits
+// all the same must say so.
 func RevokeInTx(ctx context.Context, tx *store.PKITx, a AnchorKeys, serverID int64, reason int16, now time.Time) (int, error) {
 	serials, err := tx.RevokeServerCertificates(ctx, serverID, now, reason)
 	if err != nil {
@@ -174,5 +242,9 @@ func RevokeInTx(ctx context.Context, tx *store.PKITx, a AnchorKeys, serverID int
 	if err := reissueLocked(ctx, tx, a, now, hooksFrom(ctx)); err != nil {
 		return 0, err
 	}
-	return len(serials), nil
+	lists, err := tx.CRLs(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return len(serials), CheckPublishable(lists)
 }

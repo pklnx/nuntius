@@ -58,12 +58,18 @@ func (w *Writer) now() time.Time {
 // Start runs before serve listens (CD34, C11): it issues the lists if
 // they are due (at the first start, when there are none) and then
 // reconciles the bundle, so the control gate has its material before any
-// join.
+// join. Lists that are too large for the bundle do not stop serve, or no command
+// could run and nothing would expire them: the control gate goes on with the
+// bundle it has.
 func (w *Writer) Start(ctx context.Context) error {
 	if _, err := pki.ReissueIfDue(ctx, w.Store, w.Anchors, w.now()); err != nil {
 		return fmt.Errorf("revocation lists: %w", err)
 	}
-	if _, _, err := w.Reconcile(ctx); err != nil {
+	if _, _, err := w.Reconcile(ctx); errors.Is(err, gatebundle.ErrTooLarge) {
+		if w.Log != nil {
+			w.Log.Error("control gate bundle not written: the revocation lists are too large; it can be written again when enough revoked certificates have expired", "err", err)
+		}
+	} else if err != nil {
 		return fmt.Errorf("control gate bundle: %w", err)
 	}
 	return nil

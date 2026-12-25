@@ -74,6 +74,8 @@ type Gate struct {
 	opt   Options
 	rate  *logRate
 	conns connCap
+	// waiting are the connections without a verified certificate.
+	waiting sources
 	// mat is the applied material; nil until the first generation. It is
 	// read once per handshake and replaced as a whole (G10).
 	mat      atomic.Pointer[material]
@@ -137,15 +139,23 @@ type group struct {
 	conns map[*proxied]struct{}
 }
 
-// clients tells whether the group carries mail programs' connections: IMAP or
-// POP3, at the store or on a store route, whose place in its block of four
-// tells the service.
-func (grp *group) clients() bool {
+// class tells which cap of its own the group's connections have. Mail programs'
+// are IMAP and POP3, at the store or on a store route, whose place in its block
+// of four tells the service.
+func (grp *group) class() class {
 	port := grp.spec.Port
 	if i := int(port % 4); port >= RouteBase && port <= RouteLast && i < len(routeRemotePort) {
 		port = routeRemotePort[i]
 	}
-	return port == PortIMAP || port == PortPOP3
+	switch port {
+	case PortIMAP, PortPOP3:
+		return classClient
+	case PortAgentAPI:
+		return classAgent
+	case PortJoin:
+		return classJoin
+	}
+	return classOther
 }
 
 // New checks cfg and opt and returns a gate that Run starts.

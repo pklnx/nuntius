@@ -53,7 +53,7 @@ codes and never quote a decoder error, CSR, token, database URL or supplied text
 | 8082 | POST `/join/v1/redeem` | `{version,token,csr_der_b64}`, at most 16 KiB, token at most 512 bytes and CSR DER at most 4 KiB. Atomic existing one-use redemption. |
 | 8081 | GET `/agent/v1/manifest` | Exact identity, G, compatibility and sorted role byte lengths/SHA-256 values, at most 16 KiB. |
 | 8081 | GET `/agent/v1/bundles/{kind}?generation=G` | Current immutable G only; positive canonical signed-int64 decimal; 409 if replaced and 503 if dirty/not-ready. Complete-byte ETag never bypasses authorization. |
-| 8081 | POST `/agent/v1/certificates` | `{version,purpose,role,csr_der_b64}`; locally generated public CSR only. |
+| 8081 | POST `/agent/v1/certificates` | `{version,purpose,role,csr_der_b64}`; locally generated public CSR only. 429 `certificate_limit` when the server got four certificates for the purpose in the last ten days (below). |
 | 8081 | POST `/agent/v1/status` | `{version,generation,role_digest,components,healthy,error_code}`; bounded observation only. |
 | 8081 | GET `/agent/v1/tls` | Edges only. The envelope of [public TLS](public-tls.md) with one of its four states, at most 128 KiB. ETag is `"<tls_sequence>-<content_id>"`; it never bypasses authorization. State that does not verify gives 503, never `none`. |
 | 8081 | POST `/agent/v1/tls-status` | Edges only. `{version,tls_sequence,content_id,state,conflict,challenge,challenge_epoch,challenge_id,postfix_version,dovecot_version}`; observation only. Response `{version}`. |
@@ -62,7 +62,9 @@ The envelope's `dropped_sequence` is the T of the drop with `dropped`, else 0.
 The two public TLS routes are independent of G: they answer while the core
 publication is dirty. The answer uses a small-operation lane and the per-server
 lane. T, content and sealed keys come from one snapshot, and the keys are read
-only for an assigned edge. In a report, `tls_sequence` and `content_id` are those
+only for an assigned edge. That snapshot cannot see a revocation that commits
+meanwhile, so the certificate is authorized again after the read and before
+anything is sent. In a report, `tls_sequence` and `content_id` are those
 of the last accepted answer (0 and null without one), and `state` is an answer's
 state or `unknown`. `conflict` is empty, `control_rollback` (only with `unknown`)
 or `certificate_kept` (only with `none`, `not_assigned` or `dropped`). `challenge` is `none`,
@@ -179,6 +181,18 @@ A store that is active is not tried again and its reports write no source data.
 If the connection is lost during the commit, the store may be active although the
 line says `failed`; the next report then finds it active.
 
+## Certificates of one server
+
+A server gets at most four new certificates (`pki.MaxNewCertificates`) for each
+purpose within ten days (`pki.RenewAfter`), so it never has more than 16 valid ones for
+a purpose. All of them go onto a revocation list when the server is removed or joins
+again, and that list must stay small enough to publish
+([publication](desired-state-publication.md#durable-source-and-locking)). An honest server needs one in ten
+days. A repeated request with the same key gets the same certificate and does not count.
+Revoked certificates do not count either, so a rejoin always starts from none. A server
+that has reached the limit gets the next certificate at the latest after ten days, when
+the one in use still has 20.
+
 ## Admission and ownership
 
 All IPv4/IPv6 listeners share 32 agent and eight bootstrap connection slots,
@@ -186,11 +200,18 @@ reserved before accept. Raw pre-header clients consume those slots. HTTP headers
 have an exact 4 KiB framing cap on every keepalive request, including net/http's
 otherwise additional read-ahead. PROXY/header deadlines are two seconds, body/read
 five seconds, idle fifteen seconds, and write/whole-request twenty seconds.
+A bootstrap connection ends with its first answer. The gate in front bounds both
+listeners again: for each server, for the join port, and in time
+([gates](index.md#gates)).
 
-There are two global response/render lanes and one per server. Manifest and
-status projection also consume these lanes so small HTTP bodies cannot create
-unbounded full-source decoders. Four small-operation lanes and one redemption
-lane are separate. Admission is immediate; excess requests get bounded 503 busy.
+There are two global response/render lanes and one lane per server. Every request
+of an agent takes the lane of its server first, so one server never holds two
+places of a lane that all share. Manifest and status projection also consume the
+render lanes so small HTTP bodies cannot create unbounded full-source decoders.
+Four small-operation lanes, one redemption lane and one lane for the lists of the
+join side are separate: callers without a certificate never take a place that an
+agent needs. A request body is read before any lane is taken. Admission is
+immediate; excess requests get bounded 503 busy.
 The response lane remains owned through the actual write or rollback. Cancellation
 closes blocked writes, and synchronous signing cannot outlive admission release.
 Decoded source ownership ends before response writing; only bounded wire bytes

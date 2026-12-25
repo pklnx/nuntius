@@ -2,6 +2,8 @@ package pki
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"math"
@@ -182,6 +184,50 @@ func (h *hooks) call(f func()) {
 // MaxPublicationCRLEntries bounds one publication list before signing. Ordinary
 // immediate revocation issuance retains its complete, untruncated list semantics.
 const MaxPublicationCRLEntries = store.MaxCRLEntries
+
+// MaxListBytes bounds one list (DER) wherever it is read: in a publication, by
+// the agents, and by the agent API.
+const MaxListBytes = 32 << 10
+
+// maxListPairPEM bounds the two lists of one gate's bundle.pem, PEM-encoded: the
+// file's 64 KiB (internal/gatebundle) less 5 KiB for the key, the leaf and the
+// anchors, which need less than 4 KiB.
+const maxListPairPEM = (64 - 5) << 10
+
+// ErrListsTooLarge means that the lists are more than a publication or a gate can
+// carry. The error that wraps it says who does not get them.
+var ErrListsTooLarge = errors.New("the revocation lists are too large")
+
+// CheckPublishable tells whether a publication and both kinds of gate can carry
+// the lists: the control gate has those of agent and service, a store gate those
+// of store-client and service. A publication is refused as a whole when one list or
+// a store gate's file is too large. The control gate's file is not part of it: then
+// the publication goes on, and only the control gate keeps its old lists.
+func CheckPublishable(lists []store.CRLRow) error {
+	encoded := map[AnchorName]int{}
+	for _, l := range lists {
+		rl, err := x509.ParseRevocationList(l.DER)
+		if err != nil {
+			return fmt.Errorf("the list of %s: %w", l.Anchor, err)
+		}
+		if n := len(rl.RevokedCertificateEntries); len(l.DER) > MaxListBytes || n > MaxPublicationCRLEntries {
+			return fmt.Errorf("%w: the list of %s has %d certificates in %d bytes, so no server gets a change", ErrListsTooLarge, l.Anchor, n, len(l.DER))
+		}
+		encoded[AnchorName(l.Anchor)] = len(pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: l.DER}))
+	}
+	for _, gate := range []struct {
+		client AnchorName
+		effect string
+	}{
+		{AnchorStoreClient, "a store gate's file, so no server gets a change while there is a store server"},
+		{AnchorAgent, "the control gate's file, so the control gate keeps its old lists"},
+	} {
+		if n := encoded[gate.client] + encoded[AnchorService]; n > maxListPairPEM {
+			return fmt.Errorf("%w: the lists of %s and %s are %d bytes together, too many for %s", ErrListsTooLarge, gate.client, AnchorService, n, gate.effect)
+		}
+	}
+	return nil
+}
 
 // ErrPublicationCRLLimit refuses a candidate before any list is signed.
 var ErrPublicationCRLLimit = errors.New("publication revocation entry limit exceeded")

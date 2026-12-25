@@ -1,11 +1,15 @@
 package gate
 
 import (
+	"crypto/tls"
+	"io"
 	"net"
 	"net/netip"
 	"testing"
 	"time"
 
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/proxyproto"
 	"github.com/pklnx/nuntius/internal/testwait"
 )
 
@@ -89,22 +93,206 @@ func TestClientsLeaveRoomForMail(t *testing.T) {
 	// do not get their six places afterwards.
 	c := &connCap{max: 8}
 	for range 8 {
-		if !c.acquire(false) {
+		if !c.acquire(classOther) {
 			t.Fatal("a delivery below the cap was refused")
 		}
 	}
 	for range 10 {
-		if c.acquire(true) {
+		if c.acquire(classClient) {
 			t.Fatal("a mail program got through although the whole cap is full")
 		}
 	}
 	for range 8 {
-		c.release(false)
+		c.release(classOther)
 	}
 	for i := range 6 {
-		if !c.acquire(true) {
+		if !c.acquire(classClient) {
 			t.Fatalf("mail programs have only %d places after refusals, want 6", i)
 		}
+	}
+}
+
+// controlPorts is a control gate with 8 places for its agent and join ports.
+func controlPorts(t *testing.T) (h *harness, freed chan struct{}) {
+	h = newHarness(t, RoleControl, withMaxConns(8))
+	h.target(8081)
+	h.target(8082)
+	freed = make(chan struct{}, 64)
+	h.g.hooks.released = func() { freed <- struct{}{} }
+	h.startWith()
+	return h, freed
+}
+
+// from opens a TCP connection to port from another loopback address.
+func (h *harness) from(source string, port uint16) net.Conn {
+	h.t.Helper()
+	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(source)}}
+	c, err := d.Dial("tcp", h.addr(h.mesh, port))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { _ = c.Close() })
+	_ = c.SetDeadline(time.Now().Add(testwait.Limit(h.t)))
+	return c
+}
+
+// join opens a session on the join port.
+func (h *harness) join(source string) (*tls.Conn, error) {
+	h.t.Helper()
+	c := tls.Client(h.from(source, PortJoin), h.clientConfig(nil))
+	return c, echo(c, "held\r\n")
+}
+
+// agentOf opens a session of the server's agent and reads the PROXY header that
+// the target sends back.
+func (h *harness) agentOf(source string, leaf issued) (*tls.Conn, error) {
+	h.t.Helper()
+	c := tls.Client(h.from(source, PortAgentAPI), sendCert(h.clientConfig(nil), leaf.tlsCert()))
+	if _, err := io.WriteString(c, "held\r\n"); err != nil {
+		return nil, err
+	}
+	if _, err := proxyproto.Read(c); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, len("held\r\n"))
+	_, err := io.ReadFull(c, buf)
+	return c, err
+}
+
+func (h *harness) agentLeaf(id int64) issued {
+	h.t.Helper()
+	return issue(h.t, h.f.agent, clientLeaf(h.t, pki.PurposeAgent, id), h.fc.Now())
+}
+
+func waitFreed(t *testing.T, freed chan struct{}, n int) {
+	t.Helper()
+	for range n {
+		select {
+		case <-freed:
+		case <-time.After(testwait.Limit(t)):
+			t.Fatal("no place came back")
+		}
+	}
+}
+
+// The join port needs no client certificate. It has a small part of the places,
+// one address gets half of that part, and a connection ends after
+// controlLifetime, also one that goes on talking.
+func TestJoinLeavesRoomForAgents(t *testing.T) {
+	h, freed := controlPorts(t) // two places for the join port
+	first, err := h.join("127.0.0.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.join("127.0.0.2"); err == nil {
+		t.Fatal("one address got every place of the join port")
+	}
+	second, err := h.join("127.0.0.3")
+	if err != nil {
+		t.Fatalf("a second address: %v", err)
+	}
+	if _, err := h.join("127.0.0.4"); err == nil {
+		t.Fatal("the join port got more places than its own")
+	}
+	h.log.waitLine(t, "the connection cap is reached", "max=8", `"port max"=2`)
+	waitFreed(t, freed, 1) // the refusal at the address's limit
+	agent, err := h.agentOf("127.0.0.2", h.agentLeaf(7))
+	if err != nil {
+		t.Fatalf("an agent beside a full join port: %v", err)
+	}
+	h.fc.Advance(controlLifetime - time.Second)
+	for _, c := range []net.Conn{first, second, agent} {
+		if err := echo(c, "still\r\n"); err != nil {
+			t.Fatalf("a connection ended early: %v", err)
+		}
+	}
+	h.fc.Advance(time.Second)
+	for _, c := range []net.Conn{first, second, agent} {
+		closed(t, c)
+	}
+	waitFreed(t, freed, 3)
+	if _, err := h.join("127.0.0.2"); err != nil {
+		t.Fatalf("the join port after its connections ended: %v", err)
+	}
+}
+
+// The agent port leaves the join port its places, and one server gets only
+// serverConns of them, wherever it connects from. Servers behind one address do
+// not count against each other.
+func TestAgentsLeaveRoomForEachOtherAndJoin(t *testing.T) {
+	h, _ := controlPorts(t) // six places for the agents
+	seven, eight := h.agentLeaf(7), h.agentLeaf(8)
+	for i := range serverConns {
+		if _, err := h.agentOf("127.0.0.2", seven); err != nil {
+			t.Fatalf("connection %d of a server: %v", i+1, err)
+		}
+	}
+	if _, err := h.agentOf("127.0.0.3", seven); err == nil {
+		t.Fatal("a server got more connections than its own")
+	}
+	h.log.waitFor(t, "server 7 has 4 connections already", 1)
+	for i := range 2 {
+		if _, err := h.agentOf("127.0.0.2", eight); err != nil {
+			t.Fatalf("connection %d of another server at the same address: %v", i+1, err)
+		}
+	}
+	if _, err := h.agentOf("127.0.0.4", h.agentLeaf(9)); err == nil {
+		t.Fatal("the agents got the places of the join port")
+	}
+	if _, err := h.join("127.0.0.4"); err != nil {
+		t.Fatalf("a join beside a full agent port: %v", err)
+	}
+}
+
+// Without a certificate an address holds only a quarter of the places on the
+// agent port.
+func TestHandshakesLeaveRoomForAgents(t *testing.T) {
+	h, freed := controlPorts(t) // two handshakes for each address
+	silent := []net.Conn{h.from("127.0.0.2", PortAgentAPI), h.from("127.0.0.2", PortAgentAPI)}
+	closed(t, h.from("127.0.0.2", PortAgentAPI))
+	waitFreed(t, freed, 1)
+	if _, err := h.agentOf("127.0.0.3", h.agentLeaf(7)); err != nil {
+		t.Fatalf("an agent at another address: %v", err)
+	}
+	for _, c := range silent {
+		_ = c.Close()
+	}
+	waitFreed(t, freed, 2)
+	if _, err := h.agentOf("127.0.0.2", h.agentLeaf(8)); err != nil {
+		t.Fatalf("an agent at the same address afterwards: %v", err)
+	}
+}
+
+// A connection of the agent and join ports ends after controlLifetime on the
+// gates of the other servers too, where these ports lead to control.
+func TestControlPortsEndOnEgress(t *testing.T) {
+	h := newHarness(t, RoleEdge)
+	h.targetAt(netip.AddrPortFrom(h.ctrl, PortAgentAPI))
+	h.targetAt(netip.AddrPortFrom(h.ctrl, PortJoin))
+	h.start()
+	h.log.waitFor(t, `msg="waiting for material`, 1)
+	var open []net.Conn
+	for _, port := range []uint16{PortAgentAPI, PortJoin} {
+		c, err := net.Dial("tcp", h.addr(h.priv, port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		_ = c.SetDeadline(time.Now().Add(testwait.Limit(t)))
+		if err := echo(c, "held"); err != nil {
+			t.Fatal(err)
+		}
+		open = append(open, c)
+	}
+	h.fc.Advance(controlLifetime - time.Second)
+	for _, c := range open {
+		if err := echo(c, "still"); err != nil {
+			t.Fatalf("a connection ended early: %v", err)
+		}
+	}
+	h.fc.Advance(time.Second)
+	for _, c := range open {
+		closed(t, c)
 	}
 }
 
@@ -114,9 +302,14 @@ func TestClientMaxAndPorts(t *testing.T) {
 			t.Errorf("%s: %d connections of mail programs, want %d", role, got, want)
 		}
 	}
-	for port, want := range map[uint16]bool{PortIMAP: true, PortPOP3: true, PortLMTP: false, PortAgentAPI: false,
-		20000: true, 20005: true, 20006: false, 20007: false} {
-		if got := (&group{spec: Spec{Port: port}}).clients(); got != want {
+	for limit, want := range map[int64]int64{128: 16, 64: 16, 8: 2, 1: 1} {
+		if got := (&connCap{max: limit}).joinMax(); got != want {
+			t.Errorf("--max-conns %d: %d join connections, want %d", limit, got, want)
+		}
+	}
+	for port, want := range map[uint16]class{PortIMAP: classClient, PortPOP3: classClient, PortLMTP: classOther, PortAgentAPI: classAgent, PortJoin: classJoin,
+		20000: classClient, 20005: classClient, 20006: classOther, 20007: classOther} {
+		if got := (&group{spec: Spec{Port: port}}).class(); got != want {
 			t.Errorf("port %d: %v", port, got)
 		}
 	}

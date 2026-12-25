@@ -17,6 +17,7 @@ import (
 
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/pki/pkitest"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // This independent file-format fixture measures real PKCS#8/PEM bytes, rather
@@ -214,4 +215,52 @@ func TestGateBundleEncodedWriteBound(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The removal of 25 servers within 30 days, each with the most certificates it
+// can have for each purpose, still fits into both gates' files and into the
+// 32 KiB of a published list.
+func TestListsHoldTheCertificatesOfManyServers(t *testing.T) {
+	const servers = 25
+	keys := pkitest.NewKeys(t, testNow)
+	b := controlBundle(t, keys)
+	for name := range b.Anchors {
+		const n = servers * pki.MaxServerCertificates
+		der := pkitest.List(t, keys, name, n, testNow)
+		if n > pki.MaxPublicationCRLEntries || len(der) > pki.MaxListBytes {
+			t.Fatalf("%s: %d entries are %d bytes", name, n, len(der))
+		}
+		b.Lists[name] = der
+	}
+	size := len(bundlePEMForSizeTest(t, b))
+	t.Logf("%d entries on each of %d lists: a file of %d bytes", servers*pki.MaxServerCertificates, len(b.Lists), size)
+	if err := CheckPublicSize(b); err != nil {
+		t.Fatalf("%d bytes: %v", size, err)
+	}
+}
+
+// A removal is refused with pki.CheckPublishable, before anything writes the
+// file: what it lets through must always fit, and it must not refuse much more.
+func TestPublishableListsFitTheFile(t *testing.T) {
+	keys := pkitest.NewKeys(t, testNow)
+	b := controlBundle(t, keys)
+	largest := 0
+	for n := 400; ; n += 5 {
+		var rows []store.CRLRow
+		for name := range b.Anchors {
+			b.Lists[name] = pkitest.List(t, keys, name, n, testNow)
+			rows = append(rows, store.CRLRow{Anchor: string(name), DER: b.Lists[name]})
+		}
+		if err := pki.CheckPublishable(rows); err != nil {
+			break
+		}
+		if err := CheckPublicSize(b); err != nil {
+			t.Fatalf("%d entries on each list: %v", n, err)
+		}
+		largest = n
+	}
+	if largest < 400 {
+		t.Fatal("400 entries on each list are refused")
+	}
+	t.Logf("at most %d entries on each list", largest)
 }

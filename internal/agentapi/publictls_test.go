@@ -3,6 +3,7 @@ package agentapi
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -336,9 +337,36 @@ func TestPublicTLSRemovedAfterAuthorization(t *testing.T) {
 		_, err := pki.RevokeServer(context.Background(), f.st, f.keys, "edge-two", f.now())
 		must(t, err)
 	}
-	e, b, _ := f.dial(t, true, leaf).publicTLS()
-	if e.State != publictls.StateNotAssigned || bytes.Contains(b, []byte("PRIVATE KEY")) {
-		t.Fatalf("the removed edge got %q", e.State)
+	r, b := f.dial(t, true, leaf).request("GET", tlsPath, "", "")
+	status(t, r, 403, b)
+}
+
+// Neither does the old certificate of an edge that joined again in that moment:
+// the edge is still assigned, so only the certificate tells the two apart. A
+// conditional request is refused too.
+func TestPublicTLSRejoinAfterAuthorization(t *testing.T) {
+	f := newFixture(t)
+	f.configureTLS(t, tlsNames, []int64{f.sid}, nil)
+	f.importTLS(t)
+	old := f.dial(t, true, f.leaf)
+	e, b, tag := old.publicTLS()
+	if e.State != publictls.StateCertificate || !bytes.Contains(b, []byte("PRIVATE KEY")) {
+		t.Fatalf("fixture: the edge got %q", e.State)
+	}
+	leaf := f.leaf
+	for _, extra := range []string{"", "If-None-Match: " + tag + "\r\n"} {
+		c, next := f.dial(t, true, leaf), (*x509.Certificate)(nil)
+		f.s.afterSelect = func() { _, next = f.rejoin(t) }
+		r, b := c.request("GET", tlsPath, "", extra)
+		status(t, r, 403, b)
+		if bytes.Contains(b, []byte("PRIVATE KEY")) || r.Header.Get("ETag") != "" {
+			t.Fatal("the revoked certificate got a key or a tag")
+		}
+		f.s.afterSelect = nil
+		leaf = next
+	}
+	if e, _, got := f.dial(t, true, leaf).publicTLS(); e.State != publictls.StateCertificate || got != tag {
+		t.Fatalf("the new certificate got %q, tag %s, want %s", e.State, got, tag)
 	}
 }
 
