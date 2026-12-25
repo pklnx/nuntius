@@ -97,6 +97,7 @@ func TestOneSourceLeavesPasswordPlaces(t *testing.T) {
 // A login that is refused after it took its source's place gives it back. A
 // lost one would be lost until the restart, and six would lock the source out.
 func TestRefusedLoginGivesPlaceBack(t *testing.T) {
+	var busy func() // frees the one worker
 	for name, refuse := range map[string]func(a *passwordAdmission, c *counters) context.Context{
 		"every place taken": func(a *passwordAdmission, _ *counters) context.Context {
 			for len(a.admitted) < cap(a.admitted) {
@@ -114,17 +115,29 @@ func TestRefusedLoginGivesPlaceBack(t *testing.T) {
 			c.changed = cancel // runs when the login begins to wait
 			return ctx
 		},
+		"the worker comes when the caller has gone": func(a *passwordAdmission, c *counters) context.Context {
+			a.wait = testwait.Limit(t)
+			c.changed = busy
+			return &goneLater{Context: t.Context()}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := newPasswordAdmission(1, func() {})
 			var c counters
-			busy, ok := a.acquire(t.Context(), testClient(1), &c)
-			if !ok {
-				t.Fatal("an idle service refuses")
+			take := func() {
+				c.changed = nil
+				var ok bool
+				if busy, ok = a.acquire(t.Context(), testClient(1), &c); !ok {
+					t.Fatal("an idle service refuses")
+				}
 			}
+			take()
 			for range maxSourcePasswords + 1 {
 				if _, ok := a.acquire(refuse(a, &c), testClient(2), &c); ok {
-					t.Fatal("admitted without a free worker")
+					t.Fatal("admitted a login that has to be refused")
+				}
+				if len(a.worker) == 0 {
+					take()
 				}
 			}
 			for len(a.admitted) > 1 {
@@ -138,6 +151,21 @@ func TestRefusedLoginGivesPlaceBack(t *testing.T) {
 			release()
 		})
 	}
+}
+
+// goneLater is the context of a caller that has gone after the first look at it.
+// Its Done never says so, so the login takes the worker.
+type goneLater struct {
+	context.Context
+	asked bool
+}
+
+func (g *goneLater) Err() error {
+	if !g.asked {
+		g.asked = true
+		return nil
+	}
+	return context.Canceled
 }
 
 // An office of 50 behind one address, whose mail programs all connect again at
