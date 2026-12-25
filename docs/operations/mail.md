@@ -144,14 +144,26 @@ One address may try 30 SMTP logins a minute on each of the ports 465 and 587. Th
   the preview that some mail programs show in their lists.
 - Addresses of mailboxes, names of folders and names of labels are in plain text on both
   volumes.
-- A large mail is also on the server's disk in plain text for a moment, while it is
-  delivered and probably also while a mail program reads it.
+- **Mail that waits is not encrypted.** Every mail goes through the volume `postfix-spool`
+  of the edge with its whole text and all attachments. Usually that takes a moment, but
+  while a mailbox is full or its store is away it can be up to 30 days
+  ([Mail that waits](#mail-that-waits)).
+- For a moment, while it is delivered, every mail is also in plain text in the volume
+  `edge-lmtp-temp`, and a large one on the disk of the store, there probably also while a
+  mail program reads it.
+- **The logs** name senders, recipients, users and the IP addresses of mail programs, and in
+  a rare case a password ([Known limits](#known-limits)). By default they are in the host's
+  journal, which decides how long they stay.
+- The database (volume `postgres-data`) and its copy on each edge (`edge-replica`) hold all
+  addresses and aliases in plain text. Passwords of mailboxes are there only as hashes.
 - The mail key is on the same disk too: in the volume with the keys, and as a copy inside
-  the container `store-dovecot`, until the container is made again.
+  the container `store-dovecot`, until the container is made again. So are the private key
+  of the public certificate, on each edge, and the keys and the password that the servers
+  use among themselves.
 
-**So encrypt the server's disk** (for example with LUKS). This also protects the
-mail key, which is on the same server. Treat a backup of `store-index`
-as confidential, or leave it out: Dovecot builds the index again from the mails.
+**So encrypt the disk of every server**, swap included (for example with LUKS). This also
+protects the keys. Treat a backup of any of these volumes as confidential. Leave
+`store-index` out if you like: Dovecot builds the index again from the mails.
 
 #### An index from elsewhere
 

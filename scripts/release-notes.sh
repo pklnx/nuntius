@@ -1,8 +1,8 @@
 #!/bin/sh
 # Prints the head of a release's notes, in Markdown (#27 plan sections 1
 # and 3, revision 4): the images with their tags, digests and platforms;
-# for 0.x that the release is not a working mail server and what `latest`
-# means before 1.0; Docker Engine 28; new installation and upgrade from
+# for 0.x what `latest` means before 1.0, and what the release does and does
+# not do; Docker Engine 28; new installation and upgrade from
 # the bundle; how to verify the attestations; and "Licences and sources".
 # The release job passes it to `gh release create --notes-file`, which
 # appends the notes generated from the pull requests (.github/release.yml).
@@ -19,6 +19,11 @@
 # LAST, the notes say so instead of the upgrade sentence: the release job
 # checks out without tags, but once a release from that repository has its
 # tag, LAST is that tag's version and the paragraph goes away.
+#
+# What a 0.x release does and does not do is written for one minor release
+# (about, below). Another 0.x version is refused, so the dry run of the next
+# minor release fails until it has a text of its own. From 1.0.0 on there is
+# no such text.
 #
 # NUNTIUS_PREVIOUS_RELEASE_FILE (tests only): the file to read instead of
 # the repository's .github/previous-release.
@@ -40,6 +45,49 @@ for v in "$version" ${last:+"$last"}; do
 		exit 2
 	fi
 done
+
+# about: what this 0.x release does and does not do. Check every sentence
+# against docs/operations before a minor release gets its text; replace the
+# old text, do not add its version to the pattern.
+about() {
+	docs=https://github.com/pklnx/nuntius/blob/v$version/docs/operations
+	case $version in
+	0.2.*)
+		cat << EOF
+**Nuntius $version is for trying out. It does not replace a mail server yet.**
+
+What it does:
+
+- It receives mail from the Internet for your domains and stores it encrypted.
+- It delivers mail between its own mailboxes.
+- Mail programs read mail over IMAP and POP3, and send to mailboxes of the same installation.
+- It gets its public certificate from Let's Encrypt and renews it by itself, once you have [switched that on]($docs/tls.md). You can also import a certificate of your own.
+- One control can manage several mail servers. The Compose template in this release sets up one server with all roles; for [a mail store on another server]($docs/agent.md#a-store-on-another-server) you have to change the template and the network yourself.
+
+What it does not do yet:
+
+- **It sends no mail to the Internet** (planned for 0.3.0). A mail program that tries gets an error. For the same reason, a sender elsewhere is not told when a mail that arrived here cannot be put into a mailbox and is deleted after 30 days.
+- **It has no spam or virus filter**, and it does not ban addresses that guess passwords (both planned for 0.3.0). The filter containers start, but no mail goes through them.
+- It has no webmail (planned for 0.5.0) and no web page for administration (planned for 0.4.0); you manage it with the command \`./nuntius\`. The SOGo container starts, but nobody can use it.
+- It cannot delete a mailbox or an alias. You can only disable them. Deleting mailboxes is planned for 0.6.0.
+- It has no complete way to restore a backup (planned for 0.6.0).
+
+Before you use it:
+
+- **Not everything is encrypted.** The index of the stored mail (senders, recipients, subjects, names of attachments) and mail that waits for delivery (its whole text, for up to 30 days) are in plain text, and the mail key is on the same server. So [encrypt the server's disk]($docs/mail.md#what-is-encrypted-and-what-is-not).
+- **Export the keys** with \`./nuntius secrets export\` and keep the export apart from the server. Without the mail key nobody can read the stored mail.
+- **Get the certificate** ([how]($docs/tls.md)). Without one no mail program can log in.
+- Read the [known limits]($docs/mail.md#known-limits) for mail programs.
+EOF
+		;;
+	0.*)
+		echo "release-notes: no text for $version: write in about() what this minor release does and does not do" >&2
+		return 2
+		;;
+	esac
+}
+about=$(about)
+
 names="nuntius nuntius-postfix nuntius-unbound nuntius-olefy nuntius-sogo nuntius-dovecot"
 for n in $names; do
 	if [ "$(grep -c "^$n sha256:[0-9a-f]\{64\}\$" "$digests")" != 1 ]; then
@@ -68,14 +116,14 @@ if [ "${version%%.*}" = 0 ]; then
 	cat << EOF
 Before 1.0, \`latest\` follows every 0.x release and **can include breaking changes**: pin \`$version\` or a digest.
 
-**$version is not a working mail server.** The 0.x releases build Nuntius step by step; do not use this one for mail.
+$about
 EOF
 fi
 cat << EOF
 
 Needs **Docker Engine 28 or later**: the internal networks use the gateway mode \`isolated\`, which Engine 27 refuses and 26 or older ignores silently.
 
-**New installation:** download \`nuntius-$version.tar.gz\` below, extract it and follow \`README.txt\`: \`cp .env.example .env\`, fill it in, then \`docker compose pull\`, \`./nuntius migrate\` and \`docker compose up -d --no-build\` (the images are pinned by digest).
+**New installation:** download \`nuntius-$version.tar.gz\` below, extract it and follow \`README.txt\`: \`cp .env.example .env\`, fill it in, then \`docker compose pull\`, \`./nuntius migrate\` and \`docker compose up -d --no-build\` (the images are pinned by digest). Then enrol the server, export the keys and get the certificate, as \`README.txt\` shows.
 
 EOF
 prev_file=${NUNTIUS_PREVIOUS_RELEASE_FILE:-$(cd "$(dirname "$0")/.." && pwd)/.github/previous-release}

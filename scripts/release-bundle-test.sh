@@ -139,7 +139,9 @@ done
 grep -q '^# Nuntius 99.0.0: https://github.com/pklnx/nuntius/releases/tag/v99.0.0$' "$b/docker-compose.yml" && pass || fail "header" "no version line"
 grep -q 'nothing here builds or pulls them' "$b/docker-compose.yml" && fail "header" "still says nothing pulls" || pass
 grep -q 'Docker Engine 28 or later' "$b/README.txt" && pass || fail "README" "no Docker Engine 28"
-grep -q 'not a working mail server' "$b/README.txt" && fail "README" "99.0.0 is not 0.x" || pass
+grep -q '^  (umask 077; ./nuntius secrets export < passphrase > nuntius-export)$' "$b/README.txt" && pass || fail "README" "no key export"
+grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/tls.md$' "$b/README.txt" && pass || fail "README" "no link to the certificate"
+grep -q 'for trying out' "$b/README.txt" && fail "README" "99.0.0 is not 0.x" || pass
 # GitHub links a bare #N in release texts to an unrelated issue.
 grep -Eq '(^|[^&[:alnum:]_/])#[0-9]' "$b/README.txt" && fail "README" "has a bare issue number: $(grep -En '(^|[^&[:alnum:]_/])#[0-9]' "$b/README.txt")" || pass
 # The placeholders stay documentation values.
@@ -149,7 +151,7 @@ grep -q '^EDGE_IPV4=192.0.2.10$' "$b/.env.example" && pass || fail ".env.example
 if sh "$bundle" 0.1.0 "$tmp/dist0" "$digests" > "$tmp/log" 2>&1; then
 	r=$(tar -xzOf "$tmp/dist0/nuntius-0.1.0.tar.gz" nuntius/README.txt)
 	case $r in
-	*"0.1.0 is not a working mail server"*"latest"*|*"latest"*"0.1.0 is not a working mail server"*) pass ;;
+	*"\`latest\` follows every 0.x release"*"0.1.0 is for trying out and does not replace a mail server yet"*) pass ;;
 	*) fail "0.x README" "$r" ;;
 	esac
 	tar -tzf "$tmp/dist0/nuntius-0.1.0.tar.gz" | grep -q SOURCES.md && fail "no SOURCES.md" "listed" || pass
@@ -269,7 +271,16 @@ if out=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" 0.2.0 0.1.0 "$digests" 
 	contains "nuntius-dovecot image row" "| \`ghcr.io/pklnx/nuntius-dovecot\` | \`0.2.0\`, \`latest\` | \`$(digest nuntius-dovecot)\` | linux/amd64, linux/arm64 |"
 	contains "Dovecot from source" "built from source"
 	contains "image row" "| \`ghcr.io/pklnx/nuntius-postfix\` | \`0.2.0\`, \`latest\` | \`$(digest nuntius-postfix)\` | linux/amd64, linux/arm64 |"
-	contains "0.x" "0.2.0 is not a working mail server"
+	contains "0.2.x text" "**Nuntius 0.2.0 is for trying out. It does not replace a mail server yet.**"
+	contains "no outbound mail" "**It sends no mail to the Internet** (planned for 0.3.0)"
+	contains "no filter" "**It has no spam or virus filter**"
+	contains "index in plain text" "The index of the stored mail (senders, recipients, subjects, names of attachments) and"
+	contains "queue in plain text" "mail that waits for delivery (its whole text, for up to 30 days) are in plain text"
+	contains "lost after 30 days" "a sender elsewhere is not told when a mail that arrived here cannot be put into a mailbox and is deleted after 30 days"
+	contains "key export" "**Export the keys** with \`./nuntius secrets export\`"
+	contains "certificate" "Without one no mail program can log in."
+	contains "no deletion" "It cannot delete a mailbox or an alias."
+	contains "link to this version's docs" "(https://github.com/pklnx/nuntius/blob/v0.2.0/docs/operations/mail.md#what-is-encrypted-and-what-is-not)"
 	contains "latest before 1.0" "can include breaking changes**: pin \`0.2.0\` or a digest"
 	contains "Docker 28" "Docker Engine 28 or later"
 	contains "upgrade" "Upgrade from 0.1.0"
@@ -288,10 +299,26 @@ else
 fi
 out=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" 1.0.0 "" "$digests" "$lic")
 case $out in
-*"not a working mail server"* | *"Upgrade from"* | *"public repository"*) fail "notes 1.0.0" "has the 0.x, upgrade or public-repository text" ;;
+*"for trying out"* | *"Upgrade from"* | *"public repository"*) fail "notes 1.0.0" "has the 0.x, upgrade or public-repository text" ;;
 *"This is the first release"*) pass ;;
 *) fail "notes 1.0.0" "no first-release line" ;;
 esac
+
+# The 0.2.x text is only for 0.2.x: a patch release has it, any other 0.x
+# version is refused before anything is printed.
+case $(sh "$notes" 0.2.1 0.2.0 "$digests" "$lic" 2>&1) in
+*"**Nuntius 0.2.1 is for trying out."*) pass ;;
+*) fail "notes 0.2.1" "no 0.2.x text" ;;
+esac
+for v in 0.1.1 0.3.0 0.20.0; do
+	if o=$(sh "$notes" "$v" 0.1.0 "$digests" "$lic" 2> "$tmp/log"); then
+		fail "notes $v" "accepted without a text of its own"
+	elif [ -n "$o" ] || ! grep -q "no text for $v:" "$tmp/log"; then
+		fail "notes $v" "$o$(cat "$tmp/log")"
+	else
+		pass
+	fi
+done
 
 # The first release from the public repository: .github/previous-release
 # holds LAST (the release job checks out without tags; LAST comes from the
