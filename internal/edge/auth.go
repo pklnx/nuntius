@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,9 @@ const (
 	verdictFailed   = "auth_failed"
 	verdictTempfail = "tempfail"
 	masterUser      = "nuntius-master"
+	// clientHeader carries the address of the mail program's connection. It is
+	// not in the body, which the JSON adapter of the Dovecot image fixes.
+	clientHeader = "Nuntius-Client"
 )
 
 type authRequest struct {
@@ -36,6 +40,8 @@ type authRequest struct {
 	User     string `json:"user"`
 	Protocol string `json:"protocol"`
 	Password string `json:"password_b64"`
+	// client is the mail program's address, zero if it is not known.
+	client netip.Addr
 }
 
 type authResponse struct {
@@ -119,6 +125,7 @@ func (s *service) authHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer clear(pw)
+	req.client = clientAddress(r.Header.Values(clientHeader)...)
 	response := s.authenticate(r.Context(), req, pw)
 	encoded, err := json.Marshal(response)
 	if err != nil || len(encoded) > maxAuthResponse {
@@ -131,6 +138,17 @@ func (s *service) authHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(encoded)
+}
+
+// clientAddress is the one address given, or zero: a login without a usable
+// address is not refused, but all of them together are one source. So a fault
+// here locks nobody out and gives nobody more places.
+func clientAddress(given ...string) netip.Addr {
+	if len(given) != 1 {
+		return netip.Addr{}
+	}
+	a, _ := netip.ParseAddr(given[0])
+	return a
 }
 
 // decodeAuthRequest accepts exactly the closed v1 request: /v1/auth with a
@@ -207,7 +225,7 @@ func (s *service) verifyLogin(ctx context.Context, l *edgereplica.Loader, req au
 	if status != edgereplica.Found {
 		return edgereplica.Result{Status: status}
 	}
-	release, admitted := s.passwords.acquire(ctx, &s.counters)
+	release, admitted := s.passwords.acquire(ctx, req.client, &s.counters)
 	if !admitted {
 		return edgereplica.Result{Status: edgereplica.Temporary}
 	}

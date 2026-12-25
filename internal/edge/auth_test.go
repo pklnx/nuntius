@@ -13,6 +13,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"reflect"
 	"runtime"
 	"runtime/debug"
@@ -263,8 +264,8 @@ func TestPasswordAdmissionRetainsCryptoAndMemory(t *testing.T) {
 	}
 	// The other workers are busy too, so the next requests queue.
 	var others []func()
-	for range cryptoWorkers - 1 {
-		release, ok := f.s.passwords.acquire(t.Context(), &f.s.counters)
+	for i := range cryptoWorkers - 1 {
+		release, ok := f.s.passwords.acquire(t.Context(), testClient(100+i), &f.s.counters)
 		if !ok {
 			t.Fatal("idle worker refused")
 		}
@@ -277,7 +278,7 @@ func TestPasswordAdmissionRetainsCryptoAndMemory(t *testing.T) {
 		observed := &observedContext{Context: waitCtx, signal: make(chan struct{})}
 		waiters[i] = make(chan bool, 1)
 		go func(ch chan bool) {
-			release, ok := f.s.passwords.acquire(observed, &f.s.counters)
+			release, ok := f.s.passwords.acquire(observed, testClient(i), &f.s.counters)
 			if ok {
 				release()
 			}
@@ -288,7 +289,7 @@ func TestPasswordAdmissionRetainsCryptoAndMemory(t *testing.T) {
 	if f.s.passwords.queued() != 8 || maxQueuedPasswords != 8 {
 		t.Fatal("password queue is not bounded at 8")
 	}
-	if release, ok := f.s.passwords.acquire(t.Context(), &f.s.counters); ok {
+	if release, ok := f.s.passwords.acquire(t.Context(), testClient(200), &f.s.counters); ok {
 		release()
 		t.Fatal("full password queue admitted")
 	}
@@ -371,10 +372,10 @@ func TestPasswordArraysAreBounded(t *testing.T) {
 		return true, nil
 	}
 	var logins sync.WaitGroup
-	for range cryptoWorkers + maxQueuedPasswords {
+	for i := range cryptoWorkers + maxQueuedPasswords {
 		logins.Go(func() {
 			for range 5 {
-				r := f.s.authenticate(t.Context(), authRequest{User: "one@example.test", Protocol: "smtp"}, []byte("päss"))
+				r := f.s.authenticate(t.Context(), authRequest{User: "one@example.test", Protocol: "smtp", client: testClient(i)}, []byte("päss"))
 				if r.Verdict != verdictOK {
 					t.Errorf("login: %s", r.Verdict)
 				}
@@ -400,12 +401,12 @@ func TestPasswordAdmissionTimeout(t *testing.T) {
 	a := newPasswordAdmission(1, func() {})
 	a.wait = time.Millisecond
 	var c counters
-	release, ok := a.acquire(t.Context(), &c)
+	release, ok := a.acquire(t.Context(), netip.Addr{}, &c)
 	if !ok {
 		t.Fatal("idle worker refused")
 	}
 	defer release()
-	if r, ok := a.acquire(t.Context(), &c); ok {
+	if r, ok := a.acquire(t.Context(), netip.Addr{}, &c); ok {
 		r()
 		t.Fatal("queued login admitted while the worker was busy")
 	}
