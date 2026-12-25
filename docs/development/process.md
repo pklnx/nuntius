@@ -196,6 +196,10 @@ the exact commit proposed for release.
 
 1. **Preconditions.** Every issue of the milestone is closed and CI on
    `main` is green.
+   `scripts/release-notes.sh` (`about`) says what this minor release does and
+   does not do, checked against `docs/operations`. The script refuses a 0.x
+   version without a text of its own, so the dry run fails without it. The
+   status in `README.md` says the same in short.
 2. **Dry run first.** The coordinator runs the workflow with the default
    `dry_run: true` and posts the run's summaries on the milestone's main
    issue: the version with its rule and the pull request table, every
@@ -239,10 +243,11 @@ the exact commit proposed for release.
      the maintainer instead.
    - **Every later real release needs the maintainer's OK.** The
      coordinator asks through the runtime's question tool or chat, with the version, the link
-     to the green dry run, the image list, for 0.x the line "X.Y.Z is not
-     a working mail server", and anything new since the last release. The
-     OK is noted on the issue. Only then does the coordinator start the
-     workflow with `dry_run` unticked, on the same commit as the dry run.
+     to the green dry run, the image list, for 0.x what the release does and
+     does not do (the text of `about` in `scripts/release-notes.sh`), and
+     anything new since the last release. The OK is noted on the issue. Only
+     then does the coordinator start the workflow with `dry_run` unticked, on
+     the same commit as the dry run.
    - The `version` input is used only as the version check allows; 1.0.0
      only with the OK.
 4. **After the release:**
