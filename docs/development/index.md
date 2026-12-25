@@ -416,7 +416,12 @@ The Compose file supplies these flags; gates never resolve DNS.
 
 The three gates run as 65532 with no capabilities, a read-only root,
 32 MiB memory (the edge gate 192 MiB, the store gate 128 MiB), 64 pids, `GOMEMLIMIT=24MiB` and `GOMAXPROCS=2`. Connection caps
-are control 128, store 256 and edge 512. Raising a cap requires remeasuring
+are control 128, store 256 and edge 512. On the control gate the join port gets 16 of
+them and leaves the others to the agents; the agent port leaves those 16 free. One server
+gets four connections on the agent port. Because several servers can share one address,
+an address is bounded only while it has shown no certificate: half of the join port's
+places, and a quarter of all for handshakes on the agent port. A connection of either
+port ends after 30 seconds, on every gate that has it. Raising a cap requires remeasuring
 traffic and stalled-reader cgroup memory against the limit; Go heap
 or RSS is insufficient because the sockets' memory in the kernel counts.
 

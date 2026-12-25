@@ -200,11 +200,18 @@ reserved before accept. Raw pre-header clients consume those slots. HTTP headers
 have an exact 4 KiB framing cap on every keepalive request, including net/http's
 otherwise additional read-ahead. PROXY/header deadlines are two seconds, body/read
 five seconds, idle fifteen seconds, and write/whole-request twenty seconds.
+A bootstrap connection ends with its first answer. The gate in front bounds both
+listeners again: for each server, for the join port, and in time
+([gates](index.md#gates)).
 
-There are two global response/render lanes and one per server. Manifest and
-status projection also consume these lanes so small HTTP bodies cannot create
-unbounded full-source decoders. Four small-operation lanes and one redemption
-lane are separate. Admission is immediate; excess requests get bounded 503 busy.
+There are two global response/render lanes and one lane per server. Every request
+of an agent takes the lane of its server first, so one server never holds two
+places of a lane that all share. Manifest and status projection also consume the
+render lanes so small HTTP bodies cannot create unbounded full-source decoders.
+Four small-operation lanes, one redemption lane and one lane for the lists of the
+join side are separate: callers without a certificate never take a place that an
+agent needs. A request body is read before any lane is taken. Admission is
+immediate; excess requests get bounded 503 busy.
 The response lane remains owned through the actual write or rollback. Cancellation
 closes blocked writes, and synchronous signing cannot outlive admission release.
 Decoded source ownership ends before response writing; only bounded wire bytes

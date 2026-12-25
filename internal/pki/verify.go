@@ -61,6 +61,16 @@ func VerifyClient(peer []*x509.Certificate, anchor *x509.Certificate, purposes [
 	return Identity{Purpose: purpose, ServerID: id}, nil
 }
 
+// ClientServerID is the server id that a client certificate names. It verifies
+// nothing: it only tells apart the peers of a gate that has run VerifyClient.
+func ClientServerID(leaf *x509.Certificate) (int64, bool) {
+	if leaf == nil || len(leaf.URIs) != 1 {
+		return 0, false
+	}
+	_, id, err := parseClientURI(leaf.URIs[0])
+	return id, err == nil
+}
+
 // oneAnchor checks a listener's accepted purposes: at least one, all
 // client purposes of the same anchor. A listener trusts one anchor, so a
 // purpose of another anchor in its list is a configuration error.

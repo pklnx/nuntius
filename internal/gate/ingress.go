@@ -25,7 +25,7 @@ var errHandshakeTimeout = errors.New("handshake timeout")
 
 // release frees a connection's slot of the cap.
 func (g *Gate) release(grp *group) {
-	g.conns.release(grp.clients())
+	g.conns.release(grp.class())
 	if h := g.hooks.released; h != nil {
 		h()
 	}
@@ -102,18 +102,54 @@ func (g *Gate) accept(grp *group, ln net.Listener) {
 			continue
 		}
 		backoff = 0
-		if !g.conns.acquire(grp.clients()) {
+		if !g.conns.acquire(grp.class()) {
 			g.rate.warn(grp.spec.Name, "connection refused: the connection cap is reached", "peer", c.RemoteAddr().String(), "max", g.cfg.MaxConns)
 			_ = c.Close()
 			continue
 		}
 		g.wg.Add(1)
-		if grp.spec.Mode == Ingress {
-			go g.serveIngress(grp, c)
-		} else {
-			go g.serveEgress(grp, c)
+		class := grp.class()
+		control := class == classAgent || class == classJoin
+		if grp.spec.Mode == Egress {
+			go func() {
+				if control {
+					defer g.endLater(c)()
+				}
+				g.serveEgress(grp, c)
+			}()
+			continue
 		}
+		free := func() {}
+		if control {
+			var ok bool
+			// Every listener is TCP.
+			from := c.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()
+			if free, ok = g.waiting.take(source{class, from}, g.conns.sourceMax(class)); !ok {
+				g.rate.warn(grp.spec.Name, "connection refused: too many of this address without a client certificate", "peer", c.RemoteAddr().String())
+				_ = c.Close()
+				g.release(grp)
+				g.wg.Done()
+				continue
+			}
+		}
+		go func() {
+			defer free()
+			if control {
+				defer g.endLater(c)()
+			}
+			verified := func() {}
+			if class == classAgent {
+				verified = free
+			}
+			g.serveIngress(grp, c, verified)
+		}()
 	}
+}
+
+// endLater closes c after controlLifetime, unless stop is called before.
+func (g *Gate) endLater(c net.Conn) (stop func()) {
+	t := g.clock.AfterFunc(controlLifetime, func() { _ = c.Close() })
+	return func() { t.Stop() }
 }
 
 // handshake is one ingress handshake's state: the material snapshot it
@@ -219,8 +255,9 @@ func refusalClass(err error) string {
 	}
 }
 
-// serveIngress terminates mTLS on raw and forwards the session (G4).
-func (g *Gate) serveIngress(grp *group, raw net.Conn) {
+// serveIngress terminates mTLS on raw and forwards the session (G4). It calls
+// verified when the handshake is done.
+func (g *Gate) serveIngress(grp *group, raw net.Conn, verified func()) {
 	defer g.wg.Done()
 	defer g.release(grp)
 	start := g.clock.Now()
@@ -239,6 +276,7 @@ func (g *Gate) serveIngress(grp *group, raw net.Conn) {
 		g.rate.warn(grp.spec.Name, "handshake refused", "peer", peer, "reason", h.reason(err, cause))
 		return
 	}
+	verified()
 	p := &proxied{grp: grp, raw: raw, chain: h.chain, id: h.id}
 	if err := g.register(p, h.snap); err != nil {
 		_ = raw.Close()
@@ -297,6 +335,17 @@ func (g *Gate) register(p *proxied, snap *material) error {
 	defer g.mu.Unlock()
 	if g.stopped || p.grp.lns == nil {
 		return errors.New("the listener has stopped")
+	}
+	if p.grp.class() == classAgent {
+		n := 0
+		for o := range p.grp.conns {
+			if o.id.ServerID == p.id.ServerID && !o.isClosed() {
+				n++
+			}
+		}
+		if n >= serverConns {
+			return fmt.Errorf("server %d has %d connections already", p.id.ServerID, n)
+		}
 	}
 	now := g.clock.Now()
 	if cur := g.mat.Load(); cur != snap && p.chain != nil {
