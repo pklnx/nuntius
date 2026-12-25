@@ -483,14 +483,15 @@ store with `--store` until it works again. To take a store away for good, use
 
 WARN `a server asks for more certificates than it may have; none is issued` (with
 `server` and `purpose`, at most once an hour): the server got four certificates for this
-purpose within ten days. A working agent needs one. The present certificate still
-works, so mail goes on until it expires. But **the server gets no changes**, such as new
-passwords or removed mailboxes: control publishes the newest certificate, and the agent
-takes nothing from a publication whose certificate is not for its own key.
+purpose within ten days. A working agent needs one. **The server now gets no changes**,
+such as new passwords or removed mailboxes: control publishes the newest certificate, and
+the agent takes nothing from a publication whose certificate is not for its own key. Mail
+goes on for up to seven days. Then the revocation lists of the server's gate expire and
+mail stops, so do not wait.
 
 - If somebody restored or deleted volumes of the agent several times,
   [rejoin the server](#rejoin-a-server): that starts the count again, and the server
-  gets the changes at once. Without that the limit ends by itself within ten days, and
+  gets the changes at once. Without that the limit ends by itself only within ten days;
   the agent then catches up.
 - If nobody did, someone may be using this server's identity. Treat the server as taken
   over: [rejoin](#rejoin-a-server) it, or remove it.
