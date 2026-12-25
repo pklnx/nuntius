@@ -243,10 +243,11 @@ the exact commit proposed for release.
      the maintainer instead.
    - **Every later real release needs the maintainer's OK.** The
      coordinator asks through the runtime's question tool or chat, with the version, the link
-     to the green dry run, the image list, for 0.x the line "X.Y.Z is not
-     a working mail server", and anything new since the last release. The
-     OK is noted on the issue. Only then does the coordinator start the
-     workflow with `dry_run` unticked, on the same commit as the dry run.
+     to the green dry run, the image list, for 0.x what the release does and
+     does not do (the text of `about` in `scripts/release-notes.sh`), and
+     anything new since the last release. The OK is noted on the issue. Only
+     then does the coordinator start the workflow with `dry_run` unticked, on
+     the same commit as the dry run.
    - The `version` input is used only as the version check allows; 1.0.0
      only with the OK.
 4. **After the release:**

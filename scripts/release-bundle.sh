@@ -229,6 +229,15 @@ its agent waits and no mail is accepted:
 https://github.com/pklnx/nuntius/blob/v$version/docs/operations/agent.md
 explains each step.
 
+Before the first mail, export the keys. Without the mail key nobody can read
+the stored mail:
+  (umask 077; openssl rand -base64 32 > passphrase)
+  (umask 077; ./nuntius secrets export < passphrase > nuntius-export)
+Move both files away from this server, each to another place.
+
+Then get the certificate. Without one no mail program can log in:
+https://github.com/pklnx/nuntius/blob/v$version/docs/operations/tls.md
+
 Upgrade: back up first, then extract the newer nuntius-X.Y.Z.tar.gz in
 the directory above this one, so that it replaces these files and keeps
 .env and the volumes:

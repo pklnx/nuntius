@@ -139,6 +139,8 @@ done
 grep -q '^# Nuntius 99.0.0: https://github.com/pklnx/nuntius/releases/tag/v99.0.0$' "$b/docker-compose.yml" && pass || fail "header" "no version line"
 grep -q 'nothing here builds or pulls them' "$b/docker-compose.yml" && fail "header" "still says nothing pulls" || pass
 grep -q 'Docker Engine 28 or later' "$b/README.txt" && pass || fail "README" "no Docker Engine 28"
+grep -q '^  (umask 077; ./nuntius secrets export < passphrase > nuntius-export)$' "$b/README.txt" && pass || fail "README" "no key export"
+grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/tls.md$' "$b/README.txt" && pass || fail "README" "no link to the certificate"
 grep -q 'for trying out' "$b/README.txt" && fail "README" "99.0.0 is not 0.x" || pass
 # GitHub links a bare #N in release texts to an unrelated issue.
 grep -Eq '(^|[^&[:alnum:]_/])#[0-9]' "$b/README.txt" && fail "README" "has a bare issue number: $(grep -En '(^|[^&[:alnum:]_/])#[0-9]' "$b/README.txt")" || pass
@@ -272,7 +274,12 @@ if out=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" 0.2.0 0.1.0 "$digests" 
 	contains "0.2.x text" "**Nuntius 0.2.0 is for trying out. It does not replace a mail server yet.**"
 	contains "no outbound mail" "**It sends no mail to the Internet** (planned for 0.3.0)"
 	contains "no filter" "**It has no spam or virus filter**"
-	contains "index in plain text" "**the index of the stored mail is not encrypted.**"
+	contains "index in plain text" "The index of the stored mail (senders, recipients, subjects, names of attachments) and"
+	contains "queue in plain text" "mail that waits for delivery (its whole text, for up to 30 days) are in plain text"
+	contains "lost after 30 days" "a sender elsewhere is not told when a mail that arrived here cannot be put into a mailbox and is deleted after 30 days"
+	contains "key export" "**Export the keys** with \`./nuntius secrets export\`"
+	contains "certificate" "Without one no mail program can log in."
+	contains "no deletion" "It cannot delete a mailbox or an alias."
 	contains "link to this version's docs" "(https://github.com/pklnx/nuntius/blob/v0.2.0/docs/operations/mail.md#what-is-encrypted-and-what-is-not)"
 	contains "latest before 1.0" "can include breaking changes**: pin \`0.2.0\` or a digest"
 	contains "Docker 28" "Docker Engine 28 or later"

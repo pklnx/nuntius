@@ -69,9 +69,15 @@ What it does not do yet:
 - **It sends no mail to the Internet** (planned for 0.3.0). A mail program that tries gets an error. For the same reason, a sender elsewhere is not told when a mail that arrived here cannot be put into a mailbox and is deleted after 30 days.
 - **It has no spam or virus filter**, and it does not ban addresses that guess passwords (both planned for 0.3.0). The filter containers start, but no mail goes through them.
 - It has no webmail (planned for 0.5.0) and no web page for administration (planned for 0.4.0); you manage it with the command \`./nuntius\`. The SOGo container starts, but nobody can use it.
+- It cannot delete a mailbox or an alias. You can only disable them. Deleting mailboxes is planned for 0.6.0.
 - It has no complete way to restore a backup (planned for 0.6.0).
 
-Before you install it: **the index of the stored mail is not encrypted.** It holds senders, recipients, subjects and names of attachments in plain text, and the key of the encrypted mail is on the same server. So encrypt the server's disk ([what is encrypted, and what is not]($docs/mail.md#what-is-encrypted-and-what-is-not)).
+Before you use it:
+
+- **Not everything is encrypted.** The index of the stored mail (senders, recipients, subjects, names of attachments) and mail that waits for delivery (its whole text, for up to 30 days) are in plain text, and the mail key is on the same server. So [encrypt the server's disk]($docs/mail.md#what-is-encrypted-and-what-is-not).
+- **Export the keys** with \`./nuntius secrets export\` and keep the export apart from the server. Without the mail key nobody can read the stored mail.
+- **Get the certificate** ([how]($docs/tls.md)). Without one no mail program can log in.
+- Read the [known limits]($docs/mail.md#known-limits) for mail programs.
 EOF
 		;;
 	0.*)
@@ -117,7 +123,7 @@ cat << EOF
 
 Needs **Docker Engine 28 or later**: the internal networks use the gateway mode \`isolated\`, which Engine 27 refuses and 26 or older ignores silently.
 
-**New installation:** download \`nuntius-$version.tar.gz\` below, extract it and follow \`README.txt\`: \`cp .env.example .env\`, fill it in, then \`docker compose pull\`, \`./nuntius migrate\` and \`docker compose up -d --no-build\` (the images are pinned by digest).
+**New installation:** download \`nuntius-$version.tar.gz\` below, extract it and follow \`README.txt\`: \`cp .env.example .env\`, fill it in, then \`docker compose pull\`, \`./nuntius migrate\` and \`docker compose up -d --no-build\` (the images are pinned by digest). Then enrol the server, export the keys and get the certificate, as \`README.txt\` shows.
 
 EOF
 prev_file=${NUNTIUS_PREVIOUS_RELEASE_FILE:-$(cd "$(dirname "$0")/.." && pwd)/.github/previous-release}
