@@ -553,10 +553,31 @@ the settings.
 - **No relay.** Nothing is local, no network is trusted, and there is no service
   that sends mail to other servers. Even with a trusted network by mistake, foreign
   mail would only be put off.
-- **5xx only from Postfix, and only with an answer of `nuntius-edge`**: `550 5.1.1`
-  for an unknown or disabled recipient, `554 5.7.1` for a foreign one. Without an
-  answer every recipient gets `451`. Mail that is accepted is never returned because
-  of an answer from behind (`soft_bounce` on `lmtp`).
+- **5xx only from Postfix. Whether a recipient exists or is foreign, it says only with
+  an answer of `nuntius-edge`**: `550 5.1.1` for an unknown or disabled recipient,
+  `554 5.7.1` for a foreign one. Without an answer every recipient gets `451`, except one
+  that is no plain address: that is a syntax error (`501`, next item) at any time. Mail
+  that is accepted is never returned because of an answer from behind (`soft_bounce` on
+  `lmtp`).
+- **Two recipients that Postfix accepts by itself.** It asks no restriction about
+  `postmaster` without a domain (RFC 5321, 4.5.1) and about its own address
+  `double-bounce@<mail name>`, on every port, with or without a login. There is no such
+  mailbox, so their mail would fill the queue for 30 days.
+  - `smtpd_command_filter` turns `postmaster` into `postmaster@<mail name>`, which is
+    what Postfix makes of it later anyway. It is then looked up like every name: if the
+    mail name is a domain here with a `postmaster`, or a catch-all, the mail arrives;
+    if not, it is refused. RFC 5321 wants it accepted always. An honest refusal is
+    better than a `250` for a mail that nobody reads, and `discard` for this address
+    would throw away the mail of a real `postmaster@<mail name>`.
+  - Postfix finds `postmaster` also in quotes, comments and other odd spellings. So the
+    filter does not name spellings. It lets through only what Postfix cannot read in two
+    ways: a source route or none, plain characters or complete quoted strings, `@domain`.
+    The rest gets `501`.
+  - Behind the filter, `smtpd_data_restrictions` asks about the recipient again at
+    `DATA`, on port 25 too. Postfix does that only for a mail with one recipient.
+  - An empty `address_verify_sender` ends the special case for `double-bounce`. Postfix's
+    own notices still use that address as their sender, and one that cannot be delivered
+    is still dropped.
 - **`name+word@` arrives at `name@`** (maintainer, 2026-12-24).
 - **8 deliveries at once.** Edge Dovecot has 12 LMTP places; the agent and the health
   check need one each, and up to two are just closing.
@@ -579,7 +600,8 @@ the settings.
   another client got no greeting for 325 s, the whole test; with 5000 it was always
   greeted within 8 s. While places are free, 1 MB still arrives from an honest
   sender with 3 kB per second. 465 and 587 keep Postfix's 500: a mail program can
-  have a slow uplink, and without a login nobody gets as far as sending a mail.
+  have a slow uplink, and without a login nobody gets as far as sending a mail:
+  `smtpd_data_restrictions` refuses the text, whatever became of the recipients.
 - **Four clients can still hold port 25** if they send faster, or a valid command
   every few seconds. Mail is then late, not lost. Shared protection against this
   comes with 0.3.0 (pklnx/nuntius#8).

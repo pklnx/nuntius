@@ -37,7 +37,13 @@ smtp       inet        n       -       n      -      40      smtpd
 # another server is put off at RCPT (default_transport), so a mail program keeps
 # it. 30 logins a minute from one client; more get 450.
 # smtpd_min_data_rate stays at Postfix's 500 here: a mail program can have a slow
-# uplink, and without a login nobody gets as far as sending a mail.
+# uplink, and without a login nobody gets as far as sending a mail:
+# smtpd_relay_restrictions refuses every recipient that Postfix asks it about.
+# About `postmaster` it does not ask (main.cf, smtpd_command_filter), so
+# smtpd_data_restrictions refuses the text of every mail.
+#
+# smtpd_tls_security_level: 465 has TLS from the first byte anyway; with encrypt
+# the settings smtpd_tls_mandatory_* count for it as they do for 587.
 #
 # Without a certificate there is no login: 587 answers 454 to STARTTLS, and 465
 # closes the connection.
@@ -46,10 +52,12 @@ submissions inet       n       -       n      -      15      smtpd
   -o max_use=1
   -o smtpd_discard_ehlo_keywords=dsn,etrn
   -o smtpd_tls_wrappermode=yes
+  -o smtpd_tls_security_level=encrypt
   -o smtpd_sasl_auth_enable=yes
   -o smtpd_client_auth_rate_limit=30
   -o smtpd_sender_restrictions=reject_sender_login_mismatch
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
+  -o smtpd_data_restrictions=permit_sasl_authenticated,reject
 submission inet        n       -       n      -      15      smtpd
   -o syslog_name=postfix/submission
   -o max_use=1
@@ -59,6 +67,7 @@ submission inet        n       -       n      -      15      smtpd
   -o smtpd_client_auth_rate_limit=30
   -o smtpd_sender_restrictions=reject_sender_login_mismatch
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
+  -o smtpd_data_restrictions=permit_sasl_authenticated,reject
 
 # The only way out: LMTP to edge Dovecot. At most 8 at once, because edge
 # Dovecot has 12 LMTP processes, of which the agent and the health check need one
