@@ -62,7 +62,9 @@ The envelope's `dropped_sequence` is the T of the drop with `dropped`, else 0.
 The two public TLS routes are independent of G: they answer while the core
 publication is dirty. The answer uses a small-operation lane and the per-server
 lane. T, content and sealed keys come from one snapshot, and the keys are read
-only for an assigned edge. In a report, `tls_sequence` and `content_id` are those
+only for an assigned edge. That snapshot cannot see a revocation that commits
+meanwhile, so the certificate is authorized again after the read and before
+anything is sent. In a report, `tls_sequence` and `content_id` are those
 of the last accepted answer (0 and null without one), and `state` is an answer's
 state or `unknown`. `conflict` is empty, `control_rollback` (only with `unknown`)
 or `certificate_kept` (only with `none`, `not_assigned` or `dropped`). `challenge` is `none`,

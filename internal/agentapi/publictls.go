@@ -63,6 +63,14 @@ func (s *Service) publicTLS(w http.ResponseWriter, r *http.Request) {
 		failure(w, err)
 		return
 	}
+	// The delivery is read in a snapshot of its own, which cannot see whether the
+	// certificate was revoked since the check above. So it is checked again after
+	// the read: that waits for a removal or rejoin that holds the server row, and
+	// nothing of d leaves when one has committed.
+	if err := s.authorizeEdge(r, func(context.Context, *store.AgentTx, store.Server) error { return nil }); err != nil {
+		failure(w, err)
+		return
+	}
 	content, err := d.State.ContentID()
 	if err != nil {
 		failure(w, err)
