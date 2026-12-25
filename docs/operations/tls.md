@@ -43,6 +43,9 @@ to users.
 
    The host also needs ways out: port 443, and port 53 over UDP and TCP.
 
+   Before that, [load the firewall file of the edge](mail.md#load-the-firewall-file) on each
+   of these servers.
+
 ## Limit control's way out
 
 To reach Let's Encrypt, `nuntius` and its resolver `control-unbound` have a network
@@ -125,21 +128,23 @@ has answered. Most likely the bridge name in the file is not the one in
 If `./nuntius tls terms` gets no answer with the file and gets one without it
 (`sudo nft delete table inet nuntius_egress`), the addresses differ.
 
-The file is a table of its own for this one bridge. It does not touch mail, logins,
-your access to the host or Docker's own rules, and you can load it as often as you
-like. **Never use `nft flush ruleset`** while Docker runs: it also deletes
+The file is a table of its own for this one bridge. It does not touch mail, logins, the
+file of the edge, your access to the host or Docker's own rules, and you can load it as
+often as you like. **Never use `nft flush ruleset`** while Docker runs: it also deletes
 Docker's rules, and mail stops. On Debian, starting, restarting or reloading the
 service `nftables` does the same, and `nuntius-egress` can still show "active".
 Afterwards run
-`sudo systemctl restart nuntius-egress docker`.
+`sudo systemctl restart nuntius-egress docker`, and name `nuntius-edge-firewall` too if you
+load the file of the edge.
 
 What it does not cover:
 
 - **Any public address on these two ports.** A taken-over control process can still
   send data out.
-- The network of the edge. Postfix must reach other mail servers, and `edge-acme`
-  shares its network: connections that a taken-over `edge-acme` opens leave from the
-  edge addresses that your SPF record names, so it could send mail that passes SPF.
+- The network of the edge. It has [a file of its own](mail.md#load-the-firewall-file).
+  Without that, connections that a taken-over `edge-acme`, Postfix or edge Dovecot opens
+  leave from the edge addresses that your SPF record names, so it could send mail that
+  passes SPF.
 - Rootless Docker and Docker Desktop: there the bridge is not in the host's network,
   and the file does nothing.
 

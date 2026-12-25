@@ -24,6 +24,7 @@ const (
 	gate            = "internal/gate/config.go"
 	gateBuffers     = "internal/gate/buffers.go"
 	postfixServices = "deploy/edge/postfix/master.cf"
+	firewall        = "deploy/edge/egress.nft"
 )
 
 // constant is a Go constant or a setting at the start of a line.
@@ -39,6 +40,12 @@ func processes(service string) string {
 // that the table's 768, 256 and 1024 count with.
 func login(service string) string {
 	return `(?m)^service ` + service + ` \{[^{}]*?^  client_limit = 64\n  process_limit = (\d+)$`
+}
+
+// oneClient is the number of connections of one IPv4 address. The firewall test
+// (scripts/egress-firewall-test.sh) wants the same for IPv6.
+func oneClient(ports string) string {
+	return `(?m)^\s*tcp dport ` + regexp.QuoteMeta(ports) + ` add @clients4 .* ct count over (\d+) \} counter reject`
 }
 
 // clientBuffer is the maximum, the third number, of the socket buffers of the two
@@ -72,6 +79,9 @@ var sources = map[string]struct{ file, expr string }{
 	"Control: agent connections":                     {"internal/agentapi/service.go", `agentSlots: make\(chan struct\{\}, (\d+)\)`},
 	"ACME responder: connections":                    {"internal/acmeresponder/responder.go", constant("maxConns")},
 	"ACME responder: connections of one client":      {"internal/acmeresponder/responder.go", constant("maxSource")},
+	"Firewall file: IMAP connections of one client":  {firewall, oneClient("993")},
+	"Firewall file: POP3 connections of one client":  {firewall, oneClient("995")},
+	"Firewall file: one client on 25, 465 and 587":   {firewall, oneClient("{ 25, 465, 587 }")},
 	"Store: IMAP sessions":                           {storeConf, processes("imap")},
 	"Store: POP3 sessions":                           {storeConf, processes("pop3")},
 	"Store: deliveries":                              {storeConf, processes("lmtp")},

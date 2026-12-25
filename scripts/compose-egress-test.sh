@@ -9,9 +9,9 @@
 #     theirs listens there (test 8). A listener on the host's own edge
 #     addresses is reachable from these two, over IPv4 and IPv6, and from no
 #     other container but those of edge-public (edge-dovecot among them:
-#     pklnx/nuntius#133). The bridge has the fixed name,
-#     and the names and addresses in deploy/control/egress.nft are the
-#     template's: what that file then blocks is shown by
+#     pklnx/nuntius#133), which deploy/edge/egress.nft closes. The bridges of both
+#     networks have their fixed names, and the names and addresses in the two
+#     firewall files are the template's: what the files then block is shown by
 #     scripts/egress-firewall-test.sh, never on this host.
 #     nuntius asks control-unbound, which runs the shipped configuration
 #     (scripts/acme-test.sh tests its answers). No service has a mount
@@ -35,9 +35,17 @@ egress_checks() {
 			| "\($n)4 \(.ipv4_address)", "\($n)6 \(.ipv6_address)")' <<<"$config")
 	[ "$got" = "$want" ] && pass "test 26: egress.nft names the template's bridge and addresses" ||
 		fail "test 26: egress.nft defines [$(xargs <<<"$got")], the template has [$(xargs <<<"$want")]"
-	got=$(ip -o addr show dev "$bridge" 2>&1 || true)
-	want=$(jq -r '.networks["control-egress"].ipam.config[0].subnet | sub("0/24$"; "1/24")' <<<"$config")
-	[[ $got == *" $want "* ]] && pass "test 26: the bridge of control-egress is $bridge" || fail "test 26: $bridge does not hold $want: $got"
+	bridge=$(jq -r '.networks["edge-public"].driver_opts["com.docker.network.bridge.name"]' <<<"$config")
+	got=$(sed -n 's/^define //p' deploy/edge/egress.nft)
+	want="edge_bridge = \"$bridge\""
+	[ "$got" = "$want" ] && pass "test 26: the edge's egress.nft names the template's bridge" ||
+		fail "test 26: the edge's egress.nft defines [$(xargs <<<"$got")], the template has [$want]"
+	for s in control-egress edge-public; do
+		bridge=$(jq -r --arg n "$s" '.networks[$n].driver_opts["com.docker.network.bridge.name"]' <<<"$config")
+		got=$(ip -o addr show dev "$bridge" 2>&1 || true)
+		want=$(jq -r --arg n "$s" '.networks[$n].ipam.config[0].subnet | sub("0/24$"; "1/24")' <<<"$config")
+		[[ $got == *" $want "* ]] && pass "test 26: the bridge of $s is $bridge" || fail "test 26: $bridge does not hold $want: $got"
+	done
 
 	# Who can reach the host's own addresses.
 	listener=$(mktemp -d)
