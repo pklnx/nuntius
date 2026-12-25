@@ -243,8 +243,8 @@ EOF
 Before 1.0, \`latest\` follows every 0.x release and can include breaking
 changes: pin X.Y.Z or a digest.
 
-$version is not a working mail server: the 0.x releases build Nuntius
-step by step, and their notes say what works.
+$version is for trying out and does not replace a mail server yet. The
+release page above says what it does and what it does not do.
 EOF
 	fi
 } > "$dir/README.txt"

@@ -196,6 +196,10 @@ the exact commit proposed for release.
 
 1. **Preconditions.** Every issue of the milestone is closed and CI on
    `main` is green.
+   `scripts/release-notes.sh` (`about`) says what this minor release does and
+   does not do, checked against `docs/operations`. The script refuses a 0.x
+   version without a text of its own, so the dry run fails without it. The
+   status in `README.md` says the same in short.
 2. **Dry run first.** The coordinator runs the workflow with the default
    `dry_run: true` and posts the run's summaries on the milestone's main
    issue: the version with its rule and the pull request table, every
