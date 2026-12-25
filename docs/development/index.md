@@ -329,6 +329,9 @@ locked state above.
   stores hold mailboxes (moves come in 1.1.0). A mailbox insert reads the
   server row `FOR SHARE` (T7), so it either commits first and is counted,
   or waits and is then refused. The row is kept, for the lists.
+  If the new lists would be too large to publish, it fails and changes nothing;
+  `--force` commits all the same and fails afterwards
+  ([Revocation lists too large](../operations/agent.md#revocation-lists-too-large)).
 - **`./nuntius server list`** shows name, roles, the state of the store
   (`joining`, `active`, or `-` without a store and for a removed server), joined,
   removed, the expiry of the agent certificate and the ID that `tls configure --edge`
@@ -386,7 +389,8 @@ mounts it, read-write; the control gate (#97 part 2) mounts it read-only.
   publication when the marker or a temporary remains, or the generation
   is missing or invalid, keeping a current bundle's leaf and key. An
   unchanged, complete publication causes no writes. A failure to write
-  at the start stops `serve` before it listens.
+  at the start stops `serve` before it listens, except when the lists are too large
+  for the file: then the old bundle stays, and control logs an ERROR.
 - **Readers** (`gatebundle.Read`, `gatebundle.ReadGeneration`) open both
   files with `O_NOFOLLOW|O_NONBLOCK`, check by `fstat` that they are
   regular files, read at most 64 KiB and 32 bytes, and never quote a

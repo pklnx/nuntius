@@ -1,0 +1,85 @@
+package pki_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki/pkitest"
+	"github.com/pklnx/nuntius/internal/store"
+)
+
+// A removal whose lists no server could get fails and changes nothing; only a
+// forced one goes on, and it says so.
+func TestRemovalThatCannotBePublished(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.addServer(t, "small", pki.RoleStore)
+	e.addServer(t, "full", pki.RoleStore)
+	e.issue(t, "small", pki.PurposeAgent, "")
+	if err := pki.Reissue(ctx, e.st, e.keys, dbNow); err != nil {
+		t.Fatal(err)
+	}
+	pkitest.Fill(t, e.st, e.keys, "full", 700, dbNow)
+	before := numbers(e.lists(t, dbNow))
+	unchanged := func(what string) {
+		t.Helper()
+		if n := e.scalar(t, "SELECT count(*) FROM certificates WHERE revoked_at IS NOT NULL"); n != 0 {
+			t.Errorf("%s: %d certificates revoked", what, n)
+		}
+		if n := e.scalar(t, "SELECT count(*) FROM servers WHERE removed_at IS NOT NULL"); n != 0 {
+			t.Errorf("%s: removed_at set", what)
+		}
+		if got := numbers(e.lists(t, dbNow)); !mapsEqual(got, before) {
+			t.Errorf("%s: numbers %v, want %v", what, got, before)
+		}
+	}
+	if err := pki.CheckRevocable(ctx, e.st, e.keys, "small", dbNow); err != nil {
+		t.Fatalf("a check of a normal server: %v", err)
+	}
+	if err := pki.CheckRevocable(ctx, e.st, e.keys, "full", dbNow); !errors.Is(err, pki.ErrListsTooLarge) {
+		t.Fatalf("a check of the full server: %v", err)
+	}
+	unchanged("the checks")
+	if n, err := pki.RevokeServer(ctx, e.st, e.keys, "full", dbNow); !errors.Is(err, pki.ErrListsTooLarge) || n != 0 {
+		t.Fatalf("remove: %d, %v", n, err)
+	}
+	unchanged("the refused removal")
+
+	n, unpublished, err := pki.ForceRevokeServer(ctx, e.st, e.keys, "full", dbNow)
+	if err != nil || !errors.Is(unpublished, pki.ErrListsTooLarge) || n != 700 {
+		t.Fatalf("forced: %d, %v, %v", n, unpublished, err)
+	}
+	if n := e.scalar(t, "SELECT count(*) FROM certificates c JOIN servers s ON s.id=c.server_id WHERE s.name='full' AND s.removed_at IS NOT NULL AND c.revoked_at IS NOT NULL"); n != 700 {
+		t.Errorf("%d certificates of the removed server revoked, want 700", n)
+	}
+	// It ends by itself when the certificates have expired.
+	if _, unpublished, err = pki.ForceRevokeServer(ctx, e.st, e.keys, "small", dbNow.Add(pki.LeafLifetime)); err != nil || unpublished != nil {
+		t.Fatalf("after the lifetime: %v, %v", unpublished, err)
+	}
+}
+
+// Two lists that are each small enough can still be too much for one gate.
+func TestCheckPublishableCountsBothListsOfAGate(t *testing.T) {
+	keys := pkitest.NewKeys(t, dbNow)
+	list := func(name pki.AnchorName, n int) store.CRLRow {
+		return store.CRLRow{Anchor: string(name), DER: pkitest.List(t, keys, name, n, dbNow)}
+	}
+	for _, c := range []struct {
+		name                        string
+		service, agent, storeClient int
+		ok                          bool
+	}{
+		{"small", 10, 10, 10, true},
+		{"both of the control gate", 500, 500, 0, false},
+		{"both of a store gate", 500, 0, 500, false},
+		{"lists of different gates", 0, 500, 500, true},
+		{"one list", 0, 0, 700, false},
+	} {
+		err := pki.CheckPublishable([]store.CRLRow{list(pki.AnchorService, c.service), list(pki.AnchorAgent, c.agent), list(pki.AnchorStoreClient, c.storeClient)})
+		if (err == nil) != c.ok || err != nil && !errors.Is(err, pki.ErrListsTooLarge) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}

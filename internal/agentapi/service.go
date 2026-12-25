@@ -54,6 +54,7 @@ type Service struct {
 	agentSlots, bootstrapSlots chan struct{}
 	mu                         sync.Mutex
 	rendering                  map[int64]bool
+	limitWarned                map[string]time.Time // last WARN per server and purpose
 }
 
 // New creates one admission domain for every listener of this control process.
@@ -61,7 +62,7 @@ func New(st *store.Store, kr *secrets.Keyring, release string) (*Service, error)
 	if st == nil || len(agentprotocol.Compatible(release)) == 0 {
 		return nil, errors.New("unsupported control release")
 	}
-	return &Service{Store: st, Keyring: kr, Release: release, activateLimit: activationLimit, agentSlots: make(chan struct{}, 32), bootstrapSlots: make(chan struct{}, 8), small: make(chan struct{}, 4), large: make(chan struct{}, 2), db: make(chan struct{}, 4), joins: make(chan struct{}, 1), rendering: map[int64]bool{}}, nil
+	return &Service{Store: st, Keyring: kr, Release: release, activateLimit: activationLimit, agentSlots: make(chan struct{}, 32), bootstrapSlots: make(chan struct{}, 8), small: make(chan struct{}, 4), large: make(chan struct{}, 2), db: make(chan struct{}, 4), joins: make(chan struct{}, 1), rendering: map[int64]bool{}, limitWarned: map[string]time.Time{}}, nil
 }
 func (s *Service) now() time.Time {
 	if s.Now != nil {
@@ -471,6 +472,9 @@ func (s *Service) redeem(w http.ResponseWriter, r *http.Request) {
 	resp, err := join.Redeem(r.Context(), s.Store, s.Keyring, token, csr, s.now())
 	drop(s.db)
 	if err != nil {
+		if errors.Is(err, pki.ErrListsTooLarge) && s.Log != nil {
+			s.Log.Warn("a server cannot join again: its certificates cannot be revoked, the revocation lists would be too large to publish")
+		}
 		fixed(w, 403, "join_refused")
 		return
 	}
@@ -562,6 +566,11 @@ func (s *Service) certificate(w http.ResponseWriter, r *http.Request) {
 		return sv.Name, map[string]any{"purpose": req.Purpose, "serial": cert.SerialNumber.Text(16)}, true, nil
 	})
 	drop(s.db)
+	if errors.Is(err, pki.ErrTooManyCertificates) {
+		s.warnCertificateLimit(sv.Name, req.Purpose)
+		fixed(w, http.StatusTooManyRequests, "certificate_limit")
+		return
+	}
 	if err != nil {
 		failure(w, err)
 		return
@@ -572,6 +581,22 @@ func (s *Service) certificate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	output(w, r, b, false)
+}
+
+// warnCertificateLimit tells the operator, at most once an hour for each server
+// and purpose: the server repeats its request.
+func (s *Service) warnCertificateLimit(server, purpose string) {
+	key, now := server+"/"+purpose, s.now()
+	s.mu.Lock()
+	last, warned := s.limitWarned[key]
+	due := !warned || now.Sub(last) >= time.Hour
+	if due {
+		s.limitWarned[key] = now
+	}
+	s.mu.Unlock()
+	if due && s.Log != nil {
+		s.Log.Warn("a server asks for more certificates than it may have; none is issued", "server", server, "purpose", purpose, "max_in_10_days", pki.MaxNewCertificates)
+	}
 }
 func (s *Service) status(w http.ResponseWriter, r *http.Request) {
 	if !take(s.small) {

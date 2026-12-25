@@ -173,6 +173,13 @@ func (t *PKITx) InsertCertificate(ctx context.Context, c CertificateRow) error {
 	return t.q.InsertCertificate(ctx, p)
 }
 
+// CountServerCertificates counts the server's unrevoked certificates of
+// purpose whose notBefore is after since. The caller's transaction holds the
+// desired-state lock, so no other issuance runs beside the count.
+func (t *PKITx) CountServerCertificates(ctx context.Context, serverID int64, purpose string, since time.Time) (int64, error) {
+	return t.q.CountServerCertificates(ctx, db.CountServerCertificatesParams{ServerID: ptr(serverID), Purpose: purpose, Since: tstz(since)})
+}
+
 // RevokeServerCertificates revokes every unrevoked certificate of the
 // server at at with reason, and returns their serials.
 func (t *PKITx) RevokeServerCertificates(ctx context.Context, serverID int64, at time.Time, reason int16) ([][]byte, error) {

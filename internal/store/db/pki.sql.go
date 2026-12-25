@@ -44,6 +44,27 @@ func (q *Queries) AgentCertificateExpiries(ctx context.Context) ([]AgentCertific
 	return items, nil
 }
 
+const countServerCertificates = `-- name: CountServerCertificates :one
+SELECT count(*) FROM certificates
+WHERE server_id = $1 AND purpose = $2
+	AND revoked_at IS NULL AND not_before > $3
+`
+
+type CountServerCertificatesParams struct {
+	ServerID *int64
+	Purpose  string
+	Since    pgtype.Timestamptz
+}
+
+// The unrevoked certificates of a server and purpose issued after since: what
+// a new one is counted against (internal/pki, IssueInTx).
+func (q *Queries) CountServerCertificates(ctx context.Context, arg CountServerCertificatesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countServerCertificates, arg.ServerID, arg.Purpose, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countServerMailboxes = `-- name: CountServerMailboxes :one
 SELECT count(*) FROM mailboxes m JOIN stores s ON s.id = m.store_id
 WHERE s.server_id = $1

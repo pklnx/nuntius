@@ -2087,6 +2087,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Edge gate: connections | 512 | `DefaultMaxConns`, `internal/gate/config.go`; `--max-conns` | Closed at once; the gate logs `the connection cap is reached`. IMAP and POP3 together get 476 (see "kept for mail") |
 | Store gate: connections | 256 | As above | As above: a login fails for now, a delivery is put off (`451`). IMAP and POP3 together get 220 |
 | Control gate: connections | 128 | As above | As above: an agent tries again later |
+| Certificates that a server gets in 10 days | 4 | `MaxNewCertificates`, `internal/pki/issuer.go` | For each purpose. None is issued (`429`), and control logs it ([agent](../operations/agent.md#too-many-certificates)). So one server has at most 16 valid ones |
 | Edge and store gate: connections kept for mail | 36 | `deliveryReserve`, `internal/gate/limit.go` | IMAP and POP3 cannot take them, so logins never keep mail out |
 | Gates: receive buffer, each side | 32 KiB | `recvBuffer`, `internal/gate/buffers.go` | Linux doubles it. The sender waits until the reader goes on |
 | Gates: send buffer, each side | 32 KiB | `sendBuffer`, same file | As above |

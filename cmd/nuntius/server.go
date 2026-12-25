@@ -148,6 +148,12 @@ func newServerTokenCmd(o options) *cobra.Command {
 			}
 			create := join.NewToken
 			if rejoin {
+				// Before anybody deletes volumes for a rejoin that control must refuse.
+				if err := pki.CheckRevocable(ctx, e.st, kr, args[0], time.Now()); errors.Is(err, pki.ErrListsTooLarge) {
+					return fmt.Errorf("no token: the server %s cannot join again now: %w; %s", args[0], err, listsTooLargeHelp)
+				} else if err != nil {
+					return err
+				}
 				create = join.NewRejoinToken
 			}
 			t, err := create(ctx, e.st, kr.Anchor(pki.AnchorService).Cert, args[0], ttl, time.Now())
@@ -167,12 +173,15 @@ func newServerTokenCmd(o options) *cobra.Command {
 }
 
 func newServerRemoveCmd(o options) *cobra.Command {
-	return &cobra.Command{
+	var force bool
+	cmd := &cobra.Command{
 		Use:   "remove <name>",
 		Short: "Remove a server: revoke its certificates and tokens and reissue the revocation lists",
 		Long: "Marks the server removed, revokes every certificate of it, invalidates its tokens and reissues the\n" +
 			"revocation lists, in one transaction. The control server, and a store server that still holds\n" +
-			"mailboxes, cannot be removed. The row is kept for the lists.",
+			"mailboxes, cannot be removed. The row is kept for the lists.\n" +
+			"When the lists would be too large to publish, nothing is changed. --force removes the server all the same, but\n" +
+			"then no server gets any change until enough certificates have expired (at most 30 days), and mail stops after 7.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -185,15 +194,33 @@ func newServerRemoveCmd(o options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			n, err := pki.RevokeServer(ctx, e.st, kr, args[0], time.Now())
+			remove := pki.RevokeServer
+			var unpublished error
+			if force {
+				remove = func(ctx context.Context, st *store.Store, a pki.AnchorKeys, name string, now time.Time) (n int, err error) {
+					n, unpublished, err = pki.ForceRevokeServer(ctx, st, a, name, now)
+					return n, err
+				}
+			}
+			n, err := remove(ctx, e.st, kr, args[0], time.Now())
+			if errors.Is(err, pki.ErrListsTooLarge) {
+				return fmt.Errorf("the server %s was not removed: %w; %s", args[0], err, listsTooLargeHelp)
+			}
 			if err != nil {
 				return err
+			}
+			if unpublished != nil {
+				return fmt.Errorf("the server %s was removed and %d certificates revoked, but no server gets the new lists yet: %w; %s", args[0], n, unpublished, listsTooLargeHelp)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "removed %s: %d certificates revoked, revocation lists reissued\n", args[0], n)
 			return err
 		},
 	}
+	cmd.Flags().BoolVar(&force, "force", false, "remove the server although the revocation lists cannot be published then")
+	return cmd
 }
+
+const listsTooLargeHelp = `take the server off the mesh; see "Revocation lists too large" in docs/operations/agent.md`
 
 func newServerListCmd(o options) *cobra.Command {
 	return &cobra.Command{
@@ -261,9 +288,15 @@ func warnUnpublished(ctx context.Context, stderr io.Writer, st *store.Store, now
 	if p.Current && p.Published != nil && now.Before(p.Published.Add(pki.ReissueAge+time.Minute)) {
 		return nil
 	}
+	lists, err := st.ListCRLs(ctx)
+	if err != nil {
+		return err
+	}
 	cause := "normal for some seconds after a change; if it stays, see the log of control (desired state not ready)"
 	if len(p.Exceeded) > 0 {
 		cause = "a limit is exceeded: " + strings.Join(p.Exceeded, "; ")
+	} else if err := pki.CheckPublishable(lists); err != nil {
+		cause = fmt.Sprintf("%s; %s", err, listsTooLargeHelp)
 	}
 	last := "never"
 	if p.Published != nil {

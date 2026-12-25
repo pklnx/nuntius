@@ -479,6 +479,40 @@ for up to 30 days ([Mail](mail.md#mail-that-waits)). `mailbox add` may still cho
 store with `--store` until it works again. To take a store away for good, use
 `server remove`; it refuses while the store has mailboxes.
 
+## Too many certificates
+
+WARN `a server asks for more certificates than it may have; none is issued` (with
+`server` and `purpose`, at most once an hour): the server got four certificates for this
+purpose within ten days. A working agent needs one. Its present certificate goes on
+working, and the limit ends by itself within ten days.
+
+- If somebody restored or deleted volumes of the agent several times, wait, or
+  [rejoin the server](#rejoin-a-server): that starts the count again.
+- If nobody did, someone may be using this server's identity. Treat the server as taken
+  over: [rejoin](#rejoin-a-server) it, or remove it.
+
+## Revocation lists too large
+
+Each revoked certificate stays on a list for up to 30 days, and a list can only hold
+some hundred. Normal use never comes near that: a server has at most 16 valid
+certificates for each purpose. It can happen on an installation that issued many more
+before version 0.2.0.
+
+`server remove` and `server token --rejoin` then fail with `the revocation lists would be
+too large to publish` and change nothing: no server would get the new lists, so the
+certificates would go on working. An agent with a token from before gets `join_refused`.
+
+1. **Take the server off the mesh**: remove its peer from WireGuard on every other
+   server. That is what locks it out now.
+2. **Wait** until enough of its certificates have expired (30 days at most) and repeat the
+   command.
+
+`server remove --force` removes the server all the same. It ends with an error, because
+**no server gets any change** from then on, not even a new password, and after seven days the
+gates' old lists expire and mail stops. It ends by itself when enough certificates have
+expired. Use it only if you accept that. Control starts in this state, logs ERROR
+`control gate bundle not written`, and `server list` names the cause.
+
 ## Health messages
 
 The agent logs one line when the health of a role changes (pklnx/nuntius#41):

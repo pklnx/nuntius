@@ -87,6 +87,7 @@ var sources = map[string]struct{ file, expr string }{
 	"`nuntius-edge`: SMTP password checks":           {"internal/edge/sasl.go", constant("maxSASLVerify")},
 	"Logins of one user in 30 s: IMAP":               {"internal/edge/places.go", constant("imapPlaces")},
 	"Logins of one user in 30 s: POP3":               {"internal/edge/places.go", constant("pop3Places")},
+	"Certificates that a server gets in 10 days":     {"internal/pki/issuer.go", `(?m)^const MaxNewCertificates = (\d+)$`},
 	"Edge and store gate: connections kept for mail": {"internal/gate/limit.go", `(?m)^const deliveryReserve = (\d+)$`},
 	"Free disk that new mail needs":                  {compose, constant("queue_minfree")},
 	"Days that mail waits in the queue":              {compose, `(?m)^\s*maximal_queue_lifetime = (\d+)d$`},

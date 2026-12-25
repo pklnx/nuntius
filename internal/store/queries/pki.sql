@@ -36,6 +36,13 @@ INSERT INTO certificates (serial, anchor, server_id, purpose, dns_name, spki_sha
 VALUES (sqlc.arg(serial), sqlc.arg(anchor), sqlc.narg(server_id), sqlc.arg(purpose), sqlc.narg(dns_name),
 	sqlc.arg(spki_sha256), sqlc.arg(not_before), sqlc.arg(not_after), sqlc.arg(der));
 
+-- The unrevoked certificates of a server and purpose issued after since: what
+-- a new one is counted against (internal/pki, IssueInTx).
+-- name: CountServerCertificates :one
+SELECT count(*) FROM certificates
+WHERE server_id = sqlc.arg(server_id) AND purpose = sqlc.arg(purpose)
+	AND revoked_at IS NULL AND not_before > sqlc.arg(since);
+
 -- name: RevokeServerCertificates :many
 UPDATE certificates SET revoked_at = sqlc.arg(revoked_at), revocation_reason = sqlc.arg(reason)::smallint
 WHERE server_id = sqlc.arg(server_id) AND revoked_at IS NULL

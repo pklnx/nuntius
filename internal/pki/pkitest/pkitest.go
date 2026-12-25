@@ -3,15 +3,19 @@
 package pkitest
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"math/big"
 	"testing"
 	"time"
 
 	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/store"
 )
 
 // Keys is a set of the four anchors with their keys (pki.AnchorKeys).
@@ -54,4 +58,51 @@ func CSR(tb testing.TB) ([]byte, *ecdsa.PrivateKey) {
 		tb.Fatal(err)
 	}
 	return der, key
+}
+
+// Fill gives the server n more agent certificates, past the limit
+// of IssueInTx: a deployment from before that limit.
+func Fill(tb testing.TB, st *store.Store, keys pki.AnchorKeys, server string, n int, now time.Time) {
+	tb.Helper()
+	_, key := CSR(tb)
+	if err := st.PKIWrite(context.Background(), "fixture.certificates", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, error) {
+		sv, err := tx.LockServer(ctx, server, true)
+		if err != nil {
+			return "", nil, err
+		}
+		profile, err := pki.ClientLeaf(pki.PurposeAgent, sv.ID)
+		if err != nil {
+			return "", nil, err
+		}
+		anchor := keys.Anchor(pki.AnchorAgent)
+		for range n {
+			c, err := pki.Issue(anchor, profile, &key.PublicKey, now)
+			if err != nil {
+				return "", nil, err
+			}
+			spki := sha256.Sum256(c.RawSubjectPublicKeyInfo)
+			if err := tx.InsertCertificate(ctx, store.CertificateRow{Serial: c.SerialNumber.Bytes(), Anchor: string(pki.AnchorAgent), ServerID: sv.ID, Purpose: string(pki.PurposeAgent), SPKISHA256: spki[:], NotBefore: c.NotBefore, NotAfter: c.NotAfter, DER: c.Raw}); err != nil {
+				return "", nil, err
+			}
+		}
+		return server, nil, nil
+	}); err != nil {
+		tb.Fatal(err)
+	}
+}
+
+// List is a revocation list (DER) of the anchor name with n entries of the
+// longest serial.
+func List(tb testing.TB, keys pki.AnchorKeys, name pki.AnchorName, n int, now time.Time) []byte {
+	tb.Helper()
+	revoked := make([]pki.Revoked, n)
+	for i := range revoked {
+		serial := new(big.Int).Lsh(big.NewInt(255), 120)
+		revoked[i] = pki.Revoked{Serial: serial.Add(serial, big.NewInt(int64(i))), RevokedAt: now, Reason: pki.ReasonSuperseded, NotAfter: now.Add(pki.LeafLifetime)}
+	}
+	der, err := pki.CreateCRL(keys.Anchor(name), 1<<40, revoked, now)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return der
 }
