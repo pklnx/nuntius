@@ -3,6 +3,7 @@ package pki_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/pklnx/nuntius/internal/pki"
@@ -47,6 +48,14 @@ func TestRemovalThatCannotBePublished(t *testing.T) {
 	}
 	unchanged("the refused removal")
 
+	// Force is only for lists that are too large.
+	boom := errors.New("reissue failed")
+	hctx := pki.WithHooks(ctx, pki.Hooks{FailReissue: func() error { return boom }})
+	if _, _, err := pki.ForceRevokeServer(hctx, e.st, e.keys, "full", dbNow); !errors.Is(err, boom) {
+		t.Fatalf("forced with another error: %v", err)
+	}
+	unchanged("the forced removal with another error")
+
 	n, unpublished, err := pki.ForceRevokeServer(ctx, e.st, e.keys, "full", dbNow)
 	if err != nil || !errors.Is(unpublished, pki.ErrListsTooLarge) || n != 700 {
 		t.Fatalf("forced: %d, %v, %v", n, unpublished, err)
@@ -69,16 +78,17 @@ func TestCheckPublishableCountsBothListsOfAGate(t *testing.T) {
 	for _, c := range []struct {
 		name                        string
 		service, agent, storeClient int
-		ok                          bool
+		effect                      string // "" for lists that fit
 	}{
-		{"small", 10, 10, 10, true},
-		{"both of the control gate", 500, 500, 0, false},
-		{"both of a store gate", 500, 0, 500, false},
-		{"lists of different gates", 0, 500, 500, true},
-		{"one list", 0, 0, 700, false},
+		{"small", 10, 10, 10, ""},
+		{"both of the control gate", 500, 500, 0, "the control gate keeps its old lists"},
+		{"both of a store gate", 500, 0, 500, "no server gets a change while there is a store server"},
+		{"lists of different gates", 0, 500, 500, ""},
+		{"one list", 0, 0, 700, "no server gets a change"},
+		{"both kinds of gate", 500, 500, 500, "no server gets a change while there is a store server"},
 	} {
 		err := pki.CheckPublishable([]store.CRLRow{list(pki.AnchorService, c.service), list(pki.AnchorAgent, c.agent), list(pki.AnchorStoreClient, c.storeClient)})
-		if (err == nil) != c.ok || err != nil && !errors.Is(err, pki.ErrListsTooLarge) {
+		if (err == nil) != (c.effect == "") || err != nil && (!errors.Is(err, pki.ErrListsTooLarge) || !strings.HasSuffix(err.Error(), c.effect)) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}

@@ -159,9 +159,9 @@ func RevokeServer(ctx context.Context, st *store.Store, a AnchorKeys, serverName
 }
 
 // ForceRevokeServer is RevokeServer that also commits lists that cannot be
-// published. unpublished then says why. Until enough revoked certificates have
-// expired, at most LeafLifetime, no server gets any change: the gates go on with
-// their old lists and stop when those expire.
+// published. unpublished then says why, and who does not get them until enough
+// revoked certificates have expired, at most LeafLifetime. A gate without new
+// lists goes on with its old ones and stops when those expire.
 func ForceRevokeServer(ctx context.Context, st *store.Store, a AnchorKeys, serverName string, now time.Time) (revoked int, unpublished, err error) {
 	return removeServer(ctx, st, a, serverName, true, now)
 }

@@ -415,3 +415,13 @@ func TestStartNeedsAnchors(t *testing.T) {
 		t.Errorf("generation: %v", err)
 	}
 }
+
+// Only lists that are too large let serve start without a new bundle. Any other
+// failure to write it still stops the start.
+func TestStartFailsWhenTheBundleCannotBeWritten(t *testing.T) {
+	e := newEnv(t)
+	e.w.Dir = filepath.Join(e.w.Dir, "missing")
+	if err := e.w.Start(context.Background()); err == nil {
+		t.Fatal("a start without a bundle succeeded")
+	}
+}

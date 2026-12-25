@@ -501,7 +501,7 @@ func (s *Service) redeem(w http.ResponseWriter, r *http.Request) {
 	drop(s.joins)
 	if err != nil {
 		if errors.Is(err, pki.ErrListsTooLarge) && s.Log != nil {
-			s.Log.Warn("a server cannot join again: its certificates cannot be revoked, the revocation lists would be too large to publish")
+			s.Log.Warn("a server cannot join again: its certificates cannot be revoked, the revocation lists would be too large")
 		}
 		fixed(w, 403, "join_refused")
 		return

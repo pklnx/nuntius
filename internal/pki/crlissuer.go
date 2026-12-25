@@ -194,13 +194,15 @@ const MaxListBytes = 32 << 10
 // anchors, which need less than 4 KiB.
 const maxListPairPEM = (64 - 5) << 10
 
-// ErrListsTooLarge means that the lists are more than a publication or a gate can carry.
-var ErrListsTooLarge = errors.New("the revocation lists would be too large to publish")
+// ErrListsTooLarge means that the lists are more than a publication or a gate can
+// carry. The error that wraps it says who does not get them.
+var ErrListsTooLarge = errors.New("the revocation lists are too large")
 
 // CheckPublishable tells whether a publication and both kinds of gate can carry
 // the lists: the control gate has those of agent and service, a store gate those
-// of store-client and service. No server gets lists that fail here, so a
-// revocation in them has no effect.
+// of store-client and service. A publication is refused as a whole when one list or
+// a store gate's file is too large. The control gate's file is not part of it: then
+// the publication goes on, and only the control gate keeps its old lists.
 func CheckPublishable(lists []store.CRLRow) error {
 	encoded := map[AnchorName]int{}
 	for _, l := range lists {
@@ -209,13 +211,19 @@ func CheckPublishable(lists []store.CRLRow) error {
 			return fmt.Errorf("the list of %s: %w", l.Anchor, err)
 		}
 		if n := len(rl.RevokedCertificateEntries); len(l.DER) > MaxListBytes || n > MaxPublicationCRLEntries {
-			return fmt.Errorf("%w: the list of %s has %d certificates in %d bytes", ErrListsTooLarge, l.Anchor, n, len(l.DER))
+			return fmt.Errorf("%w: the list of %s has %d certificates in %d bytes, so no server gets a change", ErrListsTooLarge, l.Anchor, n, len(l.DER))
 		}
 		encoded[AnchorName(l.Anchor)] = len(pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: l.DER}))
 	}
-	for _, client := range []AnchorName{AnchorAgent, AnchorStoreClient} {
-		if n := encoded[client] + encoded[AnchorService]; n > maxListPairPEM {
-			return fmt.Errorf("%w: the lists of %s and %s are %d bytes together in a gate's file", ErrListsTooLarge, client, AnchorService, n)
+	for _, gate := range []struct {
+		client AnchorName
+		effect string
+	}{
+		{AnchorStoreClient, "a store gate's file, so no server gets a change while there is a store server"},
+		{AnchorAgent, "the control gate's file, so the control gate keeps its old lists"},
+	} {
+		if n := encoded[gate.client] + encoded[AnchorService]; n > maxListPairPEM {
+			return fmt.Errorf("%w: the lists of %s and %s are %d bytes together, too many for %s", ErrListsTooLarge, gate.client, AnchorService, n, gate.effect)
 		}
 	}
 	return nil

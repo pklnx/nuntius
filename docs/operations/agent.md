@@ -483,11 +483,15 @@ store with `--store` until it works again. To take a store away for good, use
 
 WARN `a server asks for more certificates than it may have; none is issued` (with
 `server` and `purpose`, at most once an hour): the server got four certificates for this
-purpose within ten days. A working agent needs one. Its present certificate goes on
-working, and the limit ends by itself within ten days.
+purpose within ten days. A working agent needs one. The present certificate still
+works, so mail goes on until it expires. But **the server gets no changes**, such as new
+passwords or removed mailboxes: control publishes the newest certificate, and the agent
+takes nothing from a publication whose certificate is not for its own key.
 
-- If somebody restored or deleted volumes of the agent several times, wait, or
-  [rejoin the server](#rejoin-a-server): that starts the count again.
+- If somebody restored or deleted volumes of the agent several times,
+  [rejoin the server](#rejoin-a-server): that starts the count again, and the server
+  gets the changes at once. Without that the limit ends by itself within ten days, and
+  the agent then catches up.
 - If nobody did, someone may be using this server's identity. Treat the server as taken
   over: [rejoin](#rejoin-a-server) it, or remove it.
 
@@ -498,20 +502,29 @@ some hundred. Normal use never comes near that: a server has at most 16 valid
 certificates for each purpose. It can happen on an installation that issued many more
 before version 0.2.0.
 
-`server remove` and `server token --rejoin` then fail with `the revocation lists would be
-too large to publish` and change nothing: no server would get the new lists, so the
-certificates would go on working. An agent with a token from before gets `join_refused`.
+`server remove` and `server token --rejoin` then fail with `the revocation lists are too
+large` and change nothing. The message says which gates could not take the new lists;
+there the certificates would go on working. An agent with a token from before gets `join_refused`.
 
-1. **Take the server off the mesh**: remove its peer from WireGuard on every other
-   server. That is what locks it out now.
+1. **Cut the server off**, in your private network or firewall: no other server may accept
+   connections from its address. The most important ports are 7400 and 7401 of control
+   and the gate ports of the stores. Or switch the machine off. That is what locks it
+   out now.
 2. **Wait** until enough of its certificates have expired (30 days at most) and repeat the
    command.
 
-`server remove --force` removes the server all the same. It ends with an error, because
-**no server gets any change** from then on, not even a new password, and after seven days the
-gates' old lists expire and mail stops. It ends by itself when enough certificates have
-expired. Use it only if you accept that. Control starts in this state, logs ERROR
-`control gate bundle not written`, and `server list` names the cause.
+`server remove --force` removes the server all the same. It ends with an error that says
+what no longer works:
+
+- `no server gets a change`: from then on not even a new password reaches a server, and
+  after seven days the gates' old lists expire and mail stops.
+- `the control gate keeps its old lists`: the other servers get changes for up to seven
+  days. Then the old lists expire, no agent reaches control, and no change arrives. The
+  other gates' lists expire up to seven days later, and mail stops.
+
+It ends by itself when enough certificates have expired. Use it only if you accept that.
+Control starts in this state. `server list` names the cause, and control logs ERROR
+`control gate bundle not written` at its start if the control gate's file is too large.
 
 ## Health messages
 

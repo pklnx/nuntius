@@ -19,6 +19,7 @@ import (
 	"github.com/pklnx/nuntius/internal/config"
 	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/join"
+	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/pki/pkitest"
 	"github.com/pklnx/nuntius/internal/store"
 	"github.com/pklnx/nuntius/internal/store/storetest"
@@ -290,6 +291,47 @@ func TestServerCommandsRefuse(t *testing.T) {
 	}
 }
 
+// Lists that only the control gate cannot take do not hold a publication up.
+// server list warns of them all the same.
+func TestServerListWarnsOfTheControlGatesLists(t *testing.T) {
+	deployment(t)
+	ctx := t.Context()
+	e, err := openCLI(ctx, options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.st.Close()
+	kr, err := e.keyring(ctx, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(ctx, os.Getenv(config.EnvDatabaseURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	list := func(name pki.AnchorName, n int) {
+		t.Helper()
+		if _, err := conn.Exec(ctx, "UPDATE anchor_crls SET der=$2 WHERE anchor=$1", string(name), pkitest.List(t, kr, name, n, time.Now())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list(pki.AnchorService, 500)
+	list(pki.AnchorAgent, 500)
+	if _, err := conn.Exec(ctx, "UPDATE desired_state_head SET data_revision=1,published_revision=1,generation=1,published_at=now()"); err != nil {
+		t.Fatal(err)
+	}
+	const warning = "the control gate keeps its old lists"
+	_, errOut, err := execute(ctx, options{}, "server", "list")
+	if err != nil || !strings.Contains(errOut, warning) || strings.Contains(errOut, "do not have the latest changes") {
+		t.Errorf("%v, stderr %q", err, errOut)
+	}
+	list(pki.AnchorAgent, 10)
+	if _, errOut, err = execute(ctx, options{}, "server", "list"); err != nil || strings.Contains(errOut, "too large") {
+		t.Errorf("lists that fit: %v, stderr %q", err, errOut)
+	}
+}
+
 // Nothing reports success when no server can get the new lists: the removal and
 // the token for a rejoin fail before they change anything, a forced removal
 // revokes and fails, and serve still starts afterwards.
@@ -339,11 +381,11 @@ func TestListsTooLargeAreReported(t *testing.T) {
 	if removed() {
 		t.Fatal("a refused removal removed the server")
 	}
-	fails("was removed and 1400 certificates revoked, but no server gets", "server", "remove", "full", "--force")
+	fails("was removed and 1400 certificates revoked, but the new lists do not reach every gate", "server", "remove", "full", "--force")
 	if !removed() {
 		t.Fatal("the forced removal did not remove the server")
 	}
-	if _, errOut, err := execute(ctx, options{}, "server", "list"); err != nil || !strings.Contains(errOut, "too large to publish") {
+	if _, errOut, err := execute(ctx, options{}, "server", "list"); err != nil || !strings.Contains(errOut, "the servers do not have the latest changes") || !strings.Contains(errOut, "no server gets a change") {
 		t.Errorf("server list names no cause: %v, %q", err, errOut)
 	}
 	before, err := gatebundle.ReadGeneration(gate)

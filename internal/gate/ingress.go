@@ -103,7 +103,7 @@ func (g *Gate) accept(grp *group, ln net.Listener) {
 		}
 		backoff = 0
 		if !g.conns.acquire(grp.class()) {
-			g.rate.warn(grp.spec.Name, "connection refused: the connection cap is reached", "peer", c.RemoteAddr().String(), "max", g.cfg.MaxConns)
+			g.rate.warn(grp.spec.Name, "connection refused: the connection cap is reached", "peer", c.RemoteAddr().String(), "max", g.cfg.MaxConns, "port max", g.conns.portMax(grp.class()))
 			_ = c.Close()
 			continue
 		}
@@ -133,15 +133,10 @@ func (g *Gate) accept(grp *group, ln net.Listener) {
 			}
 		}
 		go func() {
-			defer free()
 			if control {
 				defer g.endLater(c)()
 			}
-			verified := func() {}
-			if class == classAgent {
-				verified = free
-			}
-			g.serveIngress(grp, c, verified)
+			g.serveIngress(grp, c, free)
 		}()
 	}
 }
@@ -255,11 +250,13 @@ func refusalClass(err error) string {
 	}
 }
 
-// serveIngress terminates mTLS on raw and forwards the session (G4). It calls
-// verified when the handshake is done.
-func (g *Gate) serveIngress(grp *group, raw net.Conn, verified func()) {
+// serveIngress terminates mTLS on raw and forwards the session (G4). free gives
+// the address's place back: on the agent port when the handshake is done, else at
+// the end, before the place of the cap.
+func (g *Gate) serveIngress(grp *group, raw net.Conn, free func()) {
 	defer g.wg.Done()
 	defer g.release(grp)
+	defer free()
 	start := g.clock.Now()
 	peer := raw.RemoteAddr().String()
 	h := &handshake{g: g, spec: grp.spec}
@@ -276,7 +273,9 @@ func (g *Gate) serveIngress(grp *group, raw net.Conn, verified func()) {
 		g.rate.warn(grp.spec.Name, "handshake refused", "peer", peer, "reason", h.reason(err, cause))
 		return
 	}
-	verified()
+	if grp.class() == classAgent {
+		free()
+	}
 	p := &proxied{grp: grp, raw: raw, chain: h.chain, id: h.id}
 	if err := g.register(p, h.snap); err != nil {
 		_ = raw.Close()

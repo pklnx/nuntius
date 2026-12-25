@@ -181,7 +181,7 @@ func newServerRemoveCmd(o options) *cobra.Command {
 			"revocation lists, in one transaction. The control server, and a store server that still holds\n" +
 			"mailboxes, cannot be removed. The row is kept for the lists.\n" +
 			"When the lists would be too large to publish, nothing is changed. --force removes the server all the same, but\n" +
-			"then no server gets any change until enough certificates have expired (at most 30 days), and mail stops after 7.",
+			"then gates keep their old lists until enough certificates have expired (at most 30 days), and stop after 7.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -210,7 +210,7 @@ func newServerRemoveCmd(o options) *cobra.Command {
 				return err
 			}
 			if unpublished != nil {
-				return fmt.Errorf("the server %s was removed and %d certificates revoked, but no server gets the new lists yet: %w; %s", args[0], n, unpublished, listsTooLargeHelp)
+				return fmt.Errorf("the server %s was removed and %d certificates revoked, but the new lists do not reach every gate: %w; %s", args[0], n, unpublished, listsTooLargeHelp)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "removed %s: %d certificates revoked, revocation lists reissued\n", args[0], n)
 			return err
@@ -220,7 +220,7 @@ func newServerRemoveCmd(o options) *cobra.Command {
 	return cmd
 }
 
-const listsTooLargeHelp = `take the server off the mesh; see "Revocation lists too large" in docs/operations/agent.md`
+const listsTooLargeHelp = `cut the server off from the network; see "Revocation lists too large" in docs/operations/agent.md`
 
 func newServerListCmd(o options) *cobra.Command {
 	return &cobra.Command{
@@ -280,23 +280,29 @@ func newServerListCmd(o options) *cobra.Command {
 // warnUnpublished warns while the servers do not get the current data: a
 // change waits for its publication, or the daily renewal is overdue. It names
 // the limits that the data exceeds; any other cause is only in control's log.
+// Lists that are too large for the control gate alone do not hold a publication
+// up, so it warns of them also when everything is published.
 func warnUnpublished(ctx context.Context, stderr io.Writer, st *store.Store, now time.Time) error {
 	p, err := st.PublicationState(ctx)
 	if err != nil {
 		return err
 	}
-	if p.Current && p.Published != nil && now.Before(p.Published.Add(pki.ReissueAge+time.Minute)) {
-		return nil
-	}
 	lists, err := st.ListCRLs(ctx)
 	if err != nil {
+		return err
+	}
+	tooLarge := pki.CheckPublishable(lists)
+	if p.Current && p.Published != nil && now.Before(p.Published.Add(pki.ReissueAge+time.Minute)) {
+		if tooLarge != nil {
+			_, err = fmt.Fprintf(stderr, "warning: %s; %s\n", tooLarge, listsTooLargeHelp)
+		}
 		return err
 	}
 	cause := "normal for some seconds after a change; if it stays, see the log of control (desired state not ready)"
 	if len(p.Exceeded) > 0 {
 		cause = "a limit is exceeded: " + strings.Join(p.Exceeded, "; ")
-	} else if err := pki.CheckPublishable(lists); err != nil {
-		cause = fmt.Sprintf("%s; %s", err, listsTooLargeHelp)
+	} else if tooLarge != nil {
+		cause = fmt.Sprintf("%s; %s", tooLarge, listsTooLargeHelp)
 	}
 	last := "never"
 	if p.Published != nil {

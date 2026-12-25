@@ -161,3 +161,19 @@ func TestOneServerHoldsOnePlace(t *testing.T) {
 	r, b = f.dial(t, true, f.leaf).request("POST", "/agent/v1/certificates", body, "")
 	status(t, r, 200, b)
 }
+
+// A join that finds every database place taken gives the join place back.
+func TestRedeemWithoutDatabasePlace(t *testing.T) {
+	f := newFixture(t)
+	body := f.redeemBody(t)
+	for range cap(f.s.db) {
+		take(f.s.db)
+	}
+	r, b := f.dial(t, false, nil).request("POST", "/join/v1/redeem", body, "")
+	status(t, r, 503, b)
+	for range cap(f.s.db) {
+		drop(f.s.db)
+	}
+	r, b = f.dial(t, false, nil).request("POST", "/join/v1/redeem", body, "")
+	status(t, r, 200, b)
+}

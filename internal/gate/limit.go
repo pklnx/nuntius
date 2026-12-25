@@ -117,6 +117,14 @@ func (c *connCap) own(k class) (*atomic.Int64, int64) {
 	return nil, 0
 }
 
+// portMax is the most connections that a port of class k gets, for the log.
+func (c *connCap) portMax(k class) int64 {
+	if own, most := c.own(k); own != nil {
+		return most
+	}
+	return c.max
+}
+
 func (c *connCap) acquire(k class) bool {
 	own, most := c.own(k)
 	if own != nil && own.Add(1) > most {

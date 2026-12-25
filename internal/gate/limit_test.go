@@ -194,6 +194,7 @@ func TestJoinLeavesRoomForAgents(t *testing.T) {
 	if _, err := h.join("127.0.0.4"); err == nil {
 		t.Fatal("the join port got more places than its own")
 	}
+	h.log.waitLine(t, "the connection cap is reached", "max=8", `"port max"=2`)
 	waitFreed(t, freed, 1) // the refusal at the address's limit
 	agent, err := h.agentOf("127.0.0.2", h.agentLeaf(7))
 	if err != nil {
@@ -259,6 +260,39 @@ func TestHandshakesLeaveRoomForAgents(t *testing.T) {
 	waitFreed(t, freed, 2)
 	if _, err := h.agentOf("127.0.0.2", h.agentLeaf(8)); err != nil {
 		t.Fatalf("an agent at the same address afterwards: %v", err)
+	}
+}
+
+// A connection of the agent and join ports ends after controlLifetime on the
+// gates of the other servers too, where these ports lead to control.
+func TestControlPortsEndOnEgress(t *testing.T) {
+	h := newHarness(t, RoleEdge)
+	h.targetAt(netip.AddrPortFrom(h.ctrl, PortAgentAPI))
+	h.targetAt(netip.AddrPortFrom(h.ctrl, PortJoin))
+	h.start()
+	h.log.waitFor(t, `msg="waiting for material`, 1)
+	var open []net.Conn
+	for _, port := range []uint16{PortAgentAPI, PortJoin} {
+		c, err := net.Dial("tcp", h.addr(h.priv, port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		_ = c.SetDeadline(time.Now().Add(testwait.Limit(t)))
+		if err := echo(c, "held"); err != nil {
+			t.Fatal(err)
+		}
+		open = append(open, c)
+	}
+	h.fc.Advance(controlLifetime - time.Second)
+	for _, c := range open {
+		if err := echo(c, "still"); err != nil {
+			t.Fatalf("a connection ended early: %v", err)
+		}
+	}
+	h.fc.Advance(time.Second)
+	for _, c := range open {
+		closed(t, c)
 	}
 }
 
