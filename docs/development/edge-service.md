@@ -111,6 +111,16 @@ truncation, no Unicode normalization; imported passwords keep the
 `/v1/lookup` takes exactly `version`, `user` and `"protocol":"lmtp"`, with
 no password member; it cannot authenticate IMAP, POP3 or SMTP.
 
+`/v1/auth` also takes the header `Nuntius-Client`, the address of the mail
+program's connection, for the limit per source ("Admission and resource limits").
+It is a header because the image's JSON adapter encodes only the body above. The
+adapter sends Dovecot's `real_remote_ip`, the peer of the TCP connection. Ports
+993 and 995 are published by DNAT for IPv4 and IPv6, with no proxy and no PROXY
+protocol in between, so this is the client's own address. Nothing a client says
+changes it: Dovecot ignores an address in IMAP `ID` or POP3 `XCLIENT` from clients
+outside `login_trusted_networks`, which is empty, and even for those only
+`remote_ip` would change (`TestEdgeDovecotClientAddress`).
+
 Every 200 answer has exactly `version` (1), `verdict` (`ok`,
 `auth_failed` or `tempfail`), `user` (canonical on `ok`, else empty) and
 `generation` (a decimal uint64 string, `"0"` before the first load). An
@@ -198,6 +208,7 @@ after a `Connection: close` answer counts as neither.
 | Body / response bytes | 4096 / 8192 |
 | Password verifications at once (crypto workers) | 2 |
 | Queued verifications (a full queue refuses at once and counts `queue_full`) | 8 |
+| Of these 10 places, for one source: an IPv4 address or an IPv6 /64, over IMAP, POP3 and SMTP together (more are refused at once and count as `queue_full`) | 6 |
 | Wait for a worker | 5 s, bounded by the caller's context |
 
 A worker slot is held until the algorithm has returned, also when the
@@ -210,14 +221,44 @@ memory to the system. Admission is one semaphore for the
 workers and the queue, so a login that moves from the queue to a worker
 never counts twice (with a separate queue, the saturated throughput test
 refused a ninth waiter now and then). A refused queue or an expired wait is
-`tempfail` (IMAP `[UNAVAILABLE]`, SMTP `454`) and the client retries. There
-is no per-source share: mail clients open several connections per account
-and offices share one address, so five concurrent logins from one source
-on an idle service all succeed; a single source is slowed by Dovecot's auth
-penalty, which counts failures only. Maps, the LMTP lookup, health and
-status need no worker and stay answered during a login flood. A
-distributed wrong-password flood fills the queue and makes other users'
-logins temporary while it lasts; bans come with 0.3.0.
+`tempfail` (IMAP `[UNAVAILABLE]`, SMTP `454`) and the client retries. Maps,
+the LMTP lookup, health and status need no worker and stay answered during a
+login flood.
+
+**One source** gets at most 6 of the 10 places, so a single client cannot take
+all password places. That bounds the password checks only, not the connections
+(see "What still works for an attacker"). Dovecot's auth penalty alone does not stop it: it
+delays each login of an address after failures, but not how many run side by side.
+Measured once each with 300 and 700 connections from one address: without the limit 16 and
+22 of 100 logins from other addresses failed for now, with it none.
+
+- Six, not fewer: a mail program opens several connections at once, and five
+  logins at the same moment from one address all succeed.
+- An office behind one address shares the 6. After a restart of all its mail
+  programs most logins are refused for now and succeed on a later try
+  (`TestOfficeBehindOneAddress`). Measured once with real Dovecot, 50 users with
+  4 connections each, all at once, a new try 10 s after each refusal: everybody
+  had a first connection after 88 s and all 200 after 139 s, with up to 12 tries.
+  With all 10 places it took 62 s and 77 s, with up to 7 tries. A refusal
+  is temporary, so Dovecot adds no penalty, and nobody is locked out.
+- A login over the limit is refused at once and does not wait, because it holds
+  one of the 16 auth workers that everybody shares.
+- A login without a usable address is not refused. All of them together are one
+  source: a fault there locks nobody out and gives nobody more places. The same
+  is true where Docker hides the addresses (no DNAT): everybody then shares 6.
+- The service remembers a source only while it holds a place, so at most 10.
+
+**What still works for an attacker:**
+
+- One address can keep all others out of IMAP and POP3 by the number of its
+  connections, which is not limited. The login processes take 768 connections on
+  993 and 256 on 995. In one run with 1,500 connections from one address to 993,
+  all 40 connections from another one were closed before the login; with 300, all 40
+  logins succeeded. 995 was not measured.
+- Two addresses, or two /64 of a larger IPv6 network, can fill all 10 password
+  places. Other users' logins are then temporary failures while it lasts; bans come
+  with 0.3.0.
+- An attacker behind the same address as an office can take that office's 6.
 
 Dovecot runs the Lua passdb in auth workers (`passdb_use_worker` defaults
 to yes), one nuntius-edge request at a time each, and password
@@ -430,7 +471,17 @@ service is not running at all, `smtpd` cannot start: the connection closes, and 
 tries again after 5 s (`service_throttle_time`; the default of 60 s would keep both ports
 shut for a minute after the service is back). Port 25 has no login and is not affected.
 Postfix allows one client 30 logins a minute on each of the ports 465 and 587
-(`smtpd_client_auth_rate_limit`).
+(`smtpd_client_auth_rate_limit`) and 10 connections at once on each.
+
+Postfix sends the client's address with every login (`rip=`), and it counts for the
+6 places per source together with the client's IMAP and POP3 logins. No client can
+change it: `XCLIENT` and the PROXY protocol are off. So one source can hold neither all
+password places nor all 15 connections of a port. It can take the 4 verifications for the
+few seconds that its 20 connections need, once, and then the rate limit holds it back; a
+login that waits longer than 4 s meanwhile gets `454` (calculated, not measured). A
+connection above the 10 gets `421`, but it needs one of the port's 15 processes until then;
+what many of them do to others was not measured. Two addresses can take all 15 connections
+of a port.
 
 ## Postfix socketmaps
 
@@ -1013,7 +1064,8 @@ process, and edge Dovecot's memory and pids peak;
 split of "Privileges" under the production runtime against the real
 service and a TLS store Dovecot, with the process table, the login chroot,
 every identity replayed, kick before and after a reload, the forged
-`CONNECT` checks and a clean stop; `TestEdgeDovecotClientPorts`: the ports 993
+`CONNECT` checks and a clean stop; `TestEdgeDovecotClientAddress`: the address
+the service is told, also when the client claims another one; `TestEdgeDovecotClientPorts`: the ports 993
 and 995 with and without a certificate, mail without one, outages, and the logins of
 one user at once). The production-configuration tests
 start `nuntius-dovecot-start edge` with the Compose runtime; the adapter

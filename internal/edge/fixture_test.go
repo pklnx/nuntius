@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -193,7 +194,16 @@ func requestBody(user, protocol, pw string) string {
 	return string(b)
 }
 
+// testClient is the address of client i, 0 to 255.
+func testClient(i int) netip.Addr { return netip.AddrFrom4([4]byte{198, 51, 100, byte(i)}) }
+
 func queryAuth(t *testing.T, c *http.Client, path, body string) (int, authResponse, []byte) {
+	t.Helper()
+	return queryAuthFrom(t, c, path, body)
+}
+
+// queryAuthFrom sends the given client addresses with the request.
+func queryAuthFrom(t *testing.T, c *http.Client, path, body string, from ...string) (int, authResponse, []byte) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), testwait.Limit(t))
 	defer cancel()
@@ -202,6 +212,7 @@ func queryAuth(t *testing.T, c *http.Client, path, body string) (int, authRespon
 		t.Fatal(err)
 	}
 	r.Header.Set("Content-Type", "application/json")
+	r.Header[clientHeader] = from
 	response, err := c.Do(r)
 	if err != nil {
 		t.Fatal(err)

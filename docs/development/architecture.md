@@ -2058,9 +2058,12 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   faster arm64 host), without Dovecot and Postfix competing for the CPUs.
   Since then pklnx/nuntius#112 frees each array at once, which costs up to
   about a tenth of that.
-  A wrong-password flood fills the two workers and the queue of eight;
-  other users' logins then wait up to 5 s or fail temporarily until it
-  stops (bans come with 0.3.0). Maps, health and, because edge Dovecot
+  One source (an IPv4 address or an IPv6 /64) gets at most 6 of the 10 places
+  of the two workers and the queue of eight. A wrong-password flood from two or
+  more sources can fill them; other users' logins then wait up to 5 s or fail
+  temporarily until it stops (bans come with 0.3.0). The number of connections of
+  one source to 993 and 995 is not limited, so one alone can still keep others from
+  logging in there ([Every limit](#every-limit)). Maps, health and, because edge Dovecot
   runs 16 auth workers against the edge's admission of 10, the LMTP
   lookup stay answered.
 
@@ -2084,6 +2087,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Active stores | 64 | `MaxStores`, `internal/edgereplica/format.go` | A further store stays `joining`, WARN `store_limit` ([agent](../operations/agent.md#store-activation)) |
 | Password checks at once | 2 | `cryptoWorkers`, `internal/edge/admission.go` | The next logins wait, up to 5 s, then they fail for now ([edge service](edge-service.md#admission-and-resource-limits)) |
 | Password checks that wait | 8 | `maxQueuedPasswords`, same file | A further login fails at once with a temporary error and counts as `queue_full` |
+| Password checks of one client | 6 | `maxSourcePasswords`, same file | As above. Over IMAP, POP3 and SMTP together. For IPv6 a client is a /64 |
 | Memory of one Argon2id check | 64 MiB | `argonMemory`, `internal/password/password.go` | Fixed, with 3 passes and 1 lane (section 4) |
 | Edge Dovecot: auth workers | 16 | `auth-worker`, `deploy/edge/dovecot/dovecot.conf` | Password checks and LMTP lookups wait in Dovecot. Must stay above the 10 of the two rows above, and at 16 or more ([reload](dovecot-reload.md)) |
 | `nuntius-edge`: login connections | 64 | `maxAuthConnections`, `internal/edge/admission.go` | Further ones wait |
@@ -2093,7 +2097,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Logins of one user in 30 s: IMAP | 20 | `imapPlaces`, `internal/edge/places.go` | The login fails for now. A place comes back after 30 s ([edge service](edge-service.md)) |
 | Logins of one user in 30 s: POP3 | 5 | `pop3Places`, same file | As for IMAP |
 | `nuntius-edge`: map connections | 128 | `maxMapConnections`, `internal/edge/socketmap.go` | Further ones wait |
-| Edge Dovecot: IMAP login processes | 12 | `imap-login`, `deploy/edge/dovecot/dovecot.conf` | With 64 connections each: 768. What a client sees above that is not measured |
+| Edge Dovecot: IMAP login processes | 12 | `imap-login`, `deploy/edge/dovecot/dovecot.conf` | With 64 connections each: 768, with no limit for one client. Above that, connections are closed before the login, other clients' too (measured once with 1,500 from one address, [edge service](edge-service.md#admission-and-resource-limits)) |
 | Edge Dovecot: POP3 login processes | 4 | `pop3-login`, same file | 256 connections. Together with IMAP 1024, the most the agent can list ([agent](agent.md)) |
 | Edge Dovecot: deliveries | 12 | `lmtp`, same file | No greeting for a further one. The agent and the health check need a place each, so Postfix stays at 8 (below) |
 | Port 25: connections | 40 | `smtp`, `deploy/edge/postfix/master.cf` | Further ones wait without a greeting. Connections that start then have much shorter time limits (section 3, "Receiving mail") |
@@ -2113,7 +2117,8 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Gates: receive buffer, each side | 32 KiB | `recvBuffer`, `internal/gate/buffers.go` | Linux doubles it. The sender waits until the reader goes on |
 | Gates: send buffer, each side | 32 KiB | `sendBuffer`, same file | As above |
 | Control: agent connections | 32 | `agentSlots`, `internal/agentapi/service.go` | Further ones wait |
-| ACME responder: connections | 64 | `maxConns`, `internal/acmeresponder/responder.go` | Further ones wait |
+| ACME responder: connections | 64 | `maxConns`, `internal/acmeresponder/responder.go` | Closed at once |
+| ACME responder: connections of one client | 16 | `maxSource`, same file | Closed at once. For IPv6 a client is a /64 |
 | Store: IMAP sessions | 200 | `imap`, `deploy/store/dovecot/dovecot.conf` | The login fails for now; Dovecot logs `process_limit (200) reached` ([stored mail](../operations/mail.md#number-of-connections)) |
 | Store: POP3 sessions | 20 | `pop3`, same file | As for IMAP |
 | Store: deliveries | 20 | `lmtp`, same file | The delivery is put off |

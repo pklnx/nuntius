@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/pklnx/nuntius/internal/sourcelimit"
 )
 
 // Logins of one user at the same moment: only as many as there are places get
@@ -14,7 +16,7 @@ import (
 func TestLoginPlacesAtOnce(t *testing.T) {
 	f := newFixture(t)
 	// Not the password admission is under test: every login gets verified.
-	f.s.passwords.admitted, f.s.passwords.wait = make(chan struct{}, 60), time.Minute
+	f.s.passwords.admitted, f.s.passwords.sources, f.s.passwords.wait = make(chan struct{}, 60), sourcelimit.New(60), time.Minute
 	burst := func(protocol, user string) map[string]int {
 		t.Helper()
 		start, got := make(chan struct{}), map[string]int{}
