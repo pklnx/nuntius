@@ -68,6 +68,7 @@ func (r *receiving) startPostfix(name, spool string) {
 	r.t.Helper()
 	args := []string{"create", "--pull", "never", "--name", name, "--network", r.prefix + "-private", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "SETUID", "--cap-add", "SETGID", "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "512",
+		"--sysctl", "net.ipv4.tcp_rmem=4096 131072 524288", "--sysctl", "net.ipv4.tcp_wmem=4096 16384 1048576",
 		"--tmpfs", "/var/spool/postfix:rw,nosuid,size=" + spool, "-v", r.mainCF + ":/etc/postfix/main.cf:ro", "-v", r.masterCF + ":/etc/postfix/master.cf:ro",
 		"-v", r.probe + ":/probe:ro", "-v", r.prefix + "-maps:/run/nuntius-edge-maps:ro", "-v", r.tls + ":/var/lib/nuntius/postfix:ro", "-e", "NUNTIUS_HEALTH_ADDR=" + r.net4 + ".2.10"}
 	args = append(args, "--ip", r.net4+".2.10", "--ip6", r.net6+":2::10", r.postfix)

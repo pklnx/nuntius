@@ -80,7 +80,7 @@ v2 read-only), the synthetic PKI writer and the gate positive control.
 
 | Parameter | Edge | Store |
 |---|---|---|
-| Memory (no swap) | 384 MiB (measured at 256 MiB) | 512 MiB |
+| Memory (no swap) | 384 MiB (measured at 256 MiB) | 512 MiB in this test and its figures; the template has 1 GiB |
 | pids | 200 (measured at 160) | 256 |
 | CPUs | 2 | 2 |
 | Capabilities | none but `SYS_CHROOT`, `no-new-privileges` | same |

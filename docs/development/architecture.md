@@ -947,9 +947,8 @@ maintainer (M1, 6816994463).
   `proxyKick` for moves and revocation kicks. It offers every doveadm
   command (review 1, N2, measured), so the agent uses `doveadm_api_key`
   (`X-Dovecot-API`) and `doveadm_allowed_commands` is limited to `reload`,
-  `who`, `proxyKick`, `processStatus` and `stop` (edge only; a store has
-  neither a kick command nor `stop`),
-  `authCacheFlush` and quota reading. The listener is the agent-only Unix
+  `who`, `proxyKick`, `processStatus` and `stop` on the edge, and to `reload`
+  alone on a store. The listener is the agent-only Unix
   socket of the next subsection, never a network listener. Details,
   measured in `docs/development/dovecot-reload.md`:
   [Dovecot reload and apply](#dovecot-reload-and-apply).
@@ -1880,9 +1879,34 @@ POP3 connections, about 12 MiB. Above its
 number of connections a gate closes new ones and goes on. The control gate keeps
 32 MiB: only agents connect to it, up to 32 of them, with small messages.
 
-The fixed buffer also bounds the rate of one connection between two servers, to about
-32 KiB for each round trip: 32 MB/s at 1 ms, 3 MB/s at 10 ms. On one server it costs
-nothing that a mail program can see.
+The fixed buffer also bounds the rate of one connection between two servers. In the
+slower direction, where the gate receives over the delay, 5 to 8 MB/s were measured with a
+round trip of 2 ms and 2.2 to 2.5 MB/s with 10 ms. On one server it costs nothing that a
+mail program can see.
+
+**The edge's client connections** (pklnx/nuntius#146). Edge Dovecot and Postfix cannot
+set the size of their socket buffers, so `sysctls` in `docker-compose.yml`
+(`x-client-sockets`) bound them for the container: at most 512 KiB for receiving and
+1 MiB for sending, over IPv4 and IPv6. The sockets' memory, measured with `sock_diag` on
+a machine that does not count it to the containers:
+
+| Case | Linux's maxima (6 and 4 MiB) | 512 KiB and 1 MiB |
+|---|---:|---:|
+| Edge Dovecot: one user, 46 connections, slow in both directions, 20 ms away | 314 MiB, still growing | 121 MiB |
+| Edge Dovecot in test 29: one user, 20 connections, no delay, several runs | 98 to 157 MiB | 50 to 56 MiB |
+| Edge Dovecot: slow readers | 255 MiB with 100 | 214 MiB with 200 |
+| Postfix: 40 senders that send fast and then wrong commands, 20 ms away | 243 MiB | 18 MiB |
+
+- **One user fits:** 39 IMAP and 7 POP3 connections, each with two sockets of at most
+  1.5 MiB, are 138 MiB. With Dovecot's own 175 MiB for 1024 connections that is 313 of
+  384 MiB. Postfix: 70 full receive buffers, 35 MiB, and its own 155 MiB
+  (`TestClientBuffersFit`). Test 29 checks it for edge Dovecot in CI, where sockets
+  count, and also that one connection holds no more than the maxima allow.
+- **Not covered:** several users together, or many strangers before a login, can still
+  fill edge Dovecot; shared protection comes with 0.3.0 (pklnx/nuntius#8).
+- **Cost:** one connection carries at most what the buffer holds in each round trip. At
+  50 ms edge Dovecot sends with 9 MB/s (before 24 to 32) and receives with 3.5 MB/s
+  (before 33). Without delay there is no loss.
 
 Per role (sum of the limits above, without gate, agent and `unbound`):
 control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
@@ -2056,6 +2080,8 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Store: deliveries | 20 | `lmtp`, same file | The delivery is put off |
 | Store: IMAP sessions of one user | 20 | `mail_max_userip_connections`, same file | The login fails for now. Logins at the same moment can pass it, up to 39 (`internal/edge/places.go`) |
 | Store: POP3 sessions of one user | 3 | As above, in `protocol pop3` | As for IMAP, up to 7 |
+| Edge Dovecot and Postfix: receive buffer | 524288 | `net.ipv4.tcp_rmem` in bytes, `x-client-sockets`, `docker-compose.yml` | For each connection, also over IPv6. The sender waits: about 3.5 MB/s at 50 ms |
+| Edge Dovecot and Postfix: send buffer | 1048576 | `net.ipv4.tcp_wmem`, same place | As above: about 9 MB/s at 50 ms |
 | Mail size | 104857600 | `message_size_limit` in bytes, `edge-postfix-main`, `docker-compose.yml` | 100 MiB, about 73 MB of attachments. A larger mail is refused for good (`552`) |
 | Attachment that ClamAV scans | 20000000 | `max_size` in bytes, `deploy/filter/rspamd/local.d/antivirus.conf` | A larger one is not scanned. No mail reaches the filter before 0.3.0 |
 | Attachment that olefy scans | 10000000 | `max_size` in bytes, `deploy/filter/rspamd/local.d/external_services.conf` | As above |

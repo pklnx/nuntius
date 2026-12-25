@@ -312,13 +312,14 @@ mail_log() {
 }
 
 # runtime <service>: the docker create options of a template service, one per
-# line: user, capabilities, tmpfs, limits, restart policy. Compose prints a
+# line: user, capabilities, tmpfs, limits, socket buffers, restart policy. Compose prints a
 # ulimit of 0 as an empty object.
 runtime() {
 	jq -r '"--user", .user, (.cap_drop // [] | .[] | "--cap-drop", .), (.cap_add // [] | .[] | "--cap-add", .),
 		(.security_opt // [] | .[] | "--security-opt", .), (.tmpfs // [] | .[] | "--tmpfs", .),
 		(if .read_only then "--read-only" else empty end), "--restart", .restart,
 		"--memory", .mem_limit, "--pids-limit", (.pids_limit | tostring),
+		(.sysctls // {} | to_entries[] | "--sysctl", "\(.key)=\(.value)"),
 		(.ulimits // {} | to_entries[] | "--ulimit",
 			"\(.key)=\(.value | if type == "object" then "\(.soft // 0):\(.hard // 0)" else . end)")' <<<"$1"
 }
@@ -342,7 +343,7 @@ store_create() {
 # the keys it leaves out (build, image: the verified ID; depends_on,
 # profiles, logging, dns, healthcheck, networks: the fixture's own
 # network). A new key fails check_deltas until it is mirrored or listed.
-edge_keys='["build","cap_add","cap_drop","command","configs","depends_on","dns","entrypoint","environment","healthcheck","image","logging","mem_limit","networks","pids_limit","ports","profiles","read_only","restart","security_opt","tmpfs","ulimits","user","volumes"]'
+edge_keys='["build","cap_add","cap_drop","command","configs","depends_on","dns","entrypoint","environment","healthcheck","image","logging","mem_limit","networks","pids_limit","ports","profiles","read_only","restart","security_opt","sysctls","tmpfs","ulimits","user","volumes"]'
 store_keys='["build","cap_drop","command","configs","depends_on","entrypoint","healthcheck","image","logging","mem_limit","networks","pids_limit","profiles","restart","security_opt","ulimits","user","volumes"]'
 
 # edge_create: edge Dovecot on the template's runtime, with the production

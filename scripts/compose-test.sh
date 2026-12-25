@@ -48,7 +48,8 @@
 # 10  privileges: CapDrop ALL, exactly the planned CapAdd (Postfix five,
 #     edge Dovecot CHOWN KILL SETGID SETUID SYS_CHROOT, all others none),
 #     no-new-privileges, not privileged, no host network, no Docker socket,
-#     the template's pids_limit; every process runs as a non-zero uid,
+#     the template's pids_limit; the bound of the socket buffers of edge
+#     Dovecot and Postfix, over IPv4 and IPv6; every process runs as a non-zero uid,
 #     except Postfix's master and its launchers and edge Dovecot's root set
 #     (pklnx/nuntius#49: tini, dovecot, config; anvil as vmail, the login
 #     processes as dovenull 2527 without group 2526, which only the auth
@@ -832,6 +833,24 @@ for s in "${expected_services[@]}"; do
 	fi
 	uids=$(awk '{ print $1 }' <<<"$procs" | sort -un | xargs)
 	$ok && pass "test 10: $s: CapAdd [${caps}], CapDrop ALL, no-new-privileges, PidsLimit $pids, uids [$uids]"
+done
+# The bound of the socket buffers is in force (pklnx/nuntius#146). A connection over
+# loopback has the maximum of tcp_wmem at once, for IPv4 and for IPv6; Linux's own
+# value would show 2626560.
+for s in edge-dovecot edge-postfix; do
+	c=$(container "$s")
+	[ -n "$c" ] || continue
+	want=$(jq -r --arg s "$s" '.services[$s].sysctls | "\(.["net.ipv4.tcp_rmem"]) \(.["net.ipv4.tcp_wmem"])"' <<<"$config")
+	got=$(docker exec "$c" cat /proc/sys/net/ipv4/tcp_rmem /proc/sys/net/ipv4/tcp_wmem | xargs)
+	sent=$(docker exec "$c" perl -MSocket=:all -e '
+		for ([AF_INET, pack_sockaddr_in(0, inet_aton("127.0.0.1"))], [AF_INET6, pack_sockaddr_in6(0, inet_pton(AF_INET6, "::1"))]) {
+			my ($family, $address) = @$_;
+			socket(L, $family, SOCK_STREAM, 0) && bind(L, $address) && listen(L, 1) &&
+				socket(C, $family, SOCK_STREAM, 0) && connect(C, getsockname(L)) or die "$!\n";
+			print unpack("i", getsockopt(C, SOL_SOCKET, SO_SNDBUF)), "\n";
+		}' 2>&1 | xargs) || true
+	[ "$got" = "$want" ] && [ "$sent" = "${want##* } ${want##* }" ] && pass "test 10: $s: socket buffers [$got], in force over IPv4 and IPv6" ||
+		fail "test 10: $s: socket buffers [$got], want [$want]; a connection over IPv4 and IPv6 has [$sent]"
 done
 # Store Dovecot starts through the same start script, which makes the start
 # token, and each role's doveadm socket directory is mounted into its Dovecot

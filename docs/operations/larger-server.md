@@ -62,7 +62,9 @@ the next one uses it:
 Then the edge, if it now has more connections too:
 
 5. **Memory of `edge-dovecot`** (now 384 MiB): measured 0.24 to 0.28 MiB for one
-   connection, with 512 at once.
+   connection, with 512 at once. A slow connection holds up to 3 MiB more in the
+   buffers of its two sockets (`x-client-sockets` in `docker-compose.yml`). If you make
+   these larger, raise the memory too.
 6. **Connections of `edge-gate`** (now 512), as in step 3, for the connections to **all**
    stores together. IMAP and POP3 get all but 36. Its `mem_limit` is 192 MiB: 320 KiB
    more for each further connection.
@@ -158,6 +160,9 @@ limit.
 A second server with the role store would have its own connection limits, while the limits
 of the edge count for all stores together. The template alone does not support a separate
 store yet ([a store on another server](agent.md#a-store-on-another-server)).
+Keep such servers near each other, with a round trip of a few milliseconds at most: at
+10 ms one connection between them carries only about 2 MB/s, so a mail of 20 MB takes 8 to
+10 seconds.
 
 ## What has not been measured
 

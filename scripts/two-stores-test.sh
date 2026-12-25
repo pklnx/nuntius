@@ -22,6 +22,8 @@
 #  6. Mail from outside [2, 3, 8, 10, 14]: scripts/two-stores-mail.sh, sourced here.
 #  7. The login ports [4, 5], the edge's files [13] and the memory for each session
 #     [16]: scripts/two-stores-login.sh, sourced by the file above.
+#  8. One user with slow connections does not fill edge Dovecot (pklnx/nuntius#146):
+#     scripts/two-stores-slow.sh, sourced here.
 #
 # A check that something is absent is made only once both servers run the current
 # publication, and together with one that finds the same thing where it belongs.
@@ -61,6 +63,7 @@ cleanup() {
 		docker compose logs --no-log-prefix --tail 40 nuntius agent nuntius-edge edge-postfix edge-dovecot edge-gate control-gate store-gate store-dovecot >&2
 		store2 logs --no-log-prefix --tail 40 >&2
 	fi
+	docker rm -f "$COMPOSE_PROJECT_NAME-slow" >/dev/null 2>&1
 	# store-two first: its gate must leave the mesh before mail-one can go. With
 	# the counter-proof's file, so that its network goes too.
 	store2 -f "$store_only_dir/ordinary.yml" down --volumes --timeout 10 >/dev/null 2>&1 || rc=1
@@ -418,6 +421,7 @@ until_ok 60 "the listener test finds it: ${want//$'\n'/, }" finds_it || fail "th
 store2 up -d --no-deps --wait --wait-timeout 120 --no-build --pull never store-dovecot || die "store Dovecot does not come back"
 
 . scripts/two-stores-mail.sh
+. scripts/two-stores-slow.sh
 
 echo "---- 29: restarts"
 got=$(docker inspect -f '{{.Name}} {{.RestartCount}} {{.State.OOMKilled}}' $(docker compose ps -aq) $(store2 ps -aq) | grep -v ' 0 false$' || true)
