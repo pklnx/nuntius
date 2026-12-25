@@ -100,7 +100,8 @@ one, so a missing `generation` is written again, with a WARN
 ([agent](agent.md#postfix-writer-pklnxnuntius41)). After an
 ambiguous journal write/fsync failure the current Journal is poisoned; close and
 reopen to inspect durable state before another attempt. Restoring both disks is
-not claimed rollback-proof. Reviewed recovery/rejoin remains #109.
+not claimed rollback-proof. A lost identity is replaced by a
+rejoin ([agent](agent.md), pklnx/nuntius#12), which starts a new journal.
 
 ## File publication and recovery
 
