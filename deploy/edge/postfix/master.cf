@@ -38,9 +38,9 @@ smtp       inet        n       -       n      -      40      smtpd
 # it. 30 logins a minute from one client; more get 450.
 # smtpd_min_data_rate stays at Postfix's 500 here: a mail program can have a slow
 # uplink, and without a login nobody gets as far as sending a mail:
-# smtpd_relay_restrictions refuses every recipient, and smtpd_data_restrictions
-# the text, also for a recipient that Postfix accepts without asking (main.cf,
-# smtpd_command_filter).
+# smtpd_relay_restrictions refuses every recipient that Postfix asks it about.
+# About `postmaster` it does not ask (main.cf, smtpd_command_filter), so
+# smtpd_data_restrictions refuses the text of every mail.
 #
 # smtpd_tls_security_level: 465 has TLS from the first byte anyway; with encrypt
 # the settings smtpd_tls_mandatory_* count for it as they do for 587.

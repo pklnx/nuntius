@@ -971,8 +971,9 @@ NUNTIUS_DOVECOT_TEST_IMAGE=sha256:<verified nuntius-dovecot image ID> \
 The script also runs `TestReceiving` (pklnx/nuntius#5): the production `main.cf`, as
 Compose renders it, and `master.cf`, with clients on a network like `edge-public`
 over IPv4 and IPv6, and an LMTP server in the place of edge Dovecot. It checks the
-answers, about 60 forms of foreign addresses and of `postmaster` and `double-bounce` (no
-relay, nothing stays in the queue), a mail name that is itself a domain here, delivery
+answers, the honest ways to write `RCPT`, about 60 forms of foreign addresses and of
+`postmaster` and `double-bounce` (no relay, nothing stays in the queue), `DATA` without the
+command filter, a mail name that is itself a domain here, delivery
 to the canonical name, no delivery reports, a refusal from behind, 80 mails at once, the
 connection limits, a changed file without a reload, a stopped `nuntius-edge` and a full
 disk.

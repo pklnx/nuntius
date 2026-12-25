@@ -260,6 +260,7 @@ func TestReceiving(t *testing.T) {
 		r.must("exec", r.edge, "/fixture-probe", "-mode", "health", "-phase", "ready", "-generation", "1")
 		r.answers(addresses)
 	})
+	step("without the filter", func(t *testing.T) { r.withoutFilter(addresses[0]) })
 	step("the mail name is a domain here", func(t *testing.T) { r.ownDomain(addresses[0]) })
 	step("a full disk", func(t *testing.T) {
 		r.must("rm", "-f", "-v", r.post)
@@ -282,9 +283,11 @@ func (r *receiving) answers(addresses []string) {
 			"list@example.test": "250 2.1.5", "list+word@example.test": "250 2.1.5", "any@example.test": "250 2.1.5", "any+word@example.test": "250 2.1.5", "other@other.test": "250 2.1.5",
 			"missing@other.test": "550 5.1.1", "missing+word@other.test": "550 5.1.1", "disabled@example.test": "550 5.1.1", "disabled+word@example.test": "550 5.1.1",
 			// A word that needs quotes: Postfix would not rewrite it to the name.
-			"one+a:b@example.test": "550 5.1.1", "list+a:b@example.test": "550 5.1.1", "any+a:b@example.test": "550 5.1.1", "one+a:b@alias.test": "550 5.1.1",
+			`"one+a:b"@example.test`: "550 5.1.1", `"list+a:b"@example.test`: "550 5.1.1", `"any+a:b"@example.test`: "550 5.1.1", `"one+a:b"@alias.test`: "550 5.1.1",
 			"one+a.@example.test": "550 5.1.1", "list+a.@example.test": "550 5.1.1", "any+a..b@example.test": "550 5.1.1", `"list+a,b"@example.test`: "550 5.1.1",
 			"empty@example.test": "550 5.1.1", "one@inactive.test": "550 5.1.1", "foreign@foreign.test": "554 5.7.1",
+			// Without the quotes it is no address (main.cf, smtpd_command_filter).
+			"one+a:b@example.test": "501 5.1.3",
 		} {
 			for _, from := range []string{"outside@sender.test", ""} {
 				got := last(r.talk(r.client, address, envelope(from, "<"+to+">"))[0])
@@ -295,6 +298,21 @@ func (r *receiving) answers(addresses []string) {
 					// Postfix shows the address without quotes.
 					unknown[strings.Replace(got, "<"+strings.ReplaceAll(to, `"`, "")+">", "<>", 1)] = true
 				}
+			}
+		}
+	}
+	// Honest senders write the command in more than one way, and a 501 of
+	// smtpd_command_filter (main.cf) would lose their mail.
+	for _, address := range addresses {
+		for _, line := range []string{
+			"RCPT TO:<one@example.test>", "rcpt to:<one@example.test>", "RCPT TO: <one@example.test>", "RCPT  TO:<one@example.test>", "RCPT TO:<one@example.test> ",
+			"RCPT TO:<one@example.test >", "RCPT TO:< one@example.test>", "RCPT TO:one@example.test", "RCPT TO: one@example.test", "RCPT TO:one@example.test ",
+			"RCPT TO:<@sender.test:one@example.test>", "RCPT TO:<@sender.test,@relay.test:one@example.test>", `RCPT TO:<"one"@example.test>`, `RCPT TO:<"o\ne"@example.test>`,
+		} {
+			// Parameters are only for MAIL: RCPT has none without DSN ("no delivery reports").
+			got := last(r.talk(r.client, address, []string{"EHLO client.example.test", "MAIL FROM:<outside@sender.test> SIZE=1000 BODY=8BITMIME", line})[0])
+			if !strings.HasPrefix(got, "250 2.1.5 ") {
+				r.t.Errorf("%q over %s: %q, want 250", line, address, got)
 			}
 		}
 	}
@@ -321,7 +339,7 @@ func (r *receiving) noRelay(addresses []string) {
 		// Names that Postfix accepts by itself, in every spelling that it reads
 		// (main.cf, smtpd_command_filter), and others that every server has.
 		"<postmaster>", "<POSTMASTER>", "postmaster", `<"postmaster">`, `<"post\master">`, "<@example.test:postmaster>", "<(x)postmaster>", "<postmaster(@example.test)>",
-		`"@example.test" <postmaster>`, "<@example.test=@x@example.test\f<postmaster>>", "<postmaster@>", "<postmaster@mail.example.org>", "<postmaster@[NET4.3.10]>",
+		`"@example.test" <postmaster>`, "<@example.test=@x@example.test\f<postmaster>>", `<"x@y> " <postmaster>>`, `<"x@y> ":postmaster;>`, "<postmaster(@y>", "<postmaster@>", "<postmaster@mail.example.org>", "<postmaster@[NET4.3.10]>",
 		"<abuse>", "<mailer-daemon>", "<MAILER-DAEMON@mail.example.org>",
 		"<double-bounce@mail.example.org>", "<Double-Bounce@MAIL.example.org>", "<@example.test:double-bounce@mail.example.org>", "<double-bounce>",
 	}
@@ -337,6 +355,16 @@ func (r *receiving) noRelay(addresses []string) {
 				if answer := got[3]; !strings.HasPrefix(answer, "5") || !strings.HasPrefix(got[4], "5") {
 					r.t.Errorf("RCPT TO:%s from <%s> over %s: %q, then %q, want 5xx", host(forms[i]), from, address, answer, got[4])
 				}
+			}
+		}
+	}
+	// Postfix takes only blanks and tabs away before it asks the filter, but later
+	// skips other white space too.
+	for _, address := range addresses {
+		for _, space := range []string{" ", "\t", "\v", "\f", "\r"} {
+			got := r.talk(r.client, address, []string{"EHLO client.example.test", "MAIL FROM:<outside@sender.test>", space + "RCPT TO:<postmaster>", "DATA", "."})[0]
+			if !strings.HasPrefix(got[3], "5") || !strings.HasPrefix(got[4], "5") {
+				r.t.Errorf("RCPT after %q over %s: %q, want 5xx", space, address, got[3:])
 			}
 		}
 	}
@@ -553,6 +581,23 @@ func (r *receiving) writeMain(text string) {
 	r.until("the container sees main.cf", func() bool {
 		return r.must("exec", r.post, "cat", "/etc/postfix/main.cf") == strings.TrimSpace(text)
 	})
+}
+
+// withoutFilter: if a spelling of postmaster gets past the filter, DATA refuses a
+// mail for it alone.
+func (r *receiving) withoutFilter(address string) {
+	data, err := os.ReadFile(r.mainCF)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.writeMain(regexp.MustCompile(`(?s)smtpd_command_filter = .*?\{endif\}\}\n`).ReplaceAllString(string(data), ""))
+	got := r.talk(r.client, address, envelope("outside@sender.test", "<postmaster>", "DATA", "."))[0]
+	if !strings.HasPrefix(got[3], "250 2.1.5 ") || !strings.HasPrefix(got[4], "554 5.7.1 ") {
+		r.t.Errorf("postmaster without the filter: %q, want 250 and then 554", got[3:])
+	}
+	r.writeMain(string(data))
+	r.send("one@example.test", 1000)
+	r.until("the queue is empty", func() bool { return r.queue() == "" })
 }
 
 // ownDomain: when the mail name is itself a domain of this server, its

@@ -166,7 +166,7 @@ func (r *receiving) guarded(addresses []string) {
 		}
 		without := slices.DeleteFunc(login(address, "PLAIN", "", ""), func(s string) bool { return strings.HasPrefix(s, "AUTH") })
 		for _, sender := range []string{"one@example.test", "outside@sender.test"} {
-			for _, to := range []string{"one@example.test", "someone@foreign.test", "postmaster", `"postmaster"`, "@example.test:postmaster", "double-bounce@mail.example.org"} {
+			for _, to := range []string{"one@example.test", "someone@foreign.test", "postmaster", `"postmaster"`, "@example.test:postmaster", `"x@y> " <postmaster>`, "postmaster(@y", "double-bounce@mail.example.org"} {
 				if got = r.talk(r.client, address, append(slices.Clone(without), from(sender, to)...))[0]; !strings.HasPrefix(last(got), "5") {
 					r.t.Errorf("%s to %s over %s without a login: %q", sender, to, address, got)
 				}
