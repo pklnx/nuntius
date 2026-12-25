@@ -132,6 +132,11 @@ for the agent's authenticated replica delivery. All records are synthetic.
   logins one after another, each from its own `rip`, the odd clients with
   a wrong password; it fails on a wrong password accepted or a right one
   refused.
+- `-mode mail-clients -addr A:P -ca F -server-name N -user load@D -count U
+  -sessions S` is the mail programs of U users, `load0@D` and up, with S
+  connections each: TLS, login, IDLE. The first line of stdin is the password;
+  each further line is a step for all sessions at once, `fetch` (read a mail) or
+  `end`. A lost session is an error (test 29, memory per session).
 
 Passwords are `short` for every mailbox except `unicode@` (`päss🔐`) and
 `maximum@` (1024 times `x`).

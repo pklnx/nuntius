@@ -3,6 +3,8 @@
 # outside, through the published port 25, on both stores. The numbers in brackets
 # are the assertions of the plan.
 #
+# First a public certificate for the edge, which the logins below need.
+#
 #  1. A mailbox, name+word, an alias, an alias domain and a catch-all reach the
 #     right store [2]; unknown and disabled names get 550 [3].
 #  2. A full mailbox keeps its mail waiting, not that of others [14].
@@ -11,10 +13,11 @@
 #  4. nuntius-edge is away: accepted mail waits, new mail gets 451, never 550 [8].
 #  5. The addresses of the two stores are exchanged: mail waits and nobody can log
 #     in, because the edge checks the name of the store. Put right, all arrives.
-#  6. At the end: exactly the expected names were refused for good, no mail was
+#  6. The login ports: scripts/two-stores-login.sh.
+#  7. At the end: exactly the expected names were refused for good, no mail was
 #     returned to its sender, and the queue is empty.
 #
-# Every mail is from dave@example.test, so a returned mail would lie in his mailbox,
+# Every mail through port 25 is from dave@example.test, so a returned mail would lie in his mailbox,
 # and the list of all mail files (lies) would show it.
 
 both=("mail-one alice" "store-two bob")
@@ -95,6 +98,31 @@ retried() { until_ok 300 "$1 is delivered to $3 on another try" again "$2" "$3" 
 queue_empty() { local q; q=$(docker compose exec -T edge-postfix postqueue -j) && [ -z "$q" ]; }
 in_force_now() { until_ok 300 "$1" in_force || die "$(./nuntius server list 2>/dev/null)"; }
 
+echo "---- 29: a certificate for the login ports"
+# After the listeners, before all logins. Without a certificate each connection to 993,
+# such as that of the listener test, can leave a login process of edge Dovecot that
+# answers every login with UNAVAILABLE (docs/development/flaky-tests.md).
+. scripts/mail-client.sh
+certificate ca "synthetic CA" ca
+new_certificate one
+id=$(./nuntius server list 2>/dev/null | awk '$1 == "mail-one" { print $NF }')
+{
+	./nuntius tls configure --mode imported --dns-name mail.example.org --edge "$id" &&
+		cat "$tmp/one.pem" "$tmp/one.key" | ./nuntius tls import --bundle-stdin
+} >/dev/null || die "certificate"
+in_force_now "both servers know the certificate"
+# smtp <port> <user> <password> <line...>
+smtp() { submit "$1" "EHLO probe.example.test" "AUTH PLAIN $(plain "$2@example.test" "$3")" "${@:4}" QUIT; }
+smtp_login() { grep -q '^235 ' <<<"$(smtp "$1" alice "$password")"; }
+# read_imap <user>, read_pop3 <user> [number of the mail]
+read_imap() { program 993 "a LOGIN $1@example.test $password" "b SELECT INBOX" "c FETCH * BODY.PEEK[]" "d LOGOUT"; }
+read_pop3() { program 995 "USER $1@example.test" "PASS $password" STAT "RETR ${2:-1}" QUIT; }
+imap_login() { grep -q '^a OK' <<<"$(read_imap "$1")"; }
+pop3_login() { grep -q '^+OK Logged in' <<<"$(read_pop3 "$1")"; }
+for port in 465 587; do until_ok 180 "alice can log in on $port" smtp_login "$port" || fail "$(<"$tmp/openssl.log")"; done
+until_ok 180 "alice can log in on 993" imap_login alice || die "$(read_imap alice)"
+until_ok 60 "alice can log in on 995" pop3_login alice || die "$(read_pop3 alice)"
+
 echo "---- 29: mail from outside [2]"
 {
 	./nuntius domain add catch.test --group ci && ./nuntius alias-domain add alias.test --domain example.test &&
@@ -102,7 +130,9 @@ echo "---- 29: mail from outside [2]"
 		./nuntius alias add @catch.test --target alice@example.test --target bob@example.test &&
 		./nuntius mailbox add frank@example.test --quota 1GiB --store store-two.store.nuntius.internal --password-stdin <<<"$password" &&
 		./nuntius mailbox set frank@example.test --state disabled &&
-		./nuntius mailbox add gina@example.test --quota 1MiB --store store-two.store.nuntius.internal --password-stdin <<<"$password"
+		./nuntius mailbox add gina@example.test --quota 1MiB --store store-two.store.nuntius.internal --password-stdin <<<"$password" &&
+		./nuntius group add other && ./nuntius domain add other.test --group other &&
+		./nuntius mailbox add mallory@other.test --quota 1GiB --store mail-one.store.nuntius.internal --password-stdin <<<"$password"
 } >/dev/null || die "addresses for the mail tests"
 in_force_now "both servers know the new addresses"
 n=0
@@ -232,13 +262,13 @@ mismatch() {
 now() { date -u +%Y-%m-%dT%H:%M:%S.%NZ; }
 exchange "$address2" "$address1"
 in_force_now "both servers run the publication with the wrong addresses"
-since=$(now)
+since=$(now) failed_before=$failed failed=0
 if accept exchanged team@example.test; then
 	waiting=$id
 	for m in alice bob; do waits "wrong addresses: the mail to both" "$waiting" "$m"; done
 	for m in alice bob; do
 		got=$(imap_once "$m" | grep '^a1 ' || true)
-		[[ $got == "a1 NO "* && $got != *AUTHENTICATIONFAILED* ]] && pass "wrong addresses: $m cannot log in: $got" || fail "wrong addresses: the login of $m: [$got]"
+		[[ $got == "a1 NO [SERVERBUG] "* ]] && pass "wrong addresses: $m cannot log in: $got" || fail "wrong addresses: the login of $m: [$got]"
 	done
 	for s in "${stores[@]}"; do
 		for p in lmtp imap-login; do
@@ -254,6 +284,14 @@ if accept exchanged team@example.test; then
 	lies "right addresses: the mail to both" exchanged "${both[@]}"
 	until_ok 60 "right addresses: the edge speaks to both stores" visits_both "$since" '[1-9][0-9]*' || true
 fi
+if [ "$failed" = 0 ]; then
+	failed=$failed_before
+else
+	echo "edge Dovecot's log since the exchange:"
+	docker compose logs --no-log-prefix --since "$since" edge-dovecot 2>&1
+fi
+
+. scripts/two-stores-login.sh
 
 echo "---- 29: nothing refused by mistake, nothing returned"
 want=$(printf '%s\n' "${refusals[@]}" | sort)
@@ -261,7 +299,7 @@ refused_ones() {
 	got=$(postfix_log | sed -nE 's/.* reject: [A-Z-]+ from [^ ]+: (5[0-9]{2}) .* to=<([^>]*)>.*/\1 \2/p' | sort)
 	[ "$got" = "$want" ]
 }
-until_ok 60 "port 25 refused for good only: ${want//$'\n'/, }" refused_ones || fail "port 25 refused for good [${got//$'\n'/, }], want [${want//$'\n'/, }]"
+until_ok 60 "Postfix refused for good only: ${want//$'\n'/, }" refused_ones || fail "Postfix refused for good [${got//$'\n'/, }], want [${want//$'\n'/, }]"
 got=$(grep -E 'status=bounced|status=expired|sender non-delivery' <<<"$(postfix_log)" || true)
 [ -z "$got" ] && pass "no mail was returned" || fail "returned: $got"
 until_ok 60 "the queue is empty" queue_empty || fail "$(docker compose exec -T edge-postfix postqueue -p)"

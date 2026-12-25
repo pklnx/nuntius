@@ -261,33 +261,7 @@ else
 fi
 reads first && pass "the replica is still the agent's" || fail "login after the test bootstrap: $(imap)"
 echo "---- 15b: an own certificate through a pipe"
-# The product refuses names under .test, so this one is under example.org.
-cat >"$tmp/openssl.cnf" <<'EOF'
-[req]
-distinguished_name = dn
-[dn]
-[ca]
-basicConstraints = critical, CA:TRUE
-keyUsage = critical, keyCertSign
-[leaf]
-basicConstraints = critical, CA:FALSE
-keyUsage = critical, digitalSignature
-extendedKeyUsage = serverAuth
-subjectAltName = DNS:mail.example.org
-EOF
-# certificate <file> <subject> <section> [option...]: a new key and its certificate.
-certificate() {
-	local file=$tmp/$1 subject=$2 section=$3
-	shift 3
-	(umask 077 && openssl req -x509 -config "$tmp/openssl.cnf" -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-		-days 90 -subj "/CN=$subject" -extensions "$section" -keyout "$file.key" -out "$file.pem" "$@") 2>"$tmp/openssl.log" ||
-		die "openssl: $(<"$tmp/openssl.log")"
-}
-new_certificate() { # <file>
-	certificate "$1" "synthetic mail" leaf -CA "$tmp/ca.pem" -CAkey "$tmp/ca.key"
-	cat "$tmp/ca.pem" >>"$tmp/$1.pem"
-	grep -v -- ----- "$tmp/$1.key" >>"$tmp/key-lines"
-}
+. "$checkout/scripts/mail-client.sh"
 # import: the pipe on stdin into the wrapper; its trace and output go to a file.
 import() { sh -x ./nuntius tls import --bundle-stdin >>"$tmp/import" 2>&1; }
 # The empty stdin: in refused, the wrapper would else read the pipe here.
@@ -306,35 +280,8 @@ refused() { # <what> <message>: the pipe on stdin is refused and changes nothing
 	after=$(version)
 	[ "$before" = "$after" ] || fail "$1 changed the version from [$before] to [$after]"
 }
-# tls_to <port>: stdin and stdout over TLS to the published port, with the
-# certificate checked.
-tls_to() {
-	local starttls=()
-	[ "$1" != 587 ] || starttls=(-starttls smtp)
-	timeout 60 openssl s_client -quiet -connect "${EDGE_IPV4:?}:$1" "${starttls[@]}" \
-		-servername mail.example.org -verify_hostname mail.example.org -verify_return_error -CAfile "$tmp/ca.pem" || true
-}
-# program <port> <line...>: IMAP or POP3. All lines go out at once; the last one
-# must end the session.
-program() { printf '%s\r\n' "${@:2}" | tls_to "$1" 2>&1; }
-# submit <port> <line...>: SMTP. Each line waits for the reply to the one before,
-# because Postfix refuses a client that does not (554) and logs what it sent. So the
-# messages of openssl must stay apart: one looks like a reply.
-submit() {
-	local port=$1 c l
-	shift
-	coproc TLS { tls_to "$port" 2>"$tmp/openssl.log"; }
-	# openssl reads the greeting of 587 itself.
-	[ "$port" = 587 ] || set -- "" "$@"
-	for c in "$@"; do
-		[ -z "$c" ] || printf '%s\r\n' "$c" >&"${TLS[1]}"
-		while IFS= read -r l <&"${TLS[0]}"; do echo "${l%$'\r'}"; [[ $l =~ ^[0-9]{3}\  ]] && continue 2; done
-		return 0
-	done
-}
-plain() { printf '\0alice@example.test\0%s' "$1" | base64 | tr -d '\n'; } # <password>
 sends() { # <port> <subject>
-	grep -q '^250 2\.0\.0 Ok: queued' <<<"$(submit "$1" "EHLO probe.example.test" "AUTH PLAIN $(plain "$password")" "MAIL FROM:<alice@example.test>" \
+	grep -q '^250 2\.0\.0 Ok: queued' <<<"$(submit "$1" "EHLO probe.example.test" "AUTH PLAIN $(plain alice@example.test "$password")" "MAIL FROM:<alice@example.test>" \
 		"RCPT TO:<alice@example.test>" DATA "Subject: $2"$'\r\n\r\n'"plain text of $2"$'\r\n.' QUIT)"
 }
 imap_out() { program 993 "a LOGIN alice@example.test $1" "b SELECT INBOX" "c FETCH 1:* BODY.PEEK[TEXT]" "d LOGOUT"; } # <password>
@@ -367,7 +314,7 @@ for port in 465 587; do
 	until_ok 60 "alice sends on $port" sends "$port" "by$port" && until_ok 60 "the mail from $port arrives" imap_reads "by$port" ||
 		fail "$port: $(submit "$port" "EHLO probe.example.test" QUIT) $(tail -n 3 "$tmp/openssl.log")"
 done
-got=$(submit 465 "EHLO probe.example.test" "AUTH PLAIN $(plain wrong)" QUIT)
+got=$(submit 465 "EHLO probe.example.test" "AUTH PLAIN $(plain alice@example.test wrong)" QUIT)
 grep -q '^535 ' <<<"$got" && pass "a wrong password on 465: $(grep -m1 '^535' <<<"$got")" || fail "a wrong password on 465: $got"
 got=$(imap_out wrong)
 grep -q '^a NO \[AUTHENTICATIONFAILED\]' <<<"$got" && pass "a wrong password on 993 is refused" || fail "a wrong password on 993: $got"
@@ -379,7 +326,7 @@ if [ "$(wc -l <"$tmp/key-lines")" -lt 4 ] || grep -qFf "$tmp/key-lines" "$tmp/im
 else
 	pass "no private key is in an output of the wrapper, a log, an argument or an environment"
 fi
-if grep -qF -e "$password" -e "$(plain "$password")" "$tmp/logs"; then
+if grep -qF -e "$password" -e "$(plain alice@example.test "$password")" "$tmp/logs"; then
 	fail "alice's password is in a log, an argument or an environment"
 else
 	pass "alice's password is in no log, argument or environment"

@@ -20,7 +20,9 @@
 #     (architecture section 5a): a store Dovecot that is also on an ordinary network
 #     and listens on every address is found.
 #  6. Mail from outside [2, 3, 8, 10, 14]: scripts/two-stores-mail.sh, sourced here.
-#  7. One user with slow connections does not fill edge Dovecot (pklnx/nuntius#146):
+#  7. The login ports [4, 5], the edge's files [13] and the memory for each session
+#     [16]: scripts/two-stores-login.sh, sourced by the file above.
+#  8. One user with slow connections does not fill edge Dovecot (pklnx/nuntius#146):
 #     scripts/two-stores-slow.sh, sourced here.
 #
 # A check that something is absent is made only once both servers run the current
@@ -29,7 +31,7 @@
 # Usage: scripts/two-stores-test.sh, with the images, the database password and the
 # edge addresses in the environment (compose.yml, job two-stores). In GitHub Actions
 # the script puts the edge addresses on the runner's loopback. Only synthetic
-# data under .test names; no mail leaves the machine.
+# data; the certificate is for mail.example.org; no mail leaves the machine.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -66,8 +68,7 @@ cleanup() {
 	# the counter-proof's file, so that its network goes too.
 	store2 -f "$store_only_dir/ordinary.yml" down --volumes --timeout 10 >/dev/null 2>&1 || rc=1
 	docker compose down --volumes --timeout 30 >/dev/null 2>&1 || rc=1
-	rm -f "$tmp/token" "$tmp/gate-probe" "$tmp/matrix.json" "$tmp/slow.log"
-	rmdir "$tmp"
+	rm -rf "$tmp"
 	exit "$rc"
 }
 
