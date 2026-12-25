@@ -1957,6 +1957,25 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   comes on top (estimated from the machine's totals). `compose-test.sh`
   measures with it in CI: test 19 opens all 256 connections, and test 25 wants
   a quarter of the limit left.
+  **What one more session costs in each container** (pklnx/nuntius#7, test 29, arm64):
+  50 users on two stores, 25 on each, with 4 IMAP connections each through port 993.
+  All 200 wait in IDLE, then all read a mail of 1 MB at the same moment. The
+  mailboxes hold only this mail, so a session needs less here than in the table above.
+  "Held" is the memory of the container that the kernel cannot take back. The
+  figures come from CI, with page tables, kernel stacks and socket buffers. This load
+  ended `edge-gate` before its connections had a bound (pklnx/nuntius#143).
+
+  | Container | Sessions | Held before | All in IDLE | After the mail | One session in IDLE | Processes before, in IDLE |
+  |---|---:|---:|---:|---:|---:|---:|
+  | `edge-dovecot` | 200 | 25 MiB | 63 MiB | 66 MiB | 0.19 MiB | 16, 18 |
+  | `edge-gate` | 200 | 4 MiB | 10 MiB | 10 MiB | 0.03 MiB | 8, 8 |
+  | `store-gate`, each | 100 | 5 MiB | 10 MiB | 10 MiB | 0.06 MiB | 7, 7 |
+  | `store-dovecot`, each | 100 | 6 MiB | 223 MiB | 249 MiB | 2.2 MiB | 8, 108 |
+
+  `nuntius-edge` checks the login and holds nothing for a session. Its highest value,
+  196 MiB of 384 MiB, comes from two password checks at once. No limit was
+  reached and nothing was killed. While all 200 read, `edge-gate` needed up to 34 MiB of
+  192. Test 29 prints these figures in every CI run.
 - **Without ClamAV** (clamd and freshclam left out) the same server needs
   about 4.9 GiB (4992 MiB, predicted from the limits). Option kept here:
   `ConcurrentDatabaseReload no` saves about 1.2 GiB (upstream) but blocks

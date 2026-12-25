@@ -38,13 +38,14 @@ type settings struct {
 	listen, target                             string
 	generation                                 uint64
 	stale, partialRoute, argon2id              bool
-	count                                      int
+	count, sessions                            int
+	ca, serverName                             string
 	hold                                       time.Duration
 }
 
 func main() {
 	var s settings
-	flag.StringVar(&s.mode, "mode", "", "init-ipc, init-local, health, status, counters, sasl, sasl-flood, cgroup, boundary, identities, imap-hold, imap-keep, lmtp-latency, auth-flood, relay (synthetic fixtures only) or unjoined")
+	flag.StringVar(&s.mode, "mode", "", "init-ipc, init-local, health, status, counters, sasl, sasl-flood, cgroup, boundary, identities, imap-hold, imap-keep, lmtp-latency, auth-flood, mail-clients, relay (synthetic fixtures only) or unjoined")
 	flag.StringVar(&s.dir, "dir", "/var/lib/nuntius-edge", "owned private directory (replica or socket parent)")
 	flag.StringVar(&s.dirMode, "dir-mode", "0750", "init-ipc: socket parent mode, 0750 (auth, maps) or 0700 (status)")
 	flag.StringVar(&s.edgeIP, "edge-gate-ip", "172.30.1.2", "configured private edge-gate IPv4")
@@ -53,7 +54,10 @@ func main() {
 	flag.BoolVar(&s.stale, "stale", false, "init-local: material already past its store deadline")
 	flag.BoolVar(&s.partialRoute, "partial-route", false, "init-local: an alias with an eligible but unroutable target")
 	flag.BoolVar(&s.argon2id, "argon2id", false, "init-local: production-cost Argon2id hashes instead of the cheap fixture hash")
-	flag.IntVar(&s.count, "count", 40, "imap-hold: connections; auth-flood: clients; sasl-flood: logins")
+	flag.IntVar(&s.count, "count", 40, "imap-hold: connections; auth-flood: clients; sasl-flood: logins; mail-clients: users")
+	flag.IntVar(&s.sessions, "sessions", 4, "mail-clients: connections of each user")
+	flag.StringVar(&s.ca, "ca", "", "mail-clients: the file with the CA of the server's certificate")
+	flag.StringVar(&s.serverName, "server-name", "", "mail-clients: the name in the server's certificate")
 	flag.StringVar(&s.rcptReply, "rcpt-reply", "451 4.4.0", "lmtp-latency: the only accepted RCPT reply (code and enhanced code)")
 	flag.DurationVar(&s.hold, "hold", 30*time.Second, "imap-hold: how long the connections stay open; lmtp-latency and auth-flood: how long to run")
 	flag.StringVar(&s.phase, "phase", "ready", "health or status phase (waiting, ready, expired) or SASL verdict (ok, failed, tempfail)")
@@ -67,7 +71,7 @@ func main() {
 	flag.StringVar(&s.apiKey, "api-key", "", "identities: the doveadm API key (base64) for -api-socket")
 	flag.StringVar(&s.srv, "srv", "", "identity-check (internal): per-pid admin sockets, comma separated")
 	flag.StringVar(&s.sockets, "sockets", "", "identity-check (internal): every other socket in /run/dovecot, comma separated")
-	flag.StringVar(&s.addr, "addr", "", "imap-keep: IMAP host:port")
+	flag.StringVar(&s.addr, "addr", "", "imap-keep, mail-clients: IMAP host:port")
 	flag.StringVar(&s.listen, "listen", "", "relay: the unix socket to listen on")
 	flag.StringVar(&s.target, "target", "", "relay: the unix socket to copy to")
 	flag.Parse()
@@ -113,6 +117,8 @@ func run(s settings) error {
 		return lmtpLatency(s)
 	case "auth-flood":
 		return authFlood(s)
+	case "mail-clients":
+		return mailClients(s)
 	}
 	return errors.New("unknown fixture mode")
 }
