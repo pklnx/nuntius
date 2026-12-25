@@ -137,10 +137,17 @@ Nobody can undo that. Check the name twice.
    The part before `_` is the name of the Compose project, normally `nuntius`. The lists
    also show volumes of other projects on this machine: **use only those with the prefix
    of this server's `store-mail`** (without the role store: the prefix that
-   `docker compose ls` shows for this folder). There are four: `agent-identity`,
+   `docker compose ls -a` shows for this folder). There are four: `agent-identity`,
    `agent-journal`, `agent-staging` and `agent-token`, or fewer if some are lost.
    **If a server with the role store has no `store-mail` here, stop**: on a new machine
    Docker would create an empty one without a word.
+
+   There is one exception: the role `store` was missing in `COMPOSE_PROFILES` ever since
+   this server was set up, **and** `STORE` is `joining` for it in `./nuntius server list`.
+   Then there has never been a `store-mail`. Leave out step 4, and run
+   `docker compose up -d --no-build` right after step 6: it makes the volume. In every
+   other case the volume is lost, so stop: if `STORE` is `active`, if this server has
+   ever held mail, if you are not sure, or if control's database was restored from a copy.
 4. **Is the mail there?** On a server with the role store that has mailboxes with mail,
    this must print the name of a file:
 
@@ -173,7 +180,15 @@ Nobody can undo that. Check the name twice.
    docker compose exec -T agent nuntius agent token < token && rm token
    ```
 
-   Treat this token like a password: whoever uses it becomes this server.
+   Treat this token like a password: whoever uses it becomes this server. **If the second
+   command fails, or the name was wrong, delete the file `token` yourself**: it stays
+   usable for up to an hour. A new token with `--rejoin` for the same server also makes an
+   unused one worthless.
+
+   `join_outcome_unknown` after this step can also mean that somebody else used the token.
+   Control's log then has the warning `a server joined again`, as it also has when only the
+   answer to this agent was lost. In both cases rejoin again with a new token. If others
+   could have read the old one, treat it as a theft (below).
 7. **Check.** `docker compose logs agent` shows `enrolled`, and `./nuntius server list` a new
    date under `AGENT CERTIFICATE EXPIRES`. If you stopped Postfix, start it again when a
    login over IMAP works. Until then the agent warns that Postfix does not greet, and is

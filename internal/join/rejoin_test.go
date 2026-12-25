@@ -265,8 +265,8 @@ func (k brokenKeys) Anchor(name pki.AnchorName) *pki.Anchor {
 	return k.Keys.Anchor(name)
 }
 
-// A wrong secret and a failing reissue change nothing, and the token still
-// works afterwards.
+// A wrong secret, a failing reissue and a redeem after the token's lifetime
+// change nothing, and the token still works within it.
 func TestFailedRejoinChangesNothing(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -290,6 +290,9 @@ func TestFailedRejoinChangesNothing(t *testing.T) {
 	if got := e.scalar(t, numbers); got != before {
 		t.Errorf("list numbers %d, want %d", got, before)
 	}
+	_, err = e.redeem(ctx, t, tok, at.Add(join.DefaultTTL))
+	refusedFor(t, "after its lifetime", err, join.ErrTokenExpired)
+	e.unchanged(t, "after its lifetime", 1)
 	if _, err := e.redeem(ctx, t, tok, at); err != nil {
 		t.Errorf("the token afterwards: %v", err)
 	}

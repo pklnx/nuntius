@@ -155,7 +155,8 @@ func TestRenewalAndRejoin(t *testing.T) {
 }
 
 // The new agent counts from 1 again. Control accepts its reports: an active
-// store stays active, and a joining one can still become active.
+// store stays active, and a joining one can still become active. The reports of
+// another server stay.
 func TestReportsAfterRejoin(t *testing.T) {
 	for _, active := range []bool{true, false} {
 		t.Run(map[bool]string{true: "active", false: "joining"}[active], func(t *testing.T) {
@@ -167,7 +168,16 @@ func TestReportsAfterRejoin(t *testing.T) {
 				cause = "component_missing"
 			}
 			a.expect(rep, cause)
+			a.exec(`WITH s AS (INSERT INTO servers(name,roles,joined_at) VALUES ('other','{edge}',now()) RETURNING id),
+				r AS (INSERT INTO agent_status SELECT id,'agent',now(),1,1,true,'',decode(repeat('00',32),'hex') FROM s RETURNING server_id)
+				INSERT INTO agent_component_status SELECT server_id,'agent','agent',1,1,1,decode(repeat('00',32),'hex'),true FROM r`)
 			token, fresh := a.rejoin(t)
+			var own, other int
+			must(t, a.sql.QueryRow(context.Background(), `SELECT count(*) FILTER (WHERE r.server_id = $1), count(*) FILTER (WHERE r.server_id <> $1)
+				FROM (SELECT server_id FROM agent_status UNION ALL SELECT server_id FROM agent_component_status) r`, a.sid).Scan(&own, &other))
+			if own != 0 || other != 2 {
+				t.Errorf("reports after the rejoin: %d of this server, %d of the other, want 0 and 2", own, other)
+			}
 			lines := a.log.take(t)
 			if len(lines) != 1 || lines[0]["level"] != "WARN" || lines[0]["server"] != "edge-one" || lines[0]["serial"] != fresh.SerialNumber.Text(16) || lines[0]["revoked_certificates"] != float64(1) {
 				t.Errorf("control's log about the rejoin: %v", lines)
