@@ -137,6 +137,12 @@ func (t *PKITx) SetServerJoined(ctx context.Context, serverID int64, at time.Tim
 	return t.q.SetServerJoined(ctx, db.SetServerJoinedParams{JoinedAt: tstz(at), ID: serverID})
 }
 
+// ForgetAgentReports deletes what the server's agent reported. The caller holds
+// the server row, which every report locks too.
+func (t *PKITx) ForgetAgentReports(ctx context.Context, serverID int64) error {
+	return t.q.DeleteAgentStatus(ctx, serverID)
+}
+
 // CertificateRow is one issued certificate. ServerID is 0 only for the
 // control gate's certificate (purpose control-gate, CD34); DNSName is ""
 // for a client certificate.

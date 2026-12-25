@@ -41,8 +41,8 @@ import (
 //   - An alias update locks the aliases row FOR UPDATE as its first
 //     statement, before any target is inserted or deleted (C1); T6 then
 //     takes the same lock again at commit.
-//   - The servers row lock of `server remove` (SELECT … FOR UPDATE, #96
-//     part 2), then LockClassCRL, then certificate and token rows. No
+//   - The servers row lock of `server remove` and of a rejoin's redeem
+//     (SELECT … FOR UPDATE, #96 part 2), then LockClassCRL, then certificate and token rows. No
 //     advisory lock is ever taken after the CRL lock.
 //   - Any transaction that locks both a server and a store row locks the
 //     server first. A store's activation is a source writer: it takes

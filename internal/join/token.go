@@ -171,9 +171,14 @@ func AddServer(ctx context.Context, st *store.Store, serviceAnchor *x509.Certifi
 
 // Refusals of NewToken.
 var (
-	// ErrAlreadyJoined: `server token` works only before the first join
-	// (a rejoin is a follow-up of #96).
-	ErrAlreadyJoined = errors.New("the server has already joined")
+	// ErrAlreadyJoined: without --rejoin, `server token` works only before the
+	// first join.
+	ErrAlreadyJoined = errors.New("the server has already joined; --rejoin creates a token that replaces its keys")
+	// ErrNotJoined: --rejoin works only after the first join.
+	ErrNotJoined = errors.New("the server has not joined yet; use \"server token\" without --rejoin")
+	// ErrClock: a redeem refuses a token that is older than the join, so none
+	// is created while the clock is before it.
+	ErrClock = errors.New("this machine's clock is before the time at which the server joined; correct the clock")
 	// ErrRemoved: the server was removed.
 	ErrRemoved = errors.New("the server was removed")
 )
@@ -182,6 +187,18 @@ var (
 // has not joined and was not removed. It locks the server row, then
 // invalidates the server's older unused tokens, then stores the new one.
 func NewToken(ctx context.Context, st *store.Store, serviceAnchor *x509.Certificate, name string, ttl time.Duration, now time.Time) (Token, error) {
+	return replaceToken(ctx, st, serviceAnchor, name, false, ttl, now)
+}
+
+// NewRejoinToken is `server token --rejoin` (pklnx/nuntius#12): NewToken for a
+// server that has joined. Its redeem revokes the server's certificates. The
+// token carries no mark: without --rejoin a joined server gets none, and
+// Redeem refuses one from before the join.
+func NewRejoinToken(ctx context.Context, st *store.Store, serviceAnchor *x509.Certificate, name string, ttl time.Duration, now time.Time) (Token, error) {
+	return replaceToken(ctx, st, serviceAnchor, name, true, ttl, now)
+}
+
+func replaceToken(ctx context.Context, st *store.Store, serviceAnchor *x509.Certificate, name string, rejoin bool, ttl time.Duration, now time.Time) (Token, error) {
 	if err := checkTTL(ttl); err != nil {
 		return Token{}, err
 	}
@@ -197,8 +214,12 @@ func NewToken(ctx context.Context, st *store.Store, serviceAnchor *x509.Certific
 		switch {
 		case sv.RemovedAt != nil:
 			return "", nil, fmt.Errorf("server %s: %w", name, ErrRemoved)
-		case sv.JoinedAt != nil:
+		case !rejoin && sv.JoinedAt != nil:
 			return "", nil, fmt.Errorf("server %s: %w", name, ErrAlreadyJoined)
+		case rejoin && sv.JoinedAt == nil:
+			return "", nil, fmt.Errorf("server %s: %w", name, ErrNotJoined)
+		case rejoin && now.Before(*sv.JoinedAt):
+			return "", nil, fmt.Errorf("server %s: %w (%s)", name, ErrClock, sv.JoinedAt.UTC().Format(time.RFC3339))
 		}
 		n, err := tx.InvalidateServerTokens(ctx, sv.ID, now)
 		if err != nil {
@@ -207,7 +228,11 @@ func NewToken(ctx context.Context, st *store.Store, serviceAnchor *x509.Certific
 		if err := insertToken(ctx, tx, sv.ID, t, now, ttl); err != nil {
 			return "", nil, err
 		}
-		return name, map[string]any{"invalidated_tokens": n, "token_expires": now.Add(ttl).UTC().Format(time.RFC3339)}, nil
+		details := map[string]any{"invalidated_tokens": n, "token_expires": now.Add(ttl).UTC().Format(time.RFC3339)}
+		if rejoin {
+			details["rejoin"] = true
+		}
+		return name, details, nil
 	})
 	if err != nil {
 		return Token{}, err

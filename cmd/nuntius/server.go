@@ -123,11 +123,18 @@ func splitRoles(s string) []string {
 }
 
 func newServerTokenCmd(o options) *cobra.Command {
-	var ttl time.Duration
+	var (
+		ttl    time.Duration
+		rejoin bool
+	)
 	cmd := &cobra.Command{
 		Use:   "token <name>",
-		Short: "Print a new join token for a server that has not joined; older tokens stop working",
-		Args:  cobra.ExactArgs(1),
+		Short: "Print a new join token for a server; older tokens stop working",
+		Long: "Prints a join token for the server <name>, which has not joined yet, once on stdout. Older tokens stop working.\n" +
+			"With --rejoin it prints one for a server that has joined and whose agent lost its key, or whose certificate has\n" +
+			"expired. When that token is used, every certificate of the server is revoked and its present agent is locked out.\n" +
+			"See \"Rejoin a server\" in docs/operations/agent.md.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			e, err := openCLI(ctx, o)
@@ -139,15 +146,23 @@ func newServerTokenCmd(o options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			t, err := join.NewToken(ctx, e.st, kr.Anchor(pki.AnchorService).Cert, args[0], ttl, time.Now())
+			create := join.NewToken
+			if rejoin {
+				create = join.NewRejoinToken
+			}
+			t, err := create(ctx, e.st, kr.Anchor(pki.AnchorService).Cert, args[0], ttl, time.Now())
 			if err != nil {
 				return err
+			}
+			if rejoin {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: this token replaces the keys of the server %s: as soon as it is used, the present agent of %s is locked out, and this cannot be undone\n", args[0], args[0])
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), t.String())
 			return err
 		},
 	}
 	cmd.Flags().DurationVar(&ttl, "ttl", join.DefaultTTL, "the token's lifetime, from 5m to 24h")
+	cmd.Flags().BoolVar(&rejoin, "rejoin", false, "for a server that has joined: the token replaces its keys and locks out its present agent")
 	return cmd
 }
 

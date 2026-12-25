@@ -16,6 +16,11 @@ ORDER BY not_before DESC, serial DESC LIMIT 1;
 -- name: ServerStoreJoining :one
 SELECT EXISTS (SELECT 1 FROM stores WHERE server_id = sqlc.arg(server_id) AND state = 'joining');
 
+-- A server that joins again starts its counters again: its old reports, with
+-- their components (ON DELETE CASCADE), would refuse every new one.
+-- name: DeleteAgentStatus :exec
+DELETE FROM agent_status WHERE server_id = sqlc.arg(server_id);
+
 -- StoreActivationEvidence reads everything an activation relies on in one
 -- statement, so in one snapshot. applied_generation counts only in a component
 -- row that is healthy itself. Active stores are counted as the publication
