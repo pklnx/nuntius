@@ -215,8 +215,9 @@ https://github.com/pklnx/nuntius/blob/v$version/docs/development/architecture.md
 shows.
 
 First start:
-  cp .env.example .env            # fill it in (NUNTIUS_SERVER_NAME, edge addresses,
-                                  # NUNTIUS_POSTGRES_PASSWORD)
+  install -m 600 .env.example .env    # only you can read it; fill it in
+                                      # (NUNTIUS_SERVER_NAME, edge addresses,
+                                      # NUNTIUS_POSTGRES_PASSWORD)
   docker compose pull
   ./nuntius migrate
   docker compose up -d --no-build
@@ -241,6 +242,7 @@ https://github.com/pklnx/nuntius/blob/v$version/docs/operations/tls.md
 Upgrade: back up first, then extract the newer nuntius-X.Y.Z.tar.gz in
 the directory above this one, so that it replaces these files and keeps
 .env and the volumes:
+  chmod 600 .env                  # it holds the password of the database
   docker compose pull
   ./nuntius migrate
   docker compose up -d --no-build
