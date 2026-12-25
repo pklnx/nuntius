@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -94,6 +95,9 @@ func (s *service) saslConnection(ctx context.Context, c net.Conn) {
 				if v, ok := strings.CutPrefix(f, "resp="); ok {
 					response, given = v, true
 				}
+				if v, ok := strings.CutPrefix(f, "rip="); ok {
+					x.client = clientAddress(v)
+				}
 			}
 			if !smtp {
 				return
@@ -115,7 +119,7 @@ func (s *service) saslConnection(ctx context.Context, c net.Conn) {
 		}
 		answer, user := saslRefused, ""
 		if ok {
-			answer, user = s.saslLogin(ctx, x.user, x.password)
+			answer, user = s.saslLogin(ctx, x.client, x.user, x.password)
 		}
 		clear(x.password)
 		id, name := x.id, loggedName(x.user)
@@ -160,6 +164,7 @@ func saslID(s string) bool {
 // saslExchange is one login, PLAIN or LOGIN.
 type saslExchange struct {
 	id, mechanism string
+	client        netip.Addr // the mail program's address, from Postfix
 	user          string
 	named         bool
 	password      []byte
@@ -200,7 +205,7 @@ func (x *saslExchange) step(response string, given bool) (prompt string, done, o
 }
 
 // saslLogin verifies like the auth socket does, with the same counters.
-func (s *service) saslLogin(ctx context.Context, user string, pw []byte) (saslAnswer, string) {
+func (s *service) saslLogin(ctx context.Context, client netip.Addr, user string, pw []byte) (saslAnswer, string) {
 	s.lifecycle.Lock()
 	if s.closing {
 		s.lifecycle.Unlock()
@@ -215,7 +220,7 @@ func (s *service) saslLogin(ctx context.Context, user string, pw []byte) (saslAn
 	response := authResponse{Verdict: verdictTempfail}
 	select {
 	case s.sasl <- struct{}{}:
-		response = s.authenticate(ctx, authRequest{Version: 1, User: user, Protocol: "smtp"}, pw)
+		response = s.authenticate(ctx, authRequest{Version: 1, User: user, Protocol: "smtp", client: client}, pw)
 		<-s.sasl
 	case <-ctx.Done():
 	}

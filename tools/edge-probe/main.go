@@ -37,7 +37,7 @@ type settings struct {
 	rip, sockets                               string
 	listen, target                             string
 	generation                                 uint64
-	stale, partialRoute, argon2id              bool
+	stale, partialRoute, postmaster, argon2id  bool
 	count, sessions                            int
 	ca, serverName                             string
 	hold                                       time.Duration
@@ -53,6 +53,7 @@ func main() {
 	flag.Uint64Var(&s.generation, "generation", 1, "fixture publication generation")
 	flag.BoolVar(&s.stale, "stale", false, "init-local: material already past its store deadline")
 	flag.BoolVar(&s.partialRoute, "partial-route", false, "init-local: an alias with an eligible but unroutable target")
+	flag.BoolVar(&s.postmaster, "postmaster", false, "init-local: the mailbox postmaster@other.test and the alias postmaster@example.test")
 	flag.BoolVar(&s.argon2id, "argon2id", false, "init-local: production-cost Argon2id hashes instead of the cheap fixture hash")
 	flag.IntVar(&s.count, "count", 40, "imap-hold: connections; auth-flood: clients; sasl-flood: logins; mail-clients: users")
 	flag.IntVar(&s.sessions, "sessions", 4, "mail-clients: connections of each user")
@@ -281,6 +282,10 @@ func initLocal(s settings) error {
 		p.Stores = append(p.Stores, edgereplica.Store{ID: 2, ServerID: 3, GateName: "s2.store.nuntius.internal", State: "joining"})
 		p.Mailboxes = append(p.Mailboxes, edgereplica.Mailbox{ID: 10, DomainID: 1, LocalPart: "unavailable", StoreID: 2, PasswordHash: p.Mailboxes[0].PasswordHash, IMAP: true, POP3: true, SMTP: true, State: "active"})
 		p.Aliases = append(p.Aliases, edgereplica.Alias{ID: 6, DomainID: 1, LocalPart: pointer("partial"), Active: true, Targets: []int64{1, 10}})
+	}
+	if s.postmaster {
+		p.Mailboxes = append(p.Mailboxes, edgereplica.Mailbox{ID: 11, DomainID: 3, LocalPart: "postmaster", StoreID: 1, PasswordHash: p.Mailboxes[0].PasswordHash, IMAP: true, POP3: true, SMTP: true, State: "active"})
+		p.Aliases = append(p.Aliases, edgereplica.Alias{ID: 7, DomainID: 1, LocalPart: pointer("postmaster"), Active: true, Targets: []int64{5}})
 	}
 	stamp := now
 	if s.stale {

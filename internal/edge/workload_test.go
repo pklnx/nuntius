@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -173,7 +174,7 @@ func TestEdgeWorkload(t *testing.T) {
 					return
 				default:
 				}
-				verdict, err := workloadAuth(t.Context(), flood, names[n%len(names)], pw)
+				verdict, err := workloadAuth(t.Context(), flood, testClient(i), names[n%len(names)], pw)
 				switch {
 				case err != nil:
 					floodOut.errors.Add(1)
@@ -292,7 +293,7 @@ func TestEdgeWorkload(t *testing.T) {
 	fiveClient := unixHTTP(authPath, 5)
 	for range 5 {
 		five.Go(func() {
-			if verdict, err := workloadAuth(t.Context(), fiveClient, names[3], throughputPassword); err == nil && verdict == verdictOK {
+			if verdict, err := workloadAuth(t.Context(), fiveClient, testClient(200), names[3], throughputPassword); err == nil && verdict == verdictOK {
 				fiveOK.Add(1)
 			}
 		})
@@ -618,12 +619,13 @@ func rawStatus(path, raw string, want int) error {
 	return nil
 }
 
-func workloadAuth(ctx context.Context, c *http.Client, user, pw string) (string, error) {
+func workloadAuth(ctx context.Context, c *http.Client, from netip.Addr, user, pw string) (string, error) {
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+authAuthority+"/v1/auth", strings.NewReader(requestBody(user, "imap", pw)))
 	if err != nil {
 		return "", err
 	}
 	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set(clientHeader, from.String())
 	response, err := c.Do(r)
 	if err != nil {
 		return "", err

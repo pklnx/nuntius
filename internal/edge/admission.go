@@ -3,10 +3,13 @@ package edge
 import (
 	"context"
 	"math"
+	"net/netip"
 	"os"
 	"runtime"
 	"runtime/debug"
 	"time"
+
+	"github.com/pklnx/nuntius/internal/sourcelimit"
 )
 
 // Auth socket bounds (edge-service.md, "Admission and resource limits").
@@ -14,6 +17,9 @@ const (
 	maxAuthConnections = 64
 	maxAuthRequests    = 32
 	maxQueuedPasswords = 8
+	// maxSourcePasswords of the 10 password places are for one client address
+	// (IPv6: one /64) at most, over IMAP, POP3 and SMTP together.
+	maxSourcePasswords = 6
 	admissionTimeout   = 5 * time.Second
 	// cryptoWorkers is the number of password verifications that run at once.
 	// Measured choice (edge-service.md, "Throughput tuning").
@@ -41,6 +47,7 @@ type passwordAdmission struct {
 	// (with a separate queue its slot was freed only after the worker was
 	// taken, and a saturated host could refuse a ninth waiter in between).
 	admitted chan struct{}
+	sources  *sourcelimit.Limit
 	// free runs after each Argon2id verification, before the worker slot is
 	// released, and frees the verification's array, so finished arrays do
 	// not pile up. The garbage collector's own cycles give no such bound: a
@@ -52,7 +59,7 @@ type passwordAdmission struct {
 }
 
 func newPasswordAdmission(workers int, free func()) *passwordAdmission {
-	return &passwordAdmission{worker: make(chan struct{}, workers), admitted: make(chan struct{}, workers+maxQueuedPasswords), free: free, wait: admissionTimeout}
+	return &passwordAdmission{worker: make(chan struct{}, workers), admitted: make(chan struct{}, workers+maxQueuedPasswords), sources: sourcelimit.New(maxSourcePasswords), free: free, wait: admissionTimeout}
 }
 
 func defaultPasswordAdmission() *passwordAdmission {
@@ -74,20 +81,33 @@ func (a *passwordAdmission) queued() int {
 }
 
 // acquire takes a worker slot at once, or waits in the bounded queue for at
-// most wait. A full queue refuses at once and counts queue_full.
-func (a *passwordAdmission) acquire(ctx context.Context, c *counters) (func(), bool) {
+// most wait. A full queue, or a source that has all of its places, refuses at
+// once and counts queue_full. It must not wait: the refused login holds one of
+// edge Dovecot's 16 auth workers, which everybody shares.
+func (a *passwordAdmission) acquire(ctx context.Context, source netip.Addr, c *counters) (func(), bool) {
 	if ctx.Err() != nil {
+		return nil, false
+	}
+	leave, ok := a.sources.Take(source)
+	if !ok {
+		c.add(&c.queueFull)
 		return nil, false
 	}
 	select {
 	case a.admitted <- struct{}{}:
 	default:
+		leave()
 		c.add(&c.queueFull)
 		return nil, false
 	}
+	release := func() {
+		<-a.worker
+		<-a.admitted
+		leave()
+	}
 	select {
 	case a.worker <- struct{}{}:
-		return a.release, true
+		return release, true
 	default:
 	}
 	if c.changed != nil {
@@ -98,18 +118,14 @@ func (a *passwordAdmission) acquire(ctx context.Context, c *counters) (func(), b
 	select {
 	case a.worker <- struct{}{}:
 		if ctx.Err() != nil {
-			a.release()
+			release()
 			return nil, false
 		}
-		return a.release, true
+		return release, true
 	case <-ctx.Done():
 	case <-timer.C:
 	}
 	<-a.admitted
+	leave()
 	return nil, false
-}
-
-func (a *passwordAdmission) release() {
-	<-a.worker
-	<-a.admitted
 }

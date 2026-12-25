@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"runtime"
 	"runtime/debug"
@@ -118,11 +119,11 @@ func TestEdgeThroughput(t *testing.T) {
 	cpuBefore := processCPU(t)
 	start := time.Now()
 	var wg sync.WaitGroup
-	for range clients {
+	for i := range clients {
 		wg.Go(func() {
 			for user := range jobs {
 				began := time.Now()
-				verdict, err := throughputAuth(t.Context(), client, user)
+				verdict, err := throughputAuth(t.Context(), client, testClient(i), user)
 				results <- result{verdict, time.Since(began), err}
 			}
 		})
@@ -260,12 +261,13 @@ func mapQuery(t *testing.T, c net.Conn, r *bufio.Reader, input string) string {
 	return string(b[:n])
 }
 
-func throughputAuth(ctx context.Context, c *http.Client, user string) (string, error) {
+func throughputAuth(ctx context.Context, c *http.Client, from netip.Addr, user string) (string, error) {
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+authAuthority+"/v1/auth", strings.NewReader(requestBody(user, "smtp", throughputPassword)))
 	if err != nil {
 		return "", err
 	}
 	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set(clientHeader, from.String())
 	response, err := c.Do(r)
 	if err != nil {
 		return "", err

@@ -126,10 +126,10 @@ func (r *receiving) delivered(n int) {
 	r.until(fmt.Sprintf("%d mails delivered and the queue empty", n), func() bool { return len(r.mails()) == n && r.queue() == "" })
 }
 
-func (r *receiving) publish(generation string) {
+func (r *receiving) publish(generation string, more ...string) {
 	r.t.Helper()
-	r.must("run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "128m", "--user", "65532:65532",
-		"-v", r.fixture+":/fixture-probe:ro", "-v", r.prefix+"-replica:/var/lib/nuntius/kek", "--entrypoint", "/fixture-probe", r.nuntius, "-mode", "init-local", "-dir", "/var/lib/nuntius/kek", "-generation", generation)
+	r.must(append([]string{"run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "128m", "--user", "65532:65532",
+		"-v", r.fixture + ":/fixture-probe:ro", "-v", r.prefix + "-replica:/var/lib/nuntius/kek", "--entrypoint", "/fixture-probe", r.nuntius, "-mode", "init-local", "-dir", "/var/lib/nuntius/kek", "-generation", generation}, more...)...)
 	r.must("exec", r.edge, "/fixture-probe", "-mode", "health", "-phase", "ready", "-generation", generation)
 }
 
@@ -260,6 +260,8 @@ func TestReceiving(t *testing.T) {
 		r.must("exec", r.edge, "/fixture-probe", "-mode", "health", "-phase", "ready", "-generation", "1")
 		r.answers(addresses)
 	})
+	step("without the filter", func(t *testing.T) { r.withoutFilter(addresses[0]) })
+	step("the mail name is a domain here", func(t *testing.T) { r.ownDomain(addresses[0]) })
 	step("a full disk", func(t *testing.T) {
 		r.must("rm", "-f", "-v", r.post)
 		for spool, want := range map[string]string{"7g": "452 4.3.1 ", "10g": "250 2.1.0 "} {
@@ -281,9 +283,11 @@ func (r *receiving) answers(addresses []string) {
 			"list@example.test": "250 2.1.5", "list+word@example.test": "250 2.1.5", "any@example.test": "250 2.1.5", "any+word@example.test": "250 2.1.5", "other@other.test": "250 2.1.5",
 			"missing@other.test": "550 5.1.1", "missing+word@other.test": "550 5.1.1", "disabled@example.test": "550 5.1.1", "disabled+word@example.test": "550 5.1.1",
 			// A word that needs quotes: Postfix would not rewrite it to the name.
-			"one+a:b@example.test": "550 5.1.1", "list+a:b@example.test": "550 5.1.1", "any+a:b@example.test": "550 5.1.1", "one+a:b@alias.test": "550 5.1.1",
+			`"one+a:b"@example.test`: "550 5.1.1", `"list+a:b"@example.test`: "550 5.1.1", `"any+a:b"@example.test`: "550 5.1.1", `"one+a:b"@alias.test`: "550 5.1.1",
 			"one+a.@example.test": "550 5.1.1", "list+a.@example.test": "550 5.1.1", "any+a..b@example.test": "550 5.1.1", `"list+a,b"@example.test`: "550 5.1.1",
 			"empty@example.test": "550 5.1.1", "one@inactive.test": "550 5.1.1", "foreign@foreign.test": "554 5.7.1",
+			// Without the quotes it is no address (main.cf, smtpd_command_filter).
+			"one+a:b@example.test": "501 5.1.3",
 		} {
 			for _, from := range []string{"outside@sender.test", ""} {
 				got := last(r.talk(r.client, address, envelope(from, "<"+to+">"))[0])
@@ -294,6 +298,21 @@ func (r *receiving) answers(addresses []string) {
 					// Postfix shows the address without quotes.
 					unknown[strings.Replace(got, "<"+strings.ReplaceAll(to, `"`, "")+">", "<>", 1)] = true
 				}
+			}
+		}
+	}
+	// Honest senders write the command in more than one way, and a 501 of
+	// smtpd_command_filter (main.cf) would lose their mail.
+	for _, address := range addresses {
+		for _, line := range []string{
+			"RCPT TO:<one@example.test>", "rcpt to:<one@example.test>", "RCPT TO: <one@example.test>", "RCPT  TO:<one@example.test>", "RCPT TO:<one@example.test> ",
+			"RCPT TO:<one@example.test >", "RCPT TO:< one@example.test>", "RCPT TO:one@example.test", "RCPT TO: one@example.test", "RCPT TO:one@example.test ",
+			"RCPT TO:<@sender.test:one@example.test>", "RCPT TO:<@sender.test,@relay.test:one@example.test>", `RCPT TO:<"one"@example.test>`, `RCPT TO:<"o\ne"@example.test>`,
+		} {
+			// Parameters are only for MAIL: RCPT has none without DSN ("no delivery reports").
+			got := last(r.talk(r.client, address, []string{"EHLO client.example.test", "MAIL FROM:<outside@sender.test> SIZE=1000 BODY=8BITMIME", line})[0])
+			if !strings.HasPrefix(got, "250 2.1.5 ") {
+				r.t.Errorf("%q over %s: %q, want 250", line, address, got)
 			}
 		}
 	}
@@ -317,6 +336,12 @@ func (r *receiving) noRelay(addresses []string) {
 		"<foreign@foreign.test.>", "<foreign@[192.0.2.1]>", "<foreign@[IPv6:2001:db8::1]>", "<foreign@192.0.2.1>", "<one@[127.0.0.1]>", "<one@[IPv6:::1]>",
 		"<one@[NET4.3.10]>", "<one@[NET4.2.10]>", "<one@[IPv6:NET6:3::10]>", "<one@localhost>", "<foreign@mail.example.org>", "<root>", "<foreign@foreign.test,one@example.test>",
 		"<foreign@sub.example.test>", "<foreign@example.test.foreign.test>", "<foreign:foreign.test@example.test>", "<foreign@foreign.test\t@example.test>",
+		// Names that Postfix accepts by itself, in every spelling that it reads
+		// (main.cf, smtpd_command_filter), and others that every server has.
+		"<postmaster>", "<POSTMASTER>", "postmaster", `<"postmaster">`, `<"post\master">`, "<@example.test:postmaster>", "<(x)postmaster>", "<postmaster(@example.test)>",
+		`"@example.test" <postmaster>`, "<@example.test=@x@example.test\f<postmaster>>", `<"x@y> " <postmaster>>`, `<"x@y> ":postmaster;>`, "<postmaster(@y>", "<postmaster@>", "<postmaster@mail.example.org>", "<postmaster@[NET4.3.10]>",
+		"<abuse>", "<mailer-daemon>", "<MAILER-DAEMON@mail.example.org>",
+		"<double-bounce@mail.example.org>", "<Double-Bounce@MAIL.example.org>", "<@example.test:double-bounce@mail.example.org>", "<double-bounce>",
 	}
 	before := len(r.mails())
 	for _, address := range addresses {
@@ -330,6 +355,16 @@ func (r *receiving) noRelay(addresses []string) {
 				if answer := got[3]; !strings.HasPrefix(answer, "5") || !strings.HasPrefix(got[4], "5") {
 					r.t.Errorf("RCPT TO:%s from <%s> over %s: %q, then %q, want 5xx", host(forms[i]), from, address, answer, got[4])
 				}
+			}
+		}
+	}
+	// Postfix takes only blanks and tabs away before it asks the filter, but later
+	// skips other white space too.
+	for _, address := range addresses {
+		for _, space := range []string{" ", "\t", "\v", "\f", "\r"} {
+			got := r.talk(r.client, address, []string{"EHLO client.example.test", "MAIL FROM:<outside@sender.test>", space + "RCPT TO:<postmaster>", "DATA", "."})[0]
+			if !strings.HasPrefix(got[3], "5") || !strings.HasPrefix(got[4], "5") {
+				r.t.Errorf("RCPT after %q over %s: %q, want 5xx", space, address, got[3:])
 			}
 		}
 	}
@@ -529,19 +564,81 @@ func (r *receiving) noReload(address string) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	// The same file (not a new one): it is mounted. On a Mac the container can see
-	// the new text cut off for a moment.
-	write := func(text string) {
-		if err := os.WriteFile(r.mainCF, []byte(text), 0o644); err != nil { // #nosec G306 -- public configuration
-			r.t.Fatal(err)
-		}
-		r.until("the container sees main.cf", func() bool {
-			return r.must("exec", r.post, "cat", "/etc/postfix/main.cf") == strings.TrimSpace(text)
-		})
-	}
-	write(strings.Replace(string(data), "smtpd_banner = ", "smtpd_banner = changed.example.org and ", 1))
+	r.writeMain(strings.Replace(string(data), "smtpd_banner = ", "smtpd_banner = changed.example.org and ", 1))
 	if got := r.talk(r.client, address, []string{"QUIT"})[0][0]; !strings.HasPrefix(got, "220 changed.example.org ") {
 		r.t.Errorf("greeting after a change without a reload: %q", got)
 	}
-	write(string(data))
+	r.writeMain(string(data))
+}
+
+// writeMain changes main.cf. The same file (not a new one): it is mounted. On a
+// Mac the container can see the new text cut off for a moment.
+func (r *receiving) writeMain(text string) {
+	r.t.Helper()
+	if err := os.WriteFile(r.mainCF, []byte(text), 0o644); err != nil { // #nosec G306 -- public configuration
+		r.t.Fatal(err)
+	}
+	r.until("the container sees main.cf", func() bool {
+		return r.must("exec", r.post, "cat", "/etc/postfix/main.cf") == strings.TrimSpace(text)
+	})
+}
+
+// withoutFilter: if a spelling of postmaster gets past the filter, DATA refuses a
+// mail for it alone.
+func (r *receiving) withoutFilter(address string) {
+	data, err := os.ReadFile(r.mainCF)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.writeMain(regexp.MustCompile(`(?s)smtpd_command_filter = .*?\{endif\}\}\n`).ReplaceAllString(string(data), ""))
+	got := r.talk(r.client, address, envelope("outside@sender.test", "<postmaster>", "DATA", "."))[0]
+	if !strings.HasPrefix(got[3], "250 2.1.5 ") || !strings.HasPrefix(got[4], "554 5.7.1 ") {
+		r.t.Errorf("postmaster without the filter: %q, want 250 and then 554", got[3:])
+	}
+	r.writeMain(string(data))
+	r.send("one@example.test", 1000)
+	r.until("the queue is empty", func() bool { return r.queue() == "" })
+}
+
+// ownDomain: when the mail name is itself a domain of this server, its
+// postmaster and double-bounce are names like any other, and no mail is lost.
+func (r *receiving) ownDomain(address string) {
+	data, err := os.ReadFile(r.mainCF)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	rename := func(name string) {
+		r.writeMain(strings.Replace(string(data), "myhostname = mail.example.org", "myhostname = "+name, 1))
+		r.must("restart", r.post)
+		r.until("Postfix greets", func() bool { _, code := docker(r.t, "exec", r.post, "nuntius-health"); return code == 0 })
+		if got := r.talk(r.client, address, []string{"QUIT"})[0][0]; !strings.HasPrefix(got, "220 "+name+" ") {
+			r.t.Fatalf("greeting %q, want %s", got, name)
+		}
+	}
+	arrives := func(to, want string) {
+		before := r.mails()
+		r.send(to, 1000)
+		r.delivered(len(before) + 1)
+		if got := last(r.mails()); got != want {
+			r.t.Errorf("mail to <%s> went to %s, want %s", to, got, want)
+		}
+	}
+	rename("other.test") // no catch-all
+	for _, to := range []string{"postmaster", "postmaster@other.test", "double-bounce@other.test"} {
+		if got := last(r.talk(r.client, address, envelope("outside@sender.test", "<"+to+">"))[0]); !strings.HasPrefix(got, "550 5.1.1 ") {
+			r.t.Errorf("<%s> without such a name: %q, want 550", to, got)
+		}
+	}
+	rename("example.test") // with a catch-all
+	for _, to := range []string{"postmaster", "double-bounce@example.test"} {
+		arrives(to, "one@example.test")
+	}
+	r.publish("2", "-postmaster")
+	for _, to := range []string{"postmaster", "PostMaster", "postmaster@example.test"} {
+		arrives(to, "noimap@example.test") // an alias
+	}
+	rename("other.test")
+	for _, to := range []string{"postmaster", "postmaster@other.test"} {
+		arrives(to, "postmaster@other.test") // a mailbox
+	}
 }

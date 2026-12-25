@@ -16,6 +16,7 @@ then some senders may try STARTTLS, get `454` and come later.
 |---|---|
 | A name that does not exist, or a disabled mailbox | `550`: refused for good |
 | An address of another server | `554`: refused for good, no relay |
+| A recipient without a domain, or with a name or comment around the address | `501`: refused for good. `postmaster`: see below |
 | Anything, while this server is not enrolled or a part of it is away | `451`: put off; the other server tries again |
 | A mail larger than 100 MiB (about 73 MB of attachments) | `552`: refused for good |
 | Anything, while less than 8 GiB of the disk is free | `452`: put off |
@@ -25,8 +26,11 @@ then some senders may try STARTTLS, get `454` and come later.
   `( ) < > [ ] : ; @ \ , "`, a dot at the end or two dots in a row is refused. One with a
   space is put off (`451`).
 - One other server can have 10 connections at once, all together 40. More have to wait.
-- An address without a domain, `postmaster`, is accepted, but nobody gets this mail. Create
-  `postmaster@` as an alias in each of your domains.
+- `postmaster` without a domain means `postmaster@` your mail name, such as
+  `postmaster@mail.example.org`. It arrives if your mail name is itself one of your domains
+  and has that address (or a catch-all). Otherwise it is refused with `554` or `550`.
+- Create `postmaster@` as an alias in each of your domains: other servers write to it when
+  something is wrong with your mail.
 
 **Keep more than 8 GiB free.** Below that no new mail arrives, although all containers
 look healthy. The log of `edge-postfix` then says `Insufficient system storage`.
@@ -100,7 +104,7 @@ The log of `edge-postfix` (`authentication failed`) and of `edge-dovecot` names 
 and the account of a failed login. `not-an-address` means that the user name was no plain
 mail address.
 
-One address may try 30 SMTP logins a minute on each of the ports 465 and 587. There are no bans yet; they come with 0.3.0.
+One address may try 30 SMTP logins a minute on each of the ports 465 and 587. One address (for IPv6 one /64) also gets at most 6 of the 10 places for password checks, so when all mail programs of an office behind one address connect at once, for example after an outage, they may need several tries, which takes up to a few minutes. The programs get a temporary error meanwhile, not "wrong password". The number of connections from one address to 993 and 995 is not limited: somebody who opens very many can keep all others from logging in while it lasts. There are no bans yet; they come with 0.3.0.
 
 ### Known limits
 
