@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2154 # what two-stores-test.sh sets
 # Sourced by two-stores-test.sh: one user with slow connections (pklnx/nuntius#146).
-# dave's 20 IMAP connections store and read a mail at full speed; then they read
+# slow's 20 IMAP connections store and read a mail at full speed; then they read
 # nothing more and go on sending. Linux charges the memory of their sockets to edge
 # Dovecot. As many connections as one user can have, 39 IMAP and 7 POP3
 # (internal/edge/places.go), must fit into its mem_limit next to its own 175 MiB
@@ -9,8 +9,16 @@
 # numbers with the limits. And no connection may hold more than its two sockets can with
 # the maxima of x-client-sockets, and 10 %: Linux finishes a segment, so a socket goes a
 # few percent over. Without the maxima each holds about 5 MiB or more.
+#
+# The mailbox slow is new and used only here, for two reasons. When a mailbox or the
+# address of its store changes, the agent ends the mailbox's sessions at once and again
+# 65 s to about 2 minutes later (agent.md, "The kick pass"): for the mailboxes that saw
+# the exchange of the addresses, the second time can fall into this part. And a user gets
+# 20 IMAP logins in 30 s (internal/edge/places.go), so none may be from a step before.
 
 echo "---- 29: one user with slow connections"
+add slow 1GiB mail-one "--store" --store mail-one.store.nuntius.internal
+in_force_now "both servers know the mailbox slow"
 slow=$COMPOSE_PROJECT_NAME-slow connections=20 most=46 own=175
 c=$(docker compose ps -q edge-dovecot)
 cg=/sys/fs/cgroup$(awk -F : '$1 == "0" { print $3 }' "/proc/$(docker inspect -f '{{.State.Pid}}' "$c")/cgroup")
@@ -19,9 +27,9 @@ limit=$(docker inspect -f '{{.HostConfig.Memory}}' "$c")
 bound=$(awk '/^  net\.ipv4\.tcp_[rw]mem: / { sum += $NF } END { print int(2 * sum * 1.1 / 1024) }' docker-compose.yml)
 docker run --rm -i --name "$slow" --pull never --network "${COMPOSE_PROJECT_NAME}_edge-private" --cap-drop ALL \
 	--security-opt no-new-privileges:true --user 65534:65534 --read-only -v "$tmp/gate-probe:/gate-probe:ro" --entrypoint /gate-probe \
-	"$helper_image" -mode slow -address "$edge:143" -user dave@example.test -count "$connections" <<<"$password" >"$tmp/slow.log" 2>&1 &
+	"$helper_image" -mode slow -address "$edge:143" -user slow@example.test -count "$connections" <<<"$password" >"$tmp/slow.log" 2>&1 &
 slow_ready() { grep -q '^READY' "$tmp/slow.log"; }
-if until_ok 240 "$connections connections of dave are slow" slow_ready; then
+if until_ok 240 "$connections connections of slow@example.test are open and slow" slow_ready; then
 	# The kernel brings memory.stat up to date only every few seconds, so the
 	# highest of some readings.
 	sock=0
@@ -45,5 +53,7 @@ if until_ok 240 "$connections connections of dave are slow" slow_ready; then
 	fi
 else
 	fail "$(tail -n 5 "$tmp/slow.log")"
+	echo "sessions that the agent has ended since the start:"
+	docker compose logs --no-log-prefix agent 2>&1 | grep ' msg="revocation: ' || true
 fi
 docker rm -f "$slow" >/dev/null 2>&1 || true
