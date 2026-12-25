@@ -261,7 +261,7 @@ func TestStoreToken(t *testing.T) {
 	}
 	g := newJoinFixture(t, "valid")
 	must(t, g.a.transport.bootstrap(context.Background()))
-	if e := StoreToken(strings.NewReader(good), g.cfg.IdentityDir, g.cfg.TokenFile); !errors.Is(e, ErrToken) || !strings.Contains(e.Error(), "already enrolled as server-one") {
+	if e := StoreToken(strings.NewReader(good), g.cfg.IdentityDir, g.cfg.TokenFile); !errors.Is(e, ErrToken) || !strings.Contains(e.Error(), "already enrolled as server-one") || !strings.Contains(e.Error(), "Rejoin a server") {
 		t.Fatal(e)
 	}
 	must(t, os.Chmod(filepath.Dir(file), 0750)) // #nosec G302 -- the refused mode.

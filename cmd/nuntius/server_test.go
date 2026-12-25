@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -130,6 +132,61 @@ func TestServerAddPrintsOneToken(t *testing.T) {
 	}
 	if _, err := join.ParseToken(strings.TrimSpace(tokOut)); err != nil || strings.TrimSpace(tokOut) == lines[0] {
 		t.Errorf("server token: %q, %v", tokOut, err)
+	}
+}
+
+// server token --rejoin: only the token on stdout, the warning with the server's
+// name on stderr. Without the flag a joined server is refused, with it one that
+// has not joined.
+func TestServerTokenRejoin(t *testing.T) {
+	deployment(t)
+	ctx := t.Context()
+	if _, _, err := execute(ctx, options{}, "server", "add", "s1", "--roles", "store"); err != nil {
+		t.Fatal(err)
+	}
+	if out, errOut, err := execute(ctx, options{}, "server", "token", "s1", "--rejoin"); !errors.Is(err, join.ErrNotJoined) || out != "" || strings.Contains(errOut, "locked out") {
+		t.Errorf("--rejoin before the join: %v, stdout %q, stderr %q", err, out, errOut)
+	}
+	st, err := store.Open(ctx, os.Getenv(config.EnvDatabaseURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.PKIWrite(ctx, "server.join", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, error) {
+		sv, err := tx.LockServer(ctx, "s1", true)
+		if err != nil {
+			return "", nil, err
+		}
+		return "s1", nil, tx.SetServerJoined(ctx, sv.ID, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := execute(ctx, options{}, "server", "token", "s1"); !errors.Is(err, join.ErrAlreadyJoined) || out != "" {
+		t.Errorf("a joined server without --rejoin: %v, stdout %q", err, out)
+	}
+	out, errOut, err := execute(ctx, options{}, "server", "token", "s1", "--rejoin", "--ttl", "5m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.TrimSuffix(out, "\n")
+	if _, err := join.ParseToken(token); err != nil {
+		t.Errorf("stdout is not one token: %v", err)
+	}
+	if !strings.Contains(errOut, "the present agent of s1 is locked out") || strings.Contains(errOut, token[len(join.TokenPrefix):]) {
+		t.Errorf("stderr: %q", errOut)
+	}
+	conn, err := pgx.Connect(ctx, os.Getenv(config.EnvDatabaseURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	var rows, secret int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FILTER (WHERE action = 'server.token' AND details->'rejoin' = 'true'),
+		count(*) FILTER (WHERE strpos(details::text, $1) > 0) FROM audit_log`, token[len(join.TokenPrefix):]).Scan(&rows, &secret); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 || secret != 0 {
+		t.Errorf("%d audit rows about the rejoin token, want 1; %d hold the token", rows, secret)
 	}
 }
 

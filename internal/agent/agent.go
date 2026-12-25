@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"math/rand/v2"
@@ -168,7 +169,8 @@ func (a *Agent) Close() error {
 }
 
 // Run retries bounded temporary failures. Ambiguous join and durable recovery
-// failures stop; no automatic rejoin, reset, or generation relabel exists.
+// failures stop; no automatic rejoin (the operator removes the agent's private
+// volumes and gives it a new token), reset, or generation relabel exists.
 func (a *Agent) Run(ctx context.Context) error {
 	delay := 5 * time.Second
 	for {
@@ -257,6 +259,7 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 
 // publicationPass is the part of a pass that needs control's publication.
 func (a *Agent) publicationPass(ctx context.Context) error {
+	a.expiredNotice()
 	if e := a.recoverExpired(ctx); e != nil {
 		return e
 	}
@@ -280,6 +283,20 @@ func (a *Agent) publicationPass(ctx context.Context) error {
 		}
 	}
 	return a.applyStaged(ctx, manifest)
+}
+
+// expiredNotice names an expired agent certificate. Control's gate refuses it,
+// so the agent cannot renew it; it goes on trying, because the clock may be
+// wrong.
+func (a *Agent) expiredNotice() {
+	k := a.id.key("agent")
+	if k == nil {
+		return
+	}
+	leaf, e := x509.ParseCertificate(k.Certificate)
+	if e == nil && a.now().After(leaf.NotAfter) {
+		a.notice(slog.LevelError, fmt.Sprintf("this server's certificate expired at %s by this server's clock, and control refuses it: if the clock is right, see \"Rejoin a server\" in docs/operations/agent.md", leaf.NotAfter.UTC().Format(time.RFC3339)))
+	}
 }
 
 func (a *Agent) manifest(ctx context.Context) ([]byte, error) {

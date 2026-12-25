@@ -178,7 +178,7 @@ func tokenUseful(identityDir string) error {
 	}
 	switch {
 	case i.state.ServerID > 0:
-		return fmt.Errorf("%w: this server is already enrolled as %s", ErrToken, i.state.Name)
+		return fmt.Errorf("%w: this server is already enrolled as %s; if it must join again, see \"Rejoin a server\" in docs/operations/agent.md", ErrToken, i.state.Name)
 	case i.enrolled():
 		return fmt.Errorf("%w: %w: the answer to the earlier token was lost; see \"Start the enrolment again\" in docs/operations/agent.md", ErrToken, ErrJoinUnknown)
 	}
