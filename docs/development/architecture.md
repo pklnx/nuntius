@@ -1893,14 +1893,15 @@ a machine that does not count it to the containers:
 | Case | Linux's maxima (6 and 4 MiB) | 512 KiB and 1 MiB |
 |---|---:|---:|
 | Edge Dovecot: one user, 46 connections, slow in both directions, 20 ms away | 314 MiB, still growing | 121 MiB |
-| Edge Dovecot in test 29: one user, 20 connections, no delay | 155 MiB | 54 MiB |
+| Edge Dovecot in test 29: one user, 20 connections, no delay, several runs | 98 to 157 MiB | 50 to 56 MiB |
 | Edge Dovecot: slow readers | 255 MiB with 100 | 214 MiB with 200 |
 | Postfix: 40 senders that send fast and then wrong commands, 20 ms away | 243 MiB | 18 MiB |
 
 - **One user fits:** 39 IMAP and 7 POP3 connections, each with two sockets of at most
   1.5 MiB, are 138 MiB. With Dovecot's own 175 MiB for 1024 connections that is 313 of
   384 MiB. Postfix: 70 full receive buffers, 35 MiB, and its own 155 MiB
-  (`TestClientBuffersFit`). Test 29 checks it for edge Dovecot in CI, where sockets count.
+  (`TestClientBuffersFit`). Test 29 checks it for edge Dovecot in CI, where sockets
+  count, and also that one connection holds no more than the maxima allow.
 - **Not covered:** several users together, or many strangers before a login, can still
   fill edge Dovecot; shared protection comes with 0.3.0 (pklnx/nuntius#8).
 - **Cost:** one connection carries at most what the buffer holds in each round trip. At

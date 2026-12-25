@@ -247,20 +247,39 @@ func TestClientBuffersFit(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(read(t, compose)), &template); err != nil {
 		t.Fatal(err)
 	}
-	receive, send := value("Edge Dovecot and Postfix: receive buffer"), value("Edge Dovecot and Postfix: send buffer")
 	// Logins at the same moment pass the store's limit, by one less than the places.
 	user := value("Store: IMAP sessions of one user") + value("Logins of one user in 30 s: IMAP") - 1 +
 		value("Store: POP3 sessions of one user") + value("Logins of one user in 30 s: POP3") - 1
 	smtp := value("Port 25: connections") + value("Port 465: connections") + value("Port 587: connections")
-	const mib = 1 << 20
-	for service, need := range map[string]int{
-		"edge-dovecot": 175*mib + user*2*(receive+send), // towards the client and towards the store
-		"edge-postfix": 155*mib + smtp*receive,          // its answers are short
+	const mib, ownDovecot = 1 << 20, 175
+	// The CI check with real connections counts with the same two numbers.
+	if want := fmt.Sprintf(" most=%d own=%d\n", user, ownDovecot); !strings.Contains(read(t, "scripts/two-stores-slow.sh"), want) {
+		t.Errorf("scripts/two-stores-slow.sh does not count with%s", want)
+	}
+	for service, need := range map[string]func(receive, send int) int{
+		// Towards the client and towards the store.
+		"edge-dovecot": func(receive, send int) int { return ownDovecot*mib + user*2*(receive+send) },
+		// Its answers are short.
+		"edge-postfix": func(receive, _ int) int { return 155*mib + smtp*receive },
 	} {
 		got := template.Services[service]
-		if got.Sysctls["net.ipv4.tcp_rmem"] == "" || got.Sysctls["net.ipv4.tcp_wmem"] == "" {
-			t.Errorf("%s has no bound for its socket buffers", service)
+		// The service's own maxima, which must be those of the table.
+		maximum := func(key, row string) int {
+			t.Helper()
+			fields := strings.Fields(got.Sysctls["net.ipv4."+key])
+			if len(fields) != 3 {
+				t.Fatalf("%s has no bound for its socket buffers: %s is %q", service, key, fields)
+			}
+			n, err := strconv.Atoi(fields[2])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := value(row); n != want {
+				t.Errorf("%s: the maximum of %s is %d, in the table of limits %d", service, key, n, want)
+			}
+			return n
 		}
+		need := need(maximum("tcp_rmem", "Edge Dovecot and Postfix: receive buffer"), maximum("tcp_wmem", "Edge Dovecot and Postfix: send buffer"))
 		limit, err := strconv.Atoi(strings.TrimSuffix(got.Memory, "m"))
 		if err != nil {
 			t.Fatal(err)

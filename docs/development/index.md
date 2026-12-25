@@ -1124,7 +1124,8 @@ session is lost, a limit is reached, or a container runs out of memory or restar
 
 Last, `scripts/two-stores-slow.sh` opens 20 slow IMAP connections of one user and reads what
 their sockets hold in edge Dovecot (`sock` in `memory.stat`): 46 such connections must fit
-into its `mem_limit`. A kernel that does not count sockets (OrbStack) gets a note instead.
+into its `mem_limit`, and one may hold at most what the maxima of its two sockets allow, and
+10 %. A kernel that does not count sockets (OrbStack) gets a note instead.
 
 The test leaves out:
 

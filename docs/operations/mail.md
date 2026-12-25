@@ -115,7 +115,7 @@ One address may try 30 SMTP logins a minute on each of the ports 465 and 587. Th
   `improper command pipelining` before you pass that log on, and change the password.
 - **One connection has a highest speed**, which goes down with the distance: at 50 ms
   about 9 MB/s for reading mail and 3.5 MB/s for storing or sending it, at 100 ms half of that.
-  A mail of 25 MB then takes about 3 and 7 seconds. This keeps slow connections of one
+  At 50 ms a mail of 25 MB takes about 3 and 7 seconds. This keeps slow connections of one
   user from filling the memory of `edge-dovecot`, which would end everybody's connections.
 - **The host must allow these buffers.** `docker-compose.yml` sets `net.ipv4.tcp_rmem` and
   `net.ipv4.tcp_wmem` for `edge-dovecot` and `edge-postfix`, only inside their containers.
