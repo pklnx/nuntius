@@ -61,6 +61,10 @@ const (
 // answer reads the answer to the question q: the code, then every address.
 func answer(m, q []byte) (string, error) {
 	bad := errors.New("unreadable answer")
+	// Unbound refuses a client that is not in its list with the header alone.
+	if len(m) == 12 && bytes.Equal(m[:2], q[:2]) && m[2]&0x80 != 0 && m[3]&15 == 5 && bytes.Equal(m[4:], make([]byte, 8)) {
+		return "REFUSED", nil
+	}
 	if len(m) < len(q) || !bytes.Equal(m[:2], q[:2]) || m[2]&0x80 == 0 || !bytes.Equal(m[12:len(q)], q[12:]) {
 		return "", bad
 	}
