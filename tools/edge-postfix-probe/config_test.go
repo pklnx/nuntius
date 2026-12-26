@@ -78,10 +78,16 @@ func TestReceivingSettings(t *testing.T) {
 	lmtp := regexp.MustCompile(`(?m)^lmtp +unix .*\n(?:  -o .*\n)+`).FindString(master)
 	submissions := regexp.MustCompile(`(?m)^submissions +inet .*\n(?:  -o .*\n)+`).FindString(master)
 	submission := regexp.MustCompile(`(?m)^submission +inet .*\n(?:  -o .*\n)+`).FindString(master)
+	const session = "check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session"
 	for _, c := range []struct{ in, text, line string }{
-		// The second lock behind the refusal at RCPT, which TestSubmission shows.
-		{"submissions inet", submissions, "  -o smtpd_data_restrictions=permit_sasl_authenticated,reject"},
-		{"submission inet", submission, "  -o smtpd_data_restrictions=permit_sasl_authenticated,reject"},
+		// The last two words at DATA are the second lock behind the refusal at RCPT,
+		// which TestSubmission shows. TestSessions shows what session does.
+		{"submissions inet", submissions, "  -o smtpd_sender_restrictions=" + session + ",reject_sender_login_mismatch"},
+		{"submission inet", submission, "  -o smtpd_sender_restrictions=" + session + ",reject_sender_login_mismatch"},
+		{"submissions inet", submissions, "  -o smtpd_data_restrictions=" + session + ",permit_sasl_authenticated,reject"},
+		{"submission inet", submission, "  -o smtpd_data_restrictions=" + session + ",permit_sasl_authenticated,reject"},
+		{"submissions inet", submissions, "  -o smtpd_end_of_data_restrictions=" + session},
+		{"submission inet", submission, "  -o smtpd_end_of_data_restrictions=" + session},
 		// The smtpd_tls_mandatory_* settings below count only with these.
 		{"submissions inet", submissions, "  -o smtpd_tls_security_level=encrypt"},
 		{"submission inet", submission, "  -o smtpd_tls_security_level=encrypt"},

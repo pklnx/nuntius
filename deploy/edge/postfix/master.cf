@@ -42,6 +42,15 @@ smtp       inet        n       -       n      -      40      smtpd
 # About `postmaster` it does not ask (main.cf, smtpd_command_filter), so
 # smtpd_data_restrictions refuses the text of every mail.
 #
+# smtp_session: a session ends when its mailbox is locked or gets a new password.
+# The name that nuntius-edge gives at the login depends on the password, and
+# check_sasl_access asks whether it is still current: 421 if not, 451 if nobody
+# can tell. It asks at each recipient, before the text and at the end of the text,
+# because a mail can take hours to arrive. It must stand before
+# reject_sender_login_mismatch: that knows only current names and would refuse the
+# own address for good (553). Not with proxy: because proxymap serves only
+# tables that main.cf names.
+#
 # smtpd_tls_security_level: 465 has TLS from the first byte anyway; with encrypt
 # the settings smtpd_tls_mandatory_* count for it as they do for 587.
 #
@@ -55,9 +64,10 @@ submissions inet       n       -       n      -      15      smtpd
   -o smtpd_tls_security_level=encrypt
   -o smtpd_sasl_auth_enable=yes
   -o smtpd_client_auth_rate_limit=30
-  -o smtpd_sender_restrictions=reject_sender_login_mismatch
+  -o smtpd_sender_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,reject_sender_login_mismatch
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
-  -o smtpd_data_restrictions=permit_sasl_authenticated,reject
+  -o smtpd_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,permit_sasl_authenticated,reject
+  -o smtpd_end_of_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session
 submission inet        n       -       n      -      15      smtpd
   -o syslog_name=postfix/submission
   -o max_use=1
@@ -65,9 +75,10 @@ submission inet        n       -       n      -      15      smtpd
   -o smtpd_tls_security_level=encrypt
   -o smtpd_sasl_auth_enable=yes
   -o smtpd_client_auth_rate_limit=30
-  -o smtpd_sender_restrictions=reject_sender_login_mismatch
+  -o smtpd_sender_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,reject_sender_login_mismatch
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
-  -o smtpd_data_restrictions=permit_sasl_authenticated,reject
+  -o smtpd_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,permit_sasl_authenticated,reject
+  -o smtpd_end_of_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session
 
 # The only way out: LMTP to edge Dovecot. At most 8 at once, because edge
 # Dovecot has 12 LMTP processes, of which the agent and the health check need one
