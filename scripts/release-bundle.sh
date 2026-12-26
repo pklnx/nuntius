@@ -218,6 +218,8 @@ First start:
   install -m 600 .env.example .env    # only you can read it; fill it in
                                       # (NUNTIUS_SERVER_NAME, edge addresses,
                                       # NUNTIUS_POSTGRES_PASSWORD)
+  # Check that its networks are free on this host, and load the firewall files:
+  # https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#load-the-firewall-file
   docker compose pull
   ./nuntius migrate
   docker compose up -d --no-build
@@ -239,13 +241,23 @@ Move both files away from this server, each to another place.
 Then get the certificate. Without one no mail program can log in:
 https://github.com/pklnx/nuntius/blob/v$version/docs/operations/tls.md
 
-Upgrade: back up first, then extract the newer nuntius-X.Y.Z.tar.gz in
-the directory above this one, so that it replaces these files and keeps
-.env and the volumes:
+Upgrade: back up first. From 0.2.0 also do these two, which
+https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#update-from-020
+explains:
+  - with the role filter, check that network 10 and the bridge name
+    nuntius-filter are free on this host. If not, stop: "up" could cut off
+    another network of the host;
+  - find your own changes in the firewall file of the edge, before you
+    extract:  diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft
+Then extract the newer nuntius-X.Y.Z.tar.gz in the directory above this one,
+so that it replaces these files and keeps .env and the volumes:
   chmod 600 .env                  # it holds the password of the database
   docker compose pull
-  docker compose down             # only from a version without deploy/edge/egress.nft:
-                                  # "up" alone would fail and leave mail down
+  # Put the firewall files in place and load them, before "up", as the page
+  # above says: deploy/edge/egress.nft (the old one lets no mail out) and,
+  # with the role filter, deploy/filter/egress.nft.
+  docker compose down             # only from a version before 0.2.0: "up"
+                                  # alone would fail and leave mail down
   ./nuntius migrate
   docker compose up -d --no-build
 
