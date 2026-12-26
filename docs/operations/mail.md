@@ -235,7 +235,27 @@ The log of `edge-postfix` (`authentication failed`) and of `edge-dovecot` names 
 and the account of a failed login. `not-an-address` means that the user name was no plain
 mail address.
 
+In the log of `edge-postfix` the account of a login that worked has eight characters in
+front: `sasl_username=1a2b3c4d/name@example.org`. So search for `/name@example.org` to
+find these, and for `sasl_username=name@example.org` to find refused logins. The
+characters change with the password and when `nuntius-edge` starts again. They say
+nothing about the password.
+
 One address may try 30 SMTP logins a minute on each of the ports 465 and 587. One address (for IPv6 one /64) also gets at most 6 of the 10 places for password checks, so when all mail programs of an office behind one address connect at once, for example after an outage, they may need several tries, which takes up to a few minutes. The programs get a temporary error meanwhile, not "wrong password". The number of connections from one address is limited only if you [load the firewall file](#load-the-firewall-file): without it, somebody who opens very many to 993 or 995 can keep all others from logging in while it lasts. There are no bans yet; they come with 0.3.0.
+
+### When you disable a mailbox or change a password
+
+Connections for sending that are already open end too, as soon as the change has reached the
+edge, usually within seconds:
+
+- The next recipient, the next mail and also a mail whose text is still being sent get
+  `421 … Please log in again`, and the connection closes. An idle connection can stay open
+  for some minutes, but nobody can send with it.
+- Mail that the server had already accepted is still delivered.
+- After a new password the mail program connects again and asks for it.
+- **When `nuntius-edge` starts again**, for example with an update, all open connections for
+  sending get the same `421` once. The passwords stay valid: the mail program connects
+  again, or shows an error, and then sending again works.
 
 ### Known limits
 
@@ -244,9 +264,6 @@ One address may try 30 SMTP logins a minute on each of the ports 465 and 587. On
 - **Until 0.3.0 nothing checks whether mail from outside is genuine if it names one of your
   own addresses as its sender.** Anybody can write to your users as one of their colleagues.
   Tell them not to trust the sender alone.
-- An SMTP connection that is already open is not ended when you change a password or
-  disable a mailbox ([#136](https://github.com/pklnx/nuntius/issues/136), planned for 0.3.0).
-  `docker compose restart edge-postfix` ends all of them and loses no mail.
 - A broken program that sends its login without waiting for the answer to `EHLO` is
   refused with `554`, and the log of `edge-postfix` then holds the start of what it sent,
   the password included. Usual mail programs wait. Look for

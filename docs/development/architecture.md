@@ -626,6 +626,12 @@ the settings.
 - **Only own sender addresses** (`reject_sender_login_mismatch`), checked at the
   envelope. A recipient at another server gets `450` until 0.3.0, so the mail
   program keeps the mail and shows the error.
+- **An open session ends when its mailbox is locked or gets a new password**
+  (pklnx/nuntius#136). Postfix knows a session only by its login name, so
+  `nuntius-edge` gives it a name that depends on the password. Postfix asks whether the
+  name is still current at each recipient, before the text and at the end of the text; if
+  not, the answer is `421` ([edge service](edge-service.md#smtp-logins)). It works as
+  soon as the edge has the new data, as for IMAP.
 - **Sessions per user.** Dovecot's limit counts a session only after it has let it in:
   of 60 logins at the same moment 29 passed a limit of 20 (measured).
   `nuntius-edge` therefore gives each user 20 places for IMAP and 5 for POP3, before
