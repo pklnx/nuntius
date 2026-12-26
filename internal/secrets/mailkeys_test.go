@@ -324,6 +324,10 @@ func TestOpenMailKey(t *testing.T) {
 			t.Errorf("%s opens as a mail key", r.Name)
 		}
 	}
+	// A secret with the form of an SRS key under another name.
+	if _, err := kr.OpenMailKey(kr.sealer.mailRow("other", 1, nil, keys[0])); err == nil {
+		t.Error("a secret named other opens as a mail key")
+	}
 }
 
 // loseKEK removes the KEK file and restores it from export.

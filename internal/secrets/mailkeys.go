@@ -71,7 +71,7 @@ func RotateSRSKey(ctx context.Context, st *store.Store, c Config, force bool, no
 }
 
 // WithSRSKey calls change with a function that seals a fresh SRS key as version
-// 1. store.CreateAlias and store.UpdateAlias use it if their first outside
+// 1. store.AddAlias and store.UpdateAlias use it if their first outside
 // target needs the key, in their own transaction. The bootstrap lock is held
 // until change returns.
 func WithSRSKey(ctx context.Context, st *store.Store, c Config, change func(seal store.SealSRSKey) error) error {

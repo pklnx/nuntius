@@ -233,8 +233,8 @@ func hasKey(text string, der []byte) bool {
 // edges have theirs.
 func TestSendingDataReachesFilterAndEdge(t *testing.T) {
 	f := newSendingFixture(t)
-	// PostgreSQL writes these two in another way than netip.
-	f.exec("UPDATE server_desired_config SET filter_gate_ipv6 = '2001:db8:0:0:1:0:0:1' WHERE server_id = $1", f.ids["mail-one"])
+	// PostgreSQL writes this address in another way than netip.
+	f.exec("UPDATE server_desired_config SET filter_gate_ipv6 = '::192.0.2.7' WHERE server_id = $1", f.ids["mail-one"])
 	f.exec("UPDATE desired_state_head SET data_revision = data_revision + 1")
 	pub := f.publish()
 	p, _ := f.filter(pub)
@@ -262,7 +262,7 @@ func TestSendingDataReachesFilterAndEdge(t *testing.T) {
 	}
 
 	e := f.edge(pub, "mail-two")
-	ip4, ip6, seven := "10.20.0.12", "2001:db8::1:0:0:1", 7
+	ip4, ip6, seven := "10.20.0.12", "::c000:207", 7
 	alias := map[string]int64{}
 	for _, a := range e.Aliases {
 		alias[*a.LocalPart] = a.ID
