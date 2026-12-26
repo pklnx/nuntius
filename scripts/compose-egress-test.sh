@@ -1,16 +1,17 @@
 #!/bin/bash
-# Sourced by compose-test.sh: control's way out in the template
-# (pklnx/nuntius#102), test 26; proofs 1 and 2 of the plan of
-# pklnx/nuntius#6. Needs compose-test.sh's config, project, container, helper,
+# Sourced by compose-test.sh: the ways out of the template, control's
+# (pklnx/nuntius#102; proofs 1 and 2 of the plan of pklnx/nuntius#6) and those of
+# the edge and the filter (pklnx/nuntius#158), test 26. Needs compose-test.sh's config, project, container, helper,
 # helper_image, tcp_open, expected_services, pass and fail. Nothing here
 # contacts the ACME issuer or a name server.
 #
-# 26  on control-egress are exactly nuntius and control-unbound, and nothing of
-#     theirs listens there (test 8). A listener on the host's own edge
-#     addresses is reachable from these two, over IPv4 and IPv6, and from no
-#     other container but those of edge-public (edge-dovecot among them:
-#     pklnx/nuntius#133), which deploy/edge/egress.nft closes. The bridges of both
-#     networks have their fixed names, no container of edge-public has Docker ask the
+# 26  on control-egress are exactly nuntius and control-unbound, on filter-egress
+#     only filter-unbound, and nothing of theirs listens there (test 8); on
+#     edge-public are Postfix, Dovecot, the ACME responder and edge-unbound. A
+#     listener on the host's own edge addresses is reachable from these, over IPv4
+#     and IPv6, and from no other container. The bridges of the three
+#     networks have their fixed names, Postfix and edge-unbound their fixed MAC
+#     addresses, no container on edge-public or filter-egress has Docker ask the
 #     host's name servers, which no firewall file would see, and the names and addresses in the two
 #     firewall files are the template's: what the files then block is shown by
 #     scripts/egress-firewall-test.sh, never on this host.
@@ -18,16 +19,30 @@
 #     (scripts/acme-test.sh tests its answers). No service has a mount
 #     under /etc/ssl, so the image's CA file counts. ACME is off until an
 #     operator configures it: there is no profile, and control-unbound has not
-#     asked any server.
+#     asked any server. edge-unbound and filter-unbound run the shipped
+#     configuration (scripts/resolver-test.sh tests its answers), and at the end of
+#     the whole run neither has asked any server: rspamd tries all the time, but
+#     is not in the filter's list (resolvers_silent).
 
 egress_checks() {
-	local c s got want net bridge a port pid listener line reached=() ok
-	echo "---- test 26: control's way out"
-	net=$(jq -r '.networks["control-egress"].name' <<<"$config")
+	local c s n got want net bridge a port pid listener line members reached=() ok
+	echo "---- test 26: the ways out of control, the edge and the filter"
+	while read -r n members; do
+		net=$(jq -r --arg n "$n" '.networks[$n].name' <<<"$config")
+		got=$(docker network inspect "$net" | jq -r '.[0].Containers[].Name' | sort | xargs)
+		want=$(for s in $members; do docker inspect -f '{{.Name}}' "$(container "$s")"; done | tr -d / | sort | xargs)
+		[ "$got" = "$want" ] && pass "test 26: on $n are only $got" || fail "test 26: on $n are [$got], want [$want]"
+	done <<-'EOF'
+		control-egress nuntius control-unbound
+		edge-public edge-postfix edge-dovecot edge-acme edge-unbound
+		filter-egress filter-unbound
+	EOF
+	for s in edge-postfix:02:6e:75:6e:03:10 edge-unbound:02:6e:75:6e:03:53; do
+		want=${s#*:} s=${s%%:*}
+		got=$(docker inspect "$(container "$s")" | jq -r --arg n "$(jq -r '.networks["edge-public"].name' <<<"$config")" '.[0].NetworkSettings.Networks[$n].MacAddress')
+		[ "$got" = "$want" ] && pass "test 26: $s has its fixed MAC address on edge-public" || fail "test 26: $s has the MAC address [$got] on edge-public, want $want"
+	done
 	bridge=$(jq -r '.networks["control-egress"].driver_opts["com.docker.network.bridge.name"]' <<<"$config")
-	got=$(docker network inspect "$net" | jq -r '.[0].Containers[].Name' | sort | xargs)
-	want=$(for s in nuntius control-unbound; do docker inspect -f '{{.Name}}' "$(container "$s")"; done | tr -d / | sort | xargs)
-	[ "$got" = "$want" ] && pass "test 26: on control-egress are only $got" || fail "test 26: on control-egress are [$got], want [$want]"
 
 	# The definitions of the firewall file, against the template.
 	got=$(sed -n 's/^define \([a-z0-9_]*\) = "\{0,1\}\([^"]*\)"\{0,1\}$/\1 \2/p' deploy/control/egress.nft)
@@ -41,7 +56,7 @@ egress_checks() {
 	want="edge_bridge = \"$bridge\""
 	[ "$got" = "$want" ] && pass "test 26: the edge's egress.nft names the template's bridge" ||
 		fail "test 26: the edge's egress.nft defines [$(xargs <<<"$got")], the template has [$want]"
-	for s in control-egress edge-public; do
+	for s in control-egress edge-public filter-egress; do
 		bridge=$(jq -r --arg n "$s" '.networks[$n].driver_opts["com.docker.network.bridge.name"]' <<<"$config")
 		got=$(ip -o addr show dev "$bridge" 2>&1 || true)
 		want=$(jq -r --arg n "$s" '.networks[$n].ipam.config[0].subnet | sub("0/24$"; "1/24")' <<<"$config")
@@ -76,8 +91,8 @@ signal.pause()' "$EDGE_IPV4" "$EDGE_IPV6" >"$listener/port" &
 			[ "$line" = "$s" ] || reached+=("$line")
 		done
 		got=$(printf '%s\n' "${reached[@]}" | sort)
-		want=$(printf "%s $EDGE_IPV4 $EDGE_IPV6\n" nuntius control-unbound edge-postfix edge-dovecot edge-acme | sort)
-		[ "$got" = "$want" ] && pass "test 26: only nuntius, control-unbound and the containers of edge-public have a way out of their networks" ||
+		want=$(printf "%s $EDGE_IPV4 $EDGE_IPV6\n" nuntius control-unbound edge-postfix edge-dovecot edge-acme edge-unbound filter-unbound | sort)
+		[ "$got" = "$want" ] && pass "test 26: only nuntius, the resolvers and the containers of edge-public have a way out of their networks" ||
 			fail "test 26: a listener on the host is reached by [$(paste -sd ';' - <<<"$got")], want [$(paste -sd ';' - <<<"$want")]"
 	else
 		fail "test 26: no listener on $EDGE_IPV4 and $EDGE_IPV6"
@@ -96,13 +111,28 @@ signal.pause()' "$EDGE_IPV4" "$EDGE_IPV6" >"$listener/port" &
 		got=$(docker inspect "$(container "$s")" | jq -r '.[0].HostConfig.Dns // [] | join(" ")')
 		[ "$got" = "$want" ] && pass "test 26: $s asks no resolver of the host" || fail "test 26: the resolver of $s is [$got], want $want"
 	done
-	# The same for every service on edge-public, also one that comes later.
-	want=$(jq -r '.services["edge-unbound"].networks["edge-private"].ipv4_address' <<<"$config")
-	line=$(jq -r '.services | to_entries[] | select(.value.networks | objects | has("edge-public")) | .key' <<<"$config")
-	[ "$(wc -w <<<"$line")" -ge 3 ] || fail "test 26: on edge-public are only [$(xargs <<<"$line")]"
-	for s in $line; do
-		got=$(docker inspect "$(container "$s")" | jq -r '.[0].HostConfig.Dns // [] | join(" ")')
-		[ "$got" = "$want" ] && pass "test 26: $s asks no resolver of the host" || fail "test 26: the resolver of $s is [$got], want $want"
+	# The same for every service on edge-public and filter-egress, also one that
+	# comes later.
+	for n in edge-public:edge filter-egress:filter; do
+		want=$(jq -r --arg r "${n#*:}" '.services[$r + "-unbound"].networks[$r + "-private"].ipv4_address' <<<"$config")
+		line=$(jq -r --arg n "${n%:*}" '.services | to_entries[] | select(.value.networks | objects | has($n)) | .key' <<<"$config")
+		[ -n "$line" ] || fail "test 26: nobody is on ${n%:*}"
+		for s in $line; do
+			got=$(docker inspect "$(container "$s")" | jq -r '.[0].HostConfig.Dns // [] | join(" ")')
+			[ "$got" = "$want" ] && pass "test 26: $s asks no resolver of the host" || fail "test 26: the resolver of $s is [$got], want $want"
+		done
+	done
+	for s in edge-unbound filter-unbound; do
+		c=$(container "$s")
+		ok=true
+		docker exec "$c" cat /etc/nuntius/resolver.conf | cmp -s - deploy/resolver/unbound.conf || ok=false
+		got=$(docker exec "$c" unbound-control get_option module-config 2>&1 || true)
+		line=$(docker exec "$c" unbound-control list_local_zones 2>&1 | grep '^\. ' || true)
+		if $ok && [ "$got" = "validator iterator" ] && [ "$line" = ". transparent" ]; then
+			pass "test 26: $s validates and knows every name"
+		else
+			fail "test 26: $s: shipped configuration $ok, modules [$got], zones [$line]"
+		fi
 	done
 	c=$(container control-unbound)
 	ok=true
@@ -126,4 +156,18 @@ signal.pause()' "$EDGE_IPV4" "$EDGE_IPV6" >"$listener/port" &
 	else
 		fail "test 26: ACME without an operator's step: tls status [$(tr '\n' ' ' <<<"$got" | cut -c1-300)], servers asked [$(tr '\n' ' ' <<<"$line" | cut -c1-300)]"
 	fi
+}
+
+# resolvers_silent: the last part of test 26, for the end of the whole run.
+# scripts/resolver-test.sh shows that dump_infra names a server after a question.
+resolvers_silent() {
+	local s got
+	echo "---- test 26: the resolvers of the edge and the filter have asked nobody"
+	for s in edge-unbound filter-unbound; do
+		if got=$(docker exec "$(container "$s")" unbound-control dump_infra 2>&1) && [ -z "$got" ]; then
+			pass "test 26: $s has asked no server in the whole run"
+		else
+			fail "test 26: $s has asked [$(tr '\n' ' ' <<<"$got" | cut -c1-300)]"
+		fi
+	done
 }

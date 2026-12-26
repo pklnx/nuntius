@@ -34,19 +34,21 @@
 #   and is read-only (pklnx/nuntius#49).
 #
 # Networks: one internal network per role (<role>-private), plus
-# filter-olefy, an internal network for rspamd and olefy only, and the two
-# networks with a way out: edge-public, whose three services publish the only
+# filter-olefy, an internal network for rspamd and olefy only, and the three
+# networks with a way out: edge-public, where three services publish the only
 # ports (Postfix 25, 465 and 587, edge Dovecot 993 and 995, the ACME
-# responder 443); and control-egress, where nuntius gets the mail
-# certificate, with nothing published and no listener
-# (docs/operations/tls.md). The internal networks use the gateway mode
+# responder 443) and edge-unbound asks name servers; control-egress, where
+# nuntius gets the mail certificate (docs/operations/tls.md); and
+# filter-egress, where filter-unbound asks name servers. On the last two
+# nothing is published and nothing listens. The internal networks use the gateway mode
 # isolated: their bridge has no address on the host, so host processes
 # cannot reach memcached, olefy, clamd or rspamd, which have no
 # authentication, and no container reaches a host service through the
 # bridge (#61). Network 8 (mesh) is internal, isolated and gates-only;
-# the gates carry authenticated inter-role traffic. Every unbound refuses everything but its health
-# zone, so nothing resolves names outside the host; control's knows one more
-# name, the ACME issuer's. nuntius-edge has no
+# the gates carry authenticated inter-role traffic. Each unbound answers only its
+# own role: control's knows one name, the ACME issuer's; the edge's and the
+# filter's know every name (deploy/resolver/unbound.conf), but the edge's answers
+# only Postfix and the filter's nobody yet. nuntius-edge has no
 # network at all (network_mode: none): it is reached only over its private
 # sockets in the volumes edge-auth-http, edge-socketmaps and edge-status.
 #
@@ -443,6 +445,10 @@ services:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.2.10
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:2::10
       edge-public:
+        # Fixed, the same in every installation: the edge's firewall file knows
+        # Postfix and edge-unbound by it. Over IPv6 another container could send
+        # with their addresses, but none can change its MAC address.
+        mac_address: 02:6e:75:6e:03:10
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.3.10
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::10
 
@@ -655,10 +661,20 @@ services:
     configs:
       - source: edge-unbound
         target: /etc/nuntius/unbound.conf
+      - source: resolver-unbound
+        target: /etc/nuntius/resolver.conf
+    # Itself, as in control-unbound.
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.2.53"]
     networks:
       edge-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.2.53
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:2::53
+      # The way to the name servers; it answers on edge-private only.
+      edge-public:
+        # As in edge-postfix.
+        mac_address: 02:6e:75:6e:03:53
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.3.53
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::53
 
   # ---- store (network 4: store-private) ----
 
@@ -710,7 +726,7 @@ services:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.4.10
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:4::10
 
-  # ---- filter (networks 5: filter-private, 7: filter-olefy) ----
+  # ---- filter (networks 5: filter-private, 7: filter-olefy, 10: filter-egress) ----
 
   filter-rspamd:
     <<: *service
@@ -824,10 +840,18 @@ services:
     configs:
       - source: filter-unbound
         target: /etc/nuntius/unbound.conf
+      - source: resolver-unbound
+        target: /etc/nuntius/resolver.conf
+    # Itself, as in control-unbound.
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.5.53"]
     networks:
       filter-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.53
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:5::53
+      # The way to the name servers; it answers on filter-private only.
+      filter-egress:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.10.53
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:10::53
 
   # ---- groupware (network 6: groupware-private) ----
 
@@ -998,12 +1022,12 @@ networks:
       config:
         - subnet: ${NUNTIUS_SUBNET4:-172.29}.9.0/24
         - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:9::/64
-  # The edge's published ports, and from 0.3.0 its way out. Outbound mail leaves
-  # from the edge addresses (SNAT to EDGE_IPV4/EDGE_IPV6, which PTR and SPF
-  # name), and IPv6 clients are DNATed, so Postfix sees their address
-  # (architecture section 7). The fixed bridge name is for
-  # deploy/edge/egress.nft: until 0.3.0 no container here opens a connection, and
-  # only that file can stop one that is taken over.
+  # The edge's published ports and its way out: edge-unbound asks name servers,
+  # and outbound mail (later in 0.3.0) leaves from the edge addresses (SNAT to
+  # EDGE_IPV4/EDGE_IPV6, which PTR and SPF name). IPv6 clients are DNATed, so
+  # Postfix sees their address (architecture section 7). The fixed bridge name is
+  # for deploy/edge/egress.nft: only that file can stop a container here that is
+  # taken over.
   edge-public:
     enable_ipv6: true
     driver_opts:
@@ -1014,6 +1038,16 @@ networks:
       config:
         - subnet: ${NUNTIUS_SUBNET4:-172.29}.3.0/24
         - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::/64
+  # The filter's way out, for filter-unbound only, as control-egress: the fixed
+  # bridge name is for a firewall file on the host.
+  filter-egress:
+    enable_ipv6: true
+    driver_opts:
+      com.docker.network.bridge.name: ${NUNTIUS_FILTER_BRIDGE:-nuntius-filter}
+    ipam:
+      config:
+        - subnet: ${NUNTIUS_SUBNET4:-172.29}.10.0/24
+        - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:10::/64
   store-private:
     internal: true
     enable_ipv6: true
@@ -1106,8 +1140,9 @@ volumes:
   sogo-spool:
 
 configs:
-  # Unbound: the image's configuration (no recursion, the health zone)
-  # plus the container's address. Unbound reads no environment.
+  # Unbound: the image's configuration (no recursion, the health zone), what
+  # opens names, and the container's address, in this order: a later line wins.
+  # Unbound reads no environment. Whom access-control does not name gets REFUSED.
   control-unbound:
     content: |
       include: "/etc/unbound/unbound.conf"
@@ -1117,18 +1152,30 @@ configs:
         access-control: ${NUNTIUS_SUBNET4:-172.29}.1.0/24 allow
   control-unbound-issuer:
     file: ./deploy/control/unbound.conf
+  resolver-unbound:
+    file: ./deploy/resolver/unbound.conf
   edge-unbound:
     content: |
       include: "/etc/unbound/unbound.conf"
+      include: "/etc/nuntius/resolver.conf"
       server:
+        # IPv4 only. Over IPv6 another container could ask with Postfix's
+        # address, and the list below would let it in.
         interface: ${NUNTIUS_SUBNET4:-172.29}.2.53
-        access-control: ${NUNTIUS_SUBNET4:-172.29}.2.0/24 allow
+        # Postfix alone. A taken-over edge Dovecot could send the edge's key for
+        # the stores out inside questions, past every firewall file.
+        access-control: ${NUNTIUS_SUBNET4:-172.29}.2.10/32 allow
   filter-unbound:
     content: |
       include: "/etc/unbound/unbound.conf"
+      include: "/etc/nuntius/resolver.conf"
       server:
+        # IPv4 only, as in edge-unbound.
         interface: ${NUNTIUS_SUBNET4:-172.29}.5.53
-        access-control: ${NUNTIUS_SUBNET4:-172.29}.5.0/24 allow
+        # Nobody may ask yet: rspamd would ask its vendor and list providers at
+        # once. pklnx/nuntius#160 switches these off and then adds rspamd,
+        # `access-control: ${NUNTIUS_SUBNET4:-172.29}.5.10/32 allow`. freshclam
+        # (pklnx/nuntius#165) gets .5.12 here and .10.12 on filter-egress.
 
   # Postfix reads no environment and has no include, so main.cf is here
   # whole. It replaces the image's, whose inet_interfaces is loopback-only
