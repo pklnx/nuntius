@@ -470,7 +470,7 @@ It is not Dovecot, because Postfix 3.10 answers `535` to every `FAIL`, also with
 
 | Verdict | Answer | What the mail program gets |
 |---|---|---|
-| `ok` | `OK` with the canonical user, nothing else | `235` |
+| `ok` | `OK` with the session's name (below), nothing else | `235` |
 | `auth_failed` | `FAIL` with a name for the log, after 2 s | `535 5.7.8` |
 | `tempfail`, or no answer within 4 s | the connection is closed | `454 4.7.0` |
 
@@ -479,6 +479,24 @@ client's address. The service sends it only if it is a plain mailbox address, in
 and at most 254 bytes; everything else is `not-an-address`. So a client cannot forge a line
 or a field, and a password typed into the user field is logged only if it looks like an
 address.
+
+**The session's name** is `<8 hex characters>/<canonical user>`, for example
+`a1b2c3d4/name@example.org` (`internal/edge/smtpname.go`, pklnx/nuntius#136). Postfix
+keeps it for the whole session. The characters are the first 4 bytes of an HMAC-SHA256
+over the user, a zero byte and the stored password hash. So the name changes with the
+password, and Postfix can ask with each mail whether it is still current (the map
+`smtp_session`, below).
+
+- The key is random, new for each process, and never leaves it. So the prefix, which
+  stands in Postfix's log and in its answers to the client, cannot be used to test
+  guesses at the password. After a restart of the service every session ends once.
+- The name comes from the hash that was checked at this login. A hash that is read
+  afterwards could already be that of a new password, and the session of the old one would
+  live on.
+- No address holds a slash, so the name can be read in one way only. Whoever gets
+  the login name from Postfix must cut everything up to the first slash.
+- The auth socket answers without the prefix, for `smtp` too: `nuntius.lua` accepts
+  only the canonical user.
 
 At most 64 connections, 4 verifications at once and 4096 bytes per line. If the
 service is not running at all, `smtpd` cannot start: the connection closes, and Postfix
@@ -512,7 +530,8 @@ CR, LF or NUL in the key) gets `TEMP unavailable`.
 | `domains` | canonical and alias domains, also inactive ones | `1` |
 | `mailboxes` | complete recipient resolution | `1` |
 | `aliases` | a required complete rewrite only, never a bare `@domain` | comma-separated canonical recipients |
-| `sender_logins` | canonical SMTP identities owning the sender | comma-separated canonical logins |
+| `sender_logins` | canonical SMTP identities owning the sender | comma-separated current session names ("SMTP logins") |
+| `smtp_session` | the login name of an SMTP session (`BeginAuth`) | `DUNNO` if it is current, otherwise `421 4.7.0 Please log in again` |
 
 Replies are `OK <value>`, `NOTFOUND` or `TEMP unavailable`. A temporary
 result is never turned into `NOTFOUND` or `PERM`; Postfix defers it (451).
@@ -520,6 +539,27 @@ A reply is at most 64 KiB including its prefix; a longer complete result is
 `TEMP`, never truncated. There are at most 128 accepted connections, held
 before accept so idle clients cannot allocate more; read and write
 deadlines are two seconds per request.
+
+**`smtp_session`** ends SMTP sessions. Postfix asks with `check_sasl_access` on the ports
+465 and 587 at each recipient, before the text and at the end of the text (`master.cf`).
+So a session whose mailbox was locked, deleted or got a new password cannot finish a
+mail either whose text is on its way.
+
+| The name | Answer | What Postfix does |
+|---|---|---|
+| current | `OK DUNNO` | asks the next restriction |
+| another prefix or none; mailbox locked, deleted or without SMTP; domain inactive | `OK 421 4.7.0 Please log in again` | sends the `421` and closes the connection |
+| no data, data past the store deadline, a store without a route | `TEMP unavailable` | `451`, the session stays |
+
+It never answers `NOTFOUND`, because the session would then go on. The check stands before
+`reject_sender_login_mismatch`: `sender_logins` knows only current names, so for an ended
+session that rule would refuse the own address with `553`, for good. Postfix asks
+this map directly and not over `proxymap`, which serves only tables that `main.cf`
+names. That needs at most 30 more of the 128 connections.
+
+**`sender_logins` with several owners.** An owner without a current name is left out, and
+the others can still use the address. If none is left, the answer is `TEMP` when one of
+them is missing only for now (its store has no route), otherwise `NOTFOUND`.
 
 **Store deadline.** Before the first load, and from the store deadline on
 (`CRL.NextUpdate - 24h` or the anchor's end, whichever is earlier), every
@@ -1014,12 +1054,12 @@ with every refusal code and its admission bounds, the closed auth request
 contract, canonical logins and protocol scoping, route validation per
 field, crypto admission (queue, timeout, memory release after a
 disconnect), concurrent logins of one user, the counters and the close
-order. Tests wait for signals or a fake clock, never for time.
+order, and the names of SMTP sessions with the map `smtp_session`. Tests wait for signals or a fake clock, never for time.
 
 `scripts/edge-postfix-test.sh` runs real Postfix against the real service
 (`nuntius edge` built from the checkout, inside the verified Nuntius
 image) with synthetic signed replicas, `network=none` containers and no
-`DATA`. It checks `postmap` for all four maps and unauthenticated `RCPT`
+`DATA`. It checks `postmap` for all maps and unauthenticated `RCPT`
 and relay replies through: no identity or replica (every map `TEMP`,
 every recipient 451, health 503, status `waiting`); generation 1 (the
 recipient semantics above); an alias with an unroutable target (451 as a
@@ -1051,6 +1091,13 @@ data, no certificate, the sender table, nothing without TLS and a login, wrong
 passwords, the login rate, a new certificate (also for connections that were open
 before), a stopped `nuntius-edge`, and all 70 connections with TLS.
 
+`TestSessions` keeps sessions open on both ports, each at another step of a mail (the next
+mail with the own, the empty and a foreign sender, the next recipient, `DATA`, `BDAT`, the
+end of the text, the last part with `BDAT`, a whole mail in one packet). Then the mailbox is
+locked or gets a new password, or `nuntius-edge` starts again: every session gets `421` and
+nothing is delivered. While `nuntius-edge` is stopped each gets `451` and stays, and after
+new data without a change for the mailbox each goes on.
+
 `TestPostfixIntegration` still uses `nuntius-dovecot` as Postfix's SASL server, over
 the service's auth socket and the shipped `nuntius.lua`. The template does not do this;
 the test keeps the verdicts for `smtp` through the Lua passdb covered. It checks
@@ -1058,11 +1105,10 @@ on a submission-style port: SMTP SASL (`235`; `535 5.7.8` for alias,
 alias-domain, catch-all-only, disabled, inactive-domain, SMTP-off, unknown
 and wrong-password logins; without the service, its replica or past the
 store deadline Dovecot's `code=temp_fail` and Postfix's `535` without a
-reason), sender ownership (own address, alias-domain form and
-send-as `250`; an alias, an unlisted name and a mailbox of another group
-`553 5.7.1`), the null sender (no relay without authentication), and an
-authenticated external recipient, deferred with `450` for the canonical and
-the null sender (there is no outbound delivery yet).
+reason), no relay without authentication, and an external recipient of an
+authenticated client with the null sender, deferred with `450`. Sender ownership is part of
+`TestSubmission`: through Dovecot a login has no session name, and `sender_logins` returns
+only those.
 
 `scripts/edge-test.sh` runs `nuntius-dovecot` with the shipped Lua against
 a fake peer (`TestDovecotAdapter`, `TestDovecotAdapterWithoutService`: every

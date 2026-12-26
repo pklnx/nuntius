@@ -568,7 +568,7 @@ func TestRunWaitingWithoutDatabaseAndConfiguration(t *testing.T) {
 		t.Fatal("missing replica did not fail health safely")
 	}
 	c := dialMap(t, cfg.MapSocket)
-	for _, q := range []string{"domains example.test", "mailboxes one@example.test", "aliases one@example.test", "sender_logins one@example.test"} {
+	for _, q := range []string{"domains example.test", "mailboxes one@example.test", "aliases one@example.test", "sender_logins one@example.test", "smtp_session one@example.test"} {
 		if got := mapRequest(t, c, q); got != "TEMP unavailable" {
 			t.Fatalf("missing replica map %q was not temporary: %q", q, got)
 		}

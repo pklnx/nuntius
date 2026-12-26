@@ -38,6 +38,8 @@ type settings struct {
 	listen, target                             string
 	generation                                 uint64
 	stale, partialRoute, postmaster, argon2id  bool
+	locked                                     bool
+	storedHash                                 string
 	count, sessions                            int
 	ca, serverName                             string
 	hold                                       time.Duration
@@ -54,6 +56,8 @@ func main() {
 	flag.BoolVar(&s.stale, "stale", false, "init-local: material already past its store deadline")
 	flag.BoolVar(&s.partialRoute, "partial-route", false, "init-local: an alias with an eligible but unroutable target")
 	flag.BoolVar(&s.postmaster, "postmaster", false, "init-local: the mailbox postmaster@other.test and the alias postmaster@example.test")
+	flag.BoolVar(&s.locked, "locked", false, "init-local: one@example.test is disabled")
+	flag.StringVar(&s.storedHash, "stored-hash", "", "init-local: the stored hash of another password for one@example.test (synthetic)")
 	flag.BoolVar(&s.argon2id, "argon2id", false, "init-local: production-cost Argon2id hashes instead of the cheap fixture hash")
 	flag.IntVar(&s.count, "count", 40, "imap-hold: connections; auth-flood: clients; sasl-flood: logins; mail-clients: users")
 	flag.IntVar(&s.sessions, "sessions", 4, "mail-clients: connections of each user")
@@ -286,6 +290,12 @@ func initLocal(s settings) error {
 	if s.postmaster {
 		p.Mailboxes = append(p.Mailboxes, edgereplica.Mailbox{ID: 11, DomainID: 3, LocalPart: "postmaster", StoreID: 1, PasswordHash: p.Mailboxes[0].PasswordHash, IMAP: true, POP3: true, SMTP: true, State: "active"})
 		p.Aliases = append(p.Aliases, edgereplica.Alias{ID: 7, DomainID: 1, LocalPart: pointer("postmaster"), Active: true, Targets: []int64{5}})
+	}
+	if s.locked {
+		p.Mailboxes[0].State = "disabled"
+	}
+	if s.storedHash != "" {
+		p.Mailboxes[0].PasswordHash = s.storedHash
 	}
 	stamp := now
 	if s.stale {

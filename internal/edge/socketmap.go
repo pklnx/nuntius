@@ -75,8 +75,9 @@ func (s *service) mapReply(data []byte) string {
 		r = l.Aliases(key)
 		value = strings.Join(r.Recipients, ",")
 	case "sender_logins":
-		r = l.SenderLogins(key)
-		value = strings.Join(r.Recipients, ",")
+		value, r.Status = s.senderLogins(l, key)
+	case "smtp_session":
+		value, r.Status = s.smtpSession(l, key)
 	default:
 		return mapTemp
 	}

@@ -7,6 +7,7 @@ package edge
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -125,13 +126,16 @@ type service struct {
 	sasl      chan struct{}
 	places    loginPlaces
 	verify    func(string, []byte) (bool, error)
+	nameKey   [32]byte // smtpName
 }
 
 func newService(clock edgereplica.Clock, gateIP string) *service {
 	if clock == nil {
 		clock = edgereplica.SystemClock{}
 	}
-	return &service{clock: clock, gateIP: gateIP, passwords: defaultPasswordAdmission(), requests: make(chan struct{}, maxAuthRequests), sasl: make(chan struct{}, maxSASLVerify), verify: password.Verify}
+	s := &service{clock: clock, gateIP: gateIP, passwords: defaultPasswordAdmission(), requests: make(chan struct{}, maxAuthRequests), sasl: make(chan struct{}, maxSASLVerify), verify: password.Verify}
+	_, _ = rand.Read(s.nameKey[:]) // never fails (crypto/rand)
+	return s
 }
 
 // Run starts private IPC while identity/publication is absent. Health, every

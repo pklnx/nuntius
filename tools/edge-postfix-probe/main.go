@@ -24,7 +24,7 @@ import (
 )
 
 // The fixture's two loopback ports (testdata/master.cf): 2526 inbound
-// without SASL, 2527 submission-style with Dovecot SASL and sender checks.
+// without SASL, 2527 submission-style with Dovecot SASL.
 const (
 	inbound    = "127.0.0.1:2526"
 	submission = "127.0.0.1:2527"
@@ -36,6 +36,7 @@ func main() {
 	count := flag.Int("n", 1, "connections of the mode hold")
 	wait := flag.Duration("wait", 10*time.Second, "longest wait for a greeting in the mode hold")
 	secure := flag.Bool("tls", false, "the mode hold: with TLS")
+	parallel := flag.Bool("parallel", false, "the mode talk: all sessions at once")
 	ca := flag.String("ca", "", "PEM certificates that the modes talk and hold trust")
 	flag.Parse()
 	var err error
@@ -47,7 +48,7 @@ func main() {
 	case "talk":
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
-		err = talk(ctx, *address, *ca, flag.Arg(0))
+		err = talk(ctx, *address, *ca, flag.Arg(0), *parallel)
 	default:
 		err = bounded(*mode)
 	}
@@ -297,36 +298,18 @@ func probe(ctx context.Context, mode string) error {
 	return nil
 }
 
-// senders is plan test 3's authenticated part on the submission port:
-// SMTP SASL through Dovecot's auth socket and the Lua passdb, sender
-// ownership (smtpd_sender_login_maps, reject_authenticated_sender_login_mismatch),
-// cross-group 553, the null sender, and the deferral of authenticated
-// external recipients (no outbound delivery before its milestone).
+// senders is plan test 3's authenticated part on the submission port: SMTP SASL
+// through Dovecot's auth socket and the Lua passdb, and the deferral of
+// authenticated external recipients. Always with the null sender: a login over
+// Dovecot has no session name, and sender_logins knows only those
+// (TestSubmission has the sender table).
 func senders(ctx context.Context) error {
-	// one@example.test owns itself, its alias-domain form and send@ (send-as
-	// on example.test); not the alias list@, an unlisted name, a mailbox of
-	// the other group, or send@ in the other group's domain.
-	for _, tc := range []recipientCase{
-		{"one@example.test", 250}, {"one@alias.test", 250}, {"send@example.test", 250}, {"", 250},
-		{"list@example.test", 553}, {"unlisted@example.test", 553}, {"other@other.test", 553}, {"send@other.test", 553},
-	} {
-		msg, err := submit(ctx, "one@example.test", "short", 235, tc.address, tc.code, "one@example.test", 250)
-		if err != nil {
+	for _, user := range []string{"one@example.test", "other@other.test"} {
+		if _, err := submit(ctx, user, "short", 235, "", 250, "one@example.test", 250); err != nil {
 			return err
 		}
-		if tc.code == 553 && !strings.HasPrefix(msg, "5.7.1 ") {
-			return fmt.Errorf("sender %s: %q is not 5.7.1", tc.address, msg)
-		}
-		fmt.Printf("one@example.test as sender <%s>: %d\n", tc.address, tc.code)
 	}
-	// Cross-group: other@other.test may not send as example.test's send@.
-	if _, err := submit(ctx, "other@other.test", "short", 235, "send@example.test", 553, "", 0); err != nil {
-		return err
-	}
-	if _, err := submit(ctx, "other@other.test", "short", 235, "other@other.test", 250, "one@example.test", 250); err != nil {
-		return err
-	}
-	fmt.Println("other@other.test: own sender 250, cross-group sender 553")
+	fmt.Println("SASL logins: 235")
 	// SASL refusals: alias, alias domain, catch-all-only name, disabled,
 	// inactive domain, SMTP flag off, unknown and wrong password.
 	for _, user := range []string{"list@example.test", "one@alias.test", "catchall@example.test", "disabled@example.test", "one@inactive.test", "nosmtp@example.test", "missing@example.test"} {
@@ -351,16 +334,14 @@ func senders(ctx context.Context) error {
 	}
 	// Authenticated mail to an external recipient is deferred, never
 	// accepted for a delivery that does not exist yet and never bounced.
-	for _, sender := range []string{"one@example.test", ""} {
-		msg, err := submit(ctx, "one@example.test", "short", 235, sender, 250, "foreign@foreign.test", 450)
-		if err != nil {
-			return err
-		}
-		if !strings.HasPrefix(msg, "4.") {
-			return fmt.Errorf("external recipient from <%s>: %q is not 4.x.x", sender, msg)
-		}
+	msg, err := submit(ctx, "one@example.test", "short", 235, "", 250, "foreign@foreign.test", 450)
+	if err != nil {
+		return err
 	}
-	fmt.Println("authenticated external recipients: 450 for canonical and null senders; no DATA sent")
+	if !strings.HasPrefix(msg, "4.") {
+		return fmt.Errorf("external recipient: %q is not 4.x.x", msg)
+	}
+	fmt.Println("authenticated external recipient: 450; no DATA sent")
 	return nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -53,10 +54,9 @@ func build(t *testing.T, dir, name, pkg string) string {
 // TestPostfixIntegration runs real Postfix against the real edge service
 // (`nuntius edge` built from this source) over the private map socket,
 // and with the source-built Dovecot (nuntius-dovecot) as its SASL server over the edge auth socket
-// and the shipped nuntius.lua: postmap for all four maps, unauthenticated
-// RCPT and relay checks, SMTP SASL, sender ownership, cross-group 553, the
-// null sender and the deferral of authenticated external recipients (plan
-// tests 1 and 3). Synthetic signed fixtures only; no DATA, no network
+// and the shipped nuntius.lua: postmap for all maps, unauthenticated
+// RCPT and relay checks, SMTP SASL, the null sender and the deferral of
+// authenticated external recipients (plan tests 1 and 3). Synthetic signed fixtures only; no DATA, no network
 // (every container is network none), no database.
 func TestPostfixIntegration(t *testing.T) {
 	nuntius, postfix, dovecot := os.Getenv("NUNTIUS_EDGE_TEST_IMAGE"), os.Getenv("NUNTIUS_POSTFIX_TEST_IMAGE"), os.Getenv("NUNTIUS_DOVECOT_TEST_IMAGE")
@@ -174,10 +174,11 @@ func TestPostfixIntegration(t *testing.T) {
 		if want == "" {
 			exit = 1
 		}
-		if code != exit || strings.TrimSpace(out) != want {
+		if code != exit || !regexp.MustCompile("^"+want+"$").MatchString(strings.TrimSpace(out)) {
 			t.Fatalf("postmap %s %s: exit %d output %q, want exit %d %q", table, key, code, out, exit, want)
 		}
 	}
+	const session = `[0-9a-f]{8}/one@example\.test`
 	// A temporary map failure is an error, never a silent NOTFOUND.
 	queryTemp := func(table, key string) {
 		t.Helper()
@@ -193,6 +194,7 @@ func TestPostfixIntegration(t *testing.T) {
 		queryTemp("mailboxes", "one@example.test")
 		queryTemp("aliases", "list@example.test")
 		queryTemp("sender_logins", "send@example.test")
+		queryTemp("smtp_session", "00000000/one@example.test")
 		t.Log(must("exec", postName, "/probe", "-mode", "unavailable"))
 	}
 	// Without the service's replica Dovecot's SASL answer is temporary
@@ -221,9 +223,10 @@ func TestPostfixIntegration(t *testing.T) {
 	query("aliases", "disabled@example.test", "")
 	query("aliases", "@example.test", "")
 	query("aliases", "missing@other.test", "")
-	query("sender_logins", "send@example.test", "one@example.test")
+	query("sender_logins", "send@example.test", session)
 	query("sender_logins", "list@example.test", "")
-	query("sender_logins", "one@alias.test", "one@example.test")
+	query("sender_logins", "one@alias.test", session)
+	query("smtp_session", "00000000/one@example.test", "421 4.7.0 Please log in again")
 	t.Log(must("exec", postName, "/probe", "-mode", "recipients"))
 	t.Log(must("exec", postName, "/probe", "-mode", "senders"))
 	publish("2", "-partial-route")
@@ -251,5 +254,5 @@ func TestPostfixIntegration(t *testing.T) {
 			t.Fatalf("fixture OOM/restart %s: %s", name, got)
 		}
 	}
-	t.Log("Postfix maps, RCPT, relay, SASL and sender checks passed against the real edge service. No DATA sent.")
+	t.Log("Postfix maps, RCPT, relay, and SASL checks passed against the real edge service. No DATA sent.")
 }

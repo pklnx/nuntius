@@ -18,7 +18,7 @@ import (
 )
 
 // The modes of the tests with the production main.cf and master.cf
-// (receiving_test.go, submission_test.go). They use only the test's networks.
+// (receiving_test.go, submission_test.go, sessions_test.go). They use only the test's networks.
 
 // trust accepts only the test's certificates in ca, for the name they carry.
 func trust(ca string) *tls.Config {
@@ -27,83 +27,116 @@ func trust(ca string) *tls.Config {
 	return &tls.Config{RootCAs: roots, ServerName: "mail.example.test"}
 }
 
-// talk runs SMTP sessions one after another: sessions is a JSON list of lists of
-// commands. It prints a JSON list with the replies of each session, the greeting
-// first; a reply is "code text", lines joined by "|". A command "=<n>" writes n
-// bytes of text without reading a reply, and "?<file>" waits until the file is
-// there. A closed connection ends a session with
-// the reply "closed". After STARTTLS, and before the greeting of port 465, there
-// is one more reply, "tls <serial number>" of the server's certificate, or
-// "untrusted" if ca does not hold it.
-func talk(ctx context.Context, address, ca, sessions string) error {
+// talk runs SMTP sessions one after another, or with parallel all at once:
+// sessions is a JSON list of lists of commands. It prints a JSON list with the
+// replies of each session.
+func talk(ctx context.Context, address, ca, sessions string, parallel bool) error {
 	var in [][]string
 	if err := json.Unmarshal([]byte(sessions), &in); err != nil {
 		return err
 	}
-	out := make([][]string, len(in))
+	out, failed := make([][]string, len(in)), make([]error, len(in))
+	var wg sync.WaitGroup
 	for i, commands := range in {
-		c, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address)
-		if err != nil {
-			return errors.New("SMTP unavailable")
+		wg.Go(func() { out[i], failed[i] = talkSession(ctx, address, ca, commands) })
+		if !parallel {
+			wg.Wait()
 		}
-		if d, ok := ctx.Deadline(); ok {
-			_ = c.SetDeadline(d)
-		}
-		r := textproto.NewReader(bufio.NewReader(io.LimitReader(c, 64<<10)))
-		secure := func() bool {
-			t := tls.Client(c, trust(ca))
-			if err := t.HandshakeContext(ctx); err != nil {
-				reply := "closed"
-				if _, wrong := errors.AsType[*tls.CertificateVerificationError](err); wrong {
-					reply = "untrusted"
-				}
-				out[i] = append(out[i], reply)
-				return false
-			}
-			c, r = t, textproto.NewReader(bufio.NewReader(io.LimitReader(t, 64<<10)))
-			out[i] = append(out[i], "tls "+t.ConnectionState().PeerCertificates[0].SerialNumber.String())
-			return true
-		}
-		read := func() bool {
-			code, msg, err := r.ReadResponse(0)
-			if err != nil && code == 0 {
-				out[i] = append(out[i], "closed")
-				return false
-			}
-			out[i] = append(out[i], fmt.Sprintf("%d %s", code, strings.ReplaceAll(msg, "\n", "|")))
-			return true
-		}
-		ok := !strings.HasSuffix(address, ":465") || secure()
-		ok = ok && read()
-		for _, line := range commands {
-			if !ok {
-				break
-			}
-			var n int
-			if _, err := fmt.Sscanf(line, "=%d", &n); err == nil {
-				_, _ = io.WriteString(c, "Subject: test\r\n\r\n"+strings.Repeat(strings.Repeat("x", 70)+"\r\n", n/72+1))
-				continue
-			}
-			if file, wait := strings.CutPrefix(line, "?"); wait {
-				for ctx.Err() == nil {
-					if _, err := os.Stat(file); err == nil {
-						break
-					}
-					time.Sleep(50 * time.Millisecond)
-				}
-				continue
-			}
-			if _, err := io.WriteString(c, line+"\r\n"); err != nil {
-				break
-			}
-			ok = read()
-			if line == "STARTTLS" && ok && strings.HasPrefix(out[i][len(out[i])-1], "220 ") {
-				ok = secure()
-			}
-		}
-		_ = c.Close()
+	}
+	wg.Wait()
+	if err := errors.Join(failed...); err != nil {
+		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(out)
+}
+
+// talkSession runs one session and returns the replies, the greeting first; a
+// reply is "code text", lines joined by "|". A command "=<n>" writes n bytes of
+// text without reading a reply, "=." ends the text, but only if the last reply
+// asked for one, "!<file>" makes the file, "?<file>" waits until the file is
+// there, and "<" only reads one more reply. A closed connection ends a session
+// with the reply "closed". After STARTTLS, and before the greeting of port 465,
+// there is one more reply, "tls <serial number>" of the server's certificate, or
+// "untrusted" if ca does not hold it.
+func talkSession(ctx context.Context, address, ca string, commands []string) (out []string, _ error) {
+	c, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, errors.New("SMTP unavailable")
+	}
+	defer func() { _ = c.Close() }()
+	if d, ok := ctx.Deadline(); ok {
+		_ = c.SetDeadline(d)
+	}
+	r := textproto.NewReader(bufio.NewReader(io.LimitReader(c, 64<<10)))
+	secure := func() bool {
+		t := tls.Client(c, trust(ca))
+		if err := t.HandshakeContext(ctx); err != nil {
+			reply := "closed"
+			if _, wrong := errors.AsType[*tls.CertificateVerificationError](err); wrong {
+				reply = "untrusted"
+			}
+			out = append(out, reply)
+			return false
+		}
+		c, r = t, textproto.NewReader(bufio.NewReader(io.LimitReader(t, 64<<10)))
+		out = append(out, "tls "+t.ConnectionState().PeerCertificates[0].SerialNumber.String())
+		return true
+	}
+	read := func() bool {
+		code, msg, err := r.ReadResponse(0)
+		if err != nil && code == 0 {
+			out = append(out, "closed")
+			return false
+		}
+		out = append(out, fmt.Sprintf("%d %s", code, strings.ReplaceAll(msg, "\n", "|")))
+		return true
+	}
+	ok := !strings.HasSuffix(address, ":465") || secure()
+	ok = ok && read()
+	for _, line := range commands {
+		if !ok {
+			break
+		}
+		var n int
+		if _, err := fmt.Sscanf(line, "=%d", &n); err == nil {
+			_, _ = io.WriteString(c, "Subject: test\r\n\r\n"+strings.Repeat(strings.Repeat("x", 70)+"\r\n", n/72+1))
+			continue
+		}
+		if line == "=." {
+			if !strings.HasPrefix(out[len(out)-1], "354 ") {
+				continue
+			}
+			line = "."
+		}
+		if line == "<" {
+			ok = read()
+			continue
+		}
+		if file, make := strings.CutPrefix(line, "!"); make {
+			if err := os.WriteFile(file, nil, 0o600); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if file, wait := strings.CutPrefix(line, "?"); wait {
+			for ctx.Err() == nil {
+				if _, err := os.Stat(file); err == nil {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			continue
+		}
+		if _, err := io.WriteString(c, line+"\r\n"); err != nil {
+			out = append(out, "closed")
+			break
+		}
+		ok = read()
+		if line == "STARTTLS" && ok && strings.HasPrefix(out[len(out)-1], "220 ") {
+			ok = secure()
+		}
+	}
+	return out, nil
 }
 
 // hold opens n connections, prints one line per greeting ("-" without one after
