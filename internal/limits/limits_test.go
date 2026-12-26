@@ -24,6 +24,7 @@ const (
 	gate            = "internal/gate/config.go"
 	gateBuffers     = "internal/gate/buffers.go"
 	postfixServices = "deploy/edge/postfix/master.cf"
+	firewall        = "deploy/edge/egress.nft"
 )
 
 // constant is a Go constant or a setting at the start of a line.
@@ -39,6 +40,12 @@ func processes(service string) string {
 // that the table's 768, 256 and 1024 count with.
 func login(service string) string {
 	return `(?m)^service ` + service + ` \{[^{}]*?^  client_limit = 64\n  process_limit = (\d+)$`
+}
+
+// oneClient is the number of connections of one IPv4 address. The firewall test
+// (scripts/egress-firewall-test.sh) wants the same for IPv6.
+func oneClient(ports string) string {
+	return `(?m)^\s*tcp dport ` + regexp.QuoteMeta(ports) + ` add @clients4 .* ct count over (\d+) \} counter reject`
 }
 
 // clientBuffer is the maximum, the third number, of the socket buffers of the two
@@ -72,6 +79,9 @@ var sources = map[string]struct{ file, expr string }{
 	"Control: agent connections":                     {"internal/agentapi/service.go", `agentSlots: make\(chan struct\{\}, (\d+)\)`},
 	"ACME responder: connections":                    {"internal/acmeresponder/responder.go", constant("maxConns")},
 	"ACME responder: connections of one client":      {"internal/acmeresponder/responder.go", constant("maxSource")},
+	"Firewall file: IMAP connections of one client":  {firewall, oneClient("993")},
+	"Firewall file: POP3 connections of one client":  {firewall, oneClient("995")},
+	"Firewall file: one client on 25, 465 and 587":   {firewall, oneClient("{ 25, 465, 587 }")},
 	"Store: IMAP sessions":                           {storeConf, processes("imap")},
 	"Store: POP3 sessions":                           {storeConf, processes("pop3")},
 	"Store: deliveries":                              {storeConf, processes("lmtp")},
@@ -182,6 +192,34 @@ func TestTableOfLimits(t *testing.T) {
 	for row, value := range want {
 		if _, ok := got[row]; !ok {
 			t.Errorf("%s: %s in the files, no row in the table", row, value)
+		}
+	}
+}
+
+// The operator's pages name the numbers of the edge's firewall file.
+func TestFirewallNumbersInGuides(t *testing.T) {
+	limit := func(ports string) string {
+		t.Helper()
+		found := regexp.MustCompile(oneClient(ports)).FindStringSubmatch(read(t, firewall))
+		if found == nil {
+			t.Fatalf("no limit for %s", ports)
+		}
+		return found[1]
+	}
+	imap, pop3, smtp := limit("993"), limit("995"), limit("{ 25, 465, 587 }")
+	for page, texts := range map[string][]string{
+		"mail.md": {
+			imap + " on port 993, " + pop3 + " on 995 and " + smtp + " on each of 25, 465 and 587",
+			"| " + imap + " on 993, " + pop3 + " on 995 |",
+			smtp + " packets a minute keep it out of port 25, 465 or 587, and " + imap + " out of 993",
+		},
+		"larger-server.md": {"(now " + imap + " on 993 and " + pop3 + " on 995)"},
+	} {
+		words := strings.Join(strings.Fields(read(t, "docs/operations/"+page)), " ")
+		for _, text := range texts {
+			if !strings.Contains(words, text) {
+				t.Errorf("%s does not say %q", page, text)
+			}
 		}
 	}
 }

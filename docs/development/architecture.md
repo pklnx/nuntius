@@ -267,9 +267,12 @@ their source and the milestone test that proves them.
   is absent from the Postfix and `nuntius-edge` containers, and a store refuses
   a connection without it.
   **What remains possible:** every login process of edge Dovecot holds the
-  store-client key in memory. From 0.2.0 on this container can reach the internet,
-  because port 993 needs `edge-public`. A taken-over login process could send the
-  key out. Mail sent from there leaves from the addresses that SPF names.
+  store-client key in memory. Port 993 needs `edge-public`, which Docker cannot close
+  towards the outside: a taken-over login process could send the key out, reach the
+  host, its local network and a cloud's metadata service, and send mail from the addresses
+  that SPF names. `deploy/edge/egress.nft` closes all of this, if the operator
+  [loads it](../operations/mail.md#load-the-firewall-file): containers on this network then
+  only answer. The key can still leave over a connection that a client opened.
 - **R-TRUST-ANCHORS** (review 3, B6, measured on 2.4.5: a CA check
   admits every clientAuth or no-EKU certificate that CA issued; an
   intermediate under a shared root does not narrow it): one dedicated
@@ -1245,7 +1248,8 @@ internal hop"), as revised by the plan in Revision 4 to one gate per role.
     gate and the server's agent;
   - at most one `<role>-egress` per role, **never shared between roles**. On
     the edge it is `edge-public`, which carries the published internet ports
-    and outbound internet (outbound mail from 0.3.0, #93). On the
+    and, from 0.3.0, outbound mail (#93); until then `deploy/edge/egress.nft` lets
+    its containers only answer. On the
     filter and control it carries outbound
     internet (rspamd maps and DNSBL, freshclam, ACME) and the role's
     `unbound`. Store and groupware have none. Control's is there since 0.2.0
@@ -1552,7 +1556,8 @@ second counter-proof in every run.
   a Postfix `check_client_access` socketmap.
 - **Rejected: host firewall bans** (fail2ban, mailcow's netfilter
   container), because they need `NET_ADMIN` on the host network and log
-  parsing.
+  parsing. The fixed limits of `deploy/edge/egress.nft` need neither: the
+  operator loads the file, and no container can change it.
 
 ### Loss of Valkey
 
@@ -2062,8 +2067,9 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   of the two workers and the queue of eight. A wrong-password flood from two or
   more sources can fill them; other users' logins then wait up to 5 s or fail
   temporarily until it stops (bans come with 0.3.0). The number of connections of
-  one source to 993 and 995 is not limited, so one alone can still keep others from
-  logging in there ([Every limit](#every-limit)). Maps, health and, because edge Dovecot
+  one source to 993 and 995 is limited only by the firewall file of the edge; where the
+  operator does not load it, one alone can still keep others from logging in there
+  ([Every limit](#every-limit)). Maps, health and, because edge Dovecot
   runs 16 auth workers against the edge's admission of 10, the LMTP
   lookup stay answered.
 
@@ -2097,7 +2103,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Logins of one user in 30 s: IMAP | 20 | `imapPlaces`, `internal/edge/places.go` | The login fails for now. A place comes back after 30 s ([edge service](edge-service.md)) |
 | Logins of one user in 30 s: POP3 | 5 | `pop3Places`, same file | As for IMAP |
 | `nuntius-edge`: map connections | 128 | `maxMapConnections`, `internal/edge/socketmap.go` | Further ones wait |
-| Edge Dovecot: IMAP login processes | 12 | `imap-login`, `deploy/edge/dovecot/dovecot.conf` | With 64 connections each: 768, with no limit for one client. Above that, connections are closed before the login, other clients' too (measured once with 1,500 from one address, [edge service](edge-service.md#admission-and-resource-limits)) |
+| Edge Dovecot: IMAP login processes | 12 | `imap-login`, `deploy/edge/dovecot/dovecot.conf` | With 64 connections each: 768. Only the firewall file (below) limits one client. Above that, connections are closed before the login, other clients' too (measured once with 1,500 from one address, [edge service](edge-service.md#admission-and-resource-limits)) |
 | Edge Dovecot: POP3 login processes | 4 | `pop3-login`, same file | 256 connections. Together with IMAP 1024, the most the agent can list ([agent](agent.md)) |
 | Edge Dovecot: deliveries | 12 | `lmtp`, same file | No greeting for a further one. The agent and the health check need a place each, so Postfix stays at 8 (below) |
 | Port 25: connections | 40 | `smtp`, `deploy/edge/postfix/master.cf` | Further ones wait without a greeting. Connections that start then have much shorter time limits (section 3, "Receiving mail") |
@@ -2122,6 +2128,9 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Gates: send buffer, each side | 32 KiB | `sendBuffer`, same file | As above |
 | Control: agent connections | 32 | `agentSlots`, `internal/agentapi/service.go` | Further ones wait |
 | ACME responder: connections | 64 | `maxConns`, `internal/acmeresponder/responder.go` | Closed at once |
+| Firewall file: IMAP connections of one client | 250 | `clients`, `deploy/edge/egress.nft` | Refused at once by the host, only where the operator [loads the file](../operations/mail.md#load-the-firewall-file). 50 people with 4 each need 200. For IPv6 a client is a /64 |
+| Firewall file: POP3 connections of one client | 60 | As above | As above |
+| Firewall file: one client on 25, 465 and 587 | 12 | As above, for each port | As above. Postfix itself refuses more than 10 with `421`, which takes one of its processes |
 | ACME responder: connections of one client | 16 | `maxSource`, same file | Closed at once. For IPv6 a client is a /64 |
 | Store: IMAP sessions | 200 | `imap`, `deploy/store/dovecot/dovecot.conf` | The login fails for now; Dovecot logs `process_limit (200) reached` ([stored mail](../operations/mail.md#number-of-connections)) |
 | Store: POP3 sessions | 20 | `pop3`, same file | As for IMAP |

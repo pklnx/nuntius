@@ -250,11 +250,24 @@ Measured once each with 300 and 700 connections from one address: without the li
 
 **What still works for an attacker:**
 
-- One address can keep all others out of IMAP and POP3 by the number of its
-  connections, which is not limited. The login processes take 768 connections on
-  993 and 256 on 995. In one run with 1,500 connections from one address to 993,
-  all 40 connections from another one were closed before the login; with 300, all 40
-  logins succeeded. 995 was not measured.
+- **Without the firewall file** one address can keep all others out of IMAP and POP3 by the
+  number of its connections. The login processes take 768 connections on 993 and 256 on 995,
+  and Dovecot has no limit for one address before the login. In one run with 1,500
+  connections from one address to 993, all 40 connections from another one were closed before
+  the login; with 300, all 40 logins succeeded. 995 was not measured.
+- With [`deploy/edge/egress.nft`](../../deploy/edge/egress.nft) the host gives one source 250
+  of the 768 and 60 of the 256, and refuses more before Dovecot sees them. It is a rule of
+  the host, so it holds only where the operator
+  [loads it](../operations/mail.md#load-the-firewall-file); nothing in the containers can check
+  that. Four sources can still fill 993 and five 995, fewer while users are connected.
+- **With the file, someone who can forge a client's address can keep that client out.** A
+  connection start that nobody answers holds a place for 60 s, and the router of an office
+  drops answers that it did not ask for. Measured: 12 such packets closed port 25 to that
+  address for 60 s; 993 takes 250. Without the file this is not possible against one chosen
+  client. In the same way 65,535 forged addresses a minute fill a list, and then further
+  clients have no limit. There is no small way out in nft: a rule that counts only answered
+  connections counted nothing (Linux 7.2: 6 of 6 opened with a limit of 2), and a shorter
+  time for unanswered ones only means more packets.
 - Two addresses, or two /64 of a larger IPv6 network, can fill all 10 password
   places. Other users' logins are then temporary failures while it lasts; bans come
   with 0.3.0.
@@ -480,8 +493,9 @@ password places nor all 15 connections of a port. It can take the 4 verification
 few seconds that its 20 connections need, once, and then the rate limit holds it back; a
 login that waits longer than 4 s meanwhile gets `454` (calculated, not measured). A
 connection above the 10 gets `421`, but it needs one of the port's 15 processes until then;
-what many of them do to others was not measured. Two addresses can take all 15 connections
-of a port.
+what many of them do to others was not measured. With the firewall file (above, "What still
+works for an attacker") the host refuses more than 12 of one source, so at most 2 of
+them wait for a `421`. Two addresses can take all 15 connections of a port in any case.
 
 ## Postfix socketmaps
 

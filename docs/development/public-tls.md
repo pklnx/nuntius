@@ -460,7 +460,10 @@ over its validations: two containers cannot publish the same port of one address
   process could open connections to the outside, and could answer a validation
   that they started themselves for a name that points to this edge. These
   connections leave from the edge addresses that SPF names, so it could send mail
-  that passes SPF. It holds no
+  that passes SPF. The firewall file of the edge, `deploy/edge/egress.nft`, stops all of them
+  where the operator [loads it](../operations/mail.md#load-the-firewall-file). Its `dns:` in the
+  template keeps Docker from passing its questions for names on to a name server, which the
+  file could not see. What is left is an answer to a client. The process holds no
   mail key, no password and no path to another role.
 - One client cannot fill the connections: it gets 16 of the 64. Four or more
   addresses (for IPv6, four /64) can fill them all during a challenge, and the

@@ -481,6 +481,10 @@ services:
     healthcheck:
       <<: *health
       test: ["CMD", "/usr/local/bin/nuntius", "healthcheck", "--acme-status-dir", "/run/nuntius-acme-status"]
+    # It asks for no name. Without this, Docker would pass on whatever is asked
+    # here, from the host and so past deploy/edge/egress.nft. Every service on
+    # edge-public needs it.
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.2.53"]
     networks:
       edge-public:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.3.20
@@ -994,13 +998,16 @@ networks:
       config:
         - subnet: ${NUNTIUS_SUBNET4:-172.29}.9.0/24
         - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:9::/64
-  # The edge's way out. Outbound mail leaves from the edge
-  # addresses (SNAT to EDGE_IPV4/EDGE_IPV6, which PTR and SPF name), and
-  # IPv6 clients are DNATed, so Postfix sees their address (architecture
-  # section 7).
+  # The edge's published ports, and from 0.3.0 its way out. Outbound mail leaves
+  # from the edge addresses (SNAT to EDGE_IPV4/EDGE_IPV6, which PTR and SPF
+  # name), and IPv6 clients are DNATed, so Postfix sees their address
+  # (architecture section 7). The fixed bridge name is for
+  # deploy/edge/egress.nft: until 0.3.0 no container here opens a connection, and
+  # only that file can stop one that is taken over.
   edge-public:
     enable_ipv6: true
     driver_opts:
+      com.docker.network.bridge.name: ${NUNTIUS_EDGE_BRIDGE:-nuntius-edge}
       com.docker.network.host_ipv4: ${EDGE_IPV4:-192.0.2.10}
       com.docker.network.host_ipv6: ${EDGE_IPV6:-2001:db8::10}
     ipam:

@@ -1,15 +1,16 @@
 #!/bin/bash
-# Tests deploy/control/egress.nft as shipped (pklnx/nuntius#102, proof 2 of the
-# plan of #6), without Docker and without touching this host's rules: it runs in
+# Tests deploy/control/egress.nft (pklnx/nuntius#102, proof 2 of the plan of #6)
+# and deploy/edge/egress.nft as shipped, without Docker and without touching this host's rules: it runs in
 # a network namespace of its own that plays the operator's host, with its own
 # bridges, port publishing and neighbours. scripts/compose-egress-test.sh checks
-# that the names and addresses in the file are the template's.
+# that the names and addresses in the files are the template's.
 #
 #   containers  nuntius, control-unbound (bridge nuntius-egress), edge-postfix
-#               (bridge br-edge), as in docker-compose.yml
+#               (bridge nuntius-edge), as in docker-compose.yml
 #   outside     public addresses, a local network, cloud metadata services
 #
-# Shown, over IPv4 and IPv6, TCP and UDP:
+# Shown for control's file, over IPv4 and IPv6, TCP, UDP, ping and a protocol that
+# is none of these:
 #   - without the file every connection opens, so that a closed one later
 #     counts;
 #   - with it nuntius reaches port 443 and control-unbound port 53 of public
@@ -24,6 +25,15 @@
 #     again, it works too;
 #   - its counters show whether it matches: with another bridge name (fails
 #     open) they stay 0, as docs/operations/tls.md says.
+#
+# Then for the edge's file, next to control's:
+#   - the edge opens no connection, wherever to, also none that it had open before
+#     the load, and sends no ping and no other protocol; it answers clients and the host, also when no neighbour is known;
+#   - one client, an IPv4 address or an IPv6 /64, gets as many connections to each
+#     mail port as the file says, and further ones are refused at once; others get
+#     in; connections from before the load go on, however many;
+#   - a client without connections is forgotten, and a full list limits nobody
+#     else; without the right bridge name nothing is limited.
 #
 # Usage: scripts/egress-firewall-test.sh   (needs root or sudo, nft, iproute2
 # and python3)
@@ -69,10 +79,10 @@ bridges_up() {
 	ip link add nuntius-egress type bridge
 	ip addr add 172.29.9.1/24 dev nuntius-egress
 	ip addr add fd7c:3b9e:5a21:9::1/64 dev nuntius-egress nodad
-	ip link add br-edge type bridge
-	ip addr add 172.29.3.1/24 dev br-edge
-	ip addr add fd7c:3b9e:5a21:3::1/64 dev br-edge nodad
-	for n in nuntius:9:10:nuntius-egress unbound:9:53:nuntius-egress edge:3:10:br-edge; do
+	ip link add nuntius-edge type bridge
+	ip addr add 172.29.3.1/24 dev nuntius-edge
+	ip addr add fd7c:3b9e:5a21:3::1/64 dev nuntius-edge nodad
+	for n in nuntius:9:10:nuntius-egress unbound:9:53:nuntius-egress edge:3:10:nuntius-edge; do
 		IFS=: read -r name net host bridge <<<"$n"
 		ip link add "v-$name" type veth peer name eth0 netns "$name"
 		ip link set "v-$name" master "$bridge" up
@@ -86,13 +96,13 @@ bridges_up() {
 	# A process can take its address on control-private as the source.
 	ip -n nuntius addr add 172.29.1.10/32 dev eth0
 	ip route add 172.29.1.10 dev nuntius-egress
-	# Port 25 is published on the edge addresses.
+	# The mail ports are published on the edge addresses.
 	nft -f - <<-'RULES'
 		table inet docker {
 			chain prerouting {
 				type nat hook prerouting priority dstnat;
-				ip daddr 192.0.2.10 tcp dport 25 dnat ip to 172.29.3.10
-				ip6 daddr 2001:db8::10 tcp dport 25 dnat ip6 to fd7c:3b9e:5a21:3::10
+				ip daddr 192.0.2.10 tcp dport { 25, 465, 587, 993, 995 } dnat ip to 172.29.3.10
+				ip6 daddr 2001:db8::10 tcp dport { 25, 465, 587, 993, 995 } dnat ip6 to fd7c:3b9e:5a21:3::10
 			}
 			chain forward {
 				type filter hook forward priority filter; policy accept;
@@ -103,7 +113,7 @@ bridges_up() {
 bridges_down() {
 	nft delete table inet docker
 	ip link del nuntius-egress
-	ip link del br-edge
+	ip link del nuntius-edge
 	for n in nuntius unbound edge; do ip link del "v-$n" 2>/dev/null || :; done
 }
 
@@ -113,6 +123,12 @@ ip addr add 2001:db8:f::1/64 dev up0 nodad
 ip link set up0 up
 ip -n out addr add 203.0.113.2/24 dev eth0
 ip -n out addr add 2001:db8:f::2/64 dev eth0 nodad
+# A second client, and for IPv6 one in the same /64, which differs in its first bit
+# after the 64, and one in the /64 next to it.
+ip -n out addr add 203.0.113.3/24 dev eth0
+ip -n out addr add 2001:db8:f:0:8000::3/64 dev eth0 nodad
+ip -n out addr add 2001:db8:f:1::2/128 dev lo nodad
+ip -6 route add 2001:db8:f:1::/64 via 2001:db8:f::2
 ip -n out link set eth0 up
 ip -n out route add default via 203.0.113.1
 ip -n out -6 route add default via 2001:db8:f::1
@@ -132,7 +148,7 @@ done
 bridges_up
 
 cat >/run/probe.py <<'EOF_PY'
-import concurrent.futures, os, signal, socket, sys, threading
+import concurrent.futures, os, signal, socket, sys, threading, time
 
 
 def serve(ports):
@@ -160,12 +176,62 @@ def serve(ports):
         u.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_RECVPKTINFO, 1)
         u.bind(("::", port))
         threading.Thread(target=udp, args=(u,), daemon=True).start()
+    for family in (socket.AF_INET, socket.AF_INET6):
+        threading.Thread(target=other, args=(family,), daemon=True).start()
     print("ready", flush=True)
     signal.pause()
 
 
+OTHER = 253  # a protocol number for experiments (RFC 3692)
+
+
+def other(family):
+    """Answers a question in this protocol, from the address that was asked."""
+    s = socket.socket(family, socket.SOCK_RAW, OTHER)
+    if family == socket.AF_INET6:
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_RECVPKTINFO, 1)
+    while True:
+        data, info, _, peer = s.recvmsg(100, 200)
+        if family == socket.AF_INET:
+            own, data = socket.inet_ntoa(data[16:20]), data[20:]
+        else:
+            own = socket.inet_ntop(family, info[0][2][:16])
+        if data == b"ask":
+            with socket.socket(family, socket.SOCK_RAW, OTHER) as a:
+                a.bind((own, 0))
+                a.sendto(b"answer", (peer[0], 0))
+
+
+def raw(proto, number, src, dst):
+    """One ping, or one question in the other protocol."""
+    v6 = ":" in dst
+    kind = OTHER if proto == "other" else socket.IPPROTO_ICMPV6 if v6 else socket.IPPROTO_ICMP
+    ask = b"ask"
+    if proto == "ping":
+        ask = bytes([128 if v6 else 8, 0, 0, 0]) + number.to_bytes(2, "big") + b"\0\1"
+        if not v6:  # the kernel sums only ICMPv6
+            total = 0x0800 + number + 1
+            ask = ask[:2] + (0xFFFF - (total & 0xFFFF) - (total >> 16)).to_bytes(2, "big") + ask[4:]
+    with socket.socket(socket.AF_INET6 if v6 else socket.AF_INET, socket.SOCK_RAW, kind) as s:
+        s.settimeout(3)
+        s.bind((src, 0))
+        s.connect((dst, 0))
+        s.send(ask)
+        end = time.monotonic() + 3
+        while time.monotonic() < end:
+            got = s.recv(100)[0 if v6 else 20:]
+            if got == b"answer" or proto == "ping" and got[0] == (129 if v6 else 0) and got[4:6] == ask[4:6]:
+                return "open"
+    return "closed"
+
+
 def ask(number, line):
     proto, src, dst, port = line.split()[1:5]
+    if proto in ("ping", "other"):
+        try:
+            return raw(proto, int(sys.argv[2]) + number, src, dst)
+        except OSError:
+            return "closed"
     kind = socket.SOCK_STREAM if proto == "tcp" else socket.SOCK_DGRAM
     with socket.socket(socket.AF_INET6 if ":" in dst else socket.AF_INET, kind) as s:
         s.settimeout(3)
@@ -178,12 +244,14 @@ def ask(number, line):
             s.connect((dst, int(port)))
             s.sendall(b"x")
             return "open" if s.recv(1) == b"x" else "closed"
+        except ConnectionRefusedError:
+            return "refused" if proto == "udp" else "closed"
         except OSError:
             return "closed"
 
 
 def check():
-    """Reads '<open|closed> <proto> <source> <address> <port>' lines."""
+    """Reads '<open|closed|refused> <proto> <source> <address> <port>' lines."""
     lines = [l.strip() for l in sys.stdin if l.strip()]
     with concurrent.futures.ThreadPoolExecutor(len(lines)) as pool:
         wrong = [f"{l}: {got}" for l, got in zip(lines, pool.map(ask, range(len(lines)), lines)) if l.split()[0] != got]
@@ -202,12 +270,40 @@ def hold(addresses):
         c.connect((address, int(port)))
         conns.append(c)
     print("open", flush=True)
-    for _ in sys.stdin:
-        for c in conns:
-            c.sendall(b"x")
-            if c.recv(1) != b"x":
-                sys.exit("a connection ended")
+    for line in sys.stdin:
+        if line == "end\n":
+            break
+        use(conns)
         print("alive", flush=True)
+
+
+def fill(number, src, dst, port):
+    """Opens this many connections one after another and keeps them, as hold."""
+    conns, refused = [], 0
+    for _ in range(int(number)):
+        c = socket.socket(socket.AF_INET6 if ":" in dst else socket.AF_INET)
+        c.settimeout(3)
+        c.bind((src, 0))
+        try:
+            c.connect((dst, int(port)))
+        except ConnectionRefusedError:
+            refused += 1
+            continue
+        conns.append(c)
+    use(conns)
+    print(f"open {len(conns)} refused {refused}", flush=True)
+    for line in sys.stdin:
+        if line == "end\n":
+            break
+        use(conns)
+        print("alive", flush=True)
+
+
+def use(conns):
+    for c in conns:
+        c.sendall(b"x")
+        if c.recv(1) != b"x":
+            sys.exit("a connection ended")
 
 
 mode = sys.argv[1]
@@ -215,6 +311,8 @@ if mode == "serve":
     serve([int(p) for p in sys.argv[2:]])
 elif mode == "check":
     check()
+elif mode == "fill":
+    fill(*sys.argv[2:])
 else:
     hold(sys.argv[2:])
 EOF_PY
@@ -230,7 +328,7 @@ start() { # <where> <ports...>
 }
 start out 22 25 53 80 443
 start host 22 443 5432
-start edge 25 443
+start edge 25 443 465 587 993 995 8080
 start nuntius 8080
 
 n4=172.29.9.10 u4=172.29.9.53 n6=fd7c:3b9e:5a21:9::10 u6=fd7c:3b9e:5a21:9::53
@@ -248,6 +346,10 @@ blocked() {
 	for a in ${private6% *}; do echo "tcp $4 $a $1"; done
 	for a in $host4; do echo "tcp $3 $a 22"; echo "tcp $3 $a 443"; echo "udp $3 $a 22"; done
 	for a in $host6; do echo "tcp $4 $a 22"; echo "tcp $4 $a 443"; echo "udp $4 $a 22"; done
+	for p in ping other; do
+		for a in $public4 169.254.169.254 $host4; do echo "$p $3 $a -"; done
+		for a in $public6 fd00:ec2::254 $host6; do echo "$p $4 $a -"; done
+	done
 	# Another container, and the port it has published.
 	echo "tcp $3 172.29.3.10 443"
 	echo "tcp $4 fd7c:3b9e:5a21:3::10 443"
@@ -268,19 +370,20 @@ blocked_unbound=$(
 	for a in ${private6% *}; do echo "udp $u6 $a 53"; done
 )
 # What the file must never touch: mail out and in, the operator, the host.
+edge_opens=open # closed once the edge's file is loaded
 others() {
-	run edge open <<<"$(printf 'tcp - %s 25\n' $public4 $public6; printf 'udp - %s 53\n' $public4 $public6; echo "tcp - 192.168.77.5 443"; echo "tcp - 172.29.3.1 22")"
+	run edge "$edge_opens" <<<"$(printf 'tcp - %s 25\n' $public4 $public6; printf 'udp - %s 53\n' $public4 $public6; echo "tcp - 192.168.77.5 443"; echo "tcp - 172.29.3.1 22")"
 	run out open <<<"$(printf 'tcp - %s 25\n' 192.0.2.10 2001:db8::10; printf 'tcp - %s 22\n' 192.0.2.10 2001:db8::10 203.0.113.1)"
 	run host open <<<"$(printf 'tcp - %s 443\n' $public4 $public6 192.168.77.5; echo "tcp - 172.29.3.10 25"
 		# The host gets answers from a container on the bridge.
 		printf '%s\n' "tcp - $n4 8080" "udp - $n4 8080" "tcp - $n6 8080" "udp - $n6 8080")"
 }
 # run <where> <open|closed>: the cases on stdin have this result. Each call has
-# its own 200 UDP source ports, below those that the kernel gives out.
+# its own 150 UDP source ports, below those that the kernel gives out.
 ports=10000
 run() {
 	local in=() out
-	ports=$((ports + 200))
+	ports=$((ports + 150))
 	[ "$ports" -lt 32000 ] || fail "no UDP source ports left"
 	[ "$1" = host ] || in=(ip netns exec "$1")
 	out=$(sed "/./s/^/$2 /" | "${in[@]}" python3 /run/probe.py check "$ports") || fail "$when: from $1, wanted and got: $out"
@@ -295,9 +398,8 @@ all() {
 	echo "PASS $when: $(wc -l <<<"$blocked_nuntius
 $blocked_unbound" | tr -d ' ') other connections are $1; the issuer, DNS, mail and the operator go on"
 }
-# dropped: how many packets the last rule of the chains out and host dropped, and
-# how many came from the bridge at all.
-counted() { nft list table inet nuntius_egress | awk -v what="$1" '$0 ~ what { for (i = 1; i < NF; i++) if ($i == "packets") n += $(i + 1) } END { print n + 0 }'; }
+# counted <rule> [table]: how many packets the rules with this text have seen.
+counted() { nft list table inet "${2:-nuntius_egress}" | awk -v what="$1" '$0 ~ what { for (i = 1; i < NF; i++) if ($i == "packets") n += $(i + 1) } END { print n + 0 }'; }
 
 when="without the file"
 all open
@@ -384,3 +486,166 @@ run nuntius closed <<<"$allowed_nuntius"
 run unbound closed <<<"$allowed_unbound"
 others
 echo "PASS $when: nothing gets out, mail and the operator go on"
+
+# ---- the edge's file, next to control's ----
+
+edge_file=deploy/edge/egress.nft
+nft -f "$file"
+edge4=172.29.3.10 edge6=fd7c:3b9e:5a21:3::10
+blocked_edge=$(
+	for p in 22 25 53 80 443; do echo "tcp $edge4 $public4 $p"; echo "tcp $edge6 $public6 $p"; done
+	for p in 25 53 443; do echo "udp $edge4 $public4 $p"; echo "udp $edge6 $public6 $p"; done
+	for a in $private4; do echo "tcp $edge4 $a 443"; echo "udp $edge4 $a 53"; done
+	for a in $private6; do echo "tcp $edge6 $a 443"; echo "udp $edge6 $a 53"; done
+	for a in ${host4/172.29.9.1/172.29.3.1}; do echo "tcp $edge4 $a 22"; echo "tcp $edge4 $a 443"; echo "udp $edge4 $a 22"; done
+	for a in ${host6/5a21:9::1/5a21:3::1}; do echo "tcp $edge6 $a 22"; echo "tcp $edge6 $a 443"; echo "udp $edge6 $a 22"; done
+	for p in ping other; do
+		for a in $public4 $private4 ${host4/172.29.9.1/172.29.3.1}; do echo "$p $edge4 $a -"; done
+		for a in $public6 $private6 ${host6/5a21:9::1/5a21:3::1}; do echo "$p $edge6 $a -"; done
+	done
+)
+# all_edge <open|closed>: what the edge opens. Clients and the host reach it, also
+# when neither knows the other's hardware address.
+all_edge() {
+	edge_opens=$1
+	run edge "$1" <<<"$blocked_edge"
+	ip neigh flush dev nuntius-edge
+	ip -n edge neigh flush dev eth0
+	run out open <<<"$(for p in 25 465 587 993 995; do printf "tcp - %s $p\n" 192.0.2.10 2001:db8::10; done)"
+	ip neigh flush dev nuntius-edge
+	run host open <<<"$(printf '%s 8080\n' "tcp - $edge4" "udp - $edge4" "tcp - $edge6" "udp - $edge6")"
+	# An error about a client's packet or the host's is an answer too.
+	run out refused <<<"$(printf 'udp - %s 9999\n' $edge4 $edge6)"
+	run host refused <<<"$(printf 'udp - %s 9999\n' $edge4 $edge6)"
+	all closed # control's file does its work next to it
+	echo "PASS $when: $(wc -l <<<"$blocked_edge" | tr -d ' ') connections of the edge are $1; clients and the host reach it"
+}
+
+# keep <name> <where> <probe arguments...>: a probe that keeps connections until
+# drop; its first line goes to $kept. alive: they all go on.
+declare -A keeper=() keep_in=() keep_out=()
+keep() {
+	local name=$1 where=$2 in out
+	shift 2
+	mkfifo "/run/keep.$name.in" "/run/keep.$name.out"
+	ip netns exec "$where" python3 /run/probe.py "$@" <"/run/keep.$name.in" >"/run/keep.$name.out" 2>/dev/null &
+	keeper[$name]=$!
+	exec {in}>"/run/keep.$name.in" {out}<"/run/keep.$name.out"
+	rm "/run/keep.$name.in" "/run/keep.$name.out"
+	keep_in[$name]=$in keep_out[$name]=$out
+	read -r -t 60 kept <&"$out" || fail "$when: no connections for $name"
+}
+alive() {
+	local line
+	echo >&"${keep_in[$1]}"
+	read -r -t 30 line <&"${keep_out[$1]}" && [ "$line" = alive ]
+}
+drop() {
+	local in=${keep_in[$1]} out=${keep_out[$1]}
+	# In a subshell, because the probe may have ended. Later probes have a copy of
+	# its input, so closing that is no end.
+	(echo end >&"$in") 2>/dev/null || :
+	exec {in}>&-
+	wait "${keeper[$1]}" || :
+	exec {out}<&-
+	unset "keeper[$1]" "keep_in[$1]" "keep_out[$1]"
+}
+# forgotten: the file remembers no client.
+forgotten() {
+	local i got
+	for ((i = 0; i < 1200; i++)); do
+		got=$(nft list table inet nuntius_edge)
+		[[ $got == *'elements = '* ]] || return 0
+		sleep 0.1
+	done
+	fail "$when: clients without connections are still in the lists: $got"
+}
+
+when="without the edge's file"
+all_edge open
+# limit <ports>: the number in the file, the same for IPv4 and IPv6.
+limit() { sed -n "s/^\t\ttcp dport $1 add @clients[46] .* ct count over \([0-9]*\) }.*/\1/p" "$edge_file" | uniq; }
+imap=$(limit 993) pop3=$(limit 995) smtp=$(limit '{ 25, 465, 587 }')
+[[ "$imap $pop3 $smtp" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] || fail "limits in $edge_file: 993 [$imap], 995 [$pop3], SMTP [$smtp]"
+# From before the load: more connections of one client than the file permits, and
+# what the edge has opened itself.
+keep before4 out fill $((imap + 5)) $public4 192.0.2.10 993
+[ "$kept" = "open $((imap + 5)) refused 0" ] || fail "$when: one client got: $kept"
+keep before6 out fill $((smtp + 5)) $public6 2001:db8::10 465
+[ "$kept" = "open $((smtp + 5)) refused 0" ] || fail "$when: one client got: $kept"
+keep opened4 edge hold tcp/$public4/25
+keep opened6 edge hold udp/$public6/53
+keep openedhost edge hold tcp/172.29.3.1/22
+
+when="with the edge's file"
+nft -c -f "$edge_file"
+nft -f "$edge_file"
+for k in before4 before6; do
+	alive "$k" || fail "$when: a client's connection from before the load ended ($k)"
+	drop "$k"
+done
+for k in opened4 opened6 openedhost; do
+	! alive "$k" || fail "$when: what the edge opened before the load goes on ($k)"
+	drop "$k"
+done
+echo "PASS $when: clients' connections from before the load go on, those that the edge opened end"
+all_edge closed
+[ "$(counted 'jump out' nuntius_edge)" -gt 0 ] && [ "$(counted 'jump host' nuntius_edge)" -gt 0 ] && [ "$(counted 'jump clients' nuntius_edge)" -gt 0 ] ||
+	fail "$when: its counters do not count"
+forgotten
+
+# limits: every port at the same time, each full with one client.
+limits() {
+	local p n
+	for p in 993:$imap 995:$pop3 25:$smtp 465:$smtp 587:$smtp; do
+		n=${p#*:} p=${p%:*}
+		keep "4-$p" out fill $((n + 5)) $public4 192.0.2.10 "$p"
+		[ "$kept" = "open $n refused 5" ] || fail "$when: port $p, IPv4, one address, want $n connections, got: $kept"
+		keep "6-$p" out fill $((n + 5)) $public6 2001:db8::10 "$p"
+		[ "$kept" = "open $n refused 5" ] || fail "$when: port $p, IPv6, one address, want $n connections, got: $kept"
+		run out closed <<<"tcp 2001:db8:f:0:8000::3 2001:db8::10 $p"
+		run out open <<<"tcp 203.0.113.3 192.0.2.10 $p
+tcp 2001:db8:f:1::2 2001:db8::10 $p"
+	done
+	for p in "${!keeper[@]}"; do
+		alive "$p" || fail "$when: a permitted connection ended ($p)"
+		drop "$p"
+	done
+	forgotten
+}
+limits
+echo "PASS $when: one client gets $imap connections on 993, $pop3 on 995 and $smtp each on 25, 465 and 587; others get in, and nobody without a connection is remembered"
+
+when="with the edge's file loaded twice"
+rules=$(nft -s list ruleset)
+nft -f "$edge_file"
+[ "$(nft -s list ruleset)" = "$rules" ] || fail "$when: the rules differ: $(diff <(echo "$rules") <(nft -s list ruleset))"
+when="with the edge's file, after Docker made its networks again"
+bridges_down
+bridges_up
+all_edge closed
+forgotten
+limits
+echo "PASS $when: the limits hold"
+
+# A full list, here with one place, limits nobody else and keeps nobody out.
+when="with a full list of clients"
+sed 's/^\(\t\tsize\) 65535$/\1 1/' "$edge_file" >/run/full.nft
+nft -f /run/full.nft
+keep one out fill $((smtp + 5)) $public4 192.0.2.10 465
+[ "$kept" = "open $smtp refused 5" ] || fail "$when: the client in the list got: $kept"
+keep two out fill $((smtp + 5)) 203.0.113.3 192.0.2.10 465
+[ "$kept" = "open $((smtp + 5)) refused 0" ] || fail "$when: a further client got: $kept"
+drop one
+drop two
+echo "PASS $when: further clients get in, without a limit"
+
+when="with another name for the edge's bridge"
+sed 's/^define edge_bridge = .*/define edge_bridge = "another"/' "$edge_file" >/run/other-edge.nft
+nft -f /run/other-edge.nft
+all_edge open
+keep any out fill $((smtp + 5)) $public4 192.0.2.10 465
+[ "$kept" = "open $((smtp + 5)) refused 0" ] || fail "$when: one client got: $kept"
+drop any
+[ "$(counted 'jump' nuntius_edge)" = 0 ] || fail "$when: the counters count"
+echo "PASS $when: nothing is limited, and the counters stay 0"
