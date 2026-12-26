@@ -260,9 +260,14 @@ Measured once each with 300 and 700 connections from one address: without the li
   the host, so it holds only where the operator
   [loads it](../operations/mail.md#load-the-firewall-file); nothing in the containers can check
   that. Four sources can still fill 993 and five 995, fewer while users are connected.
-- Someone who can forge the address of a client and keeps the client's own answers away can
-  use up that client's places in the firewall with connections that never open. Each counts
-  for as long as the host waits for it, about a minute.
+- **With the file, someone who can forge a client's address can keep that client out.** A
+  connection start that nobody answers holds a place for 60 s, and the router of an office
+  drops answers that it did not ask for. Measured: 12 such packets closed port 25 to that
+  address for 60 s; 993 takes 250. Without the file this is not possible against one chosen
+  client. In the same way 65,535 forged addresses a minute fill a list, and then further
+  clients have no limit. There is no small way out in nft: a rule that counts only answered
+  connections counted nothing (Linux 7.2: 6 of 6 opened with a limit of 2), and a shorter
+  time for unanswered ones only means more packets.
 - Two addresses, or two /64 of a larger IPv6 network, can fill all 10 password
   places. Other users' logins are then temporary failures while it lasts; bans come
   with 0.3.0.

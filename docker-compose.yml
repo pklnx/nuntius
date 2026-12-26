@@ -481,6 +481,10 @@ services:
     healthcheck:
       <<: *health
       test: ["CMD", "/usr/local/bin/nuntius", "healthcheck", "--acme-status-dir", "/run/nuntius-acme-status"]
+    # It asks for no name. Without this, Docker would pass on whatever is asked
+    # here, from the host and so past deploy/edge/egress.nft. Every service on
+    # edge-public needs it.
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.2.53"]
     networks:
       edge-public:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.3.20

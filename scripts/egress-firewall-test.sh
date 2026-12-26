@@ -9,7 +9,8 @@
 #               (bridge nuntius-edge), as in docker-compose.yml
 #   outside     public addresses, a local network, cloud metadata services
 #
-# Shown for control's file, over IPv4 and IPv6, TCP and UDP:
+# Shown for control's file, over IPv4 and IPv6, TCP, UDP, ping and a protocol that
+# is none of these:
 #   - without the file every connection opens, so that a closed one later
 #     counts;
 #   - with it nuntius reaches port 443 and control-unbound port 53 of public
@@ -27,7 +28,7 @@
 #
 # Then for the edge's file, next to control's:
 #   - the edge opens no connection, wherever to, also none that it had open before
-#     the load; it answers clients and the host, also when no neighbour is known;
+#     the load, and sends no ping and no other protocol; it answers clients and the host, also when no neighbour is known;
 #   - one client, an IPv4 address or an IPv6 /64, gets as many connections to each
 #     mail port as the file says, and further ones are refused at once; others get
 #     in; connections from before the load go on, however many;
@@ -122,9 +123,10 @@ ip addr add 2001:db8:f::1/64 dev up0 nodad
 ip link set up0 up
 ip -n out addr add 203.0.113.2/24 dev eth0
 ip -n out addr add 2001:db8:f::2/64 dev eth0 nodad
-# A second client, and for IPv6 one in the same /64 and one in another.
+# A second client, and for IPv6 one in the same /64, which differs in its first bit
+# after the 64, and one in the /64 next to it.
 ip -n out addr add 203.0.113.3/24 dev eth0
-ip -n out addr add 2001:db8:f::3/64 dev eth0 nodad
+ip -n out addr add 2001:db8:f:0:8000::3/64 dev eth0 nodad
 ip -n out addr add 2001:db8:f:1::2/128 dev lo nodad
 ip -6 route add 2001:db8:f:1::/64 via 2001:db8:f::2
 ip -n out link set eth0 up
@@ -146,7 +148,7 @@ done
 bridges_up
 
 cat >/run/probe.py <<'EOF_PY'
-import concurrent.futures, os, signal, socket, sys, threading
+import concurrent.futures, os, signal, socket, sys, threading, time
 
 
 def serve(ports):
@@ -174,12 +176,62 @@ def serve(ports):
         u.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_RECVPKTINFO, 1)
         u.bind(("::", port))
         threading.Thread(target=udp, args=(u,), daemon=True).start()
+    for family in (socket.AF_INET, socket.AF_INET6):
+        threading.Thread(target=other, args=(family,), daemon=True).start()
     print("ready", flush=True)
     signal.pause()
 
 
+OTHER = 253  # a protocol number for experiments (RFC 3692)
+
+
+def other(family):
+    """Answers a question in this protocol, from the address that was asked."""
+    s = socket.socket(family, socket.SOCK_RAW, OTHER)
+    if family == socket.AF_INET6:
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_RECVPKTINFO, 1)
+    while True:
+        data, info, _, peer = s.recvmsg(100, 200)
+        if family == socket.AF_INET:
+            own, data = socket.inet_ntoa(data[16:20]), data[20:]
+        else:
+            own = socket.inet_ntop(family, info[0][2][:16])
+        if data == b"ask":
+            with socket.socket(family, socket.SOCK_RAW, OTHER) as a:
+                a.bind((own, 0))
+                a.sendto(b"answer", (peer[0], 0))
+
+
+def raw(proto, number, src, dst):
+    """One ping, or one question in the other protocol."""
+    v6 = ":" in dst
+    kind = OTHER if proto == "other" else socket.IPPROTO_ICMPV6 if v6 else socket.IPPROTO_ICMP
+    ask = b"ask"
+    if proto == "ping":
+        ask = bytes([128 if v6 else 8, 0, 0, 0]) + number.to_bytes(2, "big") + b"\0\1"
+        if not v6:  # the kernel sums only ICMPv6
+            total = 0x0800 + number + 1
+            ask = ask[:2] + (0xFFFF - (total & 0xFFFF) - (total >> 16)).to_bytes(2, "big") + ask[4:]
+    with socket.socket(socket.AF_INET6 if v6 else socket.AF_INET, socket.SOCK_RAW, kind) as s:
+        s.settimeout(3)
+        s.bind((src, 0))
+        s.connect((dst, 0))
+        s.send(ask)
+        end = time.monotonic() + 3
+        while time.monotonic() < end:
+            got = s.recv(100)[0 if v6 else 20:]
+            if got == b"answer" or proto == "ping" and got[0] == (129 if v6 else 0) and got[4:6] == ask[4:6]:
+                return "open"
+    return "closed"
+
+
 def ask(number, line):
     proto, src, dst, port = line.split()[1:5]
+    if proto in ("ping", "other"):
+        try:
+            return raw(proto, int(sys.argv[2]) + number, src, dst)
+        except OSError:
+            return "closed"
     kind = socket.SOCK_STREAM if proto == "tcp" else socket.SOCK_DGRAM
     with socket.socket(socket.AF_INET6 if ":" in dst else socket.AF_INET, kind) as s:
         s.settimeout(3)
@@ -192,12 +244,14 @@ def ask(number, line):
             s.connect((dst, int(port)))
             s.sendall(b"x")
             return "open" if s.recv(1) == b"x" else "closed"
+        except ConnectionRefusedError:
+            return "refused" if proto == "udp" else "closed"
         except OSError:
             return "closed"
 
 
 def check():
-    """Reads '<open|closed> <proto> <source> <address> <port>' lines."""
+    """Reads '<open|closed|refused> <proto> <source> <address> <port>' lines."""
     lines = [l.strip() for l in sys.stdin if l.strip()]
     with concurrent.futures.ThreadPoolExecutor(len(lines)) as pool:
         wrong = [f"{l}: {got}" for l, got in zip(lines, pool.map(ask, range(len(lines)), lines)) if l.split()[0] != got]
@@ -292,6 +346,10 @@ blocked() {
 	for a in ${private6% *}; do echo "tcp $4 $a $1"; done
 	for a in $host4; do echo "tcp $3 $a 22"; echo "tcp $3 $a 443"; echo "udp $3 $a 22"; done
 	for a in $host6; do echo "tcp $4 $a 22"; echo "tcp $4 $a 443"; echo "udp $4 $a 22"; done
+	for p in ping other; do
+		for a in $public4 169.254.169.254 $host4; do echo "$p $3 $a -"; done
+		for a in $public6 fd00:ec2::254 $host6; do echo "$p $4 $a -"; done
+	done
 	# Another container, and the port it has published.
 	echo "tcp $3 172.29.3.10 443"
 	echo "tcp $4 fd7c:3b9e:5a21:3::10 443"
@@ -321,11 +379,11 @@ others() {
 		printf '%s\n' "tcp - $n4 8080" "udp - $n4 8080" "tcp - $n6 8080" "udp - $n6 8080")"
 }
 # run <where> <open|closed>: the cases on stdin have this result. Each call has
-# its own 200 UDP source ports, below those that the kernel gives out.
+# its own 150 UDP source ports, below those that the kernel gives out.
 ports=10000
 run() {
 	local in=() out
-	ports=$((ports + 200))
+	ports=$((ports + 150))
 	[ "$ports" -lt 32000 ] || fail "no UDP source ports left"
 	[ "$1" = host ] || in=(ip netns exec "$1")
 	out=$(sed "/./s/^/$2 /" | "${in[@]}" python3 /run/probe.py check "$ports") || fail "$when: from $1, wanted and got: $out"
@@ -441,6 +499,10 @@ blocked_edge=$(
 	for a in $private6; do echo "tcp $edge6 $a 443"; echo "udp $edge6 $a 53"; done
 	for a in ${host4/172.29.9.1/172.29.3.1}; do echo "tcp $edge4 $a 22"; echo "tcp $edge4 $a 443"; echo "udp $edge4 $a 22"; done
 	for a in ${host6/5a21:9::1/5a21:3::1}; do echo "tcp $edge6 $a 22"; echo "tcp $edge6 $a 443"; echo "udp $edge6 $a 22"; done
+	for p in ping other; do
+		for a in $public4 $private4 ${host4/172.29.9.1/172.29.3.1}; do echo "$p $edge4 $a -"; done
+		for a in $public6 $private6 ${host6/5a21:9::1/5a21:3::1}; do echo "$p $edge6 $a -"; done
+	done
 )
 # all_edge <open|closed>: what the edge opens. Clients and the host reach it, also
 # when neither knows the other's hardware address.
@@ -452,6 +514,9 @@ all_edge() {
 	run out open <<<"$(for p in 25 465 587 993 995; do printf "tcp - %s $p\n" 192.0.2.10 2001:db8::10; done)"
 	ip neigh flush dev nuntius-edge
 	run host open <<<"$(printf '%s 8080\n' "tcp - $edge4" "udp - $edge4" "tcp - $edge6" "udp - $edge6")"
+	# An error about a client's packet or the host's is an answer too.
+	run out refused <<<"$(printf 'udp - %s 9999\n' $edge4 $edge6)"
+	run host refused <<<"$(printf 'udp - %s 9999\n' $edge4 $edge6)"
 	all closed # control's file does its work next to it
 	echo "PASS $when: $(wc -l <<<"$blocked_edge" | tr -d ' ') connections of the edge are $1; clients and the host reach it"
 }
@@ -538,7 +603,7 @@ limits() {
 		[ "$kept" = "open $n refused 5" ] || fail "$when: port $p, IPv4, one address, want $n connections, got: $kept"
 		keep "6-$p" out fill $((n + 5)) $public6 2001:db8::10 "$p"
 		[ "$kept" = "open $n refused 5" ] || fail "$when: port $p, IPv6, one address, want $n connections, got: $kept"
-		run out closed <<<"tcp 2001:db8:f::3 2001:db8::10 $p"
+		run out closed <<<"tcp 2001:db8:f:0:8000::3 2001:db8::10 $p"
 		run out open <<<"tcp 203.0.113.3 192.0.2.10 $p
 tcp 2001:db8:f:1::2 2001:db8::10 $p"
 	done

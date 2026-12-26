@@ -10,7 +10,8 @@
 #     addresses is reachable from these two, over IPv4 and IPv6, and from no
 #     other container but those of edge-public (edge-dovecot among them:
 #     pklnx/nuntius#133), which deploy/edge/egress.nft closes. The bridges of both
-#     networks have their fixed names, and the names and addresses in the two
+#     networks have their fixed names, no container of edge-public has Docker ask the
+#     host's name servers, which no firewall file would see, and the names and addresses in the two
 #     firewall files are the template's: what the files then block is shown by
 #     scripts/egress-firewall-test.sh, never on this host.
 #     nuntius asks control-unbound, which runs the shipped configuration
@@ -92,6 +93,14 @@ signal.pause()' "$EDGE_IPV4" "$EDGE_IPV6" >"$listener/port" &
 	[ "$got" = "NUNTIUS_ACME_RESOLVER=$want" ] && pass "test 26: nuntius asks control-unbound for the issuer" || fail "test 26: nuntius has [$got], want $want"
 	# Docker's resolver in both containers must not ask the host's.
 	for s in nuntius control-unbound; do
+		got=$(docker inspect "$(container "$s")" | jq -r '.[0].HostConfig.Dns // [] | join(" ")')
+		[ "$got" = "$want" ] && pass "test 26: $s asks no resolver of the host" || fail "test 26: the resolver of $s is [$got], want $want"
+	done
+	# The same for every service on edge-public, also one that comes later.
+	want=$(jq -r '.services["edge-unbound"].networks["edge-private"].ipv4_address' <<<"$config")
+	line=$(jq -r '.services | to_entries[] | select(.value.networks | objects | has("edge-public")) | .key' <<<"$config")
+	[ "$(wc -w <<<"$line")" -ge 3 ] || fail "test 26: on edge-public are only [$(xargs <<<"$line")]"
+	for s in $line; do
 		got=$(docker inspect "$(container "$s")" | jq -r '.[0].HostConfig.Dns // [] | join(" ")')
 		[ "$got" = "$want" ] && pass "test 26: $s asks no resolver of the host" || fail "test 26: the resolver of $s is [$got], want $want"
 	done

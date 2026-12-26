@@ -143,6 +143,8 @@ grep -q '^  (umask 077; ./nuntius secrets export < passphrase > nuntius-export)$
 grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/tls.md$' "$b/README.txt" && pass || fail "README" "no link to the certificate"
 # .env holds the database password: only its owner can read it.
 grep -q '^  install -m 600 \.env\.example \.env ' "$b/README.txt" && grep -q '^  chmod 600 \.env ' "$b/README.txt" && pass || fail "README" ".env is not made readable for its owner only"
+# An update that renames a network needs it.
+grep -q '^  docker compose down ' "$b/README.txt" && pass || fail "README" "no docker compose down before the update's up"
 grep -q 'for trying out' "$b/README.txt" && fail "README" "99.0.0 is not 0.x" || pass
 # GitHub links a bare #N in release texts to an unrelated issue.
 grep -Eq '(^|[^&[:alnum:]_/])#[0-9]' "$b/README.txt" && fail "README" "has a bare issue number: $(grep -En '(^|[^&[:alnum:]_/])#[0-9]' "$b/README.txt")" || pass

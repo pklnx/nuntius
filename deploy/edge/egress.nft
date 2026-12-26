@@ -5,7 +5,9 @@
 #
 #   1. They may only answer. None of them can open a connection: not to this
 #      host, its local networks, a cloud's metadata service or the Internet.
-#      In 0.2.0 none has a reason to.
+#      In 0.2.0 none has a reason to. Names are not covered here: Docker's own
+#      resolver would ask for them from the host. docker-compose.yml closes that
+#      with dns: for each of the three.
 #   2. One client gets only a part of the connections on the mail ports.
 #
 # Docker cannot do either. Recommended, not required. How to install and check

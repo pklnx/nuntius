@@ -82,6 +82,10 @@ You need `nft` (package `nftables`), also when Docker itself uses iptables. If t
 also has the role control, load [its file](tls.md#limit-controls-way-out) too: they are
 two files, and each works alone.
 
+**If Nuntius already ran here before the update that brought this file**, run
+`docker compose down` before the next `docker compose up -d --no-build`. An `up` alone
+removes the old network, fails, and leaves mail down; `down` and `up` repair that too.
+
 1. Copy the file, because an upgrade replaces the one in `deploy/`:
 
    ```sh
@@ -153,6 +157,10 @@ sudo nft list table inet nuntius_edge
   the service `nftables` run `sudo systemctl restart nuntius-edge-firewall docker`: see
   [control's file](tls.md#limit-controls-way-out), which has the same rule. On a server with
   both, name `nuntius-egress` in that command too.
+- **Two installations on one host** need two files. In the second one's `.env` choose
+  another `NUNTIUS_EDGE_BRIDGE`, and in its copy the same name for `edge_bridge` and another
+  one for the table, everywhere `nuntius_edge` stands. With the same table name, loading one
+  file removes the rules of the other.
 - **0.3.0 needs another file.** It sends mail to other servers, for which this one has to
   open port 25 and the name server's port 53. With the old copy, outgoing mail would wait.
 
@@ -160,6 +168,12 @@ What it does not cover:
 
 - **Several addresses together.** Four can still fill port 993, fewer while many people are
   connected. Somebody with a large IPv6 network has many /64. Bans come with 0.3.0.
+- **Forged addresses.** Somebody who can send packets with the address of one of your
+  offices, or of another mail server, can use up its places without any answer: 12
+  packets a minute keep it out of port 25, 465 or 587, and 250 out of 993. Open connections go
+  on, and mail from another server is late, not lost. If it happens, unload the file with
+  `sudo nft delete table inet nuntius_edge`. Very many forged addresses switch the limit
+  off for new clients.
 - A provider's load balancer or proxy that puts its own address in place of the
   client's: then everybody shares the numbers of one address. Raise them, or do not use it.
 - Rootless Docker and Docker Desktop: there the bridge is not in the host's network, and

@@ -244,6 +244,8 @@ the directory above this one, so that it replaces these files and keeps
 .env and the volumes:
   chmod 600 .env                  # it holds the password of the database
   docker compose pull
+  docker compose down             # only from a version without deploy/edge/egress.nft:
+                                  # "up" alone would fail and leave mail down
   ./nuntius migrate
   docker compose up -d --no-build
 
