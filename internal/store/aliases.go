@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,18 +15,39 @@ import (
 // Address with an empty local part is the domain's catch-all. At commit,
 // every alias has at least one target (T6).
 type Alias struct {
-	ID        int64
-	Address   Address
-	Group     string
-	Active    bool
-	Targets   []Address
+	ID      int64
+	Address Address
+	Group   string
+	Active  bool
+	Targets []Address
+	// External are the addresses outside this installation, sorted.
+	External  []string
 	CreatedAt time.Time
 }
 
-// CreateAlias adds the alias addr with targets, which are mailbox
-// addresses. Its address must not be a mailbox (T5, address_taken).
+// SealSRSKey seals a fresh SRS key as version 1 (secrets.WithSRSKey).
+type SealSRSKey func() SecretRow
+
+// NewAlias is an alias to add. Targets are mailbox addresses. External are
+// addresses outside; with them SealSRS must be there, and the caller holds the
+// bootstrap lock.
+type NewAlias struct {
+	Address  Address
+	Targets  []Address
+	External []string
+	SealSRS  SealSRSKey
+}
+
+// CreateAlias is AddAlias with mailboxes only.
 func (s *Store) CreateAlias(ctx context.Context, addr Address, targets []Address) (Alias, error) {
+	return s.AddAlias(ctx, NewAlias{Address: addr, Targets: targets})
+}
+
+// AddAlias adds an alias. Its address must not be a mailbox (T5,
+// address_taken).
+func (s *Store) AddAlias(ctx context.Context, n NewAlias) (Alias, error) {
 	var a Alias
+	addr, targets := n.Address, n.Targets
 	err := s.write(ctx, "alias.add", func(ctx context.Context, q *db.Queries) (audit, error) {
 		row, err := q.InsertAlias(ctx, db.InsertAliasParams{DomainName: addr.Domain, LocalPart: optional(addr.LocalPart)})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -39,20 +61,30 @@ func (s *Store) CreateAlias(ctx context.Context, addr Address, targets []Address
 				return audit{}, err
 			}
 		}
+		if err := addExternal(ctx, q, row.ID, addr, n.External, n.SealSRS, "--target"); err != nil {
+			return audit{}, err
+		}
 		if err := checkTargets(ctx, q, row.ID, addr, growsAliases); err != nil {
 			return audit{}, err
 		}
-		a = Alias{ID: row.ID, Address: addr, Active: row.Active, Targets: targets, CreatedAt: row.CreatedAt.Time}
-		return audit{object: addr.String(), details: map[string]any{"targets": addressTexts(targets)}}, nil
+		a = Alias{ID: row.ID, Address: addr, Active: row.Active, Targets: targets, External: n.External, CreatedAt: row.CreatedAt.Time}
+		details := map[string]any{"targets": addressTexts(targets)}
+		if len(n.External) > 0 {
+			details["external"] = n.External
+		}
+		return audit{object: addr.String(), details: details}, nil
 	})
 	return a, err
 }
 
 // AliasChange is the change of UpdateAlias. Add and Remove are mailbox
-// addresses; a nil Active is kept.
+// addresses, AddExternal and RemoveExternal addresses outside; a nil Active is
+// kept. SealSRS is as in NewAlias, for AddExternal.
 type AliasChange struct {
-	Add, Remove []Address
-	Active      *bool
+	Add, Remove                 []Address
+	AddExternal, RemoveExternal []string
+	SealSRS                     SealSRSKey
+	Active                      *bool
 }
 
 // UpdateAlias changes the alias addr. Its first statement locks the alias
@@ -88,9 +120,21 @@ func (s *Store) UpdateAlias(ctx context.Context, addr Address, c AliasChange) er
 				return audit{}, notFound("alias target", t.String())
 			}
 		}
+		if err := addExternal(ctx, q, id, addr, c.AddExternal, c.SealSRS, "--add-target"); err != nil {
+			return audit{}, err
+		}
+		for _, t := range c.RemoveExternal {
+			n, err := q.DeleteExternalTarget(ctx, db.DeleteExternalTargetParams{AliasID: id, Address: t})
+			if err != nil {
+				return audit{}, err
+			}
+			if n == 0 {
+				return audit{}, notFound("outside target", t)
+			}
+		}
 		// Every Add is a new row and every Remove a deleted one, so an
 		// update that does not grow the alias passes above a limit too.
-		if len(c.Add) > len(c.Remove) {
+		if len(c.Add)+len(c.AddExternal) > len(c.Remove)+len(c.RemoveExternal) {
 			if err := checkTargets(ctx, q, id, addr, growsRows); err != nil {
 				return audit{}, err
 			}
@@ -100,6 +144,12 @@ func (s *Store) UpdateAlias(ctx context.Context, addr Address, c AliasChange) er
 		}
 		if len(c.Remove) > 0 {
 			details["remove"] = addressTexts(c.Remove)
+		}
+		if len(c.AddExternal) > 0 {
+			details["add_external"] = c.AddExternal
+		}
+		if len(c.RemoveExternal) > 0 {
+			details["remove_external"] = c.RemoveExternal
 		}
 		return audit{object: addr.String(), details: details}, nil
 	})
@@ -114,6 +164,66 @@ func addTarget(ctx context.Context, q *db.Queries, alias int64, t Address) error
 		return notFound("mailbox", t.String())
 	}
 	return nil
+}
+
+// addExternal adds outside addresses to the alias addr. Whether an address is
+// outside, and that sending is on, are rules of the commands: the edge's file
+// checks only the form of an address. The first outside target of the
+// installation makes the SRS key. targetOption is the command's option for a
+// mailbox.
+func addExternal(ctx context.Context, q *db.Queries, alias int64, addr Address, addresses []string, seal SealSRSKey, targetOption string) error {
+	if len(addresses) == 0 {
+		return nil
+	}
+	if addr.LocalPart == "" {
+		return refusef("a catch-all cannot lead outside")
+	}
+	d, err := sendingDomain(ctx, q, addr.Domain)
+	if err != nil {
+		return err
+	}
+	if !d.Sending {
+		return refusef("sending is off for %s: an alias can lead outside only when it is on", addr.Domain)
+	}
+	settings, err := mailSettings(ctx, q)
+	if err != nil {
+		return err
+	}
+	for _, address := range addresses {
+		_, domain, _ := strings.Cut(address, "@")
+		if domain == settings.MailName {
+			return refusef("%s is at the mail name of this installation, which has no mailboxes", address)
+		}
+		_, err := q.MailDomain(ctx, domain)
+		if err == nil {
+			return refusef("%s is in a domain of this installation: use %s", address, targetOption)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		err = q.InsertExternalTarget(ctx, db.InsertExternalTargetParams{AliasID: alias, Address: address})
+		if Rule(mapError(err)) == "alias_external_targets_pkey" {
+			return existsf("alias %s already leads to %s", addr, address)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	n, err := q.CountExternalTargets(ctx)
+	if err != nil {
+		return err
+	}
+	if n > MaxExternalTargets {
+		return refusef("the installation would have %d outside targets, the limit is %d", n, MaxExternalTargets)
+	}
+	_, err = q.LatestSRSKey(ctx)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if seal == nil {
+		return errors.New("an outside target needs a sealed SRS key")
+	}
+	return insertMailSecret(ctx, q, seal())
 }
 
 // AliasFilter selects aliases; an empty field matches all.
@@ -151,6 +261,14 @@ func (s *Store) ListAliases(ctx context.Context, f AliasFilter) ([]Alias, error)
 	for _, t := range targets {
 		a := &out[index[t.AliasID]]
 		a.Targets = append(a.Targets, Address{LocalPart: t.LocalPart, Domain: t.DomainName})
+	}
+	external, err := q.ListExternalTargets(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range external {
+		a := &out[index[t.AliasID]]
+		a.External = append(a.External, t.Address)
 	}
 	return out, nil
 }

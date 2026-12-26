@@ -26,15 +26,19 @@ func fakeSRS(version int) store.SecretRow {
 
 // prepareSending gives the fixture what the sending cases of
 // TestDesiredWriterCategoryAtomicity change: example.org has an active key and a
-// trusted sender, example.net a new key, srv4 the role filter.
+// trusted sender, example.net sends and has a new key too, srv4 the role filter.
 func prepareSending(t *testing.T, d *testDB) {
 	t.Helper()
 	ctx := context.Background()
-	for domain, selector := range map[string]string{"example.org": "used", "example.net": "made"} {
-		_, err := d.st.AddDKIMKey(ctx, domain, selector, fakeSeal)
+	for _, domain := range []string{"example.org", "example.net"} {
+		_, err := d.st.AddDKIMKey(ctx, domain, "used", fakeSeal)
+		must(t, err)
+		_, err = d.st.ActivateDKIMKey(ctx, domain, "used", time.Now())
 		must(t, err)
 	}
-	_, err := d.st.ActivateDKIMKey(ctx, "example.org", "used", time.Now())
+	_, err := d.st.SetSending(ctx, "example.net", true)
+	must(t, err)
+	_, err = d.st.AddDKIMKey(ctx, "example.net", "made", fakeSeal)
 	must(t, err)
 	must(t, d.st.AddTrustedSender(ctx, store.TrustedSender{Domain: "example.org", Network: netip.MustParsePrefix("192.0.2.0/24")}))
 	_, _, err = d.st.SetFilterRole(ctx, "srv4", true)
@@ -512,5 +516,109 @@ func TestOutsideTargetsCount(t *testing.T) {
 	must(t, err)
 	if want := []string{"alias solo@example.org has 101 targets, the limit is 100"}; !slices.Equal(p.Exceeded, want) {
 		t.Errorf("exceeded limits %v, want %v", p.Exceeded, want)
+	}
+}
+
+// The first outside target makes the SRS key in its own transaction, and no later
+// one makes another. The limit is one for all aliases.
+func TestOutsideTargets(t *testing.T) {
+	ctx := context.Background()
+	d := newTestDB(t)
+	f := seed(t, d)
+	sealed := 0
+	seal := func() store.SecretRow { sealed++; return fakeSRS(1) }
+	add := func(alias string, addresses ...string) error {
+		return d.st.UpdateAlias(ctx, org(alias), store.AliasChange{AddExternal: addresses, SealSRS: seal})
+	}
+	const off = "sending is off for example.org: an alias can lead outside only when it is on"
+	refused(t, d, "sending off", off, func() error { return add("sales", "a@b.example") })
+	refused(t, d, "sending off, new alias", off, func() error {
+		_, err := d.st.AddAlias(ctx, store.NewAlias{Address: org("more"), External: []string{"a@b.example"}, SealSRS: seal})
+		return err
+	})
+	_, err := d.st.AddDKIMKey(ctx, "example.org", "one", fakeSeal)
+	must(t, err)
+	_, err = d.st.ActivateDKIMKey(ctx, "example.org", "one", time.Now())
+	must(t, err)
+	_, err = d.st.SetSending(ctx, "example.org", true)
+	must(t, err)
+	before := desiredWriterSnapshot(t, d)
+	if err := d.st.UpdateAlias(ctx, org("sales"), store.AliasChange{AddExternal: []string{"a@b.example"}}); err == nil || desiredWriterSnapshot(t, d) != before {
+		t.Errorf("the first outside target without an SRS key: %v", err)
+	}
+	must(t, add("sales", "z@b.example", "a@b.example"))
+	if n := secretCount(t, d, "name = 'srs' AND version = 1"); n != 1 || sealed != 1 {
+		t.Errorf("%d SRS keys, sealed %d times, want one", n, sealed)
+	}
+	_, err = d.st.AddAlias(ctx, store.NewAlias{Address: org("more"), External: []string{"a@b.example"}, SealSRS: seal})
+	must(t, err)
+	if n := secretCount(t, d, "name = 'srs'"); n != 1 || sealed != 1 {
+		t.Errorf("%d SRS keys after the second alias, sealed %d times, want one", n, sealed)
+	}
+	list, err := d.st.ListAliases(ctx, store.AliasFilter{})
+	must(t, err)
+	for _, l := range list {
+		want := map[string]string{"sales@example.org": "a@b.example,z@b.example", "more@example.org": "a@b.example"}[l.Address.String()]
+		if got := strings.Join(l.External, ","); got != want {
+			t.Errorf("%s leads to %q outside, want %q", l.Address, got, want)
+		}
+	}
+
+	exec(t, d.conn, "INSERT INTO alias_external_targets (alias_id, address) SELECT $1, 'a'||n||'@b.example' FROM generate_series(1, $2::integer) n", f.solo, store.MaxTargets-1)
+	wantLimit(t, d, "one target more", "would have 101 targets, the limit is 100", func() error { return add("solo", "more@b.example") })
+	must(t, d.st.UpdateAlias(ctx, org("solo"), store.AliasChange{AddExternal: []string{"more@b.example"}, RemoveExternal: []string{"a1@b.example"}, SealSRS: seal}))
+
+	// 1,000 of all aliases: the two and the one from above, 99, and the rest here.
+	rest := store.MaxExternalTargets - 2 - 1 - (store.MaxTargets - 1)
+	exec(t, d.conn, "ALTER TABLE alias_external_targets DISABLE TRIGGER USER")
+	exec(t, d.conn, "INSERT INTO alias_external_targets (alias_id, address) SELECT $1, 'b'||n||'@b.example' FROM generate_series(1, $2::integer) n", f.sales, rest)
+	exec(t, d.conn, "ALTER TABLE alias_external_targets ENABLE TRIGGER USER")
+	wantLimit(t, d, "one outside target more", "the installation would have 1001 outside targets, the limit is 1000", func() error { return add("more", "b@b.example") })
+}
+
+// The release of a server is an observation: nothing is published for it.
+func TestAgentReleases(t *testing.T) {
+	ctx := context.Background()
+	d := newTestDB(t)
+	seed(t, d)
+	servers, err := d.st.ListServers(ctx)
+	must(t, err)
+	ids := map[string]int64{}
+	for _, s := range servers {
+		ids[s.Name] = s.ID
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	record := func(name, release string, compatible bool) {
+		t.Helper()
+		must(t, d.st.AgentTransaction(ctx, func(ctx context.Context, tx *store.AgentTx) error {
+			return tx.RecordRelease(ctx, ids[name], store.AgentRelease{Release: release, Compatible: compatible, SeenAt: now})
+		}))
+	}
+	outdated := func(want ...string) {
+		t.Helper()
+		got, err := d.st.OutdatedServers(ctx)
+		must(t, err)
+		if n := names(got, func(s store.OutdatedServer) string { return s.Name + " " + s.Release }); !slices.Equal(n, want) {
+			t.Errorf("servers that need the update: %q, want %q", n, want)
+		}
+	}
+	exec(t, d.conn, "UPDATE servers SET joined_at = now() WHERE name IN ('srv1','srv2')")
+	before := desiredWriterSnapshot(t, d)
+	record("srv2", "0.2.0", false)
+	record("srv1", "0.2.0", false)
+	record("srv4", "0.2.0", false) // never joined
+	outdated("srv1 0.2.0", "srv2 0.2.0")
+	record("srv1", "0.3.0", true)
+	outdated("srv2 0.2.0")
+	exec(t, d.conn, "UPDATE servers SET removed_at = now() WHERE name = 'srv2'")
+	outdated()
+	exec(t, d.conn, "UPDATE servers SET removed_at = NULL WHERE name = 'srv2'")
+	if desiredWriterSnapshot(t, d) != before {
+		t.Error("a release changed the source or wrote an audit row")
+	}
+	all, err := d.st.AgentReleases(ctx)
+	must(t, err)
+	if r := all[ids["srv1"]]; len(all) != 3 || r.Release != "0.3.0" || !r.Compatible || !r.SeenAt.Equal(now) {
+		t.Errorf("releases %+v", all)
 	}
 }

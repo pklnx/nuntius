@@ -37,3 +37,18 @@ SELECT h.generation,
  (SELECT count(*) FROM stores s JOIN servers sv ON sv.id = s.server_id
   WHERE s.state = 'active' AND sv.removed_at IS NULL) AS active_stores
 FROM desired_state_head h WHERE h.id;
+
+-- What a server's agent runs: an observation, never source data.
+-- name: RecordAgentRelease :exec
+INSERT INTO agent_release (server_id, release, compatible, seen_at)
+VALUES (sqlc.arg(server_id), sqlc.arg(release), sqlc.arg(compatible), sqlc.arg(seen_at))
+ON CONFLICT (server_id) DO UPDATE SET release = excluded.release, compatible = excluded.compatible, seen_at = excluded.seen_at;
+
+-- name: ListAgentReleases :many
+SELECT server_id, release, compatible, seen_at FROM agent_release;
+
+-- The joined servers that get no change before their update.
+-- name: OutdatedServers :many
+SELECT s.name, r.release FROM servers s JOIN agent_release r ON r.server_id = s.id
+WHERE NOT r.compatible AND s.joined_at IS NOT NULL AND s.removed_at IS NULL
+ORDER BY s.name COLLATE "C";

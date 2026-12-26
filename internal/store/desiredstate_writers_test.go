@@ -32,7 +32,7 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
 	// boundary but intentionally do not dirty G: TestPublicTLSKeepsRealBasePublication.
 	// TLS fences/rollback/cancellation have dedicated state-preservation tests.
 	want := map[string][]string{
-		"write": {"AddMailbox", "ConfigureServer", "CreateAlias", "CreateAliasDomain", "CreateDomain", "CreateGroup", "CreateMailbox", "CreateSendAs", "CreateServer", "CreateStore", "PKIWrite", "PKIWriteChanged", "RenameGroup", "SetDomainActive", "SetSendAsActive", "SetServerRoles", "SetStoreRouting", "SetStoreState", "UpdateAlias", "UpdateAliasDomain", "UpdateMailbox",
+		"write": {"AddAlias", "AddMailbox", "ConfigureServer", "CreateAliasDomain", "CreateDomain", "CreateGroup", "CreateMailbox", "CreateSendAs", "CreateServer", "CreateStore", "PKIWrite", "PKIWriteChanged", "RenameGroup", "SetDomainActive", "SetSendAsActive", "SetServerRoles", "SetStoreRouting", "SetStoreState", "UpdateAlias", "UpdateAliasDomain", "UpdateMailbox",
 			"ActivateDKIMKey", "AddDKIMKey", "AddTrustedSender", "RemoveTrustedSender", "RetireDKIMKey", "RotateSRSKey", "SetFilterRole", "SetMailName", "SetSending", "SetSendingLimits"},
 		"BeginTx":  {"AgentTransaction", "AlignTLSContent", "CreateSecrets", "PKITransaction", "PublicationTransaction", "TLSDelivery", "WalkSecrets", "WithHashLock", "tlsState", "tlsWrite", "write"},
 		"Query":    {"OptionalSecrets", "Secrets", "TLSObservations", "WalkSecrets"},
@@ -106,6 +106,8 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
         RaisePublicTLS RaisePublicTLSForRemovedServer
         InsertMailSecret InsertDKIMKey ReplaceDKIMKey ActivateDKIMKey DeleteDKIMKey DeleteDKIMSecret SetDomainSending SetAliasDomainSending
         SetMailName SetSendingLimits InsertTrustedSender DeleteTrustedSender DeleteSRSKeysBefore SetFilterGate ClearFilterGate
+        InsertExternalTarget DeleteExternalTarget
+        RecordAgentRelease
         DeleteAgentStatus`) // reports, no source data: part of a rejoin's source write
 	var queryGot []string
 	files, err := filepath.Glob("queries/*.sql")
@@ -224,6 +226,10 @@ func TestDesiredWriterCategoryAtomicity(t *testing.T) {
 		}},
 		{"alias-target-replace", func(ctx context.Context, d *testDB, _ fixture) error {
 			return d.st.UpdateAlias(ctx, addr("sales"), store.AliasChange{Add: []store.Address{addr("carol")}, Remove: []store.Address{addr("alice")}})
+		}},
+		{"alias-external", func(ctx context.Context, d *testDB, _ fixture) error {
+			_, err := d.st.AddAlias(ctx, store.NewAlias{Address: store.Address{LocalPart: "team", Domain: "example.net"}, External: []string{"a@b.example"}})
+			return err
 		}},
 		{"alias-state", func(ctx context.Context, d *testDB, _ fixture) error {
 			return d.st.UpdateAlias(ctx, addr("sales"), store.AliasChange{Active: ptr(false)})
