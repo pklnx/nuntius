@@ -55,7 +55,8 @@ type Service struct {
 	agentSlots, bootstrapSlots chan struct{}
 	mu                         sync.Mutex
 	rendering                  map[int64]bool
-	limitWarned                map[string]time.Time // last WARN per server and purpose
+	limitWarned                map[string]time.Time         // last WARN per server and purpose
+	releases                   map[int64]store.AgentRelease // last recorded, so that not every request writes
 }
 
 // New creates one admission domain for every listener of this control process.
@@ -63,7 +64,7 @@ func New(st *store.Store, kr *secrets.Keyring, release string) (*Service, error)
 	if st == nil || len(agentprotocol.Compatible(release)) == 0 {
 		return nil, errors.New("unsupported control release")
 	}
-	return &Service{Store: st, Keyring: kr, Release: release, activateLimit: activationLimit, agentSlots: make(chan struct{}, 32), bootstrapSlots: make(chan struct{}, 8), small: make(chan struct{}, 4), large: make(chan struct{}, 2), db: make(chan struct{}, 4), joins: make(chan struct{}, 1), lists: make(chan struct{}, 1), rendering: map[int64]bool{}, limitWarned: map[string]time.Time{}}, nil
+	return &Service{Store: st, Keyring: kr, Release: release, activateLimit: activationLimit, agentSlots: make(chan struct{}, 32), bootstrapSlots: make(chan struct{}, 8), small: make(chan struct{}, 4), large: make(chan struct{}, 2), db: make(chan struct{}, 4), joins: make(chan struct{}, 1), lists: make(chan struct{}, 1), rendering: map[int64]bool{}, limitWarned: map[string]time.Time{}, releases: map[int64]store.AgentRelease{}}, nil
 }
 func (s *Service) now() time.Time {
 	if s.Now != nil {
@@ -170,6 +171,7 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request, agent bool) {
 	}
 	if agent {
 		if !agentprotocol.Supports(s.Release, r.Header.Get(agentprotocol.ReleaseHeader), r.Header.Get(agentprotocol.SchemaHeader)) || len(r.Header.Values(agentprotocol.ReleaseHeader)) != 1 || len(r.Header.Values(agentprotocol.SchemaHeader)) != 1 {
+			s.recordRefused(r)
 			fixed(w, 426, "incompatible_release")
 			return
 		}
@@ -337,7 +339,7 @@ func (s *Service) read(w http.ResponseWriter, r *http.Request, kind string) {
 	}
 	var generation int64
 	if kind != "" {
-		if !slices.Contains([]string{"agent", "edge", "edge-dovecot", "store"}, kind) {
+		if !slices.Contains([]string{"agent", "edge", "edge-dovecot", "store", agentprotocol.KindFilter}, kind) {
 			fixed(w, 404, "not_found")
 			return
 		}
@@ -361,6 +363,9 @@ func (s *Service) read(w http.ResponseWriter, r *http.Request, kind string) {
 		return
 	}
 	defer leave()
+	if kind == "" {
+		s.recordRelease(r, true)
+	}
 	sv, raw, err := s.selectPublication(r, kind)
 	if err != nil {
 		failure(w, err)

@@ -174,25 +174,57 @@ func (c *candidate) buildEdgeSet(now time.Time) error {
 	return nil
 }
 
+func checkBundle(b agentprotocol.Bundle) error {
+	limit := agentprotocol.MaxRoleResponse
+	if b.Kind == "agent" || b.Kind == "edge-dovecot" {
+		limit = desiredstate.MaxMetadataBytes
+	}
+	if b.Bytes <= 0 || b.Bytes > limit {
+		return ErrPublication
+	}
+	if _, e := agentprotocol.Digest(b.SHA256); e != nil {
+		return ErrPublication
+	}
+	return nil
+}
+
+// withoutFilter checks the bundle of the role filter like the others and takes
+// it out. This agent has no work for that role yet (pklnx/nuntius#160): with the
+// entry gone before anything else sees the list, the other roles go on, nothing
+// is fetched and the journal notes nothing that it would not know after a
+// restart.
+func withoutFilter(all []agentprotocol.Bundle) ([]agentprotocol.Bundle, error) {
+	out := make([]agentprotocol.Bundle, 0, len(all))
+	seen := false
+	for _, b := range all {
+		if b.Kind != agentprotocol.KindFilter {
+			out = append(out, b)
+			continue
+		}
+		if seen || checkBundle(b) != nil {
+			return nil, ErrPublication
+		}
+		seen = true
+	}
+	return out, nil
+}
+
 func (a *Agent) validateManifest(raw []byte) (agentprotocol.Manifest, error) {
 	var m agentprotocol.Manifest
 	if len(raw) > agentprotocol.MaxManifest || desiredstate.DecodeJSON(raw, &m) != nil || m.Version != 1 || m.DeploymentID != a.id.state.DeploymentID || m.ServerID != a.id.state.ServerID || m.Generation <= 0 || !agentprotocol.Supports(m.Release, a.cfg.Release, "1") || !slices.Equal(m.CompatibleReleases, agentprotocol.Compatible(m.Release)) {
 		return m, ErrPublication
+	}
+	var e error
+	if m.Bundles, e = withoutFilter(m.Bundles); e != nil {
+		return m, e
 	}
 	if a.kindsDiffer(m) {
 		return m, errRoles
 	}
 	receipts := make([]Receipt, 0, len(m.Bundles))
 	for _, b := range m.Bundles {
-		limit := agentprotocol.MaxRoleResponse
-		if b.Kind == "agent" || b.Kind == "edge-dovecot" {
-			limit = desiredstate.MaxMetadataBytes
-		}
-		if b.Bytes <= 0 || b.Bytes > limit {
-			return m, ErrPublication
-		}
-		if _, e := agentprotocol.Digest(b.SHA256); e != nil {
-			return m, ErrPublication
+		if e := checkBundle(b); e != nil {
+			return m, e
 		}
 		receipts = append(receipts, Receipt{b.Kind, b.SHA256})
 	}
