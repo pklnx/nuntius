@@ -43,7 +43,8 @@ joins both workers before rollback. Cancellation can finish the current bounded
 role calculation, but it cannot leave detached work after publication returns.
 
 Stored publication source contains no master plaintext, private mail-crypt key,
-KEK or role private key. The cached Argon2id master hash is computed outside the
+KEK or role private key in clear. It holds the DKIM and SRS keys in use, sealed as in
+`control_secrets` ([bundle of the role filter](#bundle-of-the-role-filter)). The cached Argon2id master hash is computed outside the
 publication lock, keyed by the immutable secret version, and keeps the first
 concurrent result. Hydration refuses a mismatching loaded keyring. Published
 anchors must also match its exact public bytes; reusing a version number does
@@ -114,6 +115,46 @@ DER returned by the same signing transaction. A still-valid older signed list
 must be refused even when it is relabeled with the new G and the checksum and
 counts are rebuilt correctly. The consumer's signature checks cannot establish
 this provenance on their own.
+
+### Bundle of the role filter
+
+A server with the role `filter` gets the bundle `filter`, version 1
+(`internal/desiredstate/filter.go`, pklnx/nuntius#159). Its envelope is like that of a
+store, without a store ID, and at most 8 MiB. Every member is mandatory.
+
+| Member | Content | Read by |
+|---|---|---|
+| `gate_name` | `<server>.filter.nuntius.internal` | #160 |
+| `mail_name` | as in the edge's file | #165, #166 |
+| `domains` | `id`, `name`, `active`, `sending` | #163, #165 |
+| `alias_domains` | `name`, `domain_id`, `active`, `sending` | #163, #165 |
+| `dkim_keys` | `domain`, `selector`, `private_key` (RSA 2048, PKCS#8 in PEM): the key in use of a domain or alias domain, also while its sending is off | #160, #163 |
+| `external_aliases` | `domain_id`, `local_part`: active aliases that lead outside. Not where they lead | #165, #166 |
+| `trusted_senders` | `domain_id`, `network` | #165 |
+| `certificates` | 0 to 2: purpose `gate` for `gate_name`, purpose `filter` for the client. None until #160 issues them | #160, #164 |
+| `trust` | the anchor `service` and its list | #160, #164 |
+
+**Who gets a private key.** Only the answer to a server that has the role at that moment
+holds DKIM keys: control reads the role from the locked row at every request. New and old
+keys never leave control. The stored publication has the sealed rows, so all bundles of a
+generation fit together; `Bundle` opens them in memory. No key is in a log or an error. A filter that has had
+a key keeps it, so taking the role away is not enough after a theft
+([operations](../operations/mail.md#after-the-theft-of-a-key)).
+
+**What cannot stop the publication:**
+- A DKIM or SRS key that does not open is left out, and control logs ERROR with the
+  domain, the selector and the row (`dkim/<id>`, as in `dkim show`). Everything else goes on.
+  Mail that needs this key waits.
+- 0.2.0 had no limit for servers with the role filter. An edge gets the first 8 that have
+  joined, by ID, and control logs WARN.
+- Every value that a command and the database accept, both formats accept
+  (`TestSendingValuesAgree`).
+
+**The certificate of a gate** belongs to the role in its DNS name. The certificate of a
+filter gate never goes into the bundle of a store.
+
+**Version of the stored source.** `schema_version` is 2. A row of version 1 was written by
+0.2.0: control serves nothing from it and makes a new generation at once.
 
 ## Daily renewal and pull readiness
 

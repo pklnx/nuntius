@@ -75,6 +75,19 @@ unbounded bodies; requests have a20s deadline. Every connect path has its own5s
 dial/TLS deadline, including the credential-free recovery recheck. Cancellation
 closes stalled reads and handshakes.
 
+**The bundle `filter`** (pklnx/nuntius#159): the agent has no work for that role yet. It
+checks the entry's size and digest, refuses a manifest that names it twice, and then takes
+it out of the list. So the roles, the digests in the journal, the fetches and the reports
+know nothing of it, and edge and store on the same server go on.
+
+**For #160, which brings that work:** add `filter` to the digests that the journal knows
+(`journal.go`), or the agent stops after a restart with `agent journal recovery required`.
+And note the digest always, also while `COMPOSE_PROFILES` lacks the role: otherwise the
+list changes within one generation, and the agent reports `control_rollback`. A test
+system that ran a build between #159 and #160 can meet this once. It then needs a new
+generation before the agent's update, for example through a change of a mailbox. No
+released version is affected.
+
 After all fetches finish, each role is reopened and validated sequentially. The
 edge uses `edgereplica.Inspect`, which calls the consumer's exact decoder and retains
 only routes, public material, counts and the user index (32 bytes per mailbox, no

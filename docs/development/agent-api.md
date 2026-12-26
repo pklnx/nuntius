@@ -35,11 +35,8 @@ writing to a slow reader.
 ## Closed wire schemas
 
 Agent requests require `Nuntius-Agent-Release` and `Nuntius-Agent-Schema` headers.
-Schema is exactly `1`. The compiled compatibility table recognizes the fixed
-`dev` fixture identity and the first supported `0.2.0` identity, each with its
-own v1 fixture. Version 0.1 had no agent API, so no fictional previous decoder is
-accepted. Unknown releases or schemas return 426. Future releases must add the
-actual supported previous-release codecs and both rolling-upgrade fixtures.
+Schema is exactly `1`. Other releases or schemas return 426
+([Releases that work together](#releases-that-work-together)).
 
 Every POST is `application/json` with an explicit bounded Content-Length.
 Compression and chunked bodies are unsupported. Typed decoding rejects unknown,
@@ -74,7 +71,9 @@ or `certificate_kept` (only with `none`, `not_assigned` or `dropped`). `challeng
 The manifest's exact fields are `version`, `deployment_id`, `server_id`,
 `generation`, `release`, `compatible_releases` and `bundles`; each descriptor is
 `{kind,bytes,sha256}`. Every joined server may read `agent`; only an edge may read
-`edge` and `edge-dovecot`, and only a store may read `store`. Existing shared
+`edge` and `edge-dovecot`, only a store may read `store`, and only a server with the
+role filter may read `filter`, which has the private DKIM keys
+([contents](desired-state-publication.md#bundle-of-the-role-filter)). Existing shared
 publication renderers and validators produce the role objects without a second
 wire format. Control-only servers receive agent trust, never control secrets.
 
@@ -117,6 +116,33 @@ last known generations, counter and digest; omission cannot reset that history.
 What each row is evidence of is in
 [agent](agent.md#reports-pklnxnuntius41); `configuration_incomplete` stays in the
 schema, but the agent no longer reports it.
+
+## Releases that work together
+
+`agentprotocol.Compatible` is the table: which agents a control of a release serves.
+
+| Release of control | Agents that it serves |
+|---|---|
+| `0.3.0` | `0.3.0` |
+| `dev` (test builds) | `dev` |
+
+- **0.3.0 works only with itself.** An edge of 0.2.0 knows neither version 2 of its file
+  nor the switches for sending. Serving both would need a second set of rules for every
+  bundle.
+- **Each release needs its line,** also a patch release. A release without one does not
+  start, neither as control nor as an agent.
+- **What happens with another release:** control answers 426. The agent keeps its files,
+  and the server goes on with its old data until the revocation lists end, at least 5
+  days. No change reaches it
+  ([Update of several servers](../operations/agent.md#update-of-several-servers)).
+
+**Which release a server runs** is in `agent_release`: control notes it from a manifest
+request and from every request that it refuses with 426, if it changed or after 10
+minutes. It needs a certificate that is valid at that moment. It is an observation: no
+audit entry, no new publication, and a failure changes no answer. A name with other
+characters than `a-z 0-9 . -`, or longer than 32, is noted as `unknown`. `server list` shows it in the
+column `RELEASE`, and control logs WARN once when a server needs the update. `mailbox set`
+(state, password, protocols) and `server remove` name such servers on stderr.
 
 ## Store activation
 

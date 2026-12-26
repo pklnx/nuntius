@@ -224,6 +224,28 @@ Mail to mailboxes on this installation arrives. **Mail to other servers cannot b
 yet:** the server answers `450` for such a recipient, and the mail program keeps the
 mail and shows an error. Nothing is lost, and nothing waits on the server.
 
+### After the theft of a key
+
+A server with the role filter has the private DKIM keys. If somebody could read them
+there, or on control, that person can sign mail as your domain. Do this for each domain
+and each alias domain:
+
+1. **Make a new key:** `./nuntius dkim add <domain>`. Publish the record that it prints
+   and wait until it is visible.
+2. **Use it:** `./nuntius dkim activate <domain> --selector <new>`.
+3. **Delete the old one at once:** `./nuntius dkim retire <domain> --selector <old> --now`.
+4. **Remove the old DNS record.** Only this makes the stolen key worthless. Mail that is
+   still on its way with the old signature can then be refused or land in spam.
+
+Every edge has the SRS key, which protects the return addresses of forwarded mail. If that was stolen:
+`./nuntius srs rotate --now`.
+
+If control's log says `a DKIM key does not open and is not published`, the stored key is
+damaged. Do steps 1 to 3; mail from this domain to the internet waits until then.
+
+**An older secrets export also opens keys that you made after it,** as long as you have the
+database: the keys are stored there, sealed. The export has the key that opens them.
+
 ### When a login fails
 
 | The mail program says | Meaning |

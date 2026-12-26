@@ -1,6 +1,6 @@
 # Edge replica and verification contracts
 
-This is the v1 contract implemented by `internal/edgereplica` and
+This is the contract implemented by `internal/edgereplica` and
 `internal/password` for #99 part 1. It has no listener, role activation,
 production agent/control mutation or selected password-upgrade protocol.
 #98 owns the producer and authenticated delivery; #100 owns service
@@ -49,7 +49,7 @@ Envelope members:
 
 | Member | Type / meaning |
 |---|---|
-| `version` | integer 1; no other wire version is currently supported |
+| `version` | integer 2. Version 1 of 0.2.0 is still read ([below](#version-1)); no other version is supported |
 | `deployment_id` | pinned deployment hex string |
 | `edge_server_id` | pinned server ID |
 | `generation` | logical control publication G |
@@ -60,11 +60,12 @@ Envelope members:
 
 `counts` has `groups`, `domains`, `alias_domains`, `stores`, `mailboxes`,
 `aliases`, `targets`, `send_as`, `crl_entries`. `targets` is the sum of alias
-array lengths. `crl_entries` counts entries in the decoded signed list,
+array lengths and the outside targets. `crl_entries` counts entries in the decoded signed list,
 not an independently supplied unsigned list.
 
 `payload` has seven entity arrays named `groups`, `domains`,
-`alias_domains`, `stores`, `mailboxes`, `aliases`, `send_as`, plus `role`.
+`alias_domains`, `stores`, `mailboxes`, `aliases`, `send_as`, plus `role` and
+the members for sending ([below](#data-for-sending)).
 Every array is strictly increasing by its own `id` (and alias targets by
 mailbox ID). IDs have **separate typed namespaces**: group 1, domain 1 and
 mailbox 1 can coexist. A reference to mailbox 2 cannot be satisfied by group 2.
@@ -72,11 +73,11 @@ mailbox 1 can coexist. A reference to mailbox 2 cannot be satisfied by group 2.
 | Entity | Exact members |
 |---|---|
 | group | `id`, `name` (string) |
-| canonical domain | `id`, `group_id`, `name` (string), `active` (boolean) |
-| alias domain | `id`, `name` (string), `domain_id` (canonical domain ID), `active` |
+| canonical domain | `id`, `group_id`, `name` (string), `active`, `sending` (booleans) |
+| alias domain | `id`, `name` (string), `domain_id` (canonical domain ID), `active`, `sending` |
 | store | `id`, `server_id`, `removed` (boolean), `gate_name` (string), `gate_ipv4` (string or null), `gate_ipv6` (string or null), `egress_port` (integer or null), `state` (`joining` or `active`) |
 | mailbox | `id`, `domain_id`, `local_part` (string), `store_id`, `password_hash` (string), `imap`, `pop3`, `smtp` (booleans), `state` (`active` or `disabled`) |
-| alias | `id`, `domain_id`, `local_part` (string or null for catch-all), `active`, `targets` (nonempty array of mailbox IDs) |
+| alias | `id`, `domain_id`, `local_part` (string or null for catch-all), `active`, `targets` (array of mailbox IDs; empty only if the alias has an outside target) |
 | send-as | `id`, `mailbox_id`, `domain_id`, `local_part` (string or null for whole-domain grant), `active` |
 
 Names and addresses follow `00004_data_model.sql`: group labels contain
@@ -91,7 +92,7 @@ Group names, domain/alias-domain names, gate names, egress blocks,
 mailbox/explicit-alias addresses and send-as grants obey their schema
 uniqueness. Every reference resolves; alias domains cannot chain. Alias
 targets and send-as owners must be in the canonical domain's group.
-Aliases never contain external addresses or recursive alias strings.
+Aliases never contain alias strings; addresses outside stand in a list of their own.
 Every imported mailbox hash passes `password.ValidateStored` before any
 index is exposed. Inactive/disabled rows and their routes remain present
 for already accepted delivery; the producer must not filter them out.
@@ -113,11 +114,13 @@ and gate application, which one JSON object cannot prove remotely.
 | `master_user` | exactly `nuntius-master` |
 | `master_password` | 43-character strict unpadded base64url encoding of 32 bytes |
 | `store_client_material` | object below |
+| `srs_keys` | 0 to 2 different keys, each 43 characters like the master password, the newest first |
 
 `store_client_material` has `generation` (exactly G), `anchor_der_b64` and
 `crl_der_b64` (canonical strict padded standard base64). There is **no
 private certificate key**, mail_crypt key, KEK, database credential, mail
-body or future DKIM key in this format.
+body or DKIM key in this format. DKIM keys go only to the role filter
+([bundle](desired-state-publication.md#bundle-of-the-role-filter)).
 
 The public store-client anchor must match the existing self-signed P-256,
 ECDSA-with-SHA256, CA/pathlen0, critical keyCertSign+cRLSign profile;
@@ -129,6 +132,53 @@ lifetime. `pki.VerifyCRL` enforces signature, issuer, expiry and held-number
 rollback/conflict. Unknown/missing material is never treated as an empty
 revocation list; an empty list is still signed.
 
+### Data for sending
+
+Version 2 adds these members (pklnx/nuntius#159). The last column is the ticket that
+reads them. All are mandatory.
+
+| Member | Content | Read by |
+|---|---|---|
+| `sending` of a domain or alias domain | This name may send to the internet. It counts only while the name is active, and for an alias domain its domain too | #136, #163, #166 |
+| `mailbox_limits` | `id` (mailbox), `h`, `d`: its own limit for an hour and a day, 1 to 100000, in **recipients**. One of the two may be null: then the default counts. Only mailboxes with a limit of their own, sorted, each once | #136 |
+| `sending_limits` | `mailbox_hour`, `mailbox_day`: the defaults; `edge_hour`: all mailboxes of one edge together. Numbers of recipients | #136 |
+| `external_targets` | `alias_id`, `address`: where aliases lead outside. Sorted by both, at most 100 targets of both kinds for one alias, none for a catch-all | #163, #166, #167 |
+| `mail_name` | the name of the mail server, domain of the SRS addresses; `""` while control does not know it | #166 |
+| `role.srs_keys` | 32 bytes each. The first one signs, all of them count | #166 |
+| `ban_exempt` | at most 1000 networks that are never banned; empty until #161 | #161 |
+| `filters` | at most 8: `server_id`, `gate_name`, `gate_ipv4`, `gate_ipv6` (addresses or null, null is "not configured"). The joined servers with the role filter; the edge checks the gate's certificate against `gate_name` | #160 |
+
+- **The names `id`, `h` and `d` are short on purpose.** 20,000 mailboxes with limits of
+  their own would otherwise make the largest file longer than 8 MiB.
+- **An outside address** has a local part of 1 to 64 characters from
+  `a-z 0-9 . _ + - = '` without a dot at the start or end, without `..` and without `-` at the
+  start, and a domain by the rule above; at most 254 characters. `ValidExternalAddress`,
+  the command and `nuntius_is_external_address` in the database have the same rule.
+- **The file checks only the form of a value.** That an outside address is in no domain
+  of this installation, and that sending is on, is checked by the commands. So a later
+  change elsewhere cannot make the file invalid and stop it for every edge.
+- **Not in the state of a user** ("Revocations" in [agent](agent.md)): a changed limit or
+  the update to version 2 ends no session.
+- **Until #166 an alias with an outside target answers `temporary`,** also for its local
+  targets: a half delivery would be worse.
+- **Bans have no place here.** Each change of this file makes a new generation, with four
+  signed lists and every file written again. #161 brings them on a path of their own.
+
+`Loader.SendingLimits(address)` and `Loader.Sending(domain)` are the lookups for the
+sending limits and the switch. `testdata/recipient-spellings.json` lists spellings of
+recipients and what they mean; the filter's own code (#165, #166) must run the same file.
+
+### Version 1
+
+0.2.0 wrote version 1. It lacks every member of the table above. An edge of this release
+still reads it: at its first start its volume holds the old file, and the agent compares
+that file with the new one to find ended sessions. The reader gives sending off, no
+outside target, the default limits and no filter. Control writes only version 2. The
+reader (`v1.go`) can go in 0.4.0.
+
+An edge of 0.2.0 does not read version 2. It never gets one
+([versions](agent-api.md#releases-that-work-together)).
+
 ## Bounds and atomicity
 
 | Bound | Limit |
@@ -136,7 +186,7 @@ revocation list; an empty list is still signed.
 | Entire encoded file | 8 MiB |
 | Total entities + alias targets + CRL entries | 100000 |
 | Mailboxes / aliases | 20000 each |
-| Targets per alias | 100 |
+| Targets per alias, outside ones included | 100 |
 | Active, nonremoved routed stores | 64 (192 protocol listeners) |
 | Returned recipient/owner list | 64 KiB including separators |
 | Decoded anchor / CRL | 4 KiB / 32 KiB |
@@ -146,8 +196,8 @@ revocation list; an empty list is still signed.
 exactly the consumer validator. It never writes files or allocates G.
 Oversized desired state is rejected before publication, never truncated.
 #98 reports unapplied/not-ready state to the operator and retains last good.
-Its current/previous **release API** policy is separate from wire version 1;
-a future wire version requires an explicit previous-version parser.
+Its policy for **releases** is separate from the version of this file; a new
+version needs a reader for the one before.
 
 One loader serializes opening, reading and decoding reloads. It validates
 an entire candidate before swapping one immutable index. Directory events
