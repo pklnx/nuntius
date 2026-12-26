@@ -227,7 +227,7 @@ func (s *service) saslLogin(ctx context.Context, client netip.Addr, user string,
 	s.counters.verdict(response.Verdict)
 	switch response.Verdict {
 	case verdictOK:
-		return saslAccepted, response.User
+		return saslAccepted, response.session
 	case verdictFailed:
 		return saslRefused, ""
 	}

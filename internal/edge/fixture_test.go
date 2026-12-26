@@ -31,6 +31,8 @@ type testClock struct {
 	mu     sync.Mutex
 	now    time.Time
 	timers []*testTimer
+	looks  int // until the jump
+	then   time.Time
 }
 type testTimer struct {
 	c       *testClock
@@ -39,7 +41,26 @@ type testTimer struct {
 	stopped bool
 }
 
-func (c *testClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.looks > 0 {
+		if c.looks--; c.looks == 0 {
+			c.now = c.then
+		}
+	}
+	return c.now
+}
+
+// jump sets the clock to then at the n-th look at it from now on, and reports
+// whether an earlier jump was still to come.
+func (c *testClock) jump(n int, then time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	waiting := c.looks > 0
+	c.looks, c.then = n, then
+	return waiting
+}
 func (c *testClock) AfterFunc(d time.Duration, f func()) edgereplica.Timer {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -80,6 +101,12 @@ type edgeFixture struct {
 	clock  *testClock
 }
 
+// storedHash is a stored password hash that is cheap to check.
+func storedHash(pw string) string {
+	digest := sha256.Sum256([]byte(pw + "salt"))
+	return "{SSHA256}" + base64.StdEncoding.EncodeToString(append(digest[:], []byte("salt")...))
+}
+
 func newFixture(t *testing.T) *edgeFixture {
 	t.Helper()
 	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
@@ -89,19 +116,15 @@ func newFixture(t *testing.T) *edgeFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hash := func(pw string) string {
-		digest := sha256.Sum256([]byte(pw + "salt"))
-		return "{SSHA256}" + base64.StdEncoding.EncodeToString(append(digest[:], []byte("salt")...))
-	}
 	p := edgereplica.Payload{
 		Groups:       []edgereplica.Group{{ID: 1, Name: "one"}, {ID: 2, Name: "two"}},
 		Domains:      []edgereplica.Domain{{ID: 1, GroupID: 1, Name: "example.test", Active: true}, {ID: 2, GroupID: 2, Name: "other.test", Active: true}},
 		AliasDomains: []edgereplica.AliasDomain{{ID: 1, Name: "alias.test", DomainID: 1, Active: true}},
 		Stores:       []edgereplica.Store{{ID: 1, ServerID: 1, GateName: "store-one", GateIPv4: pointer("10.20.0.1"), EgressPort: pointer(20000), State: "active"}},
 		Mailboxes: []edgereplica.Mailbox{
-			{ID: 1, DomainID: 1, LocalPart: "one", StoreID: 1, PasswordHash: hash("päss"), IMAP: true, POP3: true, SMTP: true, State: "active"},
-			{ID: 2, DomainID: 1, LocalPart: "disabled", StoreID: 1, PasswordHash: hash("päss"), IMAP: true, POP3: true, SMTP: true, State: "disabled"},
-			{ID: 3, DomainID: 2, LocalPart: "other", StoreID: 1, PasswordHash: hash("päss"), IMAP: true, POP3: true, SMTP: true, State: "active"},
+			{ID: 1, DomainID: 1, LocalPart: "one", StoreID: 1, PasswordHash: storedHash("päss"), IMAP: true, POP3: true, SMTP: true, State: "active"},
+			{ID: 2, DomainID: 1, LocalPart: "disabled", StoreID: 1, PasswordHash: storedHash("päss"), IMAP: true, POP3: true, SMTP: true, State: "disabled"},
+			{ID: 3, DomainID: 2, LocalPart: "other", StoreID: 1, PasswordHash: storedHash("päss"), IMAP: true, POP3: true, SMTP: true, State: "active"},
 		},
 		Aliases: []edgereplica.Alias{{ID: 1, DomainID: 1, LocalPart: pointer("list"), Active: true, Targets: []int64{1}}, {ID: 2, DomainID: 1, LocalPart: pointer("inactive"), Active: false, Targets: []int64{2}}, {ID: 3, DomainID: 1, LocalPart: pointer("empty"), Active: true, Targets: []int64{2}}, {ID: 4, DomainID: 1, Active: true, Targets: []int64{1}}},
 		SendAs:  []edgereplica.SendAs{{ID: 1, MailboxID: 1, DomainID: 1, LocalPart: pointer("send"), Active: true}},

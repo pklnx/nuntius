@@ -242,7 +242,7 @@ func TestSASLCountsTheClient(t *testing.T) {
 		c.write("AUTH\t1\tPLAIN\tservice=smtp\tnologin\tlip=192.0.2.1" + rip + "\tsecured" + plain("one@example.test", "päss") + "\n")
 		return c.read()
 	}
-	const in, out = "OK\t1\tuser=one@example.test", "closed"
+	in, out := "OK\t1\tuser="+f.name(0), "closed"
 	for _, taken := range []string{"192.0.2.2", ""} {
 		var leave []func()
 		for range maxSourcePasswords {
