@@ -35,6 +35,7 @@ set -euo pipefail
 : "${NUNTIUS_ACME_TEST_IMAGE:?set the verified Nuntius image ID}"
 : "${NUNTIUS_ACME_UNBOUND_TEST_IMAGE:?set the verified nuntius-unbound image ID}"
 cd "$(dirname "$0")/.."
+. scripts/pebble-validations.sh
 nimg=$NUNTIUS_ACME_TEST_IMAGE
 uimg=$NUNTIUS_ACME_UNBOUND_TEST_IMAGE
 for id in "$nimg" "$uimg"; do
@@ -183,6 +184,7 @@ docker run -d --name "$p-pebble" "${locked[@]}" --network "$network" --ip $n4.11
 front
 wait_log database 'listening on IPv4 address'
 wait_log pebble 'Listening on'
+wait_log pebble 'authz reuse for each identifier 0% of the time'
 for c in authority resolver; do wait_log "$c" 'start of service'; done
 
 env=(-e "NUNTIUS_DATABASE_URL=postgres://postgres:acme-test-only@$n4.5:5432/postgres?sslmode=disable"
@@ -281,7 +283,7 @@ nuntius tls renew --new-key
 wait_log nuntius 'public certificate issued' 2
 has "$(nuntius tls status --check)" 'certificate_version 2'
 [ "$(issued)" = 2 ] || fail "$(issued) certificates after --new-key"
-[ "$(docker logs "$p-pebble" 2>&1 | grep -c 'set VALID by completed challenge')" = 2 ] || fail "the renewal was not validated again"
+pebble_validated 1 2 "$(docker logs "$p-pebble" 2>&1)" || fail "the renewal was not validated again"
 echo "PASS --new-key orders at once (${SECONDS}s)"
 # nuntius ends within the recording; what follows uses clients of its own.
 docker stop "$p-nuntius" >/dev/null
