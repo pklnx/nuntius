@@ -1,0 +1,255 @@
+#!/bin/bash
+# The resolvers of the edge and the filter (pklnx/nuntius#158), as
+# `docker compose config` prints them: edge-unbound and filter-unbound with their
+# shipped configuration (deploy/resolver/unbound.conf), user and command, in the
+# real Unbound image. No contact with the internet: both networks are internal, and
+# the root servers and the root key are those of the test zones
+# (scripts/testdata/acme).
+#
+#   authority  the name server of the test zones, on the network `zones`
+#   asker      one container at each address that asks, on the role's network
+#   holder     owns the resolver's network namespace, so that the recording runs
+#              before the resolver starts
+#   recorder   what leaves that namespace (tools/acme-probe)
+#
+# Shown for each resolver:
+#   - who may not ask gets REFUSED, for the health zone too. On the edge that is
+#     everybody but Postfix, on the filter everybody. Up to here the resolver has
+#     sent nothing but these answers, and unbound-control dump_infra is empty;
+#     after a question both name the name server. So the empty answer in test 26
+#     (scripts/compose-egress-test.sh) means something;
+#   - a signed name has its address, a broken signature gives SERVFAIL;
+#   - private and metadata addresses are taken out of the answers, and a name
+#     server at such an address is not asked;
+#   - the resolver does not report its root key to the root servers (RFC 8145).
+# The filter's list is still empty, so there one added line lets the asker in.
+#
+# Counter-proofs, with the edge's configuration changed:
+#   - no private-address: the private addresses come. The name server at a private
+#     address is still not asked, which is do-not-query-address alone;
+#   - neither of the two lists, no validator, the whole network may ask: that name
+#     server is asked, the forged address comes, and Dovecot gets answers.
+#
+#   NUNTIUS_RESOLVER_TEST_IMAGE  verified nuntius-unbound image ID
+#
+# Every container and network is created by this run and removed at its end. Only
+# the recorder has NET_ADMIN and NET_RAW.
+set -euo pipefail
+image=${NUNTIUS_RESOLVER_TEST_IMAGE:?set the verified nuntius-unbound image ID}
+[[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "expected a verified image ID (sha256:<64 hex>), got $image" >&2; exit 1; }
+cd "$(dirname "$0")/.."
+
+p="${NUNTIUS_TEST_PREFIX:-nuntius-resolver}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+zones=$PWD/scripts/testdata/acme
+authority=203.0.113.53
+# Another prefix than the template's default, which a running one may have.
+export NUNTIUS_SUBNET4=10.213
+tmp=$(mktemp -d)
+networks=()
+
+cleanup() {
+	local rc=$? c
+	set +e
+	if [ "$rc" != 0 ]; then
+		for c in authority resolver recorder; do
+			echo "---- last log lines of $p-$c"
+			docker logs "$p-$c" 2>&1 | tail -n 25
+		done
+	fi
+	for c in recorder resolver holder authority asker-10 asker-11; do docker rm -f -v "$p-$c" >/dev/null 2>&1; done
+	for c in "${networks[@]}"; do docker network rm "$c" >/dev/null || rc=1; done
+	rm -r "$tmp" || rc=1
+	exit "$rc"
+}
+trap cleanup EXIT
+fail() {
+	echo "FAIL $*" >&2
+	exit 1
+}
+# wait_log <container> <text>: the text stands in the container's log, within 90 s.
+wait_log() {
+	for _ in $(seq 450); do
+		if docker logs "$p-$1" 2>&1 | grep -Fq "$2"; then return 0; fi
+		[ "$(docker inspect -f '{{.State.Running}}' "$p-$1")" = true ] || fail "$1 ended before '$2'"
+		sleep 0.2
+	done
+	fail "no '$2' in the log of $1"
+}
+locked=(--pull never --no-healthcheck --cap-drop ALL --security-opt "no-new-privileges:true")
+
+record_start() {
+	docker run -d --name "$p-recorder" "${locked[@]}" --cap-add NET_ADMIN --cap-add NET_RAW --user 0:0 --read-only \
+		--network "container:$p-holder" -v "$tmp/bin:/probe:ro" --entrypoint /probe/acme-probe "$image" -mode record >/dev/null
+	wait_log recorder 'MARK start'
+}
+# record_stop: ends the recording, checks that it is whole, and leaves it in $record.
+record_stop() {
+	local line
+	docker stop -t 30 "$p-recorder" >/dev/null
+	record=$(docker logs "$p-recorder" 2>&1)
+	docker rm "$p-recorder" >/dev/null
+	for line in 'MARK start' 'MARK end' COMPLETE; do
+		grep -Fxq "$line" <<<"$record" || fail "the recording has no '$line': $record"
+	done
+}
+# sent <line>...: the resolver sent nothing but these lines and answers.
+sent() {
+	local extra
+	extra=$(grep -v '^MARK \|^COMPLETE$\|^OUT dns-answer \|^DNS ' <<<"$record" | grep -vxF -f <(printf '%s\n' none "$@") || :)
+	[ -z "$extra" ] || fail "$run: the resolver has contacted: $extra"
+}
+# upstream: the servers that the resolver has turned to.
+upstream() { docker exec "$p-resolver" unbound-control dump_infra; }
+# answers <want> <asker> <name> [-6]
+answers() {
+	local want=$1 from=$2 out
+	shift 2
+	out=$(docker exec "$p-asker-$from" /probe/acme-probe -mode ask -resolver "$address" -name "$@") || fail "$run: no answer for $*"
+	[ "$out" = "$want" ] || fail "$run: .$from gets for $* '$out', want '$want'"
+}
+
+config=$(docker compose --profile '*' config --format json)
+mkdir -m 755 "$tmp/bin" "$tmp/conf"
+CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$tmp/bin/acme-probe" ./tools/acme-probe
+
+network() { # network <name> <docker network create argument>...
+	docker network create --internal "${@:2}" "$p-$1" >/dev/null || fail "no network $1"
+	networks+=("$p-$1")
+}
+network zones --ipv6 --subnet 203.0.113.0/24 --subnet 2001:db8:48::/64
+docker run -d --name "$p-authority" "${locked[@]}" --network "$p-zones" --ip $authority -v "$zones:/z:ro" \
+	"$image" unbound -d -p -c /z/authority.conf >/dev/null
+wait_log authority 'start of service'
+
+# role <service> <private network>: its network and the askers at .10 and .11.
+role() {
+	local i
+	service=$1
+	address=$(jq -er --arg s "$1" --arg n "$2" '.services[$s].networks[$n].ipv4_address' <<<"$config")
+	private=$p-$2
+	network "$2" --subnet "${address%.*}.0/24"
+	for i in 10 11; do
+		docker rm -f -v "$p-asker-$i" >/dev/null 2>&1 || :
+		docker run -d --name "$p-asker-$i" "${locked[@]}" --read-only --network "$private" --ip "${address%.*}.$i" \
+			-v "$tmp/bin:/probe:ro" --entrypoint sleep "$image" infinity >/dev/null
+	done
+}
+# prepare <run>: the files of the service's configs, for this run to change, and
+# in $mounts how Compose mounts them.
+prepare() {
+	local source target file
+	run="$service, $1"
+	mounts=()
+	while IFS=$'\t' read -r source target file; do
+		if [ -n "$file" ]; then
+			cp "$file" "$tmp/conf/$source"
+		else
+			jq -j --arg c "$source" '.configs[$c].content' <<<"$config" >"$tmp/conf/$source"
+		fi
+		chmod 644 "$tmp/conf/$source"
+		mounts+=(-v "$tmp/conf/$source:$target:ro")
+	done < <(jq -r --arg s "$service" '.configs as $c | .services[$s].configs[] | [.source, .target, ($c[.source].file // "")] | @tsv' <<<"$config")
+	[ "${#mounts[@]}" = 4 ] || fail "$run: the service has other configs than its own and the shared one: ${mounts[*]}"
+}
+# start: the resolver, recorded from before its start.
+start() {
+	local user command
+	docker rm -f -v "$p-resolver" "$p-holder" >/dev/null 2>&1 || :
+	docker run -d --name "$p-holder" "${locked[@]}" --read-only --network "name=$private,ip=$address" --network "name=$p-zones,ip=203.0.113.54" \
+		--entrypoint sleep "$image" infinity >/dev/null
+	record_start
+	user=$(jq -er --arg s "$service" '.services[$s].user' <<<"$config")
+	mapfile -t command < <(jq -er --arg s "$service" '.services[$s].command[]' <<<"$config")
+	docker run -d --name "$p-resolver" "${locked[@]}" --user "$user" --network "container:$p-holder" "${mounts[@]}" \
+		-v "$zones/root.key:/usr/share/dns/root.key:ro" -v "$zones/root.hints:/usr/share/dns/root.hints:ro" \
+		"$image" "${command[@]}" >/dev/null
+	wait_log resolver 'start of service'
+}
+# refused <asker>...: they get no answer, and nobody else has heard of it.
+refused() {
+	local from name out
+	for from in "$@"; do
+		for name in "$good" front.example.net health.nuntius.invalid; do answers REFUSED "$from" "$name"; done
+	done
+	out=$(upstream) && [ -z "$out" ] || fail "$run: the resolver has asked before the first question: $out"
+	record_stop
+	sent
+	grep -q '^OUT dns-answer ' <<<"$record" || fail "$run: the recording does not hold the refusals: $record"
+	record_start
+}
+# resolves: a name with a good signature, and that both proofs of silence can speak.
+resolves() {
+	answers 'NOERROR 203.0.113.10' 10 "$good"
+	grep -q "^$authority " <<<"$(upstream)" || fail "$run: dump_infra does not name the name server after a question: $(upstream)"
+}
+# filtered: the addresses that must never be an answer.
+filtered() {
+	local name
+	for name in loopback private metadata azure; do answers NOERROR 10 "$name.example.net"; done
+	for name in private mapped; do answers NOERROR 10 "$name.example.net" -6; done
+	answers 'NOERROR 203.0.113.10' 10 both.example.net
+	# With a signature the missing address breaks the proof.
+	answers SERVFAIL 10 "metadata.$issuer"
+}
+# inside: the name server at 10.1.2.3 is not asked, and nobody but the authority.
+inside() {
+	answers SERVFAIL 10 x.inside.example.net
+	record_stop
+	grep -Fxq "OUT udp $authority 53" <<<"$record" || fail "$run: the recording does not hold the name server: $record"
+	sent "OUT udp $authority 53" "OUT tcp $authority 53"
+	! grep -q '^DNS _ta-' <<<"$record" || fail "$run: the resolver reports its root key: $record"
+}
+issuer=acme-v02.api.letsencrypt.org # a signed test zone, not the real one
+good=good.$issuer
+
+role edge-unbound edge-private
+prepare 'as shipped'
+start
+refused 11
+resolves
+answers SERVFAIL 10 "forged.$issuer"
+filtered
+answers REFUSED 11 "$good"
+inside
+echo "PASS $run: only Postfix gets answers, with checked signatures and without private addresses; nobody is asked before"
+
+prepare 'without private-address'
+sed -i '/^	private-address:/d' "$tmp/conf/resolver-unbound"
+start
+answers 'NOERROR 127.0.0.1' 10 loopback.example.net
+answers 'NOERROR 10.1.2.3' 10 private.example.net
+answers 'NOERROR 169.254.169.254' 10 metadata.example.net
+answers 'NOERROR 168.63.129.16' 10 azure.example.net
+answers 'NOERROR fd7c:3b9e:5a21:1::11' 10 private.example.net -6
+answers 'NOERROR ::ffff:10.1.2.3' 10 mapped.example.net -6
+inside
+echo "PASS counter-proof: $run: the addresses come; the name server at one is still not asked"
+
+prepare 'without both lists and the validator, for the whole network'
+sed -i '/^	private-address:/d; /^	do-not-query-address:/d; s/"validator iterator"/"iterator"/' "$tmp/conf/resolver-unbound"
+sed -i 's|\.10/32 allow$|.0/24 allow|' "$tmp/conf/edge-unbound"
+start
+answers 'NOERROR 203.0.113.66' 10 "forged.$issuer"
+answers 'NOERROR 203.0.113.10' 11 "$good"
+# Nobody answers there, so the proof is the packet and not the resolver's answer.
+docker exec -d "$p-asker-10" /probe/acme-probe -mode ask -resolver "$address" -name x.inside.example.net
+wait_log recorder 'OUT udp 10.1.2.3 53'
+record_stop
+echo "PASS counter-proof: $run: the forged address comes, Dovecot gets answers, the name server at a private address is asked"
+
+role filter-unbound filter-private
+prepare 'as shipped'
+start
+refused 10 11
+record_stop
+echo "PASS $run: nobody gets an answer, and nobody is asked"
+
+prepare 'with rspamd in the list'
+printf '  access-control: %s.10/32 allow\n' "${address%.*}" >>"$tmp/conf/filter-unbound"
+start
+refused 11
+resolves
+answers SERVFAIL 10 "forged.$issuer"
+filtered
+inside
+echo "PASS $run: checked signatures, no private addresses (${SECONDS}s)"

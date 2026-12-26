@@ -5,3 +5,13 @@ $ORIGIN example.net.
 ns A 203.0.113.53
 front A 203.0.113.10
 front AAAA 2001:db8:48::10
+loopback A 127.0.0.1
+private A 10.1.2.3
+private AAAA fd7c:3b9e:5a21:1::11
+mapped AAAA ::ffff:10.1.2.3
+metadata A 169.254.169.254
+azure A 168.63.129.16
+both A 203.0.113.10
+both A 10.1.2.3
+inside NS ns.inside
+ns.inside A 10.1.2.3

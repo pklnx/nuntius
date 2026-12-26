@@ -45,14 +45,16 @@ fail() {
 	exit 1
 }
 if [ "${1:-}" != inside ]; then
-	# The resolver takes the same IPv4 ranges out of its answers, in both of its
+	# The resolvers take the same IPv4 ranges out of their answers, in both of their
 	# lists, and all of IPv6 but 2000::/3.
 	want="$(sed -n '/set blocked4/,/^	}/p' deploy/control/egress.nft | grep -oE '[0-9]+(\.[0-9]+){3}(/[0-9]+)?' | sort | xargs) 4000::/2 8000::/1 ::/3"
-	for list in private-address do-not-query-address; do
-		got=$(sed -n "s/^	$list: //p" deploy/control/unbound.conf | LC_ALL=C sort | xargs)
-		[ "$got" = "$(xargs -n1 <<<"$want" | LC_ALL=C sort | xargs)" ] || fail "$list in unbound.conf has [$got], egress.nft closes [$want]"
+	for conf in deploy/control/unbound.conf deploy/resolver/unbound.conf; do
+		for list in private-address do-not-query-address; do
+			got=$(sed -n "s/^	$list: //p" "$conf" | LC_ALL=C sort | xargs)
+			[ "$got" = "$(xargs -n1 <<<"$want" | LC_ALL=C sort | xargs)" ] || fail "$list in $conf has [$got], egress.nft closes [$want]"
+		done
 	done
-	echo "PASS the resolver and the firewall file close the same ranges"
+	echo "PASS the resolvers and the firewall file close the same ranges"
 	for c in nft ip unshare python3; do command -v "$c" >/dev/null || fail "$c is not installed"; done
 	sudo=
 	[ "$(id -u)" = 0 ] || sudo=sudo

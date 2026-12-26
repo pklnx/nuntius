@@ -1257,11 +1257,12 @@ internal hop"), as revised by the plan in Revision 4 to one gate per role.
     gate and the server's agent;
   - at most one `<role>-egress` per role, **never shared between roles**. On
     the edge it is `edge-public`, which carries the published internet ports
-    and, from 0.3.0, outbound mail (#93); until then `deploy/edge/egress.nft` lets
-    its containers only answer. On the
+    and, from 0.3.0, the questions of `edge-unbound` and outbound mail (#93);
+    `deploy/edge/egress.nft` lets its containers only answer. On the
     filter and control it carries outbound
     internet (rspamd maps and DNSBL, freshclam, ACME) and the role's
-    `unbound`. Store and groupware have none. Control's is there since 0.2.0
+    `unbound`. The filter's is `filter-egress` (network 10), so far only for
+    `filter-unbound` (pklnx/nuntius#158). Store and groupware have none. Control's is there since 0.2.0
     (`control-egress`: only `nuntius` and `control-unbound`, for the ACME issuer;
     [Public mail TLS](public-tls.md#the-way-out));
   - the inter-role network (`mesh`): gates only. On several servers each gate
@@ -1278,14 +1279,21 @@ internal hop"), as revised by the plan in Revision 4 to one gate per role.
 - **unbound and the agent** (review 5, N17): one `unbound` per role that
   needs DNS (edge, filter, control), on that role's private and egress
   networks, serving only its private address. It parses internet DNS answers,
-  so it is never shared between roles. One agent per server joins the private
+  so it is never shared between roles. It asks the name servers of the internet
+  itself, checks DNSSEC and takes private addresses out of every answer
+  (`deploy/resolver/unbound.conf` for edge and filter, `deploy/control/unbound.conf`).
+  Its list names single containers, because a question can carry data out past
+  every firewall file: on the edge only Postfix may ask, never edge Dovecot,
+  which holds the edge's key for the stores; on the filter nobody until rspamd's
+  own requests to third parties are off (pklnx/nuntius#160). It listens on IPv4 only:
+  over IPv6 a container can send with another one's address. One agent per server joins the private
   network of every role on that server (reload signals; the doveadm API is
   a Unix socket, see [Dovecot reload and apply](#dovecot-reload-and-apply)) and
   reaches control through its role's gate in passthrough with its own agent
   key; it is a member of each of those trust units.
-- **DNS** (review 6, N22): every container on a private network resolves
-  external names through its role's `unbound` private address (Compose
-  `dns:`), not Docker's embedded resolver. Store and groupware have no
+- **DNS** (review 6, N22): a container that needs external names resolves
+  them through its role's `unbound` private address (Compose
+  `dns:`), not the host's resolver; the others get `REFUSED` there. Store and groupware have no
   `unbound` and never need external DNS; they use fixed addresses only.
 - **Single server:** the same gates and networks, egress networks still one
   per role; one host changes nothing.
@@ -1658,12 +1666,13 @@ second counter-proof in every run.
   The last line matches only the internal subnets: networks 1, 2, 4, 5, 6
   7 and 8 of `docker-compose.yml` (`<prefix>.<n>.0/24`,
   `<prefix>:<n>::/64`). **edge-public (network 3, `172.29.3.0/24`,
-  `fd7c:3b9e:5a21:3::/64`) and control-egress (network 9) are the
-  exceptions:** they are not internal and keep the gateway mode `nat`,
-  because outbound mail and the published ports go through the gateway of
-  the one, and control's requests to the ACME issuer through the
-  other's. So the host holds `172.29.3.1`, `172.29.9.1` and their IPv6
-  counterparts on every Engine, and the pattern leaves networks 3 and 9
+  `fd7c:3b9e:5a21:3::/64`), control-egress (network 9) and filter-egress
+  (network 10) are the exceptions:** they are not internal and keep the gateway
+  mode `nat`, because outbound mail, the published ports and `edge-unbound`'s
+  questions go through the gateway of the first, control's requests to the ACME
+  issuer through the second's, and `filter-unbound`'s questions through the
+  third's. So the host holds `172.29.3.1`, `172.29.9.1`, `172.29.10.1` and their
+  IPv6 counterparts on every Engine, and the pattern leaves networks 3, 9 and 10
   out. With other subnets, or after a change to the networks, take the
   internal subnets from the template (`--profile '*'` reads every
   network, also without `.env` or `COMPOSE_PROFILES`):
@@ -1677,7 +1686,7 @@ second counter-proof in every run.
   `postgres` and `nuntius`, never the template, so there is no run-time
   refusal. The `template` job of `compose.yml` checks all three conditions (test 9; its
   host-address check covers the internal networks and skips
-  edge-public and control-egress). Test 9 also runs the subnet line above, read from this
+  edge-public, control-egress and filter-egress). Test 9 also runs the subnet line above, read from this
   section, with no active profile, and compares its output with the
   subnets it checks. That line is CI input: test 9 accepts only its exact
   form, with a jq filter of letters, digits, spaces and `. [ ] | ( ) _ -`
@@ -2265,7 +2274,7 @@ out of scope for 1.0. Nothing in this design blocks them.
 | Vacation and filters through SOGo | groupware via edge ManageSieve → store | 0.5.0 |
 | rspamd with Bayes, DKIM signing per domain, ClamAV, olefy, greylisting, rate limits per domain, DNS blocklists | filter (with rspamd-proxy on the edge, Valkey on control, `unbound` per role) | 0.3.0 |
 | Quarantine with notifications | filter → control (`quarantine`): rspamd's metadata exporter posts the message through the filter's egress gate to the control gate (section 5a; predicted, 0.3.0), and control encrypts the body under a quarantine key derived from the key-encryption key; control sends the notifications via the internal submission relay (internal submission comes in 0.4.0; see section 14, Known gaps) | 0.3.0 |
-| A validating resolver | `unbound` per role (edge, filter, control) | 0.2.0 (control, only for the ACME issuer) / 0.3.0 |
+| A validating resolver | `unbound` per role (edge, filter, control) | 0.2.0 (control, only for the ACME issuer) / 0.3.0 (edge and filter, every name) |
 | Journaling copies (BCC maps per sender and recipient, also for alias domains) to an archive over a transport map | edge socketmap | 0.6.0 |
 | MTA-STS policies per domain | edge HTTPS front publishes each domain's policy; outbound, `nuntius-edge`'s TLS-policy socketmap (`smtp_tls_policy_maps`) enforces receivers' MTA-STS policies, with no new component (M3, 6816994463) | 0.4.0 |
 | Autodiscover and autoconfig | edge HTTPS front | 0.4.0 |
@@ -2340,6 +2349,12 @@ the maintainer's OK):
   `acme-v02.api.letsencrypt.org`, over `control-egress` (pklnx/nuntius#102). CI uses a
   pinned Pebble image on an internal network, without internet, and trusts
   its CA only in CI;
+- the name servers of the internet (DNS): approved for 0.3.0 (pklnx/nuntius#8), on by
+  default. `edge-unbound` and `filter-unbound` ask the root servers, the
+  registries and the name servers of the domains in question; these see the
+  server's address and the name. No provider's resolver stands in between, and
+  without a question nobody is asked (pklnx/nuntius#158). CI asks test zones on an internal
+  network;
 - ClamAV signature updates;
 - rspamd map updates;
 - DNS blocklist providers;

@@ -35,7 +35,7 @@
 #     the container's own addresses fails too (#61). Dovecot has nothing on
 #     8080 or 9090. Test 22 runs the same check (check_listeners) for
 #     edge-dovecot again after a doveadm reload (pklnx/nuntius#49).
-#  9  networks: every network but edge-public and control-egress is
+#  9  networks: every network but edge-public, control-egress and filter-egress is
 #     internal, with the gateway mode isolated; the host has no address in their subnets and cannot
 #     reach rspamd, clamd, olefy or memcached, which a container on the
 #     same network can (#61); every container is on exactly its networks,
@@ -90,7 +90,8 @@
 # 25  store Dovecot (scripts/compose-store-test.sh): quota, POP3 over the
 #     master user, compressed mail, another mail key, and the session limits
 #     against the gate's cap. Test 19 fills them and measures the memory.
-# 26  control's way out (scripts/compose-egress-test.sh).
+# 26  the ways out of control, the edge and the filter
+#     (scripts/compose-egress-test.sh).
 #
 # Every test runs, also after a failure, and names what failed; the exit
 # status is 1 if any failed. Every wait is `--wait` or bounded by a timeout.
@@ -153,12 +154,12 @@ declare -A want_networks=(
 	[edge-postfix]="edge-private edge-public"
 	[edge-acme]="edge-public"
 	[edge-dovecot]="edge-private edge-public"
-	[edge-unbound]="edge-private"
+	[edge-unbound]="edge-private edge-public"
 	[store-dovecot]="store-private"
 	[filter-rspamd]="filter-olefy filter-private"
 	[filter-clamd]="filter-private"
 	[filter-olefy]="filter-olefy"
-	[filter-unbound]="filter-private"
+	[filter-unbound]="filter-egress filter-private"
 	[groupware-sogo]="groupware-private"
 	[groupware-memcached]="groupware-private"
 )
@@ -584,7 +585,7 @@ for n in $(jq -r '.networks | keys[]' <<<"$config"); do
 		continue
 	fi
 	read -r internal mode4 mode6 <<<"$info"
-	if [ "$n" = edge-public ] || [ "$n" = control-egress ]; then
+	if [[ $n =~ ^(edge-public|control-egress|filter-egress)$ ]]; then
 		if [ "$internal" = false ]; then
 			pass "test 9: network $n internal=false"
 		else
@@ -638,7 +639,7 @@ doc_line=$(awk '/^## 7\. /{ s = 1; next } /^## /{ s = 0 } s && /config --format 
 # words: the lines of stdin, sorted, on one line (no xargs: a quote in the
 # output must give a FAIL below, not end the script).
 words() { sort | paste -sd ' ' -; }
-want_subnets=$(jq -r '.networks | to_entries[] | select(.key != "edge-public" and .key != "control-egress") | .value.ipam.config[].subnet' <<<"$config" | words)
+want_subnets=$(jq -r '.networks | to_entries[] | select(.key | test("^(edge-public|control-egress|filter-egress)$") | not) | .value.ipam.config[].subnet' <<<"$config" | words)
 if [[ $doc_line == *$'\n'* ]] || ! [[ $doc_line =~ $doc_re ]]; then
 	fail "test 9: $arch section 7 has no single subnet line of exactly the form \`docker compose --profile '*' config --format json | jq -r '<filter>'\` (filter: letters, digits, spaces, . [ ] | ( ) _ -); nothing was run: [$doc_line]"
 else
@@ -1225,6 +1226,9 @@ PUBLICATION_NETWORK="${project}_control-private" PUBLICATION_PROJECT="$project" 
 CONTROL_GOMEMLIMIT=$(jq -er '.services.nuntius.environment.GOMEMLIMIT' <<<"$config") \
 TEST_DATABASE_URL=$(jq -r '.services.nuntius.environment.NUNTIUS_DATABASE_URL' <<<"$config") \
 bash scripts/publication-resource-test.sh || fail 'publication resource acceptance'
+
+# After everything that rspamd and Postfix had to do in this run.
+resolvers_silent
 
 # ---- resources ----------------------------------------------------------------
 
