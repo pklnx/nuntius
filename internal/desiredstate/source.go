@@ -35,10 +35,41 @@ type sourceServer struct {
 	Joined  bool     `json:"joined"`
 	Removed bool     `json:"removed"`
 	EdgeIP  *string  `json:"edge_ip"`
+	// FilterIPv4 and FilterIPv6 are where the edges reach the filter gate.
+	FilterIPv4 *string `json:"filter_ipv4"`
+	FilterIPv6 *string `json:"filter_ipv6"`
 }
 type sourceMailbox struct {
 	edgereplica.Mailbox
-	Quota int64 `json:"quota_bytes"`
+	Quota     int64 `json:"quota_bytes"`
+	LimitHour *int  `json:"limit_hour,omitempty"`
+	LimitDay  *int  `json:"limit_day,omitempty"`
+}
+
+// sourceSecret is a sealed row of control_secrets. The stored publication has
+// only this form: Bundle opens a key in memory, for the answer to a server that
+// needs it.
+type sourceSecret struct {
+	Name    string `json:"name"`
+	Version int    `json:"version"`
+	Public  []byte `json:"public"`
+	KEKID   []byte `json:"kek_id"`
+	Sealed  []byte `json:"sealed"`
+}
+
+func (s sourceSecret) row() store.SecretRow {
+	return store.SecretRow{Name: s.Name, Version: s.Version, Public: s.Public, KEKID: s.KEKID, Sealed: s.Sealed}
+}
+
+// sourceDKIM is the active DKIM key of a domain or an alias domain.
+type sourceDKIM struct {
+	Domain   string       `json:"domain"`
+	Selector string       `json:"selector"`
+	Key      sourceSecret `json:"key"`
+}
+type sourceSettings struct {
+	MailName string                    `json:"mail_name"`
+	Limits   edgereplica.SendingLimits `json:"limits"`
 }
 type source struct {
 	Groups       []edgereplica.Group       `json:"groups"`
@@ -49,13 +80,19 @@ type source struct {
 	Aliases      []edgereplica.Alias       `json:"aliases"`
 	SendAs       []edgereplica.SendAs      `json:"send_as"`
 	Servers      []sourceServer            `json:"servers"`
-	Versions     map[string]int            `json:"versions"`
-	MasterHash   string                    `json:"master_hash"`
+	// The data for sending (pklnx/nuntius#159).
+	ExternalTargets []edgereplica.ExternalTarget `json:"external_targets"`
+	TrustedSenders  []TrustedSender              `json:"trusted_senders"`
+	Settings        sourceSettings               `json:"settings"`
+	DKIMKeys        []sourceDKIM                 `json:"dkim_keys"`
+	SRSKeys         []sourceSecret               `json:"srs_keys"`
+	Versions        map[string]int               `json:"versions"`
+	MasterHash      string                       `json:"master_hash"`
 }
 type sourceBudget struct{ bytes, rows int }
 
 func (s source) recordCount() int {
-	n := len(s.Groups) + len(s.Domains) + len(s.AliasDomains) + len(s.Stores) + len(s.Mailboxes) + len(s.Aliases) + len(s.SendAs) + len(s.Servers)
+	n := len(s.ExternalTargets) + len(s.Groups) + len(s.Domains) + len(s.AliasDomains) + len(s.Stores) + len(s.Mailboxes) + len(s.Aliases) + len(s.SendAs) + len(s.Servers)
 	for _, alias := range s.Aliases {
 		n += len(alias.Targets)
 	}
@@ -63,12 +100,39 @@ func (s source) recordCount() int {
 }
 
 func (s source) edgeRows() edgereplica.Payload {
-	rows := edgereplica.Payload{Groups: s.Groups, Domains: s.Domains, AliasDomains: s.AliasDomains, Stores: s.Stores, Mailboxes: make([]edgereplica.Mailbox, 0, len(s.Mailboxes)), Aliases: s.Aliases, SendAs: s.SendAs}
+	rows := edgereplica.Payload{Groups: s.Groups, Domains: s.Domains, AliasDomains: s.AliasDomains, Stores: s.Stores, Mailboxes: make([]edgereplica.Mailbox, 0, len(s.Mailboxes)), Aliases: s.Aliases, SendAs: s.SendAs,
+		MailboxLimits: []edgereplica.MailboxLimit{}, ExternalTargets: s.ExternalTargets, SendingLimits: s.Settings.Limits, MailName: s.Settings.MailName,
+		// pklnx/nuntius#161 adds the networks that are never banned.
+		BanExempt: []string{}, Filters: []edgereplica.Filter{}}
 	for _, m := range s.Mailboxes {
 		rows.Mailboxes = append(rows.Mailboxes, m.Mailbox)
+		if m.LimitHour != nil || m.LimitDay != nil {
+			rows.MailboxLimits = append(rows.MailboxLimits, edgereplica.MailboxLimit{MailboxID: m.ID, Hour: m.LimitHour, Day: m.LimitDay})
+		}
+	}
+	for _, sv := range s.filterServers() {
+		if len(rows.Filters) == edgereplica.MaxFilters {
+			break
+		}
+		rows.Filters = append(rows.Filters, edgereplica.Filter{ServerID: sv.ID, GateName: filterGate(sv.Name), GateIPv4: sv.FilterIPv4, GateIPv6: sv.FilterIPv6})
 	}
 	return rows
 }
+
+// filterServers are the servers whose filter the edges can use. The commands
+// allow edgereplica.MaxFilters of them, but 0.2.0 had no limit: an edge then
+// gets the first ones, and the publication goes on.
+func (s source) filterServers() []sourceServer {
+	var out []sourceServer
+	for _, sv := range s.Servers {
+		if sv.Joined && !sv.Removed && slices.Contains(sv.Roles, "filter") {
+			out = append(out, sv)
+		}
+	}
+	return out
+}
+
+func filterGate(server string) string { return server + ".filter." + pki.InternalDomain }
 
 func (s source) validateRows() error {
 	if edgereplica.ValidateRows(s.edgeRows()) != nil {
@@ -176,16 +240,16 @@ func readSource(ctx context.Context, t *store.PublicationTx, hash string) (sourc
 	if s.Groups, err = readRows[edgereplica.Group](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT id,name FROM customer_groups ORDER BY id) r`, b); err != nil {
 		return s, err
 	}
-	if s.Domains, err = readRows[edgereplica.Domain](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT id,group_id,name,active FROM domains ORDER BY id) r`, b); err != nil {
+	if s.Domains, err = readRows[edgereplica.Domain](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT id,group_id,name,active,sending FROM domains ORDER BY id) r`, b); err != nil {
 		return s, err
 	}
-	if s.AliasDomains, err = readRows[edgereplica.AliasDomain](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT id,name,domain_id,active FROM alias_domains ORDER BY id) r`, b); err != nil {
+	if s.AliasDomains, err = readRows[edgereplica.AliasDomain](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT id,name,domain_id,active,sending FROM alias_domains ORDER BY id) r`, b); err != nil {
 		return s, err
 	}
 	if s.Stores, err = readRows[edgereplica.Store](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT s.id,s.server_id,sv.removed_at IS NOT NULL AS removed,s.gate_name,host(s.gate_ipv4) AS gate_ipv4,host(s.gate_ipv6) AS gate_ipv6,s.egress_port,s.state FROM stores s JOIN servers sv ON sv.id=s.server_id ORDER BY s.id) r`, b); err != nil {
 		return s, err
 	}
-	if s.Mailboxes, err = readRows[sourceMailbox](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT id,domain_id,local_part,store_id,password_hash,imap_access AS imap,pop3_access AS pop3,smtp_access AS smtp,state,quota_bytes FROM mailboxes ORDER BY id) r`, b); err != nil {
+	if s.Mailboxes, err = readRows[sourceMailbox](ctx, t.Tx, `SELECT json_strip_nulls(row_to_json(r)) FROM (SELECT id,domain_id,local_part,store_id,password_hash,imap_access AS imap,pop3_access AS pop3,smtp_access AS smtp,state,quota_bytes,limit_hour,limit_day FROM mailboxes ORDER BY id) r`, b); err != nil {
 		return s, err
 	}
 	if len(s.Mailboxes) > edgereplica.MaxMailboxes {
@@ -222,7 +286,27 @@ func readSource(ctx context.Context, t *store.PublicationTx, hash string) (sourc
 	if s.SendAs, err = readRows[edgereplica.SendAs](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT id,mailbox_id,domain_id,local_part,active FROM send_as ORDER BY id) r`, b); err != nil {
 		return s, err
 	}
-	if s.Servers, err = readRows[sourceServer](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT s.id,s.name,s.roles,s.joined_at IS NOT NULL AS joined,s.removed_at IS NOT NULL AS removed,host(c.edge_gate_ipv4) AS edge_ip FROM servers s LEFT JOIN server_desired_config c ON c.server_id=s.id ORDER BY s.id) r`, b); err != nil {
+	if s.Servers, err = readRows[sourceServer](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT s.id,s.name,s.roles,s.joined_at IS NOT NULL AS joined,s.removed_at IS NOT NULL AS removed,host(c.edge_gate_ipv4) AS edge_ip,host(c.filter_gate_ipv4) AS filter_ipv4,host(c.filter_gate_ipv6) AS filter_ipv6 FROM servers s LEFT JOIN server_desired_config c ON c.server_id=s.id ORDER BY s.id) r`, b); err != nil {
+		return s, err
+	}
+	for i := range s.Servers {
+		// PostgreSQL can write an IPv6 address in another way than netip.
+		for _, raw := range []*string{s.Servers[i].FilterIPv4, s.Servers[i].FilterIPv6} {
+			if raw == nil {
+				continue
+			}
+			if a, err := netip.ParseAddr(*raw); err == nil {
+				*raw = a.String()
+			}
+		}
+	}
+	for i := range s.Aliases {
+		// An alias that leads only outside has no row above.
+		if s.Aliases[i].Targets == nil {
+			s.Aliases[i].Targets = []int64{}
+		}
+	}
+	if err := readSending(ctx, t, &s, b); err != nil {
 		return s, err
 	}
 	rows, err := t.Tx.Query(ctx, `SELECT DISTINCT ON(name) name,version FROM control_secrets WHERE name IN ('anchor/agent','anchor/store-client','anchor/groupware-client','anchor/service','mail-crypt','store-master') ORDER BY name,version DESC`)
@@ -242,4 +326,33 @@ func readSource(ctx context.Context, t *store.PublicationTx, hash string) (sourc
 		s.Versions[n] = v
 	}
 	return s, rows.Err()
+}
+
+// sealedColumns is a sourceSecret of the row s of control_secrets.
+const sealedColumns = `json_build_object('name',s.name,'version',s.version,'public',encode(s.public,'base64'),'kek_id',encode(s.kek_id,'base64'),'sealed',encode(s.sealed,'base64'))`
+
+func readSending(ctx context.Context, t *store.PublicationTx, s *source, b *sourceBudget) (err error) {
+	if s.ExternalTargets, err = readRows[edgereplica.ExternalTarget](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT alias_id,address FROM alias_external_targets ORDER BY alias_id,address COLLATE "C") r`, b); err != nil {
+		return err
+	}
+	if s.TrustedSenders, err = readRows[TrustedSender](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT domain_id,network::text AS network FROM trusted_senders ORDER BY domain_id,network) r`, b); err != nil {
+		return err
+	}
+	settings, err := readRows[sourceSettings](ctx, t.Tx, `SELECT json_build_object('mail_name',coalesce(mail_name,''),'limits',json_build_object('mailbox_hour',mailbox_hour,'mailbox_day',mailbox_day,'edge_hour',edge_hour)) FROM mail_settings WHERE id`, b)
+	if err != nil {
+		return err
+	}
+	if len(settings) != 1 {
+		return ErrInvalid
+	}
+	s.Settings = settings[0]
+	// Only the key in use: nobody signs with a new or an old one.
+	if s.DKIMKeys, err = readRows[sourceDKIM](ctx, t.Tx, `SELECT json_build_object('domain',coalesce(d.name,a.name),'selector',k.selector,'key',`+sealedColumns+`)
+		FROM dkim_keys k JOIN control_secrets s ON s.name=k.secret_name AND s.version=k.secret_version
+		LEFT JOIN domains d ON d.id=k.domain_id LEFT JOIN alias_domains a ON a.id=k.alias_domain_id
+		WHERE k.state='active' ORDER BY coalesce(d.name,a.name) COLLATE "C"`, b); err != nil {
+		return err
+	}
+	s.SRSKeys, err = readRows[sourceSecret](ctx, t.Tx, `SELECT `+sealedColumns+` FROM control_secrets s WHERE s.name='srs' ORDER BY s.version DESC LIMIT 2`, b)
+	return err
 }

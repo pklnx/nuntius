@@ -52,14 +52,18 @@ func verifyProjectionTrust(kind string, encoded []byte, g int64, lists []store.C
 		}
 		m := envelope.Payload.Role.StoreClientMaterial
 		trust = []Trust{{Anchor: "store-client", AnchorDER: m.AnchorDER, CRLDER: m.CRLDER, Generation: g}}
-	case "store":
+	case "store", "filter":
+		anchors := 2
+		if kind == "filter" {
+			anchors = 1
+		}
 		var envelope struct {
 			Generation int64 `json:"generation"`
 			Payload    struct {
 				Trust []Trust `json:"trust"`
 			} `json:"payload"`
 		}
-		if json.Unmarshal(encoded, &envelope) != nil || envelope.Generation != g || len(envelope.Payload.Trust) != 2 {
+		if json.Unmarshal(encoded, &envelope) != nil || envelope.Generation != g || len(envelope.Payload.Trust) != anchors {
 			return ErrInvalid
 		}
 		trust = envelope.Payload.Trust

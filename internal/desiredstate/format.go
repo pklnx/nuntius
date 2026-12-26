@@ -183,6 +183,8 @@ func validateCerts(certs []Certificate, trust []Trust, server int64, role, gateN
 			anchor = "service"
 		case role == "edge-dovecot" && c.Purpose == "edge-dovecot":
 			anchor = "store-client"
+		case role == "filter" && (c.Purpose == "gate" || c.Purpose == "filter"):
+			anchor = "service"
 		default:
 			return ErrInvalid
 		}
@@ -199,7 +201,7 @@ func validateCerts(certs []Certificate, trust []Trust, server int64, role, gateN
 		if a == nil || list == nil {
 			return ErrInvalid
 		}
-		if anchor == "service" {
+		if c.Purpose == "gate" {
 			if len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != gateName || pki.VerifyServer([]*x509.Certificate{leaf}, a, gateName, list, now) != nil {
 				return ErrInvalid
 			}

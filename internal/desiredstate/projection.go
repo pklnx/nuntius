@@ -53,7 +53,7 @@ admit:
 }
 
 func (p *Publisher) validateServerProjection(ctx context.Context, pub *Publication, server sourceServer, lists []store.CRLRow, now time.Time) error {
-	for _, kind := range []string{"agent", "edge", "edge-dovecot", "store"} {
+	for _, kind := range []string{"agent", "edge", "edge-dovecot", "store", "filter"} {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

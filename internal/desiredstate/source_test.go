@@ -20,6 +20,12 @@ func sourceFixture() source {
 		Aliases:      []edgereplica.Alias{{ID: 1, DomainID: 1, Active: false, Targets: []int64{1}}},
 		SendAs:       []edgereplica.SendAs{},
 		Servers:      []sourceServer{},
+
+		ExternalTargets: []edgereplica.ExternalTarget{},
+		TrustedSenders:  []TrustedSender{},
+		Settings:        sourceSettings{Limits: edgereplica.SendingLimits{MailboxHour: 200, MailboxDay: 1000, EdgeHour: 2000}},
+		DKIMKeys:        []sourceDKIM{},
+		SRSKeys:         []sourceSecret{},
 	}
 }
 

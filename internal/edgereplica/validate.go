@@ -84,6 +84,10 @@ func validHost(s string, domain bool) bool {
 	}
 	return nonNumeric
 }
+
+// ValidDomain checks a mail domain: at least two labels, lower case.
+func ValidDomain(s string) bool { return validHost(s, true) }
+
 func validLocal(s string) bool              { return localPattern.MatchString(s) && !strings.Contains(s, "..") }
 func address(d Domain, local string) string { return local + "@" + d.Name }
 func validAddress(d Domain, local string) bool {
