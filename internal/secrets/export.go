@@ -533,6 +533,10 @@ func authenticateHistory(s *sealer, r store.SecretRow) error {
 		_, err := openOptional(s, r)
 		return err
 	}
+	if dkimName(r.Name) || r.Name == store.SRSSecretName {
+		_, err := openMailKey(s, r)
+		return err
+	}
 	if !slices.Contains(secretNames(), r.Name) || r.Version < 1 {
 		return ErrSecretsIncomplete
 	}
