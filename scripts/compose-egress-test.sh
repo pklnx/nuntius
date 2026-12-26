@@ -12,7 +12,7 @@
 #     and IPv6, and from no other container. The bridges of the three
 #     networks have their fixed names, Postfix and edge-unbound their fixed MAC
 #     addresses, no container on edge-public or filter-egress has Docker ask the
-#     host's name servers, which no firewall file would see, and the names and addresses in the two
+#     host's name servers, which no firewall file would see, and the names and addresses in the three
 #     firewall files are the template's: what the files then block is shown by
 #     scripts/egress-firewall-test.sh, never on this host.
 #     nuntius asks control-unbound, which runs the shipped configuration
@@ -44,18 +44,26 @@ egress_checks() {
 	done
 	bridge=$(jq -r '.networks["control-egress"].driver_opts["com.docker.network.bridge.name"]' <<<"$config")
 
-	# The definitions of the firewall file, against the template.
+	# The definitions of the firewall files, against the template.
 	got=$(sed -n 's/^define \([a-z0-9_]*\) = "\{0,1\}\([^"]*\)"\{0,1\}$/\1 \2/p' deploy/control/egress.nft)
 	want=$(jq -r --arg b "$bridge" '.services | "egress_bridge \($b)",
 		(("nuntius", "unbound") as $n | .[if $n == "nuntius" then $n else "control-unbound" end].networks["control-egress"]
 			| "\($n)4 \(.ipv4_address)", "\($n)6 \(.ipv6_address)")' <<<"$config")
 	[ "$got" = "$want" ] && pass "test 26: egress.nft names the template's bridge and addresses" ||
 		fail "test 26: egress.nft defines [$(xargs <<<"$got")], the template has [$(xargs <<<"$want")]"
-	bridge=$(jq -r '.networks["edge-public"].driver_opts["com.docker.network.bridge.name"]' <<<"$config")
-	got=$(sed -n 's/^define //p' deploy/edge/egress.nft)
-	want="edge_bridge = \"$bridge\""
-	[ "$got" = "$want" ] && pass "test 26: the edge's egress.nft names the template's bridge" ||
-		fail "test 26: the edge's egress.nft defines [$(xargs <<<"$got")], the template has [$want]"
+	got=$(sed -n 's/^define \([a-z0-9_]*\) = "\{0,1\}\([^"]*\)"\{0,1\}$/\1 \2/p' deploy/edge/egress.nft)
+	want=$(jq -r '[("postfix", "unbound") as $n | .services["edge-" + $n].networks["edge-public"] + {n: $n}] as $c
+		| "edge_bridge " + .networks["edge-public"].driver_opts["com.docker.network.bridge.name"],
+		($c[] | "\(.n)4 \(.ipv4_address)", "\(.n)6 \(.ipv6_address)"), ($c[] | "\(.n)_mac \(.mac_address)")' <<<"$config")
+	[ "$got" = "$want" ] && pass "test 26: the edge's egress.nft names the template's bridge, IP and MAC addresses" ||
+		fail "test 26: the edge's egress.nft defines [$(xargs <<<"$got")], the template has [$(xargs <<<"$want")]"
+	# freshclam's address is only planned (docker-compose.yml, configs, filter-unbound).
+	got=$(sed -n 's/^define \([a-z0-9_]*\) = "\{0,1\}\([^"]*\)"\{0,1\}$/\1 \2/p' deploy/filter/egress.nft)
+	want=$(jq -r '.networks["filter-egress"] as $n | .services["filter-unbound"].networks["filter-egress"]
+		| "filter_bridge " + $n.driver_opts["com.docker.network.bridge.name"], "unbound4 \(.ipv4_address)", "unbound6 \(.ipv6_address)",
+		($n.ipam.config[].subnet | if endswith(".0/24") then "freshclam4 " + sub("0/24$"; "12") else "freshclam6 " + sub("/64$"; "12") end)' <<<"$config")
+	[ "$got" = "$want" ] && pass "test 26: the filter's egress.nft names the template's bridge and addresses" ||
+		fail "test 26: the filter's egress.nft defines [$(xargs <<<"$got")], the template has [$(xargs <<<"$want")]"
 	for s in control-egress edge-public filter-egress; do
 		bridge=$(jq -r --arg n "$s" '.networks[$n].driver_opts["com.docker.network.bridge.name"]' <<<"$config")
 		got=$(ip -o addr show dev "$bridge" 2>&1 || true)
@@ -159,15 +167,18 @@ signal.pause()' "$EDGE_IPV4" "$EDGE_IPV6" >"$listener/port" &
 }
 
 # resolvers_silent: the last part of test 26, for the end of the whole run.
-# scripts/resolver-test.sh shows that dump_infra names a server after a question.
+# scripts/resolver-test.sh shows that both signs change with a question: dump_infra
+# names the server that was asked, but forgets it after 15 minutes, and
+# total.num.queries counts the questions that somebody was allowed to ask.
 resolvers_silent() {
-	local s got
+	local s got queries
 	echo "---- test 26: the resolvers of the edge and the filter have asked nobody"
 	for s in edge-unbound filter-unbound; do
-		if got=$(docker exec "$(container "$s")" unbound-control dump_infra 2>&1) && [ -z "$got" ]; then
-			pass "test 26: $s has asked no server in the whole run"
+		queries=$(docker exec "$(container "$s")" unbound-control stats_noreset 2>&1 | grep '^total\.num\.queries=' || true)
+		if got=$(docker exec "$(container "$s")" unbound-control dump_infra 2>&1) && [ -z "$got" ] && [ "$queries" = total.num.queries=0 ]; then
+			pass "test 26: $s has answered no question and asked no server in the whole run"
 		else
-			fail "test 26: $s has asked [$(tr '\n' ' ' <<<"$got" | cut -c1-300)]"
+			fail "test 26: $s has [$queries], want 0, and has asked [$(tr '\n' ' ' <<<"$got" | cut -c1-300)]"
 		fi
 	done
 }
