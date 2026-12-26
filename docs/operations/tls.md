@@ -134,15 +134,16 @@ often as you like. **Never use `nft flush ruleset`** while Docker runs: it also 
 Docker's rules, and mail stops. On Debian, starting, restarting or reloading the
 service `nftables` does the same, and `nuntius-egress` can still show "active".
 Afterwards run
-`sudo systemctl restart nuntius-egress docker`, and name `nuntius-edge-firewall` too if you
-load the file of the edge.
+`sudo systemctl restart nuntius-egress docker`, and name `nuntius-edge-firewall` and
+`nuntius-filter-firewall` too if you load the files of the edge and the filter.
 
 What it does not cover:
 
 - **Any public address on these two ports.** A taken-over control process can still
   send data out.
-- The network of the edge. It has [a file of its own](mail.md#load-the-firewall-file).
-  Without that, connections that a taken-over `edge-acme`, Postfix or edge Dovecot opens
+- The networks of the edge and the filter. They have files of their own
+  ([edge](mail.md#load-the-firewall-file), [filter](mail.md#the-firewall-file-of-the-filter)).
+  Without the edge's, connections that a taken-over `edge-acme`, Postfix or edge Dovecot opens
   leave from the edge addresses that your SPF record names, so it could send mail that
   passes SPF.
 - Rootless Docker and Docker Desktop: there the bridge is not in the host's network,
