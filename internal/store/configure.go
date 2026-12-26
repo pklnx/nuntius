@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 
@@ -16,7 +17,10 @@ import (
 // and edge-private allocations, never learned from agent reports.
 type DesiredConfig struct {
 	StoreIPv4, StoreIPv6, EdgeIPv4 netip.Addr
-	Mesh, EdgePrivate              []netip.Prefix
+	// FilterIPv4 and FilterIPv6 are where the edges reach the filter gate. One
+	// that is not given stays; SetFilterRole removes both with the role.
+	FilterIPv4, FilterIPv6 netip.Addr
+	Mesh, EdgePrivate      []netip.Prefix
 	// RemoveStoreIPv4 and RemoveStoreIPv6 take that address away from the
 	// store. A call that changes an active store must give or remove every
 	// address the store has.
@@ -52,8 +56,12 @@ func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfi
 	if !inAllocation(c.StoreIPv4, true, c.Mesh) || !inAllocation(c.StoreIPv6, false, c.Mesh) || !inAllocation(c.EdgeIPv4, true, c.EdgePrivate) {
 		return ErrRefused
 	}
+	if !inAllocation(c.FilterIPv4, true, c.Mesh) || !inAllocation(c.FilterIPv6, false, c.Mesh) {
+		return refusef("the address of a filter gate must be inside the mesh (NUNTIUS_MESH_PREFIXES)")
+	}
+	hasFilter := c.FilterIPv4.IsValid() || c.FilterIPv6.IsValid()
 	removes := c.RemoveStoreIPv4 || c.RemoveStoreIPv6
-	if !c.StoreIPv4.IsValid() && !c.StoreIPv6.IsValid() && !c.EdgeIPv4.IsValid() && !removes {
+	if !c.StoreIPv4.IsValid() && !c.StoreIPv6.IsValid() && !c.EdgeIPv4.IsValid() && !removes && !hasFilter {
 		return ErrRefused
 	}
 	if c.RemoveStoreIPv4 && c.StoreIPv4.IsValid() || c.RemoveStoreIPv6 && c.StoreIPv6.IsValid() {
@@ -75,7 +83,18 @@ func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfi
 		if hasStore && !slices.Contains(sv.Roles, "store") || c.EdgeIPv4.IsValid() && !slices.Contains(sv.Roles, "edge") {
 			return a, ErrRefused
 		}
+		if hasFilter && !slices.Contains(sv.Roles, roleFilter) {
+			return a, refusef("%s does not have the role filter: run nuntius server roles %s --add filter first", name, name)
+		}
 		changed := false
+		if hasFilter {
+			if changed, err = setFilterGate(ctx, q, sv.ID, c); err != nil {
+				return a, err
+			}
+			if changed {
+				a.details = map[string]any{"filter_gate_ipv4": addrText(c.FilterIPv4), "filter_gate_ipv6": addrText(c.FilterIPv6)}
+			}
+		}
 		if c.EdgeIPv4.IsValid() {
 			old, err := q.DesiredServerConfig(ctx, sv.ID)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -162,16 +181,44 @@ func (s *Store) ConfigureServer(ctx context.Context, name string, c DesiredConfi
 					return a, err
 				}
 				old := mailStore(r.ID, name, r.GateName, r.GateIpv4, r.GateIpv6, r.EgressPort, r.State, r.CreatedAt)
-				a.details = map[string]any{
+				if a.details == nil {
+					a.details = map[string]any{}
+				}
+				maps.Copy(a.details, map[string]any{
 					"state":         r.State,
 					"old_gate_ipv4": addrText(old.GateIPv4), "old_gate_ipv6": addrText(old.GateIPv6),
 					"gate_ipv4": addrText(c.StoreIPv4), "gate_ipv6": addrText(c.StoreIPv6),
-				}
+				})
 				changed = true
 			}
 		}
 		return a, nilIfChanged(changed)
 	})
+}
+
+// setFilterGate stores the given addresses of the server's filter gate, which
+// no other gate may have, and tells whether that changed anything.
+func setFilterGate(ctx context.Context, q *db.Queries, serverID int64, c DesiredConfig) (bool, error) {
+	for _, addr := range []netip.Addr{c.FilterIPv4, c.FilterIPv6} {
+		if !addr.IsValid() {
+			continue
+		}
+		taken, err := q.ConflictingFilterAddress(ctx, db.ConflictingFilterAddressParams{Address: addr, ServerID: serverID})
+		if err != nil {
+			return false, err
+		}
+		if taken {
+			return false, existsf("another gate has the address %s: every gate needs an address of its own", addr)
+		}
+	}
+	old, err := q.FilterGate(ctx, serverID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	if (!c.FilterIPv4.IsValid() || addrEqual(old.FilterGateIpv4, c.FilterIPv4)) && (!c.FilterIPv6.IsValid() || addrEqual(old.FilterGateIpv6, c.FilterIPv6)) {
+		return false, nil
+	}
+	return true, q.SetFilterGate(ctx, db.SetFilterGateParams{ServerID: serverID, V4: optionalAddr(c.FilterIPv4), V6: optionalAddr(c.FilterIPv6)})
 }
 
 // leftOutAddress is the first address of the store r that c neither gives nor

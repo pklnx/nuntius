@@ -9,8 +9,8 @@ import (
 )
 
 func newDomainCmd(o options) *cobra.Command {
-	cmd := &cobra.Command{Use: "domain", Short: "Add, list and switch mail domains"}
-	cmd.AddCommand(newDomainAddCmd(o), newDomainListCmd(o), newDomainSetCmd(o))
+	cmd := &cobra.Command{Use: "domain", Short: "Add, list and switch mail domains, and show their DNS records"}
+	cmd.AddCommand(newDomainAddCmd(o), newDomainListCmd(o), newDomainSetCmd(o), newDomainSendingCmd(o), newDomainDNSCmd(o))
 	return cmd
 }
 

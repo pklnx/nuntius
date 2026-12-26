@@ -35,6 +35,9 @@ const (
 	// the ACME issuer (pklnx/nuntius#98). Without it ACME is off: serve starts
 	// no worker, and no command reaches the issuer.
 	EnvACMEResolver = "NUNTIUS_ACME_RESOLVER"
+	// EnvMailName is the mail server's name in DNS (pklnx/nuntius#159). serve
+	// stores it at its start; empty keeps the stored one.
+	EnvMailName = "NUNTIUS_MAIL_NAME"
 )
 
 // Defaults.
@@ -60,6 +63,7 @@ type Config struct {
 	MeshPrefixes        string
 	EdgePrivatePrefixes string
 	ACMEResolver        string
+	MailName            string
 }
 
 // Load reads the configuration with getenv (os.Getenv outside tests) and
@@ -77,6 +81,7 @@ func Load(getenv func(string) string) Config {
 		MeshPrefixes:        getenv("NUNTIUS_MESH_PREFIXES"),
 		EdgePrivatePrefixes: getenv("NUNTIUS_EDGE_PRIVATE_PREFIXES"),
 		ACMEResolver:        getenv(EnvACMEResolver),
+		MailName:            getenv(EnvMailName),
 	}
 	if c.KEKFile == "" {
 		c.KEKFile = DefaultKEKFile

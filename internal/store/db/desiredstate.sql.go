@@ -14,7 +14,7 @@ import (
 
 const aliasesAboveTargets = `-- name: AliasesAboveTargets :many
 SELECT a.local_part, d.name AS domain_name, count(*) AS targets
-FROM alias_targets t
+FROM (SELECT alias_id FROM alias_targets UNION ALL SELECT alias_id FROM alias_external_targets) t
 JOIN aliases a ON a.id = t.alias_id
 JOIN domains d ON d.id = a.domain_id
 GROUP BY a.id, a.local_part, d.name
@@ -60,8 +60,37 @@ func (q *Queries) AllocateEgressPort(ctx context.Context) (int32, error) {
 	return port, err
 }
 
+const clearFilterGate = `-- name: ClearFilterGate :exec
+UPDATE server_desired_config c SET filter_gate_ipv4=NULL,filter_gate_ipv6=NULL WHERE c.server_id=$1
+`
+
+func (q *Queries) ClearFilterGate(ctx context.Context, serverID int64) error {
+	_, err := q.db.Exec(ctx, clearFilterGate, serverID)
+	return err
+}
+
+const conflictingFilterAddress = `-- name: ConflictingFilterAddress :one
+SELECT (EXISTS (SELECT 1 FROM stores s WHERE s.gate_ipv4=$1::inet OR s.gate_ipv6=$1::inet)
+	OR EXISTS (SELECT 1 FROM server_desired_config c WHERE c.edge_gate_ipv4=$1::inet
+		OR c.server_id<>$2 AND (c.filter_gate_ipv4=$1::inet OR c.filter_gate_ipv6=$1::inet)))::boolean AS conflict
+`
+
+type ConflictingFilterAddressParams struct {
+	Address  netip.Addr
+	ServerID int64
+}
+
+// Whether another gate, also one of the same server, has the address.
+func (q *Queries) ConflictingFilterAddress(ctx context.Context, arg ConflictingFilterAddressParams) (bool, error) {
+	row := q.db.QueryRow(ctx, conflictingFilterAddress, arg.Address, arg.ServerID)
+	var conflict bool
+	err := row.Scan(&conflict)
+	return conflict, err
+}
+
 const conflictingStoreAddress = `-- name: ConflictingStoreAddress :one
-SELECT EXISTS (SELECT 1 FROM stores WHERE server_id<>$1 AND (gate_ipv4=$2::inet OR gate_ipv6=$3::inet))
+SELECT (EXISTS (SELECT 1 FROM stores s WHERE s.server_id<>$1 AND (s.gate_ipv4=$2::inet OR s.gate_ipv6=$3::inet))
+	OR EXISTS (SELECT 1 FROM server_desired_config c WHERE c.filter_gate_ipv4=$2::inet OR c.filter_gate_ipv6=$3::inet))::boolean AS conflict
 `
 
 type ConflictingStoreAddressParams struct {
@@ -72,27 +101,28 @@ type ConflictingStoreAddressParams struct {
 
 func (q *Queries) ConflictingStoreAddress(ctx context.Context, arg ConflictingStoreAddressParams) (bool, error) {
 	row := q.db.QueryRow(ctx, conflictingStoreAddress, arg.ServerID, arg.V4, arg.V6)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+	var conflict bool
+	err := row.Scan(&conflict)
+	return conflict, err
 }
 
 const countAliasTargets = `-- name: CountAliasTargets :one
-SELECT count(*) FROM alias_targets WHERE alias_id = $1
+SELECT ((SELECT count(*) FROM alias_targets t WHERE t.alias_id = $1)
+	+ (SELECT count(*) FROM alias_external_targets e WHERE e.alias_id = $1))::bigint AS targets
 `
 
 func (q *Queries) CountAliasTargets(ctx context.Context, aliasID int64) (int64, error) {
 	row := q.db.QueryRow(ctx, countAliasTargets, aliasID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+	var targets int64
+	err := row.Scan(&targets)
+	return targets, err
 }
 
 const countPublishedRows = `-- name: CountPublishedRows :one
 SELECT (SELECT count(*) FROM mailboxes)::bigint AS mailboxes,
 	(SELECT count(*) FROM aliases)::bigint AS aliases,
 	((SELECT count(*) FROM customer_groups) + (SELECT count(*) FROM domains) + (SELECT count(*) FROM alias_domains)
-		+ (SELECT count(*) FROM alias_targets) + (SELECT count(*) FROM send_as)
+		+ (SELECT count(*) FROM alias_targets) + (SELECT count(*) FROM alias_external_targets) + (SELECT count(*) FROM send_as)
 		+ (SELECT count(*) FROM servers) + (SELECT count(*) FROM stores))::bigint AS others
 `
 
@@ -115,9 +145,15 @@ const desiredServerConfig = `-- name: DesiredServerConfig :one
 SELECT server_id,edge_gate_ipv4,edge_identity_published FROM server_desired_config WHERE server_id=$1
 `
 
-func (q *Queries) DesiredServerConfig(ctx context.Context, serverID int64) (ServerDesiredConfig, error) {
+type DesiredServerConfigRow struct {
+	ServerID              int64
+	EdgeGateIpv4          *netip.Addr
+	EdgeIdentityPublished bool
+}
+
+func (q *Queries) DesiredServerConfig(ctx context.Context, serverID int64) (DesiredServerConfigRow, error) {
 	row := q.db.QueryRow(ctx, desiredServerConfig, serverID)
-	var i ServerDesiredConfig
+	var i DesiredServerConfigRow
 	err := row.Scan(&i.ServerID, &i.EdgeGateIpv4, &i.EdgeIdentityPublished)
 	return i, err
 }
@@ -132,6 +168,22 @@ func (q *Queries) DirtyDesiredState(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const filterGate = `-- name: FilterGate :one
+SELECT c.filter_gate_ipv4,c.filter_gate_ipv6 FROM server_desired_config c WHERE c.server_id=$1
+`
+
+type FilterGateRow struct {
+	FilterGateIpv4 *netip.Addr
+	FilterGateIpv6 *netip.Addr
+}
+
+func (q *Queries) FilterGate(ctx context.Context, serverID int64) (FilterGateRow, error) {
+	row := q.db.QueryRow(ctx, filterGate, serverID)
+	var i FilterGateRow
+	err := row.Scan(&i.FilterGateIpv4, &i.FilterGateIpv6)
+	return i, err
 }
 
 const lockServerStores = `-- name: LockServerStores :many
@@ -204,5 +256,23 @@ type SetDesiredServerConfigParams struct {
 
 func (q *Queries) SetDesiredServerConfig(ctx context.Context, arg SetDesiredServerConfigParams) error {
 	_, err := q.db.Exec(ctx, setDesiredServerConfig, arg.ServerID, arg.EdgeGateIpv4)
+	return err
+}
+
+const setFilterGate = `-- name: SetFilterGate :exec
+INSERT INTO server_desired_config(server_id,filter_gate_ipv4,filter_gate_ipv6) VALUES($1,$2::inet,$3::inet)
+ON CONFLICT(server_id) DO UPDATE SET filter_gate_ipv4=coalesce(excluded.filter_gate_ipv4,server_desired_config.filter_gate_ipv4),
+	filter_gate_ipv6=coalesce(excluded.filter_gate_ipv6,server_desired_config.filter_gate_ipv6)
+`
+
+type SetFilterGateParams struct {
+	ServerID int64
+	V4       *netip.Addr
+	V6       *netip.Addr
+}
+
+// NULL keeps an address.
+func (q *Queries) SetFilterGate(ctx context.Context, arg SetFilterGateParams) error {
+	_, err := q.db.Exec(ctx, setFilterGate, arg.ServerID, arg.V4, arg.V6)
 	return err
 }

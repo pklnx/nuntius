@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -51,6 +52,11 @@ type MailStore struct {
 func (s *Store) CreateServer(ctx context.Context, name string, roles []string) (Server, error) {
 	var sv Server
 	err := s.write(ctx, "server.add", func(ctx context.Context, q *db.Queries) (audit, error) {
+		if slices.Contains(roles, roleFilter) {
+			if err := checkFilterServers(ctx, q); err != nil {
+				return audit{}, err
+			}
+		}
 		row, err := q.InsertServer(ctx, db.InsertServerParams{Name: name, Roles: roles})
 		if err != nil {
 			return audit{}, err
@@ -77,6 +83,56 @@ func (s *Store) SetServerRoles(ctx context.Context, name string, roles []string)
 		}
 		return audit{object: name, details: map[string]any{"roles": roles}}, nil
 	})
+}
+
+// roleFilter is the role that an existing server can get and give back.
+const roleFilter = "filter"
+
+// SetFilterRole adds the role filter to the server name or takes it away, and
+// returns the server's roles and whether its filter gate has an address. No
+// other role can change after a server has joined. Without the role, the
+// addresses of its filter gate are free again.
+func (s *Store) SetFilterRole(ctx context.Context, name string, has bool) (roles []string, configured bool, err error) {
+	err = s.write(ctx, "server.roles", func(ctx context.Context, q *db.Queries) (audit, error) {
+		sv, err := q.LockServerForUpdate(ctx, name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return audit{}, notFound("server", name)
+		}
+		if err != nil {
+			return audit{}, err
+		}
+		if sv.RemovedAt.Valid {
+			return audit{}, refusef("the server %s was removed", name)
+		}
+		gate, err := q.FilterGate(ctx, sv.ID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return audit{}, err
+		}
+		roles = sv.Roles
+		configured = has && (gate.FilterGateIpv4 != nil || gate.FilterGateIpv6 != nil)
+		if slices.Contains(roles, roleFilter) == has {
+			return audit{}, errNoChange
+		}
+		if has {
+			if err := checkFilterServers(ctx, q); err != nil {
+				return audit{}, err
+			}
+			roles = append(slices.Clone(roles), roleFilter)
+		} else {
+			if len(roles) == 1 {
+				return audit{}, refusef("%s has only the role filter: use nuntius server remove %s", name, name)
+			}
+			roles = slices.DeleteFunc(slices.Clone(roles), func(r string) bool { return r == roleFilter })
+			if err := q.ClearFilterGate(ctx, sv.ID); err != nil {
+				return audit{}, err
+			}
+		}
+		if _, err := q.SetServerRoles(ctx, db.SetServerRolesParams{Name: name, Roles: roles}); err != nil {
+			return audit{}, err
+		}
+		return audit{object: name, details: map[string]any{"roles": roles}}, nil
+	})
+	return roles, configured, err
 }
 
 // ListServers lists every server by name.

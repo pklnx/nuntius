@@ -134,9 +134,11 @@ SET quota_bytes = coalesce($1, m.quota_bytes),
 	pop3_access = coalesce($3, m.pop3_access),
 	smtp_access = coalesce($4, m.smtp_access),
 	state = coalesce($5, m.state),
-	password_hash = coalesce($6, m.password_hash)
+	password_hash = coalesce($6, m.password_hash),
+	limit_hour = CASE WHEN $7::integer IS NULL THEN m.limit_hour ELSE nullif($7::integer, 0) END,
+	limit_day = CASE WHEN $8::integer IS NULL THEN m.limit_day ELSE nullif($8::integer, 0) END
 FROM domains d
-WHERE d.id = m.domain_id AND d.name = $7 AND m.local_part = $8
+WHERE d.id = m.domain_id AND d.name = $9 AND m.local_part = $10
 `
 
 type UpdateMailboxParams struct {
@@ -146,11 +148,13 @@ type UpdateMailboxParams struct {
 	SmtpAccess   *bool
 	State        *string
 	PasswordHash *string
+	LimitHour    *int32
+	LimitDay     *int32
 	DomainName   string
 	LocalPart    string
 }
 
-// A NULL argument keeps the column.
+// A NULL argument keeps the column; a limit of 0 goes back to the default.
 func (q *Queries) UpdateMailbox(ctx context.Context, arg UpdateMailboxParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateMailbox,
 		arg.QuotaBytes,
@@ -159,6 +163,8 @@ func (q *Queries) UpdateMailbox(ctx context.Context, arg UpdateMailboxParams) (i
 		arg.SmtpAccess,
 		arg.State,
 		arg.PasswordHash,
+		arg.LimitHour,
+		arg.LimitDay,
 		arg.DomainName,
 		arg.LocalPart,
 	)
