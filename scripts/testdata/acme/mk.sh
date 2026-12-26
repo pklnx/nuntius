@@ -18,6 +18,18 @@ sign() {
 	echo 'ns A 203.0.113.53'
 	echo 'front A 203.0.113.10'
 	echo 'front AAAA 2001:db8:48::10'
+	# For scripts/resolver-test.sh, without signatures: addresses that must never be
+	# an answer, and a name server at such an address.
+	echo 'loopback A 127.0.0.1'
+	echo 'private A 10.1.2.3'
+	echo 'private AAAA fd7c:3b9e:5a21:1::11'
+	echo 'mapped AAAA ::ffff:10.1.2.3'
+	echo 'metadata A 169.254.169.254'
+	echo 'azure A 168.63.129.16'
+	echo 'both A 203.0.113.10'
+	echo 'both A 10.1.2.3'
+	echo 'inside NS ns.inside'
+	echo 'ns.inside A 10.1.2.3'
 } >net
 {
 	soa letsencrypt.org.
