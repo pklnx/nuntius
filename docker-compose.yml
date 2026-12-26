@@ -130,6 +130,9 @@ services:
       # Makes `tls configure` possible for Let's Encrypt. nuntius still asks
       # nobody before an operator runs it (docs/operations/tls.md).
       NUNTIUS_ACME_RESOLVER: ${NUNTIUS_SUBNET4:-172.29}.1.53
+      # The name that Postfix greets with. Nothing reads it before
+      # pklnx/nuntius#159.
+      NUNTIUS_MAIL_NAME: ${NUNTIUS_HOSTNAME:-}
       # The password must be URL-safe (letters, digits, - . _ ~).
       NUNTIUS_DATABASE_URL: postgres://nuntius:${NUNTIUS_POSTGRES_PASSWORD:-}@${NUNTIUS_SUBNET4:-172.29}.1.11:5432/nuntius?sslmode=disable
     volumes:
