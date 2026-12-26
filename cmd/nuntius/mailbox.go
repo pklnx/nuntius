@@ -110,11 +110,11 @@ func newMailboxListCmd(o options) *cobra.Command {
 }
 
 func newMailboxSetCmd(o options) *cobra.Command {
-	var quota, state string
+	var quota, state, hour, day string
 	var imap, pop3, smtp bool
 	cmd := &cobra.Command{
 		Use:   "set <local@domain>",
-		Short: "Change a mailbox's quota, protocols, state or password (its store never changes)",
+		Short: "Change a mailbox's quota, protocols, state, sending limits or password (its store never changes)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			addr, err := parseAddress(args[0], false)
@@ -143,6 +143,21 @@ func newMailboxSetCmd(o options) *cobra.Command {
 				}
 				c.State = &s
 			}
+			for _, l := range []struct {
+				name, raw string
+				dst       **int32
+			}{{"limit-hour", hour, &c.LimitHour}, {"limit-day", day, &c.LimitDay}} {
+				if f.Changed(l.name) {
+					n, err := parseMailboxLimit(l.name, l.raw)
+					if err != nil {
+						return err
+					}
+					*l.dst = &n
+				}
+			}
+			if c.LimitHour != nil && c.LimitDay != nil && *c.LimitDay != 0 && *c.LimitHour > *c.LimitDay {
+				return usagef("--limit-hour %d is higher than --limit-day %d", *c.LimitHour, *c.LimitDay)
+			}
 			pw, err := readPasswordInput(cmd, o, false)
 			if err != nil {
 				return err
@@ -151,7 +166,7 @@ func newMailboxSetCmd(o options) *cobra.Command {
 				c.PasswordHash = &pw.hash
 			}
 			if c == (store.MailboxChange{}) && pw.password == "" {
-				return usagef("%s needs at least one of --quota, --imap, --pop3, --smtp, --state, --%s, --%s",
+				return usagef("%s needs at least one of --quota, --imap, --pop3, --smtp, --state, --limit-hour, --limit-day, --%s, --%s",
 					cmd.CommandPath(), flagPasswordStdin, flagPasswordHashStdin)
 			}
 			return withStore(cmd, o, func(st *store.Store) error {
@@ -164,6 +179,15 @@ func newMailboxSetCmd(o options) *cobra.Command {
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "mailbox %s updated\n", addr)
+				if c.LimitHour != nil {
+					m, err := st.MailSettings(cmd.Context())
+					if err != nil {
+						return err
+					}
+					if *c.LimitHour > m.Limits.MailboxHourMax() {
+						warnHourLimit(cmd.ErrOrStderr(), addr.String(), *c.LimitHour, m.Limits)
+					}
+				}
 				return nil
 			})
 		},
@@ -173,6 +197,8 @@ func newMailboxSetCmd(o options) *cobra.Command {
 	f.BoolVar(&imap, "imap", true, "IMAP login allowed")
 	f.BoolVar(&pop3, "pop3", true, "POP3 login allowed")
 	f.BoolVar(&smtp, "smtp", true, "SMTP submission allowed")
+	f.StringVar(&hour, "limit-hour", "", helpHour+", or default (nuntius sending-limit)")
+	f.StringVar(&day, "limit-day", "", helpDay+"; or default")
 	f.StringVar(&state, "state", "", "active, or disabled: no login, and mail is refused as for an unknown address")
 	addPasswordFlags(cmd)
 	return cmd
