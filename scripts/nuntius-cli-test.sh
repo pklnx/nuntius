@@ -19,7 +19,9 @@
 #     mailbox add --password-hash-stdin. Its parameters are printed.
 #  5. Two mailbox adds with a password run at the same time and both exit
 #     0 (the hash lock queues them).
-#  6. nuntius was not OOM-killed (State.OOMKilled false, RestartCount and
+#  6. A DKIM key, from dkim add to domain sending on: sending is refused before
+#     the key is active, the record is printed, and no private part is.
+#  7. nuntius was not OOM-killed (State.OOMKilled false, RestartCount and
 #     the cgroup's memory.events oom_kill unchanged), and the nuntius
 #     cgroup's memory.peak, read from the runner and printed before and
 #     after, stays under 192 MiB (#111, C6).
@@ -130,7 +132,22 @@ n=$(psql_q "SELECT count(*) FROM mailboxes
 	WHERE local_part IN ('alice', 'carol', 'dave') AND password_hash LIKE '{ARGON2ID}\$argon2id\$v=19\$m=65536,t=3,p=1\$%'")
 [ "$n" = 3 ] || fail "$n new Argon2id hashes, want 3 (alice, carol, dave)"
 
-# 6. nuntius survived, within the memory limit of this test.
+# 6. The way to a domain that sends. RSA runs in nuntius's cgroup too.
+rc=0
+out=$(./nuntius domain sending on example.org 2>&1) || rc=$?
+[ "$rc" = 1 ] || fail "domain sending on without a key exited $rc, want 1: $out"
+out=$(./nuntius dkim add example.org --selector ci)
+grep -Eq '^ci\._domainkey\.example\.org\. IN TXT "v=DKIM1; k=rsa; p=[A-Za-z0-9+/]+" "[A-Za-z0-9+/=]+"$' <<<"$out" ||
+	fail "dkim add printed no DNS record: $out"
+if grep -q 'PRIVATE' <<<"$out"; then
+	fail "dkim add printed a private key"
+fi
+out=$(./nuntius dkim activate example.org --selector ci)
+grep -q '^example\.org now signs with ci\.$' <<<"$out" || fail "dkim activate: $out"
+out=$(./nuntius domain sending on example.org)
+[ "$out" = "sending is on for example.org" ] || fail "domain sending on: $out"
+
+# 7. nuntius survived, within the memory limit of this test.
 peak=$(<"$cg/memory.peak")
 echo "nuntius memory.peak after: $peak bytes ($((peak / 1024 / 1024)) MiB)"
 read -r oomkilled restarts1 < <(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' "$nuntius")
