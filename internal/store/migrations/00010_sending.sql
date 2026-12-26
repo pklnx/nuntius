@@ -9,7 +9,8 @@
 
 -- An address outside this installation, in the form an edge accepts
 -- (internal/edgereplica checks the same rule). No '-' at the start: a mail
--- program could read such an address as an option.
+-- program could read such an address as an option. The inner function has its
+-- schema, because pg_dump loads the rows with an empty search_path.
 -- +goose StatementBegin
 CREATE FUNCTION nuntius_is_external_address(s text) RETURNS boolean
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
@@ -17,7 +18,7 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
 		AND s ~ '^[a-z0-9_+=''][a-z0-9._+=''-]{0,63}@[^@]+$'
 		AND strpos(s, '..') = 0
 		AND strpos(s, '.@') = 0
-		AND nuntius_is_domain(split_part(s, '@', 2))
+		AND public.nuntius_is_domain(split_part(s, '@', 2))
 $$;
 -- +goose StatementEnd
 

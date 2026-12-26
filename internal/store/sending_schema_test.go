@@ -447,3 +447,21 @@ func TestSendingUpKeepsData(t *testing.T) {
 		t.Errorf("after the update: %+v, %+v; want sending off, no key and %+v", dom, m, want)
 	}
 }
+
+// The rows load as pg_dump writes them: with an empty search_path, where a check
+// finds only functions that are named with their schema.
+func TestSendingRowsLoadFromADump(t *testing.T) {
+	d := newTestDB(t)
+	f := seed(t, d)
+	must(t, inTx(d.conn, false,
+		"SET LOCAL search_path = ''",
+		"SET LOCAL session_replication_role = replica",
+		strings.Replace(sqlSecret("dkim/1", 1, 1, 29), "INTO ", "INTO public.", 1),
+		fmt.Sprintf("INSERT INTO public.dkim_keys (id, domain_id, selector) OVERRIDING SYSTEM VALUE VALUES (1, %d, 'a')", f.org),
+		fmt.Sprintf("INSERT INTO public.alias_external_targets (alias_id, address) VALUES (%d, 'a@b.example')", f.sales),
+		fmt.Sprintf("INSERT INTO public.trusted_senders (domain_id, network) VALUES (%d, '192.0.2.0/24')", f.org),
+		"UPDATE public.mail_settings SET mail_name = 'mail.example.org'",
+		fmt.Sprintf("INSERT INTO public.server_desired_config (server_id, filter_gate_ipv4) VALUES (%d, '192.0.2.1')", f.srv1),
+		fmt.Sprintf("INSERT INTO public.agent_release (server_id, release, compatible, seen_at) VALUES (%d, '0.3.0', true, now())", f.srv1),
+	))
+}
