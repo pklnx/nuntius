@@ -23,13 +23,15 @@ import (
 )
 
 // everyTable runs do for each table of control's database in one transaction,
-// without foreign keys and triggers, as a restore loads it.
+// without foreign keys and triggers, as a restore loads it. r.columns leaves out
+// generated columns, as a dump does.
 func (f *producerFixture) everyTable(do string) {
 	f.t.Helper()
 	must(f.t, f.st.PublicationTransaction(f.ctx, func(ctx context.Context, tx *store.PublicationTx) error {
 		_, e := tx.Tx.Exec(ctx, `DO $$ DECLARE r record; BEGIN
  SET LOCAL session_replication_role=replica; CREATE SCHEMA IF NOT EXISTS backup;
- FOR r IN SELECT tablename AS name FROM pg_tables WHERE schemaname='public' AND tablename<>'goose_db_version' LOOP `+do+` END LOOP; END $$`)
+ FOR r IN SELECT table_name AS name, string_agg(quote_ident(column_name),',') AS columns FROM information_schema.columns
+  WHERE table_schema='public' AND table_name<>'goose_db_version' AND is_generated='NEVER' GROUP BY table_name LOOP `+do+` END LOOP; END $$`)
 		return e
 	}))
 }
@@ -41,7 +43,7 @@ func (f *producerFixture) backup() {
 
 func (f *producerFixture) restore() {
 	f.t.Helper()
-	f.everyTable(`EXECUTE format('DELETE FROM public.%I',r.name); EXECUTE format('INSERT INTO public.%I OVERRIDING SYSTEM VALUE SELECT * FROM backup.%I',r.name,r.name);`)
+	f.everyTable(`EXECUTE format('DELETE FROM public.%I',r.name); EXECUTE format('INSERT INTO public.%1$I (%2$s) OVERRIDING SYSTEM VALUE SELECT %2$s FROM backup.%1$I',r.name,r.columns);`)
 }
 
 // Control gets a complete older database, and the edge has seen a newer T. The

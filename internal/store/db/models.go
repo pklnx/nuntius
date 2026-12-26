@@ -50,6 +50,13 @@ type AgentComponentStatus struct {
 	Healthy           bool
 }
 
+type AgentRelease struct {
+	ServerID   int64
+	Release    string
+	Compatible bool
+	SeenAt     pgtype.Timestamptz
+}
+
 type AgentStatus struct {
 	ServerID             int64
 	Role                 string
@@ -74,6 +81,13 @@ type AliasDomain struct {
 	Name      string
 	DomainID  int64
 	Active    bool
+	CreatedAt pgtype.Timestamptz
+	Sending   bool
+}
+
+type AliasExternalTarget struct {
+	AliasID   int64
+	Address   string
 	CreatedAt pgtype.Timestamptz
 }
 
@@ -155,12 +169,26 @@ type DesiredStatePublication struct {
 	PublicMaterial []byte
 }
 
+type DkimKey struct {
+	ID            int64
+	DomainID      *int64
+	AliasDomainID *int64
+	Selector      string
+	State         string
+	CreatedAt     pgtype.Timestamptz
+	ActivatedAt   pgtype.Timestamptz
+	ReplacedAt    pgtype.Timestamptz
+	SecretName    string
+	SecretVersion int32
+}
+
 type Domain struct {
 	ID        int64
 	GroupID   int64
 	Name      string
 	Active    bool
 	CreatedAt pgtype.Timestamptz
+	Sending   bool
 }
 
 type JoinToken struct {
@@ -171,6 +199,14 @@ type JoinToken struct {
 	ExpiresAt     pgtype.Timestamptz
 	UsedAt        pgtype.Timestamptz
 	InvalidatedAt pgtype.Timestamptz
+}
+
+type MailSetting struct {
+	ID          bool
+	MailName    *string
+	MailboxHour int32
+	MailboxDay  int32
+	EdgeHour    int32
 }
 
 type Mailbox struct {
@@ -185,6 +221,8 @@ type Mailbox struct {
 	State        string
 	StoreID      int64
 	CreatedAt    pgtype.Timestamptz
+	LimitHour    *int32
+	LimitDay     *int32
 }
 
 type PublicTlsCertificate struct {
@@ -271,6 +309,8 @@ type ServerDesiredConfig struct {
 	ServerID              int64
 	EdgeGateIpv4          *netip.Addr
 	EdgeIdentityPublished bool
+	FilterGateIpv4        *netip.Addr
+	FilterGateIpv6        *netip.Addr
 }
 
 type Store struct {
@@ -282,4 +322,10 @@ type Store struct {
 	EgressPort *int32
 	State      string
 	CreatedAt  pgtype.Timestamptz
+}
+
+type TrustedSender struct {
+	DomainID  int64
+	Network   netip.Prefix
+	CreatedAt pgtype.Timestamptz
 }

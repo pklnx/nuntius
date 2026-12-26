@@ -12,6 +12,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countFilterServers = `-- name: CountFilterServers :one
+SELECT count(*) FROM servers WHERE 'filter' = ANY (roles) AND removed_at IS NULL
+`
+
+func (q *Queries) CountFilterServers(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countFilterServers)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const insertServer = `-- name: InsertServer :one
 INSERT INTO servers (name, roles) VALUES ($1, $2::text[])
 RETURNING id, name, roles, joined_at, removed_at, created_at

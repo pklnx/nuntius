@@ -120,7 +120,7 @@ func TestDesiredStateSchemaPublication(t *testing.T) {
 		{"generation", "generation = %s", []string{"1", "9223372036854775807"}, []string{"0", "-1"}, ""},
 		{"source revision", "source_revision = %s", []string{"0", "9223372036854775807"}, []string{"-1"}, ""},
 		{"deployment identity", "deployment_id = %s", []string{"'0123456789abcdef0123456789abcdef'"}, []string{"''", "repeat('a',31)", "repeat('a',33)", "repeat('A',32)", "repeat('g',32)"}, ""},
-		{"schema version", "schema_version = %s", []string{"1"}, []string{"0", "2", "-1"}, ""},
+		{"schema version", "schema_version = %s", []string{"1", "2"}, []string{"0", "3", "-1"}, ""},
 		{"source bytes", "source = repeat('s', %s)::bytea", []string{"1", "12582912"}, []string{"0", "12582913"}, ""},
 		{"public material bytes", "public_material = repeat('m', %s)::bytea", []string{"1", "262144"}, []string{"0", "262145"}, ""},
 		{"generation representation", "generation = %s", []string{"9223372036854775807"}, []string{"9223372036854775808"}, "22003"},

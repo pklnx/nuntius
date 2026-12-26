@@ -5,6 +5,9 @@ RETURNING id, name, roles, joined_at, removed_at, created_at;
 -- name: SetServerRoles :execrows
 UPDATE servers SET roles = sqlc.arg(roles)::text[] WHERE name = sqlc.arg(name);
 
+-- name: CountFilterServers :one
+SELECT count(*) FROM servers WHERE 'filter' = ANY (roles) AND removed_at IS NULL;
+
 -- name: ListServers :many
 SELECT id, name, roles, joined_at, removed_at, created_at
 FROM servers

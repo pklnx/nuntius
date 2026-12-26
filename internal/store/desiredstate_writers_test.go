@@ -32,7 +32,8 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
 	// boundary but intentionally do not dirty G: TestPublicTLSKeepsRealBasePublication.
 	// TLS fences/rollback/cancellation have dedicated state-preservation tests.
 	want := map[string][]string{
-		"write":    {"AddMailbox", "ConfigureServer", "CreateAlias", "CreateAliasDomain", "CreateDomain", "CreateGroup", "CreateMailbox", "CreateSendAs", "CreateServer", "CreateStore", "PKIWrite", "PKIWriteChanged", "RenameGroup", "SetDomainActive", "SetSendAsActive", "SetServerRoles", "SetStoreRouting", "SetStoreState", "UpdateAlias", "UpdateAliasDomain", "UpdateMailbox"},
+		"write": {"AddMailbox", "ConfigureServer", "CreateAlias", "CreateAliasDomain", "CreateDomain", "CreateGroup", "CreateMailbox", "CreateSendAs", "CreateServer", "CreateStore", "PKIWrite", "PKIWriteChanged", "RenameGroup", "SetDomainActive", "SetSendAsActive", "SetServerRoles", "SetStoreRouting", "SetStoreState", "UpdateAlias", "UpdateAliasDomain", "UpdateMailbox",
+			"ActivateDKIMKey", "AddDKIMKey", "AddTrustedSender", "RemoveTrustedSender", "RetireDKIMKey", "RotateSRSKey", "SetFilterRole", "SetMailName", "SetSending", "SetSendingLimits"},
 		"BeginTx":  {"AgentTransaction", "AlignTLSContent", "CreateSecrets", "PKITransaction", "PublicationTransaction", "TLSDelivery", "WalkSecrets", "WithHashLock", "tlsState", "tlsWrite", "write"},
 		"Query":    {"OptionalSecrets", "Secrets", "TLSObservations", "WalkSecrets"},
 		"QueryRow": {"AlignTLSContent", "DesiredPublication", "InstallMasterHash", "Keyring", "LockTLSWorker", "MasterHash", "Ping", "Secrets", "Silent"},
@@ -103,6 +104,8 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
         SetServerRemoved SetServerJoined InsertCertificate RevokeServerCertificates UpsertCRL InsertJoinToken InvalidateServerTokens MarkJoinTokenUsed
         DirtyDesiredState SetDesiredServerConfig InsertAudit PurgeAudit
         RaisePublicTLS RaisePublicTLSForRemovedServer
+        InsertMailSecret InsertDKIMKey ReplaceDKIMKey ActivateDKIMKey DeleteDKIMKey DeleteDKIMSecret SetDomainSending SetAliasDomainSending
+        SetMailName SetSendingLimits InsertTrustedSender DeleteTrustedSender DeleteSRSKeysBefore SetFilterGate ClearFilterGate
         DeleteAgentStatus`) // reports, no source data: part of a rejoin's source write
 	var queryGot []string
 	files, err := filepath.Glob("queries/*.sql")
@@ -134,7 +137,8 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
 // commits, including a callback which changes rows before eventually failing.
 func desiredWriterSnapshot(t *testing.T, d *testDB) string {
 	t.Helper()
-	tables := []string{"desired_state_head", "customer_groups", "domains", "alias_domains", "servers", "stores", "mailboxes", "aliases", "alias_targets", "send_as", "audit_log", "secret_keyring", "control_secrets", "anchor_crls", "certificates", "join_tokens"}
+	tables := []string{"desired_state_head", "customer_groups", "domains", "alias_domains", "servers", "stores", "mailboxes", "aliases", "alias_targets", "send_as", "audit_log", "secret_keyring", "control_secrets", "anchor_crls", "certificates", "join_tokens",
+		"dkim_keys", "mail_settings", "trusted_senders", "alias_external_targets", "server_desired_config"}
 	parts := make([]string, 0, len(tables)*2)
 	for _, table := range tables {
 		parts = append(parts, "'"+table+"'", "(SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM "+table+" r)")
@@ -252,6 +256,49 @@ func TestDesiredWriterCategoryAtomicity(t *testing.T) {
 			return d.st.ConfigureServer(ctx, "srv4", store.DesiredConfig{StoreIPv4: netip.MustParseAddr("10.20.0.3"), Mesh: configured.Mesh})
 		}},
 		{"store-activation", func(ctx context.Context, d *testDB, _ fixture) error { return activateStore(ctx, d, "srv4") }},
+		{"dkim-add", func(ctx context.Context, d *testDB, _ fixture) error {
+			_, err := d.st.AddDKIMKey(ctx, "example.org", "next", fakeSeal)
+			return err
+		}},
+		{"dkim-activate", func(ctx context.Context, d *testDB, _ fixture) error {
+			_, err := d.st.ActivateDKIMKey(ctx, "example.net", "made", time.Now())
+			return err
+		}},
+		{"dkim-retire", func(ctx context.Context, d *testDB, _ fixture) error {
+			_, err := d.st.RetireDKIMKey(ctx, "example.net", "made", false, time.Now())
+			return err
+		}},
+		{"domain-sending", func(ctx context.Context, d *testDB, _ fixture) error {
+			_, err := d.st.SetSending(ctx, "example.org", true)
+			return err
+		}},
+		{"sending-limits", func(ctx context.Context, d *testDB, _ fixture) error {
+			_, err := d.st.SetSendingLimits(ctx, store.SendingLimits{EdgeHour: 3000})
+			return err
+		}},
+		{"mailbox-limits", func(ctx context.Context, d *testDB, _ fixture) error {
+			return d.st.UpdateMailbox(ctx, addr("alice"), store.MailboxChange{LimitHour: ptr(int32(5))})
+		}},
+		{"mail-name", func(ctx context.Context, d *testDB, _ fixture) error {
+			_, err := d.st.SetMailName(ctx, "mail.example.org")
+			return err
+		}},
+		{"trusted-sender-add", func(ctx context.Context, d *testDB, _ fixture) error {
+			return d.st.AddTrustedSender(ctx, store.TrustedSender{Domain: "example.net", Network: netip.MustParsePrefix("192.0.2.0/24")})
+		}},
+		{"trusted-sender-remove", func(ctx context.Context, d *testDB, _ fixture) error {
+			return d.st.RemoveTrustedSender(ctx, store.TrustedSender{Domain: "example.org", Network: netip.MustParsePrefix("192.0.2.0/24")})
+		}},
+		{"srs-rotate", func(ctx context.Context, d *testDB, _ fixture) error {
+			return d.st.RotateSRSKey(ctx, true, time.Now(), fakeSRS)
+		}},
+		{"filter-role", func(ctx context.Context, d *testDB, _ fixture) error {
+			_, _, err := d.st.SetFilterRole(ctx, "srv2", true)
+			return err
+		}},
+		{"filter-gate", func(ctx context.Context, d *testDB, _ fixture) error {
+			return d.st.ConfigureServer(ctx, "srv4", store.DesiredConfig{FilterIPv4: netip.MustParseAddr("10.20.0.9"), Mesh: configured.Mesh})
+		}},
 		{"pki-audited", func(ctx context.Context, d *testDB, f fixture) error {
 			return d.st.PKIWrite(ctx, "fixture.join", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, error) {
 				return "srv2", nil, tx.SetServerJoined(ctx, f.srv2, time.Now())
@@ -262,6 +309,7 @@ func TestDesiredWriterCategoryAtomicity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newTestDB(t)
 			f := seed(t, d)
+			prepareSending(t, d)
 			if tc.name == "active-store-address" {
 				must(t, d.st.ConfigureServer(context.Background(), "srv4", configured))
 				must(t, d.st.SetStoreState(context.Background(), "srv4.store.nuntius.internal", store.StoreActive))
