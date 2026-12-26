@@ -857,8 +857,10 @@ edge_case() {
 	pass "start check, $label: $out"
 }
 
-# What a refusal adds for a volume of a test version before 0.2.0.
-old_volume='; this volume is from a test version before 0.2.0 and cannot be used: see "Volumes of an earlier test version" in docs/operations/agent.md'
+# What a refusal adds for a volume of a test version before 0.2.0. The name of
+# the document after it is not here: check-image-pins would read that file as
+# something this script runs.
+old_volume='; this volume is from a test version before 0.2.0 and cannot be used: see "Volumes of an earlier test version"'
 
 # edge_matrix: the start check's matrix (pklnx/nuntius#49, tests).
 edge_matrix() {
@@ -1067,10 +1069,24 @@ store_token() {
 		print "$1\n" if /^220 \S+ Nuntius ready (t [0-9a-f]{32})\r$/'
 }
 
+# store_refuses <label> <volume> <path> <text>: the store refuses to start with
+# the volume at the path. It reads $dir of store_matrix. The text may end with
+# the name of a document ($old_volume).
+store_refuses() {
+	local rc=0 out
+	out=$(timeout 60 docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges:true --no-healthcheck \
+		--memory 256m --pids-limit 128 -v "$prefix-$2:$3:nocopy" \
+		--mount "type=bind,src=$repo_root/deploy/store/dovecot/dovecot.conf,dst=/etc/dovecot/dovecot.conf,readonly" \
+		--mount "type=bind,src=$dir/listen.conf,dst=/etc/dovecot/nuntius-listen.conf,readonly" \
+		"$ref" /usr/local/bin/nuntius-dovecot-start store 2>&1) || rc=$?
+	{ [ "$rc" = 1 ] && [ "${out% in *.md}" = "nuntius-dovecot-start: volumes: $3 $4" ]; } || fail "store start, $1: exit $rc, [$out], want [$3 $4]"
+	pass "store start, $1: $out"
+}
+
 # store_matrix: the store's start (pklnx/nuntius#44): uid and listen address,
 # and the start token S, which every start makes anew.
 store_matrix() {
-	local dir label text user listen path volume args out rc c=$prefix-store first second
+	local dir label text user listen args out rc c=$prefix-store first second
 	dir=$(mktemp -d)
 	chmod 755 "$dir"
 	printf 'login_greeting = Nuntius ready t %%{env:NUNTIUS_START}\n' >"$dir/nuntius.conf"
@@ -1102,22 +1118,11 @@ store_matrix() {
 	edge_volume store-mail-old 1000:1000 0750 stray 1000:1000 0640
 	edge_volume store-mail-root 0:0 0755
 	edge_volume store-agent-old 65532:1000 0750
-	while IFS='|' read -r label text path volume; do
-		rc=0
-		out=$(timeout 60 docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges:true --no-healthcheck \
-			--memory 256m --pids-limit 128 -v "$prefix-$volume:$path:nocopy" \
-			--mount "type=bind,src=$repo_root/deploy/store/dovecot/dovecot.conf,dst=/etc/dovecot/dovecot.conf,readonly" \
-			--mount "type=bind,src=$dir/listen.conf,dst=/etc/dovecot/nuntius-listen.conf,readonly" \
-			"$ref" /usr/local/bin/nuntius-dovecot-start store 2>&1) || rc=$?
-		{ [ "$rc" = 1 ] && [ "$out" = "nuntius-dovecot-start: volumes: $text" ]; } || fail "store start, $label: exit $rc, [$out], want [$text]"
-		pass "store start, $label: $out"
-	done <<-CASES
-		mail of an earlier test version|/srv/vmail is 1000:1000, want 61143:61143$old_volume|/srv/vmail|store-mail-old
-		index of an earlier test version|/var/lib/dovecot is 1000:1000, want 61143:61143$old_volume|/var/lib/dovecot|store-mail-old
-		doveadm socket of an earlier test version|/run/nuntius/dovecot-api is 1000:1000, want 61143:61143$old_volume|/run/nuntius/dovecot-api|store-mail-old
-		agent directory of an earlier test version|/var/lib/nuntius/store-dovecot is 65532:1000, not searchable by vmail$old_volume|/var/lib/nuntius/store-dovecot|store-agent-old
-		mail of root|/srv/vmail is 0:0, want 61143:61143|/srv/vmail|store-mail-root
-	CASES
+	store_refuses 'mail of an earlier test version' store-mail-old /srv/vmail "is 1000:1000, want 61143:61143$old_volume"
+	store_refuses 'index of an earlier test version' store-mail-old /var/lib/dovecot "is 1000:1000, want 61143:61143$old_volume"
+	store_refuses 'doveadm socket of an earlier test version' store-mail-old /run/nuntius/dovecot-api "is 1000:1000, want 61143:61143$old_volume"
+	store_refuses 'agent directory of an earlier test version' store-agent-old /var/lib/nuntius/store-dovecot "is 65532:1000, not searchable by vmail$old_volume"
+	store_refuses 'mail of root' store-mail-root /srv/vmail 'is 0:0, want 61143:61143'
 	rc=0
 	out=$(timeout 60 docker run --rm --pull never --network none "$ref" /usr/local/bin/nuntius-dovecot-start stores 2>&1) || rc=$?
 	{ [ "$rc" = 1 ] && [ "$out" = 'nuntius-dovecot-start: role: want exactly the argument edge or store' ]; } || fail "an unknown role: exit $rc, [$out]"
