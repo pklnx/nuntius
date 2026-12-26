@@ -59,6 +59,126 @@ is the size in bytes. With 0.3.0 the 30 days become 7.
 If one store hangs (it accepts connections and does not answer), mail for the other
 stores can be late too. If its server is just off, they hardly notice.
 
+## Load the firewall file
+
+`deploy/edge/egress.nft` is a set of firewall rules for a server with the role edge. It
+does two things that Docker cannot do:
+
+- **The containers that face the Internet may only answer.** Somebody who takes over
+  Postfix, edge Dovecot or the ACME responder cannot open a connection from there: not to
+  this host, not to your local network, not to the metadata service of a cloud provider,
+  which can hold credentials, and not to the Internet.
+- **One address gets only a part of the connections:** 250 on port 993, 60 on 995 and 12 on
+  each of 25, 465 and 587. For IPv6 one /64 counts as one address. A further connection is
+  refused at once. 250 is enough for an office of 50 people behind one address, with 4
+  or 5 connections for each mail program.
+
+It is recommended, not required, and Nuntius cannot check whether it is loaded.
+**Without it neither holds:** a single computer that opens about 1,500 connections
+can keep everybody else from reading mail, as long as it goes on, and a taken-over
+container reaches everything above.
+
+You need `nft` (package `nftables`), also when Docker itself uses iptables. If the server
+also has the role control, load [its file](tls.md#limit-controls-way-out) too: they are
+two files, and each works alone.
+
+**If Nuntius already ran here before the update that brought this file**, run
+`docker compose down` before the next `docker compose up -d --no-build`. An `up` alone
+removes the old network, fails, and leaves mail down; `down` and `up` repair that too.
+
+1. Copy the file, because an upgrade replaces the one in `deploy/`:
+
+   ```sh
+   sudo install -m 0644 deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft
+   ```
+
+2. If you have changed `NUNTIUS_EDGE_BRIDGE` in your `.env`, change `edge_bridge` in the
+   copy too. With another name the file does **nothing**.
+3. Load it at every start of the host, before Docker. Write
+   `/etc/systemd/system/nuntius-edge-firewall.service`:
+
+   ```ini
+   [Unit]
+   Description=Firewall rules for Nuntius's edge role
+   After=nftables.service
+   PartOf=nftables.service
+   ReloadPropagatedFrom=nftables.service
+   Before=docker.service
+
+   [Service]
+   Type=oneshot
+   RemainAfterExit=yes
+   ExecStart=/usr/sbin/nft -f /etc/nuntius-edge-firewall.nft
+   ExecReload=/usr/sbin/nft -f /etc/nuntius-edge-firewall.nft
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   ```sh
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now nuntius-edge-firewall.service
+   systemctl status nuntius-edge-firewall.service
+   ```
+
+   The status must say "active". If the unit fails, **Docker starts all the same and nothing
+   is limited**. So look at it after every edit.
+
+The containers can go on running, and no mail program loses its connection. Connections
+from before are not counted, so an address can have that many more until they end. The
+same is true each time you load the file again.
+
+**Check that it works**, now and after every change of `.env` or of the file, with the
+containers running. Apply a change of `.env` first: `docker compose down`, then
+`docker compose up -d --no-build`.
+
+```sh
+sudo systemctl restart nuntius-edge-firewall
+net=$(sed -n 's/^NUNTIUS_SUBNET4=//p' .env)
+docker compose exec edge-postfix timeout 3 bash -c "</dev/tcp/${net:-172.29}.3.1/22"; echo "result $?"
+sudo nft list table inet nuntius_edge | grep 'jump host'
+```
+
+It works only if **both** are true: after 3 seconds the third command prints `result 124`
+and no other message, and the last one shows more than 0 packets. Take anything else as
+**not protected**, also "Connection refused". Most likely the name of the bridge in the
+file is not the one in `.env`.
+
+Afterwards this shows how many connections were refused, and who has connections now:
+
+```sh
+sudo nft list table inet nuntius_edge
+```
+
+- **If an address of yours reaches a number**, for example a larger office, raise it in the
+  copy, in the line for IPv4 and in the one for IPv6, and load the file again. The
+  comments in the file say how many connections the services take in all.
+- **Never use `nft flush ruleset`** while Docker runs, and after you start, restart or reload
+  the service `nftables` run `sudo systemctl restart nuntius-edge-firewall docker`: see
+  [control's file](tls.md#limit-controls-way-out), which has the same rule. On a server with
+  both, name `nuntius-egress` in that command too.
+- **Two installations on one host** need two files. In the second one's `.env` choose
+  another `NUNTIUS_EDGE_BRIDGE`, and in its copy the same name for `edge_bridge` and another
+  one for the table, everywhere `nuntius_edge` stands. With the same table name, loading one
+  file removes the rules of the other.
+- **0.3.0 needs another file.** It sends mail to other servers, for which this one has to
+  open port 25 and the name server's port 53. With the old copy, outgoing mail would wait.
+
+What it does not cover:
+
+- **Several addresses together.** Four can still fill port 993, fewer while many people are
+  connected. Somebody with a large IPv6 network has many /64. Bans come with 0.3.0.
+- **Forged addresses.** Somebody who can send packets with the address of one of your
+  offices, or of another mail server, can use up its places without any answer: 12
+  packets a minute keep it out of port 25, 465 or 587, and 250 out of 993. Open connections go
+  on, and mail from another server is late, not lost. If it happens, unload the file with
+  `sudo nft delete table inet nuntius_edge`. Very many forged addresses switch the limit
+  off for new clients.
+- A provider's load balancer or proxy that puts its own address in place of the
+  client's: then everybody shares the numbers of one address. Raise them, or do not use it.
+- Rootless Docker and Docker Desktop: there the bridge is not in the host's network, and
+  the file does nothing.
+
 ## Mail programs
 
 ### Settings
@@ -84,7 +204,9 @@ stores can be late too. If its server is just off, they hardly notice.
    `ss -ltnp | grep -E ':(465|587|993|995) '`.
 2. **Get the certificate** ([certificate](tls.md)). Until the server has one, nobody can
    log in: 465, 993 and 995 close the connection, and 587 refuses STARTTLS.
-3. **Open the ports in the firewall** of your provider: 25, 465, 587, 993, 995, and
+3. **[Load the firewall file](#load-the-firewall-file)** on the server. Without it one
+   address can take all connections on 993 and 995.
+4. **Open the ports in the firewall** of your provider: 25, 465, 587, 993, 995, and
    443 if Nuntius gets the certificate from Let's Encrypt.
 
 ### Sending before 0.3.0
@@ -104,12 +226,15 @@ The log of `edge-postfix` (`authentication failed`) and of `edge-dovecot` names 
 and the account of a failed login. `not-an-address` means that the user name was no plain
 mail address.
 
-One address may try 30 SMTP logins a minute on each of the ports 465 and 587. One address (for IPv6 one /64) also gets at most 6 of the 10 places for password checks, so when all mail programs of an office behind one address connect at once, for example after an outage, they may need several tries, which takes up to a few minutes. The programs get a temporary error meanwhile, not "wrong password". The number of connections from one address to 993 and 995 is not limited: somebody who opens very many can keep all others from logging in while it lasts. There are no bans yet; they come with 0.3.0.
+One address may try 30 SMTP logins a minute on each of the ports 465 and 587. One address (for IPv6 one /64) also gets at most 6 of the 10 places for password checks, so when all mail programs of an office behind one address connect at once, for example after an outage, they may need several tries, which takes up to a few minutes. The programs get a temporary error meanwhile, not "wrong password". The number of connections from one address is limited only if you [load the firewall file](#load-the-firewall-file): without it, somebody who opens very many to 993 or 995 can keep all others from logging in while it lasts. There are no bans yet; they come with 0.3.0.
 
 ### Known limits
 
 - Nuntius checks the sender address that the servers use, not the `From` line that
   people see. One user of the installation can still write another name there.
+- **Until 0.3.0 nothing checks whether mail from outside is genuine if it names one of your
+  own addresses as its sender.** Anybody can write to your users as one of their colleagues.
+  Tell them not to trust the sender alone.
 - An SMTP connection that is already open is not ended when you change a password or
   disable a mailbox ([#136](https://github.com/pklnx/nuntius/issues/136), planned for 0.3.0).
   `docker compose restart edge-postfix` ends all of them and loses no mail.
@@ -214,6 +339,7 @@ The limits are made for about 50 active mailboxes on one store:
 | POP3 connections of one user, one after another | 3 |
 | Logins of one user within 30 seconds | 20 IMAP, 5 POP3 |
 | SMTP connections of all mail programs | 15 on each of 465 and 587, 10 from one address |
+| Connections from one address, with the [firewall file](#load-the-firewall-file) | 250 on 993, 60 on 995 |
 
 The limits of one user count over all devices and addresses. Somebody who
 opens many connections at the same moment on purpose can get up to 39 for IMAP and 7 for

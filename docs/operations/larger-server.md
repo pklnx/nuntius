@@ -69,6 +69,10 @@ Then the edge, if it now has more connections too:
    stores together. IMAP and POP3 get all but 36. Its `mem_limit` is 192 MiB: 320 KiB
    more for each further connection.
 
+7. **Connections of one address** (now 250 on 993 and 60 on 995), if you load the
+   [firewall file](mail.md#load-the-firewall-file): an office with more than about 50 people
+   behind one address needs more. Change your copy of the file.
+
 Leave the login processes of `edge-dovecot` as they are (12 for IMAP, 4 for POP3, 64
 connections each). Together that is 1024 connections, **and more is not possible today**:
 the agent can list only 1024. With more, each change of a user's access could end all

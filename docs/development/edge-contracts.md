@@ -343,8 +343,9 @@ by a garbage collection before the worker slot is released, instead of
 `debug.FreeOSMemory`, and independent map/LMTP/health admission ([Edge service](edge-service.md),
 "Admission and resource limits" and "Throughput tuning", with the measured
 choice). One source gets at most 6 of the 10 places, so a wrong-password flood
-needs several sources to fill them. Connections to 993 and 995 have no limit per
-source, and there are no bans in 0.2.
+needs several sources to fill them. Connections to 993 and 995 have a limit per
+source only where the operator loads `deploy/edge/egress.nft`
+([mail](../operations/mail.md#load-the-firewall-file)), and there are no bans in 0.2.
 
 ## Reproducible verification
 

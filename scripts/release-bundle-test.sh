@@ -141,6 +141,10 @@ grep -q 'nothing here builds or pulls them' "$b/docker-compose.yml" && fail "hea
 grep -q 'Docker Engine 28 or later' "$b/README.txt" && pass || fail "README" "no Docker Engine 28"
 grep -q '^  (umask 077; ./nuntius secrets export < passphrase > nuntius-export)$' "$b/README.txt" && pass || fail "README" "no key export"
 grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/tls.md$' "$b/README.txt" && pass || fail "README" "no link to the certificate"
+# .env holds the database password: only its owner can read it.
+grep -q '^  install -m 600 \.env\.example \.env ' "$b/README.txt" && grep -q '^  chmod 600 \.env ' "$b/README.txt" && pass || fail "README" ".env is not made readable for its owner only"
+# An update that renames a network needs it.
+grep -q '^  docker compose down ' "$b/README.txt" && pass || fail "README" "no docker compose down before the update's up"
 grep -q 'for trying out' "$b/README.txt" && fail "README" "99.0.0 is not 0.x" || pass
 # GitHub links a bare #N in release texts to an unrelated issue.
 grep -Eq '(^|[^&[:alnum:]_/])#[0-9]' "$b/README.txt" && fail "README" "has a bare issue number: $(grep -En '(^|[^&[:alnum:]_/])#[0-9]' "$b/README.txt")" || pass
@@ -284,6 +288,7 @@ if out=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" 0.2.0 0.1.0 "$digests" 
 	contains "latest before 1.0" "can include breaking changes**: pin \`0.2.0\` or a digest"
 	contains "Docker 28" "Docker Engine 28 or later"
 	contains "upgrade" "Upgrade from 0.1.0"
+	contains "private .env" "\`install -m 600 .env.example .env\`, fill it in"
 	contains "provenance" "gh attestation verify oci://ghcr.io/pklnx/nuntius-postfix:0.2.0 --owner pklnx"
 	contains "SBOM" "--predicate-type https://spdx.dev/Document/v2.3"
 	contains "licences" "| \`ghcr.io/pklnx/nuntius-sogo\` | \`LicenseRef-PolyForm-Strict-1.0.0 AND GPL-2.0-or-later\` |"

@@ -256,9 +256,10 @@ jobs:
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: bash scripts/acme-test.sh
-      # deploy/control/egress.nft (pklnx/nuntius#102) in a network namespace of
-      # its own that plays the operator's host: never on the runner's.
-      - name: Firewall file for control's way out
+      # deploy/control/egress.nft (pklnx/nuntius#102) and deploy/edge/egress.nft
+      # in a network namespace of its own that plays the operator's host: never on
+      # the runner's.
+      - name: Firewall files of control and the edge
         run: bash scripts/egress-firewall-test.sh
       - name: Compose template (tests 6, 8-14, 22-26)
         env:

@@ -822,7 +822,8 @@ Before the first start and after `docker compose down` its last line
 prints nothing on any Engine, which is no all-clear.
 
 ```sh
-cp .env.example .env              # then set NUNTIUS_POSTGRES_PASSWORD and the edge addresses
+install -m 600 .env.example .env  # then set NUNTIUS_POSTGRES_PASSWORD and the edge addresses
+                                  # (an existing file: chmod 600 .env)
 make images VERSION=dev           # the own images, tagged as .env's NUNTIUS_VERSION
 docker compose up -d --no-build --pull never
 ./nuntius migrate status
@@ -961,7 +962,8 @@ responder: closed without a challenge and after its deadline, the CA's
 handshake answered and every other one refused (test 23,
 [`scripts/compose-acme-test.sh`](../../scripts/compose-acme-test.sh)); and control's way
 out: who is on it, that nobody else reaches the host, and that nothing is asked
-before an operator switches ACME on (test 26,
+before an operator switches ACME on, and that both firewall files name the template's
+bridges (test 26,
 [`scripts/compose-egress-test.sh`](../../scripts/compose-egress-test.sh)). At its end it stops the
 running `edge-postfix`, which must exit 0 and not be OOM-killed (test
 14b); the other services keep running for test 7. It runs every test and
@@ -1050,9 +1052,10 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   Postfix; [agent](agent.md#postfix-writer-pklnxnuntius41)) and the ACME client
   (`scripts/acme-test.sh`, pklnx/nuntius#98: the verified Nuntius image against
   Pebble on an internal network, with a recording of every host and name it
-  contacts; [public TLS](public-tls.md#the-acme-worker)) and the firewall file for
-  control's way out (`scripts/egress-firewall-test.sh`, pklnx/nuntius#102, in a network
-  namespace of its own; [public TLS](public-tls.md#the-way-out)). Then
+  contacts; [public TLS](public-tls.md#the-acme-worker)) and the firewall files for
+  control's way out and for the edge (`scripts/egress-firewall-test.sh`, pklnx/nuntius#102,
+  in a network namespace of its own; [public TLS](public-tls.md#the-way-out),
+  [mail](../operations/mail.md#load-the-firewall-file)). Then
   `scripts/compose-test.sh` (tests 6 and 8–14), `./nuntius migrate` and `./nuntius
   migrate status` (test 7: version 1 applied), `scripts/nuntius-cli-test.sh`
   (test 7b: the [operator CLI](#operator-cli) through `./nuntius`, with a store
