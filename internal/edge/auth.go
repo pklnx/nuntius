@@ -50,6 +50,9 @@ type authResponse struct {
 	User       string         `json:"user"`
 	Generation string         `json:"generation"`
 	Proxy      *proxyResponse `json:"proxy,omitempty"`
+	// session is the name for Postfix, for SMTP only (smtpName). It does not go
+	// to the auth socket: nuntius.lua accepts only the canonical user.
+	session string
 }
 
 type proxyResponse struct {
@@ -185,12 +188,12 @@ func decodeAuthRequest(data []byte, auth bool) (authRequest, []byte, error) {
 // pop3 or lmtp always carries a complete, valid route (R-ROUTE-COMPLETE,
 // R-ROUTE-VALID), SMTP never one (R-PROXY-FIELDS-SCOPE).
 func (s *service) authenticate(ctx context.Context, req authRequest, pw []byte) authResponse {
-	r := edgereplica.Result{Status: edgereplica.Temporary}
+	r, hash := edgereplica.Result{Status: edgereplica.Temporary}, ""
 	if l := s.loader.Load(); l != nil {
 		if req.Protocol == "lmtp" {
 			r = l.LookupLMTP(req.User)
 		} else {
-			r = s.verifyLogin(ctx, l, req, pw)
+			r, hash = s.verifyLogin(ctx, l, req, pw)
 		}
 	}
 	response := authResponse{Version: 1, Verdict: verdictTempfail, Generation: strconv.FormatUint(r.Generation, 10)}
@@ -204,6 +207,7 @@ func (s *service) authenticate(ctx context.Context, req authRequest, pw []byte) 
 		if r.Route != nil {
 			return response
 		}
+		response.session = s.smtpName(r.User, hash)
 	} else if !validRoute(req.Protocol, s.gateIP, r.Route) {
 		return response
 	}
@@ -219,15 +223,17 @@ func (s *service) authenticate(ctx context.Context, req authRequest, pw []byte) 
 
 // verifyLogin runs the password verification under crypto admission. The
 // worker slot is held until the algorithm has returned and its memory is
-// released, even when the caller has gone.
-func (s *service) verifyLogin(ctx context.Context, l *edgereplica.Loader, req authRequest, pw []byte) edgereplica.Result {
+// released, even when the caller has gone. The second result is the stored hash
+// that was checked: a new password can arrive at any moment, and a hash that is
+// read afterwards would make the old password's session one of the new password.
+func (s *service) verifyLogin(ctx context.Context, l *edgereplica.Loader, req authRequest, pw []byte) (edgereplica.Result, string) {
 	a, status := l.BeginAuth(req.User, req.Protocol)
 	if status != edgereplica.Found {
-		return edgereplica.Result{Status: status}
+		return edgereplica.Result{Status: status}, ""
 	}
 	release, admitted := s.passwords.acquire(ctx, req.client, &s.counters)
 	if !admitted {
-		return edgereplica.Result{Status: edgereplica.Temporary}
+		return edgereplica.Result{Status: edgereplica.Temporary}, ""
 	}
 	defer release()
 	good, err := s.verify(a.StoredHash(), pw)
@@ -236,9 +242,9 @@ func (s *service) verifyLogin(ctx context.Context, l *edgereplica.Loader, req au
 		s.passwords.free()
 	}
 	if err != nil {
-		return edgereplica.Result{Status: edgereplica.Temporary}
+		return edgereplica.Result{Status: edgereplica.Temporary}, ""
 	}
-	return l.FinishAuth(a, good)
+	return l.FinishAuth(a, good), a.StoredHash()
 }
 
 // validRoute is the service's own check of a route before it leaves the

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -100,6 +101,11 @@ func (t *PKITx) LockServerID(ctx context.Context, id int64) (Server, error) {
 
 // InsertServer adds the server name with roles, not joined.
 func (t *PKITx) InsertServer(ctx context.Context, name string, roles []string) (Server, error) {
+	if slices.Contains(roles, roleFilter) {
+		if err := checkFilterServers(ctx, t.q); err != nil {
+			return Server{}, err
+		}
+	}
 	row, err := t.q.InsertServer(ctx, db.InsertServerParams{Name: name, Roles: roles})
 	if err != nil {
 		return Server{}, err
@@ -125,8 +131,12 @@ func (t *PKITx) CountServerMailboxes(ctx context.Context, serverID int64) (int64
 // SetServerRemoved sets the server's removed_at. The server also leaves the
 // edges of public TLS, which is a change of that content: T rises in the same
 // transaction, or every other edge would see its T with another content ID.
+// The addresses of its filter gate are free for another server.
 func (t *PKITx) SetServerRemoved(ctx context.Context, serverID int64, at time.Time) error {
 	if err := t.q.RaisePublicTLSForRemovedServer(ctx, serverID); err != nil {
+		return err
+	}
+	if err := t.q.ClearFilterGate(ctx, serverID); err != nil {
 		return err
 	}
 	return t.q.SetServerRemoved(ctx, db.SetServerRemovedParams{RemovedAt: tstz(at), ID: serverID})

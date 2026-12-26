@@ -42,16 +42,18 @@ make build   # bin/nuntius
 | `NUNTIUS_LOG_LEVEL` | `info` | `serve` (`debug`, `info`, `warn`, `error`) |
 | `NUNTIUS_KEK_FILE` | `/var/lib/nuntius/kek/kek` | `serve`, `server`, `secrets`: the key-encryption key ([Control secrets](#control-secrets)); its `kek.new` lives next to it |
 | `NUNTIUS_ACME_RESOLVER` | none (ACME is off) | `serve`, `tls`: IP address of the validating resolver that knows the ACME issuer. The template sets it to `control-unbound`. Without it no worker starts and no command reaches the issuer ([Public mail TLS](public-tls.md#the-way-out)) |
+| `NUNTIUS_MAIL_NAME` | none | `serve`: the mail server's name in DNS, for the MX record and for forwarded mail. `serve` stores it at its start. If it is empty or not a valid name, the stored one stays and the log says so |
 | `NUNTIUS_CONTROL_GATE_DIR` | `/var/lib/nuntius/control-gate` | `serve`: the control gate's material ([The control gate's bundle](#the-control-gates-bundle)) |
 
 Commands: `serve` (migrate, create or load the [control
 secrets](#control-secrets), write the [control gate's
 bundle](#the-control-gates-bundle), then answer `GET /healthz`),
-`migrate`, `migrate status`, [`server add`, `server configure`, `server
+`migrate`, `migrate status`, [`server add`, `server roles`, `server configure`, `server
 token`, `server remove`, `server list`](#servers-and-join-tokens), [`secrets export`,
 `secrets restore`, `secrets status`](#export-restore-and-status),
 `healthcheck`, `--version`, and the [operator CLI](#operator-cli)
-(`group`, `domain`, `alias-domain`, `mailbox`, `alias`, `send-as`).
+(`group`, `domain`, `alias-domain`, `mailbox`, `alias`, `send-as`, `dkim`,
+`sending-limit`, `trusted-sender`, `srs`).
 
 ## Tests
 
@@ -106,7 +108,11 @@ domains, alias domains, servers, stores, mailboxes, aliases with their
 targets, send-as grants and the audit log, with the triggers that keep
 groups apart and addresses unique. `00005_pki.sql` holds the issued
 certificates, the newest revocation list of each anchor and the join
-tokens (#96 part 2), with foreign keys to `servers`.
+tokens (#96 part 2), with foreign keys to `servers`. `00010_sending.sql` holds
+the data for sending to the internet (pklnx/nuntius#159). Its Down refuses while
+a DKIM or SRS key, an outside target, a trusted sender or a valid certificate of
+a filter gate exists, because 0.2.0 cannot hold them: then only the backup of
+the database leads back.
 
 - The queries are in `internal/store/queries/`; sqlc (version pinned in the
   Makefile) generates typed Go from them into `internal/store/db/`, reading
@@ -178,6 +184,11 @@ every later one, after the migrations and before it listens (#96 part 1;
   version, KEK id and public part, so a row copied to another name or
   paired with another certificate does not open. The database holds only
   ciphertext: a dump without the KEK reveals no secret.
+- **Keys for sending** (`internal/secrets/mailkeys.go`) are further rows, sealed
+  the same way: each DKIM key is `dkim/<id>` in version 1 with its public part,
+  the SRS key is `srs` with at most two versions. `serve` does not open them at
+  its start, so a broken one does not lock control; `secrets export` checks
+  every row and names a broken one. No command prints a private part.
 - **Losing the KEK loses all mail** (the mail_crypt key is sealed under it)
   and every certificate, and it is not in a database dump. Run `./nuntius
   secrets export` ([below](#export-restore-and-status)) and keep the export
@@ -264,7 +275,9 @@ locked state above.
   writes through the bootstrap's own path (`kek.new` with `O_EXCL`, fsync,
   link, directory fsync), never replaces a KEK and never writes a database
   row. Then restart `nuntius`. A lost database as well (full restore) comes
-  with 0.6.0; the export already carries the sealed rows for it.
+  with 0.6.0; the export already carries the sealed rows for it. An older
+  export also opens keys that were made after it, as long as the database is
+  there: they are sealed under the same KEK.
 - **Argon2id** (64 MiB) runs inside the hash lock (`store.WithHashLock`,
   class 950204), taken after the bootstrap lock, so at most one Argon2id
   runs at a time across every `nuntius` process (#95 CD-C4). After 60 s
@@ -318,9 +331,17 @@ locked state above.
   accepts the service list only if the pinned anchor signed it
   (`join.VerifyFetchedLists`), checks the leaf against it, and only then
   sends the token and its CSR.
+- **`./nuntius server roles <name> --add filter`** gives a server the role
+  `filter` without a new token: it keeps its name, id and certificate.
+  `--remove filter` takes the role away and deletes the addresses of the filter
+  gate. No other role changes after a server has joined. At most 8 servers that
+  are not removed have the role; `server add` counts them too.
 - **`./nuntius server configure <name>`** sets the server's gate addresses. It may
   also correct the address of an active store
   ([Operator configuration](desired-state-publication.md#operator-configuration)).
+  `--filter-gate-ipv4` and `--filter-gate-ipv6` need the role `filter`, an address
+  inside the mesh, and one that no other gate has. An address that is not given
+  stays; `server remove` frees both.
 - **`./nuntius server remove <name>`** revokes every certificate of the server
   (`cessationOfOperation`), invalidates its tokens, sets `removed_at` and
   reissues all four lists, in one READ COMMITTED transaction that locks the
@@ -494,13 +515,24 @@ write), and the hash never appears in an audit row, an output or an error.
 | `alias-domain set <name>` | `--domain <d>` (same group), `--active=<bool>` | `alias domain <name> updated` |
 | `mailbox add <addr>` | `--quota` (required), `--store <gate-name>`, `--imap`, `--pop3`, `--smtp` (default true), `--password-stdin` or `--password-hash-stdin` | `mailbox <addr> added on store <gate-name>` |
 | `mailbox list` | `--domain`, `--group`, `--store` | `ADDRESS  GROUP  STORE  QUOTA  IMAP  POP3  SMTP  STATE  SCHEME` (the scheme only, never the hash) |
-| `mailbox set <addr>` | `--quota`, `--imap`, `--pop3`, `--smtp`, `--state active\|disabled`, `--password-stdin` or `--password-hash-stdin`; no `--store` | `mailbox <addr> updated` |
+| `mailbox set <addr>` | `--quota`, `--imap`, `--pop3`, `--smtp`, `--state active\|disabled`, `--limit-hour <n\|default>`, `--limit-day <n\|default>`, `--password-stdin` or `--password-hash-stdin`; no `--store` | `mailbox <addr> updated` |
 | `alias add <alias-addr>` | `--target <addr>`, repeatable, at least one | `alias <alias-addr> added (<n> targets)` |
 | `alias list` | `--domain`, `--group` | `ALIAS  TARGETS  ACTIVE` (targets sorted, comma-separated) |
 | `alias set <alias-addr>` | `--add-target`, `--remove-target` (repeatable), `--active=<bool>` | `alias <alias-addr> updated` |
 | `send-as add <addr> <addr-or-@domain>` | | `<addr> may send as <x>` |
 | `send-as list` | `--mailbox`, `--group` | `MAILBOX  SEND AS  ACTIVE` |
 | `send-as set <addr> <addr-or-@domain>` | `--active=<bool>` (revokes or restores) | `send-as <addr> <x> updated` |
+| `dkim add <domain>` | `--selector` (default `n` and the date) | the DNS record of the new key and the next step |
+| `dkim show <domain>` | | the keys, their state and DNS records |
+| `dkim activate <domain>` | `--selector` (required) | what signs now, and what to do with the key before |
+| `dkim retire <domain>` | `--selector` (required), `--now` | the key is deleted, and which DNS record can go |
+| `domain sending <on\|off> <domain>` | | `sending is on for <domain>` |
+| `domain dns <domain>` | | the DNS records as lines of a zone file |
+| `sending-limit show` | | the limits, and the mailboxes with limits of their own |
+| `sending-limit set` | `--mailbox-hour`, `--mailbox-day`, `--edge-hour` | the limits that hold now |
+| `trusted-sender add\|remove <domain> <network>` | | `<network> may now send mail as an address of <domain>` |
+| `trusted-sender list [<domain>]` | | `DOMAIN  NETWORK` |
+| `srs rotate` | `--now` | whether the key before still counts |
 
 - **Values.** Names are lowercased (ASCII only) and must match the
   schema's patterns: a group is one DNS label; a domain two or more, with
@@ -515,6 +547,25 @@ write), and the hash never appears in an audit row, an output or an error.
   A `set` needs at least one change flag. A disabled mailbox has no login
   and its mail is refused as for an unknown address (maintainer decision on
   #95 Q1; #99 implements it).
+- **Sending to the internet** (pklnx/nuntius#159). These commands store the data;
+  nothing is signed or sent with it yet. In `dkim`, `domain sending` and
+  `domain dns`, `<domain>` may also be an alias domain, which has keys and a
+  switch of its own.
+  - The way for a domain: `dkim add`, publish the record, `dkim activate`,
+    `domain sending on`. No command asks DNS. A domain that sends always has an
+    active key; the database refuses anything else.
+  - A name has at most one new and one active key. The key that was replaced can
+    be activated again until it is retired. It can be retired after 14 full days,
+    or at once with `--now` if it was stolen.
+  - `srs rotate` keeps the key before and refuses another change within 22 days,
+    because the addresses of forwarded mail count for 21 days. `--now` keeps only
+    the new key.
+  - Sending limits count recipients: 200 in an hour and 1,000 in a day for a
+    mailbox, 2,000 in an hour for all mailboxes of one edge. One mailbox gets at
+    most half of the edge's hour, so a higher limit is stored, and a warning on
+    stderr names the number that counts.
+  - A trusted sender is a network that may send mail as an address of the domain:
+    IPv4 from /16, IPv6 from /32, or one address.
 - **Limits.** One installation has at most 20,000 mailboxes and 20,000
   aliases, disabled ones included, an alias at most 100 targets, and all
   records together at most 95,904 (fewer if they are large,
@@ -524,7 +575,8 @@ write), and the hash never appears in an audit row, an output or an error.
   exits 1. For more people than one alias takes, use several aliases. A
   change that adds no record always works, also above a limit. Targets can be
   removed (`alias set --remove-target`); there is no command that deletes a
-  mailbox, an alias or another record, so stop before the limit. The numbers
+  mailbox, an alias or another record, so stop before the limit. There are at
+  most 128 DKIM keys and 1,000 trusted senders; these can be removed. The numbers
   are in `internal/store/limits.go`: the edges take 100,000 records, and
   4,096 of them are kept for revoked certificates.
 - **Exit codes.** 0 success; 1 refused or failed (not found, a rule of the

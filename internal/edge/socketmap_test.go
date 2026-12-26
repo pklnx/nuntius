@@ -87,7 +87,7 @@ func TestSocketmapsRealSequentialFraming(t *testing.T) {
 		{"mailboxes one+word@example.test", "OK 1"}, {"aliases one+word@example.test", "OK one@example.test"}, {"mailboxes disabled+word@example.test", "NOTFOUND"}, {"mailboxes list+a:b@example.test", "NOTFOUND"}, {"sender_logins one+word@example.test", "NOTFOUND"},
 		{"mailboxes one@example.test", "OK 1"}, {"mailboxes disabled@example.test", "NOTFOUND"}, {"mailboxes inactive@example.test", "OK 1"}, {"mailboxes empty@example.test", "NOTFOUND"},
 		{"aliases one@example.test", "NOTFOUND"}, {"aliases one@alias.test", "OK one@example.test"}, {"aliases list@example.test", "OK one@example.test"}, {"aliases inactive@example.test", "OK one@example.test"}, {"aliases empty@example.test", "NOTFOUND"}, {"aliases disabled@example.test", "NOTFOUND"}, {"aliases @example.test", "NOTFOUND"},
-		{"sender_logins send@example.test", "OK one@example.test"}, {"sender_logins list@example.test", "NOTFOUND"}, {"sender_logins one@alias.test", "OK one@example.test"}, {"sender_logins other@other.test", "OK other@other.test"},
+		{"sender_logins send@example.test", "OK " + f.name(0)}, {"sender_logins list@example.test", "NOTFOUND"}, {"sender_logins one@alias.test", "OK " + f.name(0)}, {"sender_logins other@other.test", "OK " + f.name(2)}, {"smtp_session " + f.name(0), "OK DUNNO"},
 		{"badmap one@example.test", "TEMP unavailable"}, {"domains", "TEMP unavailable"}, {"mailboxes one@example.test extra", "TEMP unavailable"}, {"mailboxes ö@example.test", "NOTFOUND"},
 	} {
 		if got := mapRequest(t, c, tc.input); got != tc.want {
@@ -183,7 +183,8 @@ func TestSocketmapsTempfailAtStoreDeadline(t *testing.T) {
 		{"domains example.test", "OK 1"}, {"domains foreign.test", "NOTFOUND"},
 		{"mailboxes one@example.test", "OK 1"}, {"mailboxes missing@foreign.test", "NOTFOUND"},
 		{"aliases list@example.test", "OK one@example.test"}, {"aliases one@example.test", "NOTFOUND"},
-		{"sender_logins send@example.test", "OK one@example.test"}, {"sender_logins list@example.test", "NOTFOUND"},
+		{"sender_logins send@example.test", "OK " + f.name(0)}, {"sender_logins list@example.test", "NOTFOUND"},
+		{"smtp_session " + f.name(0), "OK DUNNO"}, {"smtp_session one@example.test", "OK " + sessionEnds},
 	}
 	f.clock.set(deadline.Add(-time.Second))
 	for _, q := range queries {

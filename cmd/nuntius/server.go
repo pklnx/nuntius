@@ -23,9 +23,9 @@ import (
 func newServerCmd(o options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "server",
-		Short: "Add, list and remove servers, and create their join tokens",
+		Short: "Add, list, configure and remove servers, and create their join tokens",
 	}
-	cmd.AddCommand(newServerConfigureCmd(o), newServerAddCmd(o), newServerTokenCmd(o), newServerRemoveCmd(o), newServerListCmd(o))
+	cmd.AddCommand(newServerConfigureCmd(o), newServerRolesCmd(o), newServerAddCmd(o), newServerTokenCmd(o), newServerRemoveCmd(o), newServerListCmd(o))
 	return cmd
 }
 
@@ -120,6 +120,42 @@ func splitRoles(s string) []string {
 		return nil
 	}
 	return strings.Split(s, ",")
+}
+
+func newServerRolesCmd(o options) *cobra.Command {
+	var add, remove string
+	cmd := &cobra.Command{
+		Use:   "roles <name> --add filter | --remove filter",
+		Short: "Give an existing server the role filter, or take it away",
+		Long: "Gives a server that has joined the role filter, or takes it away together with the addresses of its filter gate.\n" +
+			"The server keeps its name, its id and its certificate. The other roles never change.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			adds, removes := cmd.Flags().Changed("add"), cmd.Flags().Changed("remove")
+			if adds == removes {
+				return usagef("%s needs --add filter or --remove filter", cmd.CommandPath())
+			}
+			if role := add + remove; role != "filter" {
+				return usagef("only the role filter can be added or removed")
+			}
+			name := lowerASCII(args[0])
+			return withStore(cmd, o, func(st *store.Store) error {
+				roles, configured, err := st.SetFilterRole(cmd.Context(), name, adds)
+				if err != nil {
+					return err
+				}
+				text := fmt.Sprintf("%s now has the roles %s", name, strings.Join(roles, ","))
+				if adds && !configured {
+					text += fmt.Sprintf(". Next: nuntius server configure %s --filter-gate-ipv4 <address of its filter gate>", name)
+				}
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), text)
+				return err
+			})
+		},
+	}
+	cmd.Flags().StringVar(&add, "add", "", "the role to add: filter")
+	cmd.Flags().StringVar(&remove, "remove", "", "the role to remove: filter")
+	return cmd
 }
 
 func newServerTokenCmd(o options) *cobra.Command {
@@ -320,12 +356,13 @@ func timeText(t *time.Time) string {
 }
 
 func newServerConfigureCmd(o options) *cobra.Command {
-	var v4, v6, edge string
+	var v4, v6, edge, filter4, filter6 string
 	var remove4, remove6 bool
 	cmd := &cobra.Command{Use: "configure <name>", Short: "Set a server's gate addresses: allocate a store's route or correct its address", Long: "Sets the gate addresses of the server <name>. The first call for a store server also allocates its route.\n" +
 		"A later call may correct the address of a store, also of an active one with mailboxes. For an active store\n" +
 		"every address it has must be given again or be removed with --remove-store-gate-ipv4 or\n" +
-		"--remove-store-gate-ipv6; the last address cannot be removed. A published edge address cannot change.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		"--remove-store-gate-ipv6; the last address cannot be removed. A published edge address cannot change.\n" +
+		"The filter gate needs the role filter first: nuntius server roles <name> --add filter.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		if v4 != "" && remove4 || v6 != "" && remove6 {
 			return usagef("a store gate address cannot be set and removed in one call")
 		}
@@ -338,7 +375,7 @@ func newServerConfigureCmd(o options) *cobra.Command {
 		for _, p := range []struct {
 			raw string
 			dst *netip.Addr
-		}{{v4, &c.StoreIPv4}, {v6, &c.StoreIPv6}, {edge, &c.EdgeIPv4}} {
+		}{{v4, &c.StoreIPv4}, {v6, &c.StoreIPv6}, {edge, &c.EdgeIPv4}, {filter4, &c.FilterIPv4}, {filter6, &c.FilterIPv6}} {
 			if p.raw != "" {
 				a, err := netip.ParseAddr(p.raw)
 				if err != nil || a.String() != p.raw {
@@ -363,6 +400,8 @@ func newServerConfigureCmd(o options) *cobra.Command {
 	cmd.Flags().StringVar(&v6, "store-gate-ipv6", "", "store gate IPv6 in configured mesh")
 	cmd.Flags().BoolVar(&remove4, "remove-store-gate-ipv4", false, "remove the store's gate IPv4 (the last address cannot be removed)")
 	cmd.Flags().BoolVar(&remove6, "remove-store-gate-ipv6", false, "remove the store's gate IPv6 (the last address cannot be removed)")
+	cmd.Flags().StringVar(&filter4, "filter-gate-ipv4", "", "filter gate IPv4 in configured mesh")
+	cmd.Flags().StringVar(&filter6, "filter-gate-ipv6", "", "filter gate IPv6 in configured mesh")
 	cmd.Flags().StringVar(&edge, "edge-gate-ipv4", "", "edge gate IPv4 in configured edge-private allocation")
 	return cmd
 }

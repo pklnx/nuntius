@@ -83,6 +83,7 @@ func runServe(ctx context.Context, cfg config.Config, logw io.Writer, o options)
 	for _, m := range applied {
 		log.Info("applied migration", "migration", m)
 	}
+	storeMailName(ctx, st, cfg.MailName, log)
 	kr, srvOpts, err := bootstrapSecrets(ctx, st, cfg, log)
 	if err != nil {
 		return fmt.Errorf("control secrets: %w", err)
@@ -197,6 +198,38 @@ func runServe(ctx context.Context, cfg config.Config, logw io.Writer, o options)
 		o.ready(ln.Addr())
 	}
 	return server.New(st, log, srvOpts...).Serve(ctx, ln)
+}
+
+// storeMailName stores the mail name of the environment. An empty or a wrong one
+// leaves the stored name in place, and serve goes on: mail does not depend on it.
+func storeMailName(ctx context.Context, st *store.Store, raw string, log *slog.Logger) {
+	kept := func() string {
+		m, err := st.MailSettings(ctx)
+		if err != nil || m.MailName == "" {
+			return "none"
+		}
+		return m.MailName
+	}
+	if raw == "" {
+		if name := kept(); name != "none" {
+			log.Warn(config.EnvMailName+" is empty: the stored mail name stays", "mail_name", name)
+		}
+		return
+	}
+	name := lowerASCII(raw)
+	if !isDomain(name) {
+		log.Error(config.EnvMailName+" is not a DNS name of two or more labels: the stored mail name stays; correct NUNTIUS_HOSTNAME in .env and start nuntius again", "value", raw, "mail_name", kept())
+		return
+	}
+	old, err := st.SetMailName(ctx, name)
+	switch {
+	case err != nil:
+		log.Error("the mail name was not stored: the one before stays", "value", name, "mail_name", kept(), "err", err)
+	case old == "":
+		log.Info("mail name stored", "mail_name", name)
+	case old != name:
+		log.Warn(fmt.Sprintf("the mail name changes from %s to %s: notices for forwards of the last 21 days do not come back", old, name))
+	}
 }
 
 // kekWarning is the warning of CD28.

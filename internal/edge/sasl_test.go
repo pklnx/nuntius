@@ -120,7 +120,7 @@ func TestSASLLogins(t *testing.T) {
 	c := dialSASL(t, saslSocket(t, f.s))
 	accepted := func() {
 		t.Helper()
-		if got, want := c.read(), fmt.Sprintf("OK\t%d\tuser=one@example.test", c.n); got != want {
+		if got, want := c.read(), fmt.Sprintf("OK\t%d\tuser=%s", c.n, f.name(0)); got != want {
 			t.Fatalf("answer %q, want %q", got, want)
 		}
 	}
