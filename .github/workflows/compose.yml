@@ -256,6 +256,17 @@ jobs:
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: bash scripts/acme-test.sh
+      # edge-unbound and filter-unbound (pklnx/nuntius#158) as the template
+      # configures them, against the same test zones on an internal network: who
+      # may ask, DNSSEC, the address filter, and that nobody is asked before the
+      # first question. No contact with a real name server.
+      - name: Resolvers of the edge and the filter
+        env:
+          NUNTIUS_RESOLVER_TEST_IMAGE: ${{ steps.unbound.outputs.image }}
+          GOENV: "off"
+          GOFLAGS: -mod=readonly
+          GOWORK: "off"
+        run: bash scripts/resolver-test.sh
       # deploy/control/egress.nft (pklnx/nuntius#102) and deploy/edge/egress.nft
       # in a network namespace of its own that plays the operator's host: never on
       # the runner's.

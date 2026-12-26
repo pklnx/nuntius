@@ -892,9 +892,9 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
 | Role | Containers | Network (internal) |
 |---|---|---|
 | control | `nuntius`, `postgres`, `valkey`, `control-unbound` | `control-private`; `nuntius` and `control-unbound` also on `control-egress`, which has a way out and is not internal |
-| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-acme` | `edge-private`; `edge-postfix` and `edge-dovecot` also on `edge-public`, which has a way out; `edge-acme` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
+| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-acme` | `edge-private`; `edge-postfix`, `edge-dovecot` and `edge-unbound` also on `edge-public`, which has a way out; `edge-acme` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
 | store | `store-dovecot` | `store-private` |
-| filter | `filter-rspamd`, `filter-clamd`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy |
+| filter | `filter-rspamd`, `filter-clamd`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy; `filter-unbound` also on `filter-egress`, which has a way out and is not internal |
 | groupware | `groupware-sogo`, `groupware-memcached` | `groupware-private` |
 | control, edge, store | `control-gate`, `edge-gate`, `store-gate` | the role's private network and `mesh` |
 | control, edge, store | `agent`, one for all roles of the server | `control-private`, `edge-private` and `store-private`, whatever the profiles are |
@@ -927,8 +927,14 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   the host therefore goes through `docker compose exec` or a helper
   container on the network. In 0.1.0 no traffic crosses roles (the gates
   come with 0.2.0), the
-  edge Dovecot answers every lookup with a temporary failure, and every
-  Unbound refuses everything but its health zone.
+  edge Dovecot answers every lookup with a temporary failure.
+- **Names of the internet** (pklnx/nuntius#158): `edge-unbound` and `filter-unbound` ask the name
+  servers themselves, check DNSSEC and take private addresses out of every answer
+  ([`deploy/resolver/unbound.conf`](../../deploy/resolver/unbound.conf)).
+  `edge-unbound` answers only Postfix; `filter-unbound` answers nobody until
+  pklnx/nuntius#160 lets rspamd in. `control-unbound` knows only the ACME issuer's name.
+  Any other container gets `REFUSED` from the first two. [`scripts/resolver-test.sh`](../../scripts/resolver-test.sh)
+  tests both against test zones, without the internet.
 - **Every container** drops all capabilities, runs with
   `no-new-privileges` and a fixed non-root uid. Two exceptions run a root
   master: Postfix, and edge Dovecot (pklnx/nuntius#49: root master with
@@ -1012,10 +1018,10 @@ how, its runtime, and its sockets as seen from inside each edge container
 (test 22, [edge service](edge-service.md), "Compose service"); and the ACME
 responder: closed without a challenge and after its deadline, the CA's
 handshake answered and every other one refused (test 23,
-[`scripts/compose-acme-test.sh`](../../scripts/compose-acme-test.sh)); and control's way
-out: who is on it, that nobody else reaches the host, and that nothing is asked
-before an operator switches ACME on, and that both firewall files name the template's
-bridges (test 26,
+[`scripts/compose-acme-test.sh`](../../scripts/compose-acme-test.sh)); and the ways
+out of control, the edge and the filter: who is on them, that nobody else reaches the host, that nothing is asked
+before an operator switches ACME on, that both firewall files name the template's
+bridges, and that at the end of the run the resolvers of the edge and the filter have asked nobody (test 26,
 [`scripts/compose-egress-test.sh`](../../scripts/compose-egress-test.sh)). At its end it stops the
 running `edge-postfix`, which must exit 0 and not be OOM-killed (test
 14b); the other services keep running for test 7. It runs every test and
@@ -1104,7 +1110,8 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   Postfix; [agent](agent.md#postfix-writer-pklnxnuntius41)) and the ACME client
   (`scripts/acme-test.sh`, pklnx/nuntius#98: the verified Nuntius image against
   Pebble on an internal network, with a recording of every host and name it
-  contacts; [public TLS](public-tls.md#the-acme-worker)) and the firewall files for
+  contacts; [public TLS](public-tls.md#the-acme-worker)), the resolvers of the edge and the
+  filter (`scripts/resolver-test.sh`, pklnx/nuntius#158) and the firewall files for
   control's way out and for the edge (`scripts/egress-firewall-test.sh`, pklnx/nuntius#102,
   in a network namespace of its own; [public TLS](public-tls.md#the-way-out),
   [mail](../operations/mail.md#load-the-firewall-file)). Then
