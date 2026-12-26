@@ -236,8 +236,9 @@ func labels(n, last int) string {
 }
 
 // schemaObjects lists the database objects of the public schema: every
-// relation (tables, indexes, sequences) with its kind, every function
-// with its signature, every trigger, constraint and type.
+// relation (tables, indexes, sequences) with its kind, every column with its
+// type, every function with its signature and body, every trigger and
+// constraint with its definition, and every type.
 func schemaObjects(t *testing.T, dbURL string) []string {
 	t.Helper()
 	ctx := context.Background()
@@ -246,17 +247,21 @@ func schemaObjects(t *testing.T, dbURL string) []string {
 		SELECT 'relation ' || c.relkind::text || ' ' || c.relname
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'
 		UNION ALL
-		SELECT 'function ' || p.oid::regprocedure::text
+		SELECT 'function ' || p.oid::regprocedure::text || ' ' || p.prosrc
 		FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public'
 		UNION ALL
-		SELECT 'trigger ' || tg.tgrelid::regclass::text || ' ' || tg.tgname
+		SELECT 'trigger ' || tg.tgrelid::regclass::text || ' ' || pg_get_triggerdef(tg.oid)
 		FROM pg_trigger tg JOIN pg_class c ON c.oid = tg.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
 		-- A foreign key's own triggers have its OID in their names; the constraint
 		-- below stands for them.
 		WHERE n.nspname = 'public' AND NOT tg.tgisinternal
 		UNION ALL
-		SELECT 'constraint ' || co.conname
+		SELECT 'constraint ' || co.conrelid::regclass::text || ' ' || co.conname || ' ' || pg_get_constraintdef(co.oid)
 		FROM pg_constraint co JOIN pg_namespace n ON n.oid = co.connamespace WHERE n.nspname = 'public'
+		UNION ALL
+		SELECT 'column ' || c.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text
+		FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
 		UNION ALL
 		SELECT 'type ' || ty.typname
 		FROM pg_type ty JOIN pg_namespace n ON n.oid = ty.typnamespace WHERE n.nspname = 'public'

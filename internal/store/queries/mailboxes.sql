@@ -9,7 +9,7 @@ WITH m AS (
 SELECT m.id, m.created_at, s.gate_name
 FROM m JOIN stores s ON s.id = m.store_id;
 
--- A NULL argument keeps the column.
+-- A NULL argument keeps the column; a limit of 0 goes back to the default.
 -- name: UpdateMailbox :execrows
 UPDATE mailboxes m
 SET quota_bytes = coalesce(sqlc.narg(quota_bytes), m.quota_bytes),
@@ -17,7 +17,9 @@ SET quota_bytes = coalesce(sqlc.narg(quota_bytes), m.quota_bytes),
 	pop3_access = coalesce(sqlc.narg(pop3_access), m.pop3_access),
 	smtp_access = coalesce(sqlc.narg(smtp_access), m.smtp_access),
 	state = coalesce(sqlc.narg(state), m.state),
-	password_hash = coalesce(sqlc.narg(password_hash), m.password_hash)
+	password_hash = coalesce(sqlc.narg(password_hash), m.password_hash),
+	limit_hour = CASE WHEN sqlc.narg(limit_hour)::integer IS NULL THEN m.limit_hour ELSE nullif(sqlc.narg(limit_hour)::integer, 0) END,
+	limit_day = CASE WHEN sqlc.narg(limit_day)::integer IS NULL THEN m.limit_day ELSE nullif(sqlc.narg(limit_day)::integer, 0) END
 FROM domains d
 WHERE d.id = m.domain_id AND d.name = sqlc.arg(domain_name) AND m.local_part = sqlc.arg(local_part);
 

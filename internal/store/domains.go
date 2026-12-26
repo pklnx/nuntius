@@ -35,6 +35,9 @@ type AliasDomain struct {
 func (s *Store) CreateDomain(ctx context.Context, name, group string) (Domain, error) {
 	var d Domain
 	err := s.write(ctx, "domain.add", func(ctx context.Context, q *db.Queries) (audit, error) {
+		if err := checkNotExternal(ctx, q, name); err != nil {
+			return audit{}, err
+		}
 		row, err := q.InsertDomain(ctx, db.InsertDomainParams{Name: name, GroupName: group})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return audit{}, notFound("group", group)
@@ -49,6 +52,19 @@ func (s *Store) CreateDomain(ctx context.Context, name, group string) (Domain, e
 		return audit{object: name, details: map[string]any{"group": group}}, nil
 	})
 	return d, err
+}
+
+// checkNotExternal refuses a name that an alias already leads to as an outside
+// address: mail to it would come back here and could run in a circle.
+func checkNotExternal(ctx context.Context, q *db.Queries, name string) error {
+	used, err := q.ExternalTargetAt(ctx, name)
+	if err != nil {
+		return err
+	}
+	if used {
+		return refusef("aliases lead to outside addresses at %s: remove these targets first, then add the name and use its mailboxes as targets", name)
+	}
+	return nil
 }
 
 // SetDomainActive switches the domain name on or off.
@@ -84,6 +100,9 @@ func (s *Store) ListDomains(ctx context.Context, group string) ([]Domain, error)
 func (s *Store) CreateAliasDomain(ctx context.Context, name, domain string) (AliasDomain, error) {
 	var a AliasDomain
 	err := s.write(ctx, "alias-domain.add", func(ctx context.Context, q *db.Queries) (audit, error) {
+		if err := checkNotExternal(ctx, q, name); err != nil {
+			return audit{}, err
+		}
 		row, err := q.InsertAliasDomain(ctx, db.InsertAliasDomainParams{Name: name, DomainName: domain})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return audit{}, notFound("domain", domain)

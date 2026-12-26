@@ -107,6 +107,9 @@ type MailboxChange struct {
 	QuotaBytes       *int64
 	IMAP, POP3, SMTP *bool
 	State            *string
+	// LimitHour and LimitDay are the recipients in an hour and in a day; 0 goes
+	// back to the default (SendingLimits).
+	LimitHour, LimitDay *int32
 	// PasswordHash replaces the stored hash. The audit row records only
 	// that the password changed and the new scheme.
 	PasswordHash *string
@@ -118,7 +121,11 @@ func (s *Store) UpdateMailbox(ctx context.Context, addr Address, c MailboxChange
 		n, err := q.UpdateMailbox(ctx, db.UpdateMailboxParams{
 			DomainName: addr.Domain, LocalPart: addr.LocalPart, QuotaBytes: c.QuotaBytes,
 			ImapAccess: c.IMAP, Pop3Access: c.POP3, SmtpAccess: c.SMTP, State: c.State, PasswordHash: c.PasswordHash,
+			LimitHour: c.LimitHour, LimitDay: c.LimitDay,
 		})
+		if Rule(mapError(err)) == "mailboxes_limit_order" {
+			return audit{}, refusef("the hour limit of %s would be higher than its day limit: give --limit-hour and --limit-day together", addr)
+		}
 		if err != nil {
 			return audit{}, err
 		}
@@ -140,6 +147,12 @@ func (s *Store) UpdateMailbox(ctx context.Context, addr Address, c MailboxChange
 		}
 		if c.State != nil {
 			details["state"] = *c.State
+		}
+		if c.LimitHour != nil {
+			details["limit_hour"] = *c.LimitHour
+		}
+		if c.LimitDay != nil {
+			details["limit_day"] = *c.LimitDay
 		}
 		if c.PasswordHash != nil {
 			details["password"] = "changed"

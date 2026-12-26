@@ -75,3 +75,23 @@ func mapError(err error) error {
 func notFound(what, name string) error {
 	return fmt.Errorf("%s %s: %w", what, name, ErrNotFound)
 }
+
+// refusal is a refused write whose text is complete for the operator: it says
+// what to do next, so the kind's own text is left out.
+type refusal struct {
+	kind error
+	text string
+}
+
+func (e *refusal) Error() string { return e.text }
+
+// Unwrap returns the kind: ErrRefused or ErrExists.
+func (e *refusal) Unwrap() error { return e.kind }
+
+func refusef(format string, args ...any) error {
+	return &refusal{ErrRefused, fmt.Sprintf(format, args...)}
+}
+
+func existsf(format string, args ...any) error {
+	return &refusal{ErrExists, fmt.Sprintf(format, args...)}
+}

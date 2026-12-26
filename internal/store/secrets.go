@@ -101,10 +101,11 @@ func (ss *SecretsSession) Keyring(ctx context.Context) (*KeyringRow, error) {
 }
 
 // Secrets returns exactly the six base names, selected explicitly in SQL.
-// Unknown purposes remain a refusal rather than disappearing from the view.
+// Unknown purposes remain a refusal rather than disappearing from the view. The
+// DKIM and SRS keys are known, but not part of it: they change while serve runs.
 func (ss *SecretsSession) Secrets(ctx context.Context) ([]SecretRow, error) {
 	var unknown bool
-	if err := ss.conn.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control_secrets WHERE name NOT IN ('anchor/agent','anchor/groupware-client','anchor/service','anchor/store-client','mail-crypt','store-master','acme/account','acme/challenge','tls/edge'))`).Scan(&unknown); err != nil {
+	if err := ss.conn.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control_secrets WHERE name NOT IN ('anchor/agent','anchor/groupware-client','anchor/service','anchor/store-client','mail-crypt','store-master','acme/account','acme/challenge','tls/edge','srs') AND name !~ '^dkim/[1-9][0-9]{0,18}$')`).Scan(&unknown); err != nil {
 		return nil, err
 	}
 	if unknown {

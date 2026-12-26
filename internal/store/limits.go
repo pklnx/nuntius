@@ -28,6 +28,16 @@ const (
 	// MaxRows is what control accepts of the MaxRecords. The rest is kept for
 	// the lists, so that a revocation can always be published.
 	MaxRows = MaxRecords - CRLCount*MaxCRLEntries
+	// MaxDKIMKeys keeps the keys at about 282 KiB of the 704 KiB of an export:
+	// enough for 60 domains in the middle of a rotation.
+	MaxDKIMKeys = 128
+	// MaxTrustedSenders is for all domains together.
+	MaxTrustedSenders = 1000
+	// MaxFilterServers counts the servers with the role filter that are not
+	// removed.
+	MaxFilterServers = 8
+	// MaxSendingLimit is the highest number of recipients of any limit.
+	MaxSendingLimit = 100000
 )
 
 // growth is the kind of row that a change adds.
@@ -58,6 +68,19 @@ func checkLimits(ctx context.Context, q *db.Queries, g growth) error {
 	}
 	if rows := n.Mailboxes + n.Aliases + n.Others; rows > MaxRows {
 		return fmt.Errorf("the installation would have %d records, the limit is %d (every group, domain, alias domain, mailbox, alias, alias target, send-as grant, server and store is one): %w", rows, MaxRows, ErrRefused)
+	}
+	return nil
+}
+
+// checkFilterServers refuses one more server with the role filter. The caller
+// holds the desired-state lock and has not added the server yet.
+func checkFilterServers(ctx context.Context, q *db.Queries) error {
+	n, err := q.CountFilterServers(ctx)
+	if err != nil {
+		return err
+	}
+	if n >= MaxFilterServers {
+		return refusef("there are already %d servers with the role filter", MaxFilterServers)
 	}
 	return nil
 }
