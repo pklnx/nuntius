@@ -3,7 +3,7 @@
 # reload watcher, and its edge report against that Postfix's SMTP greeting and
 # the status socket of a real nuntius-edge (pklnx/nuntius#41). Each pass runs TestPostfixNative
 # (internal/agent/postfix_native_test.go) as a new agent process, as the agent
-# runs: uid 65532 with groups 1000 and 2528, no capabilities, read-only root.
+# runs: uid 65532 with groups 61143 and 2528, no capabilities, read-only root.
 # Postfix runs with the template's five capabilities and mounts the volume
 # read-only. The volume takes its owner and mode from the Nuntius image's
 # mount point (65532:65532 0700).
@@ -68,7 +68,7 @@ agent() {
 	local want=$1 g=$2 tls=$3 rc=0
 	shift 3
 	out=$(docker run --rm --name "$p-agent" --pull never --network none --user 65532:65532 \
-		--group-add 1000 --group-add 2528 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
+		--group-add 61143 --group-add 2528 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
 		-v "$p-bin:/probe:ro" -v "$p-state:/state" -v "$p-volume:/var/lib/nuntius/postfix:$mode" \
 		-e NUNTIUS_POSTFIX_G="$g" -e NUNTIUS_POSTFIX_TLS="$tls" "$@" \
 		--entrypoint /probe/agent.test "$aimg" -test.run '^TestPostfixNative$' -test.v -test.count=1 2>&1) || rc=$?
@@ -187,7 +187,7 @@ reloaded() {
 }
 docker exec "$p-postfix" postconf -e smtpd_tls_chain_files=/run/nuntius/postfix/tls.pem smtpd_tls_security_level=may
 if ! out=$(docker run --rm -i --name "$p-agent" --pull never --network "$network" --user 65532:65532 \
-	--group-add 1000 --group-add 2528 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
+	--group-add 61143 --group-add 2528 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
 	-v "$p-bin:/probe:ro" -v "$p-state:/state" -v "$p-volume:/var/lib/nuntius/postfix" \
 	-e NUNTIUS_POSTFIX_G=8 -e NUNTIUS_POSTFIX_TLS_SMTP="$smtp" \
 	--entrypoint /probe/agent.test "$aimg" -test.run '^TestPostfixTLSNative$' -test.v -test.count=1 2>&1 < <(reloaded 7; reloaded 8)) ||
@@ -213,7 +213,7 @@ docker create --name "$p-edge" --pull never --network none --user 65532:65532 --
 report() {
 	local want=$1 rc=0
 	out=$(docker run --rm --name "$p-agent" --pull never --network "$network" --user 65532:65532 \
-		--group-add 1000 --group-add 2528 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
+		--group-add 61143 --group-add 2528 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
 		-v "$p-bin:/probe:ro" -v "$p-state:/state" -v "$p-volume:/var/lib/nuntius/postfix" \
 		-v "$p-replica:/var/lib/nuntius/edge-replica" -v "$p-edge-status:/run/nuntius-edge-status:ro" \
 		-e NUNTIUS_REPORT_G="$2" -e NUNTIUS_REPORT_EXIT="${3:-}" -e NUNTIUS_REPORT_SMTP="$smtp" -e NUNTIUS_POSTFIX_TLS=four \

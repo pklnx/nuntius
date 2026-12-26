@@ -147,7 +147,7 @@ func TestPrivateCopyFrom(t *testing.T) {
 func TestPrivateCopyFromAtAndDigest(t *testing.T) {
 	sourcePath, destinationPath := privateDir(t), privateDir(t)
 	source, destination := openTest(t, sourcePath), openTest(t, destinationPath)
-	raw := []byte("a@example.test::1000:1000::::userdb_quota_storage_size=1\n")
+	raw := []byte("a@example.test::61143:61143::::userdb_quota_storage_size=1\n")
 	if e := os.WriteFile(filepath.Join(sourcePath, "source"), raw, 0600); e != nil {
 		t.Fatal(e)
 	}

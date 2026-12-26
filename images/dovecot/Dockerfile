@@ -36,7 +36,7 @@ COPY --chmod=0644 dovecot/loader.conf /etc/ld.so.conf.d/nuntius-dovecot.conf
 # The edge's start check (pklnx/nuntius#49): refuses a wrong runtime, then
 # runs the root master (edge-service.md, "Privileges").
 COPY --chmod=0755 dovecot/nuntius-dovecot-start /usr/local/bin/nuntius-dovecot-start
-# Identities (pklnx/nuntius#49, design 1): vmail 1000 runs the store and the
+# Identities (pklnx/nuntius#49, design 1): vmail 61143 runs the store and the
 # edge's auth, auth worker, stats, anvil, log and LMTP proxy; dovenull 2527
 # (no home, no shell, no supplementary group) runs the edge's chrooted login
 # processes; nuntius-edge-auth 2526 is the auth socket's group, held only by
@@ -46,20 +46,20 @@ COPY --chmod=0755 dovecot/nuntius-dovecot-start /usr/local/bin/nuntius-dovecot-s
 # store, so Dovecot does not fix its mode at every start. The image's
 # setuid and setgid bits are stripped: the edge master runs as root
 # (defence in depth beside no-new-privileges; check-install scans for them).
-RUN --network=none groupadd --system --gid 1000 vmail \
- && useradd --system --uid 1000 --gid vmail --home-dir /srv/vmail --no-create-home --shell /usr/sbin/nologin vmail \
+RUN --network=none groupadd --system --gid 61143 vmail \
+ && useradd --system --uid 61143 --gid vmail --home-dir /srv/vmail --no-create-home --shell /usr/sbin/nologin vmail \
  && groupadd --system --gid 2525 nuntius-auth \
  && groupadd --system --gid 2526 nuntius-edge-auth \
  && groupadd --system --gid 2527 dovenull \
  && useradd --system --uid 2527 --gid dovenull --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin dovenull \
  && groupadd --system --gid 2528 nuntius-dovecot-api \
- && install -d -o 1000 -g 1000 -m 0750 /srv/vmail /var/lib/dovecot \
- && install -d -o 1000 -g 1000 -m 0755 /run/dovecot \
- && install -d -o 1000 -g 1000 -m 0700 /var/lib/nuntius-lmtp-temp \
+ && install -d -o 61143 -g 61143 -m 0750 /srv/vmail /var/lib/dovecot \
+ && install -d -o 61143 -g 61143 -m 0755 /run/dovecot \
+ && install -d -o 61143 -g 61143 -m 0700 /var/lib/nuntius-lmtp-temp \
  && find / -xdev -type f -perm /6000 -exec chmod ug-s {} + \
  && ldconfig \
  && sh /usr/share/dovecot/nuntius/check-install
-USER 1000:1000
+USER 61143:61143
 VOLUME ["/srv/vmail"]
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/bin/tini", "--"]

@@ -159,15 +159,15 @@ func TestEdgeDovecotClientPorts(t *testing.T) {
 	conf := "ssl_client_ca_file = /var/lib/nuntius/edge-dovecot/ca.pem\nssl_client_cert_file = /var/lib/nuntius/edge-dovecot/client.crt\nssl_client_key_file = /var/lib/nuntius/edge-dovecot/client.key\n"
 	start := func(ip string, config []byte, server []byte) string {
 		t.Helper()
-		files := map[string]fixtureFile{"ca.pem": {pki.ca, "0640", "65532:1000"}, "client.crt": {pki.clientCert, "0640", "65532:1000"}, "client.key": {pki.clientKey, "0640", "65532:1000"}}
+		files := map[string]fixtureFile{"ca.pem": {pki.ca, "0640", "65532:61143"}, "client.crt": {pki.clientCert, "0640", "65532:61143"}, "client.key": {pki.clientKey, "0640", "65532:61143"}}
 		text := conf
 		if server != nil {
-			files["server.pem"] = fixtureFile{server, "0640", "65532:1000"}
+			files["server.pem"] = fixtureFile{server, "0640", "65532:61143"}
 			text += "ssl_server_cert_file = /var/lib/nuntius/edge-dovecot/server.pem\nssl_server_key_file = /var/lib/nuntius/edge-dovecot/server.pem\n"
 		}
-		files["nuntius.conf"] = fixtureFile{[]byte(text), "0640", "65532:1000"}
+		files["nuntius.conf"] = fixtureFile{[]byte(text), "0640", "65532:61143"}
 		agent := newVolume(t, "agent")
-		initVolume(t, agent, "65532:1000", "0750", files)
+		initVolume(t, agent, "65532:61143", "0750", files)
 		return startEdgeDovecot(t, edgeDovecot{config: config, authVol: e.authVol, agentVol: agent, network: network, ip: ip}).name
 	}
 	deliver := func(ip string) string {

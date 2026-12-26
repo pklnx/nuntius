@@ -94,6 +94,9 @@ func Open(cfg Config, opt Options) (*Agent, error) {
 	if e := cfg.checkPlaces(); e != nil {
 		return nil, e
 	}
+	if e := cfg.checkOldVolumes(); e != nil {
+		return nil, e
+	}
 	id, e := openIdentity(cfg.IdentityDir)
 	if e != nil {
 		return nil, e

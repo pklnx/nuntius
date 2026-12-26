@@ -84,7 +84,7 @@ v2 read-only), the synthetic PKI writer and the gate positive control.
 | pids | 200 (measured at 160) | 256 |
 | CPUs | 2 | 2 |
 | Capabilities | none but `SYS_CHROOT`, `no-new-privileges` | same |
-| User, root | 1000:1000, read-only root | same |
+| User, root | 61143:61143, read-only root | same |
 | tmpfs | `/run/dovecot` (`base_dir`) 32 MiB (measured at 16), `/tmp` 16 MiB | same |
 | `shutdown_clients` | `no` (`yes` only in the counter-proof) | same |
 | Services | imap-login and pop3-login high-performance (`restart_request_count = unlimited`), `client_limit = 64`, process_limit 12 / 4, `process_min_avail = 2`; lmtp `client_limit = 1`, process_limit 10; auth-worker 16 (measured at 8); doveadm process_limit 2, client_limit 1 | `imap` and `pop3` one process per session |

@@ -109,7 +109,7 @@ rejoin ([agent](agent.md), pklnx/nuntius#12), which starts a new journal.
 semantics and pins the final directory descriptor. Fixed names resolve relative
 to that descriptor even if an ancestor pathname is swapped. The final parent
 must be owned by the writer and exactly 0700. The separate `OpenDovecot`
-entry point requires exactly 0750 and group 1000 for the already approved service
+entry point requires exactly 0750 and group 61143 for the already approved service
 consumer; writes set that group using the agent's existing supplemental group
 permission. It accepts only file mode 0440 and cannot open a private
 journal/gate directory. A file must be regular, singly
@@ -142,6 +142,6 @@ within existing queue lifetimes; no additional keys, credentials, network paths
 or Docker socket; and cleanup affects only the writer's derived temporary files.
 
 The native primitive fixture also exercises the typed Dovecot writer as uid
-65532/group 1000: a 0750 directory, 0440 regular output, exact group checks and
+65532/group 61143: a 0750 directory, 0440 regular output, exact group checks and
 read-only reopen/write refusal. This synthetic writer check does not claim the
 future Dovecot consumer's own volume integration is complete.

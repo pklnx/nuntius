@@ -74,6 +74,7 @@ What it does not do yet:
 
 Before you use it:
 
+- **Does a test version from before 0.2.0 run on this server?** Copy the mail you need with a mail program first, while that version still runs. $version [cannot use its volumes]($docs/agent.md#volumes-that-belong-to-1000).
 - **Not everything is encrypted.** The index of the stored mail (senders, recipients, subjects, names of attachments) and mail that waits for delivery (its whole text, for up to 30 days) are in plain text, and the mail key is on the same server. So [encrypt the server's disk]($docs/mail.md#what-is-encrypted-and-what-is-not).
 - **Export the keys** with \`./nuntius secrets export\` and keep the export apart from the server. Without the mail key nobody can read the stored mail.
 - **Get the certificate** ([how]($docs/tls.md)). Without one no mail program can log in.

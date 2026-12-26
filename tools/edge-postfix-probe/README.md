@@ -22,10 +22,10 @@ runtime root: the test mounts statically built `nuntius`, this probe and
 Every container is `network=none`, read-only, without capabilities except
 Postfix's five, with no-new-privileges and fixed memory and pid limits; SMTP
 is loopback inside the Postfix container. The edge runs as 65532 with the
-supplementary groups 2525 and 2526; Dovecot runs as 1000 with 2525 and 2526
+supplementary groups 2525 and 2526; Dovecot runs as 61143 with 2525 and 2526
 and mounts the auth volume read-only and the SASL volume; Postfix runs as
 10025 with 2525 and mounts the map and SASL volumes, read-only. The SASL
-listener is 1000:2525 0660 (Dovecot's `/etc/group` gets the name
+listener is 61143:2525 0660 (Dovecot's `/etc/group` gets the name
 `nuntius-maps` for 2525 in the fixture). The replica, auth, map, status and
 SASL volumes are uniquely named and removed afterwards.
 

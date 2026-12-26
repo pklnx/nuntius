@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/pklnx/nuntius/internal/vmail"
 )
 
 // The fixture's two loopback ports (testdata/master.cf): 2526 inbound
@@ -240,17 +242,17 @@ func probe(ctx context.Context, mode string) error {
 		}
 		fmt.Print(string(b))
 	case "socket":
-		// Run in the Dovecot fixture: the SASL listener is 1000:2525 0660,
+		// Run in the Dovecot fixture: the SASL listener is 61143:2525 0660,
 		// the group Postfix's user has.
 		info, err := os.Stat("/run/nuntius-sasl/auth")
 		if err != nil {
 			return err
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0o660 || stat.Uid != 1000 || stat.Gid != 2525 {
+		if !ok || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0o660 || stat.Uid != vmail.ID || stat.Gid != 2525 {
 			return errors.New("SASL socket owner, group or mode mismatch")
 		}
-		fmt.Println("SASL socket 1000:2525 0660")
+		fmt.Println("SASL socket 61143:2525 0660")
 	case "recipients":
 		return recipients(ctx)
 	case "senders":

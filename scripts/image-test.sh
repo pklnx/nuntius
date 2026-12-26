@@ -857,6 +857,11 @@ edge_case() {
 	pass "start check, $label: $out"
 }
 
+# What a refusal adds for a volume that belongs to 1000. The name of
+# the document after it is not here: check-image-pins would read that file as
+# something this script runs.
+old_volume='; this volume is from a test version before 0.2.0, or a restore has lost its owner: delete nothing and read "Volumes that belong to 1000"'
+
 # edge_matrix: the start check's matrix (pklnx/nuntius#49, tests).
 edge_matrix() {
 	edge_conf=$repo_root/deploy/edge/dovecot
@@ -875,32 +880,36 @@ edge_matrix() {
 	# and has to refuse its own mount.
 	cp "$repo_root/images/dovecot/nuntius-dovecot-start" "$edge_fixture/start-copy"
 	chmod 755 "$edge_fixture/start-copy"
-	local files=(nuntius.conf 65532:1000 0640 ca.pem 65532:1000 0640 client.key 65532:1000 0640)
+	local files=(nuntius.conf 65532:61143 0640 ca.pem 65532:61143 0640 client.key 65532:61143 0640)
 	edge_volume auth 65532:2526 0750
 	edge_volume auth-wide 65532:2526 0770
-	# edge-vmail: today's image shape (a fresh volume takes 1000:1000 0750)
-	# and 0.1.0's vendor shape (0700). The shaped volumes are mounted with
+	# edge-vmail: today's image shape (a fresh volume takes 61143:61143 0750)
+	# and 0700. The shaped volumes are mounted with
 	# nocopy: Docker would otherwise copy the image's /srv/vmail (owner and
 	# mode) into an empty volume at the mount.
 	docker volume create "$prefix-vmail" >/dev/null
 	volumes+=("$prefix-vmail")
 	docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges:true \
 		-v "$prefix-vmail:/srv/vmail" --entrypoint true "$ref"
-	# A new volume takes 1000:1000 0700 from the image. The wrong ones have the
+	# A new volume takes 61143:61143 0700 from the image. The wrong ones have the
 	# owner and mode of a volume whose directory the image does not have.
 	docker volume create "$prefix-lmtp-temp" >/dev/null
 	volumes+=("$prefix-lmtp-temp")
 	edge_volume lmtp-temp-root 0:0 0755
-	edge_volume lmtp-temp-wide 1000:1000 0750
-	edge_volume lmtp-temp-used 1000:1000 0700 stray 1000:1000 0600
-	edge_volume vmail-010 1000:1000 0700
-	edge_volume vmail-full 1000:1000 0750 stray 1000:1000 0640
+	edge_volume lmtp-temp-wide 61143:61143 0750
+	edge_volume lmtp-temp-used 61143:61143 0700 stray 61143:61143 0600
+	edge_volume vmail-0700 61143:61143 0700
+	edge_volume vmail-full 61143:61143 0750 stray 61143:61143 0640
 	edge_volume vmail-root 0:0 0750
-	edge_volume vmail-wide 1000:1000 0777
-	edge_volume agent 65532:1000 0750 "${files[@]}"
-	edge_volume agent-closed 65532:1000 0700 "${files[@]}"
-	edge_volume agent-noconf 65532:1000 0750 nuntius.conf 65532:1000 0600 ca.pem 65532:1000 0640 client.key 65532:1000 0640
-	edge_volume agent-noca 65532:1000 0750 nuntius.conf 65532:1000 0640 ca.pem 65532:1000 0600 client.key 65532:1000 0640
+	# The volumes of a test version before 0.2.0, where vmail was 1000.
+	edge_volume vmail-old 1000:1000 0750
+	edge_volume lmtp-temp-old 1000:1000 0700 stray 1000:1000 0600
+	edge_volume agent-old 65532:1000 0750 nuntius.conf 65532:1000 0640 ca.pem 65532:1000 0640 client.key 65532:1000 0640
+	edge_volume vmail-wide 61143:61143 0777
+	edge_volume agent 65532:61143 0750 "${files[@]}"
+	edge_volume agent-closed 65532:61143 0700 "${files[@]}"
+	edge_volume agent-noconf 65532:61143 0750 nuntius.conf 65532:61143 0600 ca.pem 65532:61143 0640 client.key 65532:61143 0640
+	edge_volume agent-noca 65532:61143 0750 nuntius.conf 65532:61143 0640 ca.pem 65532:61143 0600 client.key 65532:61143 0640
 	# nuntius.conf beyond the closed edge template (the master applies it
 	# from the first reload on): a block, an include, another global key.
 	local extra name base=$edge_fixture
@@ -913,7 +922,7 @@ edge_matrix() {
 		printf '%b\n' "${extra#*:}" >>"$edge_fixture/nuntius.conf"
 		chmod 755 "$edge_fixture"
 		chmod 644 "$edge_fixture"/*
-		edge_volume "agent-$name" 65532:1000 0750 "${files[@]}"
+		edge_volume "agent-$name" 65532:61143 0750 "${files[@]}"
 	done
 	# NUL bytes in a comment: a shell drops them in a command
 	# substitution, so the check counts them first (few: refused as NUL;
@@ -932,7 +941,7 @@ edge_matrix() {
 		} >"$edge_fixture/nuntius.conf"
 		chmod 755 "$edge_fixture"
 		chmod 644 "$edge_fixture"/*
-		edge_volume "agent-$name" 65532:1000 0750 "${files[@]}"
+		edge_volume "agent-$name" 65532:61143 0750 "${files[@]}"
 	done
 	edge_fixture=$base
 	# The doveadm socket directory (docker-compose.yml, edge-dovecot-api): a
@@ -959,14 +968,17 @@ edge_matrix() {
 		--entrypoint /usr/bin/tini "$ref" -- sleep 600 >/dev/null
 
 	edge_case 'template runtime, edge-vmail 0750, no agent directory' start ''
-	edge_case 'edge-vmail in 0.1.0 shape (1000:1000 0700)' start '' "vmail=$prefix-vmail-010:ro,nocopy"
-	edge_case 'agent directory 65532:1000 0750 with a valid nuntius.conf' start '' "agent=$prefix-agent:ro"
+	edge_case 'edge-vmail 0700' start '' "vmail=$prefix-vmail-0700:ro,nocopy"
+	edge_case 'agent directory 65532:61143 0750 with a valid nuntius.conf' start '' "agent=$prefix-agent:ro"
 	edge_case 'edge-vmail writable' refuse 'mounts: /srv/vmail is rw' "vmail=$prefix-vmail"
 	edge_case 'auth mount writable' refuse 'mounts: /run/nuntius-edge-auth is rw' "auth=$prefix-auth"
 	edge_case 'agent mount writable' refuse 'mounts: /var/lib/nuntius/edge-dovecot is rw' "agent=$prefix-agent"
 	edge_case 'edge-vmail not empty' refuse 'vmail: /srv/vmail is not empty' "vmail=$prefix-vmail-full:ro,nocopy"
 	edge_case 'edge-vmail owned 0:0' refuse 'vmail: /srv/vmail is 0:0 750' "vmail=$prefix-vmail-root:ro,nocopy"
-	edge_case 'edge-vmail 0777' refuse 'vmail: /srv/vmail is 1000:1000 777' "vmail=$prefix-vmail-wide:ro,nocopy"
+	edge_case 'edge-vmail of an earlier test version' refuse "vmail: /srv/vmail is 1000:1000 750, want 61143:61143 without group or other write$old_volume" "vmail=$prefix-vmail-old:ro,nocopy"
+	edge_case 'LMTP temporary files of an earlier test version' refuse "mounts: /var/lib/nuntius-lmtp-temp is 1000:1000 700, want 61143:61143 700$old_volume" "lmtp=-v $prefix-lmtp-temp-old:/var/lib/nuntius-lmtp-temp"
+	edge_case 'agent directory of an earlier test version' refuse "agent: agent directory not searchable by the config identity$old_volume" "agent=$prefix-agent-old:ro"
+	edge_case 'edge-vmail 0777' refuse 'vmail: /srv/vmail is 61143:61143 777' "vmail=$prefix-vmail-wide:ro,nocopy"
 	edge_case 'auth directory 0770' refuse 'auth-socket: /run/nuntius-edge-auth is 65532:2526 770' "auth=$prefix-auth-wide:ro"
 	# Docker adds nodev to every tmpfs unless the options say dev.
 	edge_case '/run/dovecot without nodev' refuse 'mounts: /run/dovecot is' run=rw,noexec,nosuid,dev,size=32m,uid=0,gid=0,mode=0755
@@ -1014,10 +1026,10 @@ edge_matrix() {
 	edge_case "a disk volume under /dev" refuse "want Docker's kernel file system there" "extra=-v $prefix-api-plain:/dev/x:ro,nocopy"
 	local temp=/var/lib/nuntius-lmtp-temp
 	edge_case 'no volume for the LMTP temporary files' refuse "mounts: $temp is not a mount" lmtp=none
-	edge_case 'LMTP temporary files in memory' refuse "mounts: $temp is tmpfs, want a volume on disk" "lmtp=--tmpfs $temp:uid=1000,gid=1000,mode=0700"
+	edge_case 'LMTP temporary files in memory' refuse "mounts: $temp is tmpfs, want a volume on disk" "lmtp=--tmpfs $temp:uid=61143,gid=61143,mode=0700"
 	edge_case 'LMTP temporary files read-only' refuse "mounts: $temp is ro" "lmtp=-v $prefix-lmtp-temp:$temp:ro"
-	edge_case 'LMTP temporary files 0:0 0755' refuse "mounts: $temp is 0:0 755, want 1000:1000 700" "lmtp=-v $prefix-lmtp-temp-root:$temp:nocopy"
-	edge_case 'LMTP temporary files 0750' refuse "mounts: $temp is 1000:1000 750, want 1000:1000 700" "lmtp=-v $prefix-lmtp-temp-wide:$temp:nocopy"
+	edge_case 'LMTP temporary files 0:0 0755' refuse "mounts: $temp is 0:0 755, want 61143:61143 700" "lmtp=-v $prefix-lmtp-temp-root:$temp:nocopy"
+	edge_case 'LMTP temporary files 0750' refuse "mounts: $temp is 61143:61143 750, want 61143:61143 700" "lmtp=-v $prefix-lmtp-temp-wide:$temp:nocopy"
 	edge_case 'a leftover LMTP temporary file' start '' "lmtp=-v $prefix-lmtp-temp-used:$temp:nocopy"
 	edge_case '/tmp not tmpfs' refuse 'mounts: /tmp is not a tmpfs mount' tmp=none
 	edge_case '/run/dovecot a volume' refuse 'mounts: /run/dovecot is ' run=none "extra=-v $prefix-api-plain:/run/dovecot:nocopy"
@@ -1027,8 +1039,8 @@ edge_matrix() {
 	# before check 3b would see it as pid 1.
 	edge_case 'docker-init as pid 1 (--init)' refuse 'mounts: unexpected mount /' extra=--init tiniwarn=yes
 	# Checks 1 and 7.
-	edge_case 'uid 1000' refuse 'identity: uid 1000 1000 1000 1000, want 0' user=1000:0
-	edge_case 'gid 1000' refuse 'identity: gid 1000 1000 1000 1000, want 0' user=0:1000
+	edge_case 'uid 61143' refuse 'identity: uid 61143 61143 61143 61143, want 0' user=61143:0
+	edge_case 'gid 61143' refuse 'identity: gid 61143 61143 61143 61143, want 0' user=0:61143
 	edge_case 'listen address empty' refuse 'listen: NUNTIUS_DOVECOT_LISTEN [], want one IPv4 address' listen=
 	edge_case 'listen address IPv6' refuse 'listen: NUNTIUS_DOVECOT_LISTEN [fd00::11], want one IPv4 address' listen=fd00::11
 	edge_case 'listen octet above 255' refuse 'listen: NUNTIUS_DOVECOT_LISTEN [127.0.0.256], want one IPv4 address' listen=127.0.0.256
@@ -1057,6 +1069,20 @@ store_token() {
 		print "$1\n" if /^220 \S+ Nuntius ready (t [0-9a-f]{32})\r$/'
 }
 
+# store_refuses <label> <volume> <path> <text>: the store refuses to start with
+# the volume at the path. It reads $dir of store_matrix. The text may end with
+# the name of a document ($old_volume).
+store_refuses() {
+	local rc=0 out
+	out=$(timeout 60 docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges:true --no-healthcheck \
+		--memory 256m --pids-limit 128 -v "$prefix-$2:$3:nocopy" \
+		--mount "type=bind,src=$repo_root/deploy/store/dovecot/dovecot.conf,dst=/etc/dovecot/dovecot.conf,readonly" \
+		--mount "type=bind,src=$dir/listen.conf,dst=/etc/dovecot/nuntius-listen.conf,readonly" \
+		"$ref" /usr/local/bin/nuntius-dovecot-start store 2>&1) || rc=$?
+	{ [ "$rc" = 1 ] && [ "${out% in *.md}" = "nuntius-dovecot-start: volumes: $3 $4" ]; } || fail "store start, $1: exit $rc, [$out], want [$3 $4]"
+	pass "store start, $1: $out"
+}
+
 # store_matrix: the store's start (pklnx/nuntius#44): uid and listen address,
 # and the start token S, which every start makes anew.
 store_matrix() {
@@ -1065,7 +1091,7 @@ store_matrix() {
 	chmod 755 "$dir"
 	printf 'login_greeting = Nuntius ready t %%{env:NUNTIUS_START}\n' >"$dir/nuntius.conf"
 	args=(--pull never --network none --cap-drop ALL --security-opt no-new-privileges:true --no-healthcheck --memory 256m --pids-limit 128
-		-e NUNTIUS_START=0123456789abcdef0123456789abcdef --tmpfs /run/nuntius/dovecot-api:uid=1000,gid=1000,mode=0750
+		-e NUNTIUS_START=0123456789abcdef0123456789abcdef --tmpfs /run/nuntius/dovecot-api:uid=61143,gid=61143,mode=0750
 		--mount "type=bind,src=$repo_root/deploy/store/dovecot/dovecot.conf,dst=/etc/dovecot/dovecot.conf,readonly"
 		--mount "type=bind,src=$dir/nuntius.conf,dst=/var/lib/nuntius/store-dovecot/nuntius.conf,readonly")
 	while IFS='|' read -r label text user listen; do
@@ -1079,12 +1105,24 @@ store_matrix() {
 			fail "store start, $label: exit $rc, [$out], want [$text]"
 		pass "store start, $label: $out"
 	done <<-'CASES'
-		root|identity: uid 0 0 0 0, want 1000|0:0|127.0.0.1
-		wildcard|listen: listen [0.0.0.0], want the container's own address|1000:1000|0.0.0.0
-		no-address|listen: listen [], want one IPv4 address|1000:1000|
+		root|identity: uid 0 0 0 0, want 61143|0:0|127.0.0.1
+		wildcard|listen: listen [0.0.0.0], want the container's own address|61143:61143|0.0.0.0
+		no-address|listen: listen [], want one IPv4 address|61143:61143|
 	CASES
 	printf 'listen = 127.0.0.1\n' >"$dir/listen.conf"
 	chmod 644 "$dir"/*
+	# Volumes of another owner: Dovecot would start and put off every mail. The
+	# mail volume is not empty, so Docker does not give it the image's owner.
+	edge_fixture=$dir
+	echo x >"$dir/stray"
+	edge_volume store-mail-old 1000:1000 0750 stray 1000:1000 0640
+	edge_volume store-mail-root 0:0 0755
+	edge_volume store-agent-old 65532:1000 0750
+	store_refuses 'mail of an earlier test version' store-mail-old /srv/vmail "is 1000:1000, want 61143:61143$old_volume"
+	store_refuses 'index of an earlier test version' store-mail-old /var/lib/dovecot "is 1000:1000, want 61143:61143$old_volume"
+	store_refuses 'doveadm socket of an earlier test version' store-mail-old /run/nuntius/dovecot-api "is 1000:1000, want 61143:61143$old_volume"
+	store_refuses 'agent directory of an earlier test version' store-agent-old /var/lib/nuntius/store-dovecot "is 65532:1000, not searchable by vmail$old_volume"
+	store_refuses 'mail of root' store-mail-root /srv/vmail 'is 0:0, want 61143:61143'
 	rc=0
 	out=$(timeout 60 docker run --rm --pull never --network none "$ref" /usr/local/bin/nuntius-dovecot-start stores 2>&1) || rc=$?
 	{ [ "$rc" = 1 ] && [ "$out" = 'nuntius-dovecot-start: role: want exactly the argument edge or store' ]; } || fail "an unknown role: exit $rc, [$out]"
@@ -1112,15 +1150,15 @@ dovecot)
 	# The source-built nuntius-dovecot (pklnx/nuntius#38) with a synthetic fixture
 	# configuration, then edge Dovecot's start check (pklnx/nuntius#49). Every
 	# invocation uses the verified ID.
-	check_config 1000:1000
+	check_config 61143:61143
 	fixture=$(cd "$(dirname "$0")/../images/dovecot/fixtures" && pwd)
 	address_check=$(cd "$(dirname "$0")/../deploy/edge" && pwd)/check-edge-addresses.sh
 	dovecot_flags=(--pull never --read-only --cap-drop ALL --cap-add SYS_CHROOT
 		--memory 256m --memory-swap 256m --cpus 2 --pids-limit 64
-		--tmpfs /run/dovecot:rw,noexec,nosuid,size=8m,uid=1000,gid=1000,mode=0755
-		--tmpfs /var/lib/dovecot:rw,noexec,nosuid,size=8m,uid=1000,gid=1000,mode=0750
-		--tmpfs /srv/vmail:rw,noexec,nosuid,size=8m,uid=1000,gid=1000,mode=0750
-		--tmpfs /tmp:rw,noexec,nosuid,size=8m,uid=1000,gid=1000,mode=0700
+		--tmpfs /run/dovecot:rw,noexec,nosuid,size=8m,uid=61143,gid=61143,mode=0755
+		--tmpfs /var/lib/dovecot:rw,noexec,nosuid,size=8m,uid=61143,gid=61143,mode=0750
+		--tmpfs /srv/vmail:rw,noexec,nosuid,size=8m,uid=61143,gid=61143,mode=0750
+		--tmpfs /tmp:rw,noexec,nosuid,size=8m,uid=61143,gid=61143,mode=0700
 		--mount "type=bind,src=$fixture,dst=/fixture,readonly"
 		--mount "type=bind,src=$fixture/dovecot.conf,dst=/etc/dovecot/dovecot.conf,readonly")
 	# Inventory verification runs without a configuration mount: an active
@@ -1138,7 +1176,7 @@ dovecot)
 	pass 'no setuid or setgid file in the image'
 	out=$(docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
 		--memory 64m --pids-limit 16 --entrypoint sh "$ref" -c 'getent passwd vmail dovenull; getent group nuntius-edge-auth dovenull nuntius-dovecot-api; stat -c "%u:%g %a" /run/dovecot')
-	want=$'vmail:x:1000:1000::/srv/vmail:/usr/sbin/nologin\ndovenull:x:2527:2527::/nonexistent:/usr/sbin/nologin\nnuntius-edge-auth:x:2526:\ndovenull:x:2527:\nnuntius-dovecot-api:x:2528:\n1000:1000 755'
+	want=$'vmail:x:61143:61143::/srv/vmail:/usr/sbin/nologin\ndovenull:x:2527:2527::/nonexistent:/usr/sbin/nologin\nnuntius-edge-auth:x:2526:\ndovenull:x:2527:\nnuntius-dovecot-api:x:2528:\n61143:61143 755'
 	[ "$out" = "$want" ] || fail "users, groups and /run/dovecot: [$out], want [$want]"
 	pass "users, groups and /run/dovecot: ${out//$'\n'/; }"
 	out=$(docker run --rm --pull never --network none --read-only --cap-drop ALL \

@@ -118,7 +118,7 @@ start_key() {
 	local key
 	key=$(printf '%064d' 0 | base64 | tr -d '\n')
 	timeout 30 docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges:true \
-		--user 65532:65532 --group-add 1000 --group-add 2528 --read-only --entrypoint perl \
+		--user 65532:65532 --group-add 61143 --group-add 2528 --read-only --entrypoint perl \
 		--mount "type=volume,src=${COMPOSE_PROJECT_NAME}_$1-dovecot-api,dst=/api,readonly,volume-nocopy" "$helper_image" -MIO::Socket::UNIX -e '
 		$s = IO::Socket::UNIX->new("/api/doveadm.sock") or die "no socket: $!\n";
 		print $s "POST /doveadm/v1 HTTP/1.1\r\nHost: doveadm\r\nAuthorization: X-Dovecot-API $ARGV[0]\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n[]";
@@ -184,7 +184,7 @@ echo "---- 15b: mail"
 ./nuntius mailbox add alice@example.test --quota 1GiB --password-stdin <<<"$password" || die "mailbox add"
 until_ok 120 "LMTP to the edge reaches the store" delivered first || die "$(deliver again)"
 until_ok 60 "IMAP through the edge reads the mail" reads first || die "$(imap "SELECT INBOX")"
-got=$(docker compose exec -T -u 1000:1000 store-dovecot sh -c '
+got=$(docker compose exec -T -u 61143:61143 store-dovecot sh -c '
 	f=$(find /srv/vmail -path "*/Maildir/*/*" -type f \( -path "*/new/*" -o -path "*/cur/*" \)); [ -n "$f" ] || { echo "no mail file"; exit; }
 	for i in $f; do head -c 7 "$i" | grep -q CRYPTED || echo "no mail_crypt header"; done
 	grep -rlF "plain text of" /srv/vmail || true' 2>&1)
@@ -234,9 +234,9 @@ for n in 1 2 3 4 5 6 7 8; do
 done
 for n in "${pids[@]}"; do wait "$n" || fail "a mail of 50 MB is not accepted"; done
 until_ok 180 "eight mails of 50 MB leave the queue" queue_empty || fail "$(docker compose exec -T edge-postfix postqueue -p)"
-got=$(docker compose exec -T -u 1000:1000 store-dovecot sh -c 'find /srv/vmail/example.test/large -path "*/Maildir/new/*" -type f | wc -l' 2>&1)
+got=$(docker compose exec -T -u 61143:61143 store-dovecot sh -c 'find /srv/vmail/example.test/large -path "*/Maildir/new/*" -type f | wc -l' 2>&1)
 [ "$got" = 9 ] && pass "all of them are on the store, once" || fail "the store has $got mails of large@, want 9"
-got=$(docker compose exec -T -u 1000:1000 edge-dovecot sh -c 'for f in /var/lib/nuntius-lmtp-temp/* /var/lib/nuntius-lmtp-temp/.[!.]*; do [ ! -e "$f" ] || echo "$f"; done' 2>&1)
+got=$(docker compose exec -T -u 61143:61143 edge-dovecot sh -c 'for f in /var/lib/nuntius-lmtp-temp/* /var/lib/nuntius-lmtp-temp/.[!.]*; do [ ! -e "$f" ] || echo "$f"; done' 2>&1)
 [ -z "$got" ] && pass "no temporary file is left on the edge" || fail "temporary files on the edge: $got"
 log=$(docker compose logs --no-log-prefix edge-dovecot 2>&1) || fail "no log of edge Dovecot"
 got=$(grep -Em3 'iostream-temp|safe_mkstemp|killed with signal|Out of memory' <<<"$log" || true)

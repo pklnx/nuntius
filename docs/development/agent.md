@@ -165,8 +165,8 @@ no secret: the socket's directory is the boundary, and only the agent mounts it.
 | Store gate | Existing `bundle.pem`0400 and `generation`0444; agent RW, only store gate RO |
 | Edge gate | Keyless `egress.json`0400 and `generation`0444; agent RW, only edge gate RO |
 | Edge replica | `identity.json`, `replica.json`, directory0700/files0400; agent RW, only shared edge consumer RO |
-| Edge Dovecot | `client.pem` combines its local key and certificate; `trust.pem`, `nuntius.conf`, and `server.pem` if the edge holds a public mail certificate; directory0750/group1000, files0440; only agent RW and edge Dovecot RO |
-| Store Dovecot | `users`, `master`, `mail-crypt-private.pem`, `mail-crypt-public.pem`, `trust.pem`, `nuntius.conf`; directory0750/group1000, files0440; only agent RW and store Dovecot RO |
+| Edge Dovecot | `client.pem` combines its local key and certificate; `trust.pem`, `nuntius.conf`, and `server.pem` if the edge holds a public mail certificate; directory0750/group 61143, files0440; only agent RW and edge Dovecot RO |
+| Store Dovecot | `users`, `master`, `mail-crypt-private.pem`, `mail-crypt-public.pem`, `trust.pem`, `nuntius.conf`; directory0750/group 61143, files0440; only agent RW and store Dovecot RO |
 | Postfix | `generation`0444, `tls.pem`0400 if the edge holds a public mail certificate, directory0700, all 65532:65532; agent RW, only Postfix RO |
 | Edge ACME | `challenge.json`0400 and `generation`0444, directory0700, all 65532:65532, at `/var/lib/nuntius/edge-acme` (`--edge-acme-dir`); agent RW, only the ACME responder RO |
 | ACME status | The responder's `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-acme-status` (`--edge-acme-status-dir`); agent RO |
@@ -180,7 +180,7 @@ IPv4 from local configuration, which this agent validates and persists. The
 producer→agent→shared Loader proof does not substitute for #129's actual process.
 
 Store user rows preserve disabled/inactive entries for previously accepted mail.
-The fixed passwd-file interface supplies canonical address, uid/gid1000, numeric
+The fixed passwd-file interface supplies canonical address, uid/gid 61143, numeric
 mailbox home and quota; it does not supply password hashes. `master` contains only
 the cached Argon2id master hash. The existing global mail_crypt pair goes only to
 store Dovecot. The edge replica retains the existing approved master plaintext
@@ -482,7 +482,7 @@ old-generation session lives; with one it applies in the same pass).
 
 `scripts/dovecot-apply-test.sh` (`template` job of `compose.yml`) runs
 `TestDovecotApplyNative` once per phase as a new agent (uid 65532, groups
-1000 and 2528, read-only root) against real Dovecots of the verified
+61143 and 2528, read-only root) against real Dovecots of the verified
 `nuntius-dovecot` image and the release's real edge and store gates: the
 gates' material (the store gate's bundle from `internal/pki`, the edge
 gate's route), migration and first apply (N9, N1), a data-only G with a

@@ -197,7 +197,8 @@ end in the same container, answer without the table and not with it. The shipped
 
 **Shown:** no login before the first certificate; the first certificate and a renewal on 25,
 465, 587, 993 and 995 over IPv4 and IPv6, by chain, names and Pebble's serial; a validation over
-each family for both certificates; a logged-in IMAP and SMTP session that live through the renewal; and who contacts
+each family for both certificates (in about 1 of 50 runs Pebble reuses one of them at the renewal,
+and the test says so); a logged-in IMAP and SMTP session that live through the renewal; and who contacts
 whom, as a closed list. For that list one recorder stands on the host's side of the
 bridge `nuntius-egress`, from before the first container starts, and one in each network
 namespace of `nuntius` and `control-unbound`, for `lo` and `control-private`.

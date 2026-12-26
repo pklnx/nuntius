@@ -46,6 +46,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+. scripts/pebble-validations.sh
 export COMPOSE_PROJECT_NAME=nuntius-tls COMPOSE_PROFILES=control,edge,acme,store NUNTIUS_SERVER_NAME=mail-one
 export COMPOSE_FILE=docker-compose.yml:scripts/testdata/acme/acceptance.yml
 p=$COMPOSE_PROJECT_NAME
@@ -257,13 +258,14 @@ EOF
 net=(--network "container:$p-internet")
 docker run -d --name "$p-authority" --pull never --no-healthcheck --cap-drop ALL --security-opt no-new-privileges:true "${net[@]}" \
 	-v "$zones:/z:ro" -v "$tmp/w/authority.conf:/authority.conf:ro" "$NUNTIUS_UNBOUND_IMAGE" unbound -d -p -c /authority.conf >/dev/null
-# Without the second variable Pebble takes half of the names from the order before, and
-# the renewal is validated only by chance.
+# Without the second variable Pebble takes half of the names from the order before. With 0
+# it still takes 1 of 100 (scripts/pebble-validations.sh).
 docker run -d --name "$p-pebble" "${locked[@]}" "${net[@]}" -e PEBBLE_VA_NOSLEEP=1 -e PEBBLE_AUTHZREUSE=0 -v "$zones:/z:ro" -v "$tmp/w:/w:ro" \
 	"$pebble" -config /z/pebble.json -strict -dnsserver $dns:53 >/dev/null
 docker run -d --name "$p-front" "${locked[@]}" "${net[@]}" "${probe[@]}" "$NUNTIUS_IMAGE" -mode front -pebble $front4:14000 >/dev/null
 until_ok 30 "the front" said front 'front ready'
 until_ok 30 "Pebble" logs pebble 'Listening on'
+logs pebble 'authz reuse for each identifier 0% of the time' || fail "Pebble reuses authorizations"
 until_ok 30 "the name server" logs authority 'start of service'
 
 (
@@ -329,9 +331,9 @@ serial() { docker logs "$p-pebble" 2>&1 | sed -n 's/.*Issued certificate serial 
 certificate() {
 	until_ok 240 "certificate $1 on the edge" edge_has "$1"
 	[ "$(docker logs "$p-pebble" 2>&1 | grep -c 'Issued certificate serial')" = "$1" ] || fail "Pebble has not issued $1 certificates"
-	# The edge has answered for both names, for this certificate too.
-	[ "$(docker logs "$p-pebble" 2>&1 | grep -c 'set VALID by completed challenge')" = $((2 * $1)) ] ||
-		fail "Pebble has not validated both names for certificate $1"
+	# The edge has answered for both names, for this certificate too, except for a name
+	# whose authorization Pebble says it has reused.
+	pebble_validated 2 "$1" "$(docker logs "$p-pebble" 2>&1)" || fail "Pebble has not validated both names for certificate $1"
 	ports_have "$(serial "$1")"
 	./nuntius tls status --check >/dev/null || fail "tls status --check: $status"
 }

@@ -97,7 +97,7 @@ func TestApplyOrderDataIndependent(t *testing.T) {
 	for _, m := range payload.Mailboxes {
 		found = found || m.LocalPart == "late"
 	}
-	if !bytes.Contains(users, []byte("late@order.test::1000:1000::::")) || !found {
+	if !bytes.Contains(users, []byte("late@order.test::61143:61143::::")) || !found {
 		t.Fatalf("data did not follow G while the sets were refused: users %q, replica %v", users, found)
 	}
 }

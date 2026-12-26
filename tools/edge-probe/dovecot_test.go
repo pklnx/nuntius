@@ -157,7 +157,7 @@ func startDovecot(t *testing.T, ipc string, suffix ...string) *dovecotProbe {
 	return startDovecotWith(t, ipc, raw, adapterConfig, "2526")
 }
 
-// startDovecotWith runs the nuntius-dovecot image as its own user 1000 with
+// startDovecotWith runs the nuntius-dovecot image as its own user 61143 with
 // the given supplementary groups (the dedicated auth group 2526 against the
 // real service), Lua script and configuration.
 func startDovecotWith(t *testing.T, ipc string, lua []byte, config string, groups ...string) *dovecotProbe {
@@ -175,11 +175,11 @@ func startDovecotWith(t *testing.T, ipc string, lua []byte, config string, group
 	probe := build(t, ".")
 	p := &dovecotProbe{t: t, name: fmt.Sprintf("nuntius-edge-dovecot-%d-%d", os.Getpid(), time.Now().UnixNano())}
 	args := []string{"run", "-d", "--pull", "never", "--name", p.name, "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
-		"--memory", "128m", "--pids-limit", "64", "--user", "1000:1000"}
+		"--memory", "128m", "--pids-limit", "64", "--user", "61143:61143"}
 	for _, g := range groups {
 		args = append(args, "--group-add", g)
 	}
-	must(t, append(args, "--tmpfs", "/run/dovecot:uid=1000,gid=1000,mode=0700,size=16m", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "--tmpfs", "/srv/vmail:rw,noexec,nosuid,size=1m,uid=1000,gid=1000,mode=0700",
+	must(t, append(args, "--tmpfs", "/run/dovecot:uid=61143,gid=61143,mode=0700,size=16m", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "--tmpfs", "/srv/vmail:rw,noexec,nosuid,size=1m,uid=61143,gid=61143,mode=0700",
 		"-v", dir+":/fixture:ro", "-v", probe+":/probe:ro", "-v", ipc+":/run/nuntius-edge-auth:ro", "--entrypoint", "dovecot", image, "-F", "-c", "/fixture/dovecot.conf")...)
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -225,7 +225,7 @@ func waitLog(t *testing.T, name, want string) {
 // requires the exit code (0 ok, 77 refused, 75 temporary failure).
 func (p *dovecotProbe) auth(kind, protocol, user, password string, code int, extra ...string) string {
 	p.t.Helper()
-	args := []string{"exec", "-u", "1000:1000", p.name, "doveadm", "auth", kind, "-x", "service=" + protocol}
+	args := []string{"exec", "-u", "61143:61143", p.name, "doveadm", "auth", kind, "-x", "service=" + protocol}
 	for _, e := range extra {
 		args = append(args, "-x", e)
 	}

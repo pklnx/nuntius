@@ -52,7 +52,7 @@ COPY --chmod=u=rwX,go=rX LICENSE NOTICE /usr/share/doc/nuntius/
 # nuntius-kek and control-gate-pki start that way and serve can create the
 # KEK and the gate bundle there at its first start.
 COPY --from=build --chown=65532:65532 --chmod=0700 /out/lib /var/lib/nuntius
-COPY --from=build --chown=65532:1000 --chmod=0750 /out/dovecot /var/lib/nuntius
+COPY --from=build --chown=65532:61143 --chmod=0750 /out/dovecot /var/lib/nuntius
 # nuntius-edge's mount points (edge-service.md, "Compose service"): a fresh
 # named volume takes these owners and modes, which the edge service checks
 # before it binds. The replica 65532 0700 (the agent writes it); the auth

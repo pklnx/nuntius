@@ -71,7 +71,7 @@ gate_init() {
   primitive_mount="${project}_agent-primitive-test:/var/lib/nuntius/gate"
   [ "$phase" != readonly ] || primitive_mount+=":ro"
   timeout 30 docker run --rm --pull never --network none --cap-drop ALL \
-   --security-opt no-new-privileges:true --user 65532:1000 --read-only \
+   --security-opt no-new-privileges:true --user 65532:61143 --read-only \
    --entrypoint /gate-probe -v "$gate_tmp/gate-probe:/gate-probe:ro" \
    -v "$primitive_mount" "$(jq -r '.services.nuntius.image' <<<"$config")" \
    -mode primitives -state /var/lib/nuntius/gate -phase "$phase" || return 1
@@ -79,7 +79,7 @@ gate_init() {
 
  docker create --name "${project}-gate-state-init" --pull never --network none --cap-drop ALL --user 65532:65532 --read-only -v "${project}_gate-test-state:/var/lib/nuntius/gate" "$(jq -r '.services.nuntius.image' <<<"$config")" healthcheck >/dev/null || return 1
  docker rm "${project}-gate-state-init" >/dev/null
- helper --network none --user 65532:1000 --entrypoint sh -v "${project}_gate-test-state:/state" "$helper_image" -c 'chgrp 1000 /state;chmod 0750 /state' || return 1
+ helper --network none --user 65532:61143 --entrypoint sh -v "${project}_gate-test-state:/state" "$helper_image" -c 'chgrp 61143 /state;chmod 0750 /state' || return 1
  for s in store-gate edge-gate; do
   c=$(container "$s")
   output=$(docker exec "$c" /usr/local/bin/nuntius healthcheck 2>&1) || return 1
@@ -90,10 +90,10 @@ gate_init() {
   pass "material precondition: $s healthy, waiting WARN, no applied generation"
  done
  addr=$(jq -r '.services["store-gate"].networks.mesh.ipv4_address' <<<"$config")
- timeout 60 docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges:true --user 65532:1000 --read-only --entrypoint /gate-probe -v "$gate_tmp/gate-probe:/gate-probe:ro" -v "${project}_gate-test-state:/state" "$helper_image" -mode init -address "$addr" || return 1
+ timeout 60 docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges:true --user 65532:61143 --read-only --entrypoint /gate-probe -v "$gate_tmp/gate-probe:/gate-probe:ro" -v "${project}_gate-test-state:/state" "$helper_image" -mode init -address "$addr" || return 1
  # Share only the native client's synthetic identity/CA variants with its
- # gid1000; other test identities, bundles and signing material stay0600.
- helper --network none --user 65532:1000 --entrypoint sh -v "${project}_gate-test-state:/state" "$helper_image" -c 'chmod 0640 /state/good.pem /state/good.key /state/ca-A.pem /state/ca-B.pem /state/ca-C.pem /state/ca-D.pem' || return 1
+ # gid 61143; other test identities, bundles and signing material stay0600.
+ helper --network none --user 65532:61143 --entrypoint sh -v "${project}_gate-test-state:/state" "$helper_image" -c 'chmod 0640 /state/good.pem /state/good.key /state/ca-A.pem /state/ca-B.pem /state/ca-C.pem /state/ca-D.pem' || return 1
  gate_publish 1 || return 1
  for s in store-gate edge-gate control-gate; do gate_log_wait "$(container "$s")" 'applied generation 1' || return 1; gate_status "${s%-gate}" applied || return 1; done
 }
@@ -297,27 +297,27 @@ gate_crl() {
  image=$(jq -r '.services["edge-dovecot"].image' <<<"$config")
  edge=$(jq -r '.services["edge-gate"].networks["edge-private"].ipv4_address' <<<"$config")
  addr="${edge%.*}.90";name="${project}-crl-probe"
- docker create --name "${project}-gate-crl-init" --pull never --network none --cap-drop ALL --user 1000:1000 -v "${project}_gate-crl-probe:/var/lib/dovecot" "$image" >/dev/null
+ docker create --name "${project}-gate-crl-init" --pull never --network none --cap-drop ALL --user 61143:61143 -v "${project}_gate-crl-probe:/var/lib/dovecot" "$image" >/dev/null
  docker rm -v "${project}-gate-crl-init" >/dev/null
- helper --network none --user 1000:1000 --entrypoint sh -v "${project}_gate-test-state:/state:ro" -v "${project}_gate-crl-probe:/probe" \
+ helper --network none --user 61143:61143 --entrypoint sh -v "${project}_gate-test-state:/state:ro" -v "${project}_gate-crl-probe:/probe" \
   -v "$PWD/scripts/testdata/gate/crl-probe:/templates:ro" "$helper_image" -c '
    set -e
    cp /state/good.pem /state/good.key /probe/
    sed "s/@LISTEN@/$1/g" /templates/dovecot.conf >/probe/dovecot.conf
    sed "s/@EDGE@/$2/g" /templates/passdb.lua >/probe/passdb.lua
    chmod 0700 /probe;chmod 0400 /probe/good.pem /probe/good.key /probe/dovecot.conf /probe/passdb.lua' _ "$addr" "$edge" || { fail 'test 21: fixture config';return; }
- settings=$(timeout 30 docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges:true --user 1000:1000 --read-only --tmpfs /tmp:rw,noexec,nosuid,size=8m,mode=1777 --entrypoint doveconf "$image" -d)
+ settings=$(timeout 30 docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges:true --user 61143:61143 --read-only --tmpfs /tmp:rw,noexec,nosuid,size=8m,mode=1777 --entrypoint doveconf "$image" -d)
  echo 'Dovecot defaults (client TLS and server CRL are distinct):'
  grep -E '^ssl_(client|server_require_crl)' <<<"$settings"
  if grep -Ei '^ssl_client_.*crl' <<<"$settings"; then fail 'test 21: new client CRL setting requires review and activation';fi
  echo 'client CRL enforcement setting: absent; ssl_client_require_valid_cert=yes validates certificate/name, ssl_server_require_crl is server-side'
  : > "$gate_tmp/crl-observed.tsv"
  for case_name in A B C D; do
-  helper --network none --user 1000:1000 --entrypoint sh -v "${project}_gate-test-state:/state:ro" -v "${project}_gate-crl-probe:/probe" -v "$PWD/scripts/gate-crl-fixture.sh:/gate-crl-fixture.sh:ro" "$helper_image" \
+  helper --network none --user 61143:61143 --entrypoint sh -v "${project}_gate-test-state:/state:ro" -v "${project}_gate-crl-probe:/probe" -v "$PWD/scripts/gate-crl-fixture.sh:/gate-crl-fixture.sh:ro" "$helper_image" \
    -c '. /gate-crl-fixture.sh; gate_crl_publish "/state/ca-$1.pem" /probe' _ "$case_name" || { fail "test 21: case $case_name CA/CRL publication or verification";return; }
   docker run -d --name "$name" --pull never --network "${project}_edge-private" --ip "$addr" \
-   --cap-drop ALL --cap-add SYS_CHROOT --security-opt no-new-privileges:true --user 1000:1000 \
-   --read-only --tmpfs /run/dovecot:uid=1000,gid=1000,mode=0700,size=16m --tmpfs /tmp:uid=1000,gid=1000,mode=0700,size=16m --tmpfs /srv/vmail:uid=1000,gid=1000,mode=0700,size=1m \
+   --cap-drop ALL --cap-add SYS_CHROOT --security-opt no-new-privileges:true --user 61143:61143 \
+   --read-only --tmpfs /run/dovecot:uid=61143,gid=61143,mode=0700,size=16m --tmpfs /tmp:uid=61143,gid=61143,mode=0700,size=16m --tmpfs /srv/vmail:uid=61143,gid=61143,mode=0700,size=1m \
    -v "${project}_gate-crl-probe:/probe:ro" --entrypoint dovecot "$image" -F -c /probe/dovecot.conf >/dev/null
   if ! gate_log_wait "$name" 'starting up'; then docker logs "$name";fail "test 21: case $case_name Dovecot start";docker rm -f "$name" >/dev/null;continue;fi
   before=$(docker logs "$(container store-dovecot)" 2>&1 | wc -l)

@@ -30,7 +30,7 @@ const (
 	// mapGroup is Postfix's supplementary group for the map and SASL sockets.
 	mapGroup = 2525
 	// authGroup is the dedicated auth-socket group, shared only by the edge
-	// Dovecot and nuntius-edge (not 1000, which owns Dovecot's key files).
+	// Dovecot and nuntius-edge (not 61143, which owns Dovecot's key files).
 	authGroup = 2526
 )
 

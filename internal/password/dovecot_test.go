@@ -35,7 +35,7 @@ func TestDovecotInterop(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), testwait.Limit(t))
 		defer cancel()
-		cmdArgs := []string{"run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "128m", "--pids-limit", "32", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "--user", "1000:1000", "--entrypoint", "doveadm", image, "-O", "pw"}
+		cmdArgs := []string{"run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "128m", "--pids-limit", "32", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "--user", "61143:61143", "--entrypoint", "doveadm", image, "-O", "pw"}
 		out, err := exec.CommandContext(ctx, "docker", append(cmdArgs, args...)...).CombinedOutput()
 		if ctx.Err() != nil {
 			t.Fatal("bounded Dovecot invocation timed out")

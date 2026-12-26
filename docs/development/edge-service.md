@@ -265,7 +265,8 @@ Measured once each with 300 and 700 connections from one address: without the li
   drops answers that it did not ask for. Measured: 12 such packets closed port 25 to that
   address for 60 s; 993 takes 250. Without the file this is not possible against one chosen
   client. In the same way 65,535 forged addresses a minute fill a list, and then further
-  clients have no limit. There is no small way out in nft: a rule that counts only answered
+  clients have no limit. The operator's way out switches off only the limit; the containers
+  still may only answer. There is no smaller one in nft: a rule that counts only answered
   connections counted nothing (Linux 7.2: 6 of 6 opened with a limit of 2), and a shorter
   time for unanswered ones only means more packets.
 - Two addresses, or two /64 of a larger IPv6 network, can fill all 10 password
@@ -587,7 +588,7 @@ tini, the listen address in `NUNTIUS_DOVECOT_LISTEN` (`listen =
 $ENV:NUNTIUS_DOVECOT_LISTEN` with `import_environment`, so a reload keeps
 it), tmpfs `/run/dovecot` (0:0 0755, `nosuid,nodev,noexec`, 32 MiB, about
 2.2 MB per configuration generation) and `/tmp` (8 MiB), the volume
-`edge-lmtp-temp` (1000:1000 0700, on disk) for the LMTP proxy's temporary files, `edge-vmail` and
+`edge-lmtp-temp` (61143:61143 0700, on disk) for the LMTP proxy's temporary files, `edge-vmail` and
 `edge-auth-http` read-only, the agent's `edge-dovecot` read-only, the tmpfs volume `edge-dovecot-api` for the agent's
 doveadm socket (0:2528 0750, `nosuid,nodev,noexec`, pklnx/nuntius#44), and the two
 `configs:` (`dovecot.conf`, `nuntius.lua`) only. The health probe drops to nobody (`setpriv
@@ -597,10 +598,10 @@ the container (measured 0); another runtime would need it.
 
 | Process | uid:gid [groups] | Capabilities |
 |---|---|---|
-| tini, `dovecot` (master), `config` | 0:0 [0]; `config` [0 1000] (`extra_groups = vmail`, it reads the agent's `nuntius.conf`) | CHOWN KILL SETGID SETUID SYS_CHROOT |
+| tini, `dovecot` (master), `config` | 0:0 [0]; `config` [0 61143] (`extra_groups = vmail`, it reads the agent's `nuntius.conf`) | CHOWN KILL SETGID SETUID SYS_CHROOT |
 | `doveadm-server` (only while a doveadm request runs) | 0:0 [0] | the same |
-| `auth-worker` | 1000:1000 [1000 2526] | none |
-| `auth`, `anvil`, `log`, `stats`, `dns-client`, `lmtp` (proxy only) | 1000:1000 [1000] | none |
+| `auth-worker` | 61143:61143 [61143 2526] | none |
+| `auth`, `anvil`, `log`, `stats`, `dns-client`, `lmtp` (proxy only) | 61143:61143 [61143] | none |
 | `imap-login`, `pop3-login` | 2527:2527 [2527] (`dovenull`), chrooted to `/run/dovecot/login` | none |
 
 The image adds the groups `nuntius-edge-auth` (2526) and
@@ -637,7 +638,7 @@ permitted`), and anvil then panics (measured with `restart_request_count
 **Anvil runs as vmail**, not root: login processes can write anvil's
 session list (`who`) with forged `CONNECT` lines, and anvil kills the
 named pid on a kick without checking it. As vmail that reaches only uid
-1000 processes, never the master.
+61143 processes, never the master.
 
 **Start check** (`images/dovecot/nuntius-dovecot-start`). First it makes the
 start token S (`NUNTIUS_START`, 16 random bytes, never the environment's; a
@@ -668,9 +669,9 @@ and `privileged` are refused; `/dev` holds only Docker's default device
 nodes, so `--device` is refused); pid 1 other than tini or
 a parent other than pid 1, so a pid namespace not the container's own,
 where KILL would reach other processes (`pid-namespace`);
-`edge-vmail` not 1000:1000 without group or
+`edge-vmail` not 61143:61143 without group or
 other write, or not empty for vmail (`vmail`); `/var/lib/nuntius-lmtp-temp`
-not mounted, in memory, read-only or not 1000:1000 0700 (`mounts`; a file left
+not mounted, in memory, read-only or not 61143:61143 0700 (`mounts`; a file left
 in it is fine, because it must not stop the edge); the auth directory not
 65532:2526 0750 (`auth-socket`); with the agent directory
 `/var/lib/nuntius/edge-dovecot` present for the config identity (groups 0
@@ -704,7 +705,7 @@ nuntius-edge-auth }` there gave the login processes group 2526 after
 closed edge template (`internal/dovecotset`: the `ssl_client_*` files,
 `doveadm_api_key`, `login_greeting`, global keys only) is therefore a
 security boundary. At runtime that boundary is the typed writer of
-pklnx/nuntius#44 together with the agent directory's ownership (65532:1000
+pklnx/nuntius#44 together with the agent directory's ownership (65532:61143
 0750, writable only by the agent): a reload takes whatever the file holds
 then. Start check 6 is only the start-time copy of the boundary. It
 refuses any line but comments and the template's keys (a block, an
@@ -716,13 +717,14 @@ after a reload.
 **Upgrade.** Image and template must match. A new template with an old
 image exits 127 (no `nuntius-dovecot-start`) and fails closed; an old
 template with a new image runs the old rootless mode, with the exposure
-above. `edge-vmail` from 0.1.0 or later (1000:1000, 0700 or 0750) needs no
-step.
+above. Volumes of a test
+version before 0.2.0 belong to 1000 instead of 61143 (`vmail`, `internal/vmail`)
+and are refused ([the agent](../operations/agent.md#volumes-that-belong-to-1000)).
 
 **Diagnostics.** `docker compose exec edge-dovecot` is root with the five
 capabilities, but without `DAC_OVERRIDE` it cannot open vmail's 0600
 sockets: run `doveadm auth`, `who` and similar as vmail (`docker compose
-exec -u 1000:1000 edge-dovecot doveadm ...`; each run as vmail parses the
+exec -u 61143:61143 edge-dovecot doveadm ...`; each run as vmail parses the
 configuration into the 8 MiB `/tmp`, so a few at a time), and `doveadm
 reload` or `kick` as root.
 
@@ -741,7 +743,7 @@ pklnx/nuntius#69. The login processes can write anvil's `who` (forged or
 dropped sessions), so pklnx/nuntius#44's agent treats `who` as untrusted,
 and kick type A is self-reported: a compromised login process can answer
 a kick as done without closing the session. A forged pid lets a kick
-signal any uid 1000 process, anvil itself included; the master restarts
+signal any uid 61143 process, anvil itself included; the master restarts
 it, but a restarted anvil has an empty `who` and sessions open across it
 can no longer be kicked until they end. So a kick is best effort. The forced
 close does not depend on login processes: doveadm `stop` ends the container,
@@ -760,7 +762,7 @@ edge-private (recipient enumeration, unfiltered delivery). Lateral paths stay fr
 vmail processes: `login/stats-writer` (stats), `login/dns-client`
 (dns-client) and `login/login` (the auth process, which takes the login
 processes' authentication requests); a defect in one of them gives uid
-1000, and as its owner the auth process could query `auth-userdb` with
+61143, and as its owner the auth process could query `auth-userdb` with
 `PASS`. `TestEdgeDovecotPrivileges` pins both: a forged
 `CONNECT` with the master's pid gets `kill(<pid>) failed: Operation not
 permitted` and changes nothing, one with anvil's pid restarts anvil.

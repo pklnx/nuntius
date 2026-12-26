@@ -787,7 +787,7 @@ func TestApplyDoneAfterMarker(t *testing.T) {
 
 func TestUsersLineWithoutHome(t *testing.T) {
 	got := string(userLine(nil, desiredstate.User{ID: 7, Address: "a@example.test", Quota: 1024}))
-	if got != "a@example.test::1000:1000::::userdb_quota_storage_size=1024\n" {
+	if got != "a@example.test::61143:61143::::userdb_quota_storage_size=1024\n" {
 		t.Fatalf("users line %q", got)
 	}
 }

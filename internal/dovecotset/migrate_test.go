@@ -36,7 +36,7 @@ func TestMigrateFlatVolumes(t *testing.T) {
 			writeFlat(t, root, "nuntius.conf", old)
 			kept := []string{}
 			if r == Store {
-				writeFlat(t, root, "users", []byte("a@example.test::1000:1000::::userdb_quota_storage_size=1\n"))
+				writeFlat(t, root, "users", []byte("a@example.test::61143:61143::::userdb_quota_storage_size=1\n"))
 				writeFlat(t, root, "master", []byte("m:{ARGON2ID}x\n"))
 				kept = []string{"master", "users"}
 			}

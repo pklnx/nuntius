@@ -121,9 +121,9 @@ func TestPostfixIntegration(t *testing.T) {
 	}
 	seed(nuntius, "65532:2526", auth, "/var/lib/nuntius/kek", "-mode", "init-ipc", "-dir-mode", "0750")
 	seed(nuntius, "65532:2525", maps, "/var/lib/nuntius/kek", "-mode", "init-ipc", "-dir-mode", "0750")
-	// The SASL socket parent takes Dovecot's owner 1000 from the image's
-	// /srv/vmail and becomes 1000:2525 0750.
-	seed(dovecot, "1000:2525", sasl, "/srv/vmail", "-mode", "init-ipc", "-dir-mode", "0750")
+	// The SASL socket parent takes Dovecot's owner 61143 from the image's
+	// /srv/vmail and becomes 61143:2525 0750.
+	seed(dovecot, "61143:2525", sasl, "/srv/vmail", "-mode", "init-ipc", "-dir-mode", "0750")
 	seed(nuntius, "65532:65532", status, "/var/lib/nuntius/kek", "-mode", "init-ipc", "-dir-mode", "0700")
 	seed(nuntius, "65532:65532", replica, "/var/lib/nuntius/kek", "-mode", "init-ipc", "-dir-mode", "0700")
 	publish := func(generation string, extra ...string) {
@@ -154,8 +154,8 @@ func TestPostfixIntegration(t *testing.T) {
 	}
 	edgeCheck("health", "waiting", "0")
 	edgeCheck("status", "waiting", "0")
-	start(doveName, "--memory", "128m", "--pids-limit", "64", "--cap-add", "SYS_CHROOT", "--user", "1000:1000", "--group-add", "2525", "--group-add", "2526",
-		"--tmpfs", "/run/dovecot:uid=1000,gid=1000,mode=0700,size=16m", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "--tmpfs", "/srv/vmail:rw,noexec,nosuid,size=1m,uid=1000,gid=1000,mode=0700",
+	start(doveName, "--memory", "128m", "--pids-limit", "64", "--cap-add", "SYS_CHROOT", "--user", "61143:61143", "--group-add", "2525", "--group-add", "2526",
+		"--tmpfs", "/run/dovecot:uid=61143,gid=61143,mode=0700,size=16m", "--tmpfs", "/tmp:rw,noexec,nosuid,size=8m,mode=1777", "--tmpfs", "/srv/vmail:rw,noexec,nosuid,size=1m,uid=61143,gid=61143,mode=0700",
 		"-v", probe+":/probe:ro", "-v", fixture+":/fixture-probe:ro", "-v", dir+":/fixture:ro", "-v", dir+"/group:/etc/group:ro", "-v", auth+":/run/nuntius-edge-auth:ro", "-v", sasl+":/run/nuntius-sasl",
 		"--entrypoint", "dovecot", dovecot, "-F", "-c", "/fixture/dovecot.conf")
 	start(postName, "--memory", "128m", "--pids-limit", "128", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "SETUID", "--cap-add", "SETGID",

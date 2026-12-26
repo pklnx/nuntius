@@ -292,6 +292,89 @@ container is recreated. **If you are not sure, or a command fails, keep every vo
   keeps those of a removed server and does not give them out again. An edge would refuse
   the new ID, because its replica volume keeps the old one.
 
+## Accounts of the host
+
+The containers run under fixed user numbers. A person or program on the host whose
+account has the same number can read what that container can read: mail, keys or the
+database. It can also change what the container can write, and stop its processes. So give
+no account of the host, also none from a directory such as LDAP, one of these numbers:
+
+| Number | Container | What it could reach |
+|---|---|---|
+| 61143 | `store-dovecot`, `edge-dovecot` | all mail, the mail key, the edge's key for the stores |
+| 65532 | the agent, control, the gates, `nuntius-edge` | keys, the database password |
+| 999 | `postgres`, `valkey` | the database: addresses and password hashes |
+| 10025, 2527 | `edge-postfix`, the login processes of `edge-dovecot` | mail that waits, passwords while people log in |
+| 10053, 10055, 10060, 11211, 11333, 1000 | the resolvers and the roles filter and groupware | no mail before 0.3.0 |
+| 65534 | the address check and the health check of `edge-dovecot`, each for a moment | no mail and no keys; three internal sockets of edge Dovecot and its `/tmp` |
+
+Debian gives 61143 and 65532 to no person and, so far, to no package. **999 is different**: it
+is often the first system account that a package creates on the host, and 1000 is
+usually the first person. 65534 is `nobody`, which every Debian has. This command shows the
+accounts with the other numbers; it should print nothing, or only 1000, which is harmless until
+0.3.0 sends mail through the virus scanner:
+
+```sh
+getent passwd 61143 65532 999 10025 2527 10053 10055 10060 11211 11333 1000
+```
+
+If 999 belongs to a program on the host, run nothing under that account that you would not
+trust with the database, or keep Nuntius on a server of its own. The numbers 999 and 1000 come
+from the official images of PostgreSQL, Valkey and ClamAV.
+
+## Volumes that belong to 1000
+
+Since 0.2.0 the mail volumes belong to the number 61143. Nuntius refuses volumes that belong to
+1000 and changes nothing in them. The log says `this volume is from a test version before 0.2.0,
+or a restore has lost its owner`, and these containers stop at every start:
+
+- `agent`, so no configuration is written;
+- `store-dovecot`, so nobody can read mail, and new mail waits on the edge;
+- `edge-dovecot`, so nobody can log in.
+
+No mail is lost by that. **Delete nothing before you know which of the two it is:**
+
+- **0.2.0 or later has already run with these volumes,** and somebody has copied them or
+  restored them from a backup. The mail is good, only its owner is wrong: 1000 is usually the
+  first person on the host, who made the copy. [Set the owners again](#set-the-owners-again).
+- **Only a test version before 0.2.0 has run with them.**
+  [Start with new volumes](#start-with-new-volumes).
+
+### Set the owners again
+
+It is best to restore the backup once more, as root and with its owners: `sudo tar
+--numeric-owner -xpf …`. That also repairs the other volumes of the same copy, which have other
+owners (database, queue, keys).
+
+If the backup itself has lost the owners, set those of the mail volumes on every server that has
+them. The access rights must still be those of the original. An error for a volume that the
+server does not have is harmless.
+
+```sh
+docker compose stop
+for v in store-mail store-index edge-vmail edge-lmtp-temp; do
+  sudo chown -R 61143:61143 "$(docker volume inspect -f '{{.Mountpoint}}' "nuntius_$v")"
+done
+for v in store-dovecot edge-dovecot; do
+  sudo chown -R 65532:61143 "$(docker volume inspect -f '{{.Mountpoint}}' "nuntius_$v")"
+done
+docker compose up -d --no-build
+```
+
+### Start with new volumes
+
+There is no way to take the volumes of such a test version along.
+
+1. **Do you need the mail? Copy it with a mail program first.** The old volumes are unchanged,
+   and the old version still runs with them: go back to its files and images. If Docker Compose
+   asks whether to make `store-dovecot-api` again, say yes: it holds no mail. If the update has
+   changed the database (`./nuntius migrate` has printed `applied`), the old version also needs
+   the database from before.
+2. On every server: `docker compose down --volumes`. **This deletes everything:** all
+   mail, the mail queue, the database with all domains, mailboxes and passwords, and
+   all keys.
+3. Begin at step 1 of "Enrol a server".
+
 ## Restart, full disk, missing control
 
 Mail does not wait for the agent. While it is stopped, cannot write or does not reach

@@ -186,7 +186,7 @@ func TestDovecotLoginFlood(t *testing.T) {
 		}
 	})
 	var answered atomic.Int32
-	logins := exec.Command("docker", "exec", "-u", "1000:1000", p.name, "/probe", "-mode", "sasl-flood", "-count", strconv.Itoa(flood), "-protocol", "imap", // #nosec G204 -- fixed fixture arguments
+	logins := exec.Command("docker", "exec", "-u", "61143:61143", p.name, "/probe", "-mode", "sasl-flood", "-count", strconv.Itoa(flood), "-protocol", "imap", // #nosec G204 -- fixed fixture arguments
 		"-phase", "tempfail", "-rip", "10.79.0", "-user", "flood@example.test", "-password-b64", base64.StdEncoding.EncodeToString([]byte("flood-password")))
 	logins.Stderr = os.Stderr
 	pipe, err := logins.StdoutPipe()

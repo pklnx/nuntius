@@ -25,14 +25,15 @@ core commit `0cbb641`):
 - no Lua module path: `deploy/edge/dovecot/nuntius.lua` loads rxi/json.lua and
   the adapter below from their fixed image paths, as the provider fixture
   does;
-- the same uid and gid 1000 (`vmail`) and `VOLUME /srv/vmail`, and
-  `/var/lib/dovecot` owned by 1000, so existing `store-mail`, `store-index`
-  and `edge-vmail` volumes keep working unchanged;
+- uid and gid 61143 (`vmail`, `internal/vmail`; 1000 before 0.2.0) with
+  `VOLUME /srv/vmail` and `/var/lib/dovecot` owned by it. A volume of a test
+  version with 1000 is refused at the start ([the
+  agent](../operations/agent.md#volumes-that-belong-to-1000));
   pklnx/nuntius#49 adds the user `dovenull` (2527) and the groups
   `nuntius-edge-auth` (2526) and `nuntius-dovecot-api` (2528), and
-  `/run/dovecot` is 1000:1000 0755 (with 0700 a root master would repair
+  `/run/dovecot` is 61143:61143 0755 (with 0700 a root master would repair
   it at start);
-- store Dovecot runs every process as uid 1000 (a rootless master cannot
+- store Dovecot runs every process as uid 61143 (a rootless master cannot
   give login processes another uid, drop a group for them or chroot them);
   edge Dovecot separates them with a root master and the start check
   `nuntius-dovecot-start edge` (pklnx/nuntius#49); the same script starts the
@@ -112,7 +113,7 @@ also exercised by the isolated native fixture.
 
 ## Runtime and tests
 
-The entrypoint is `tini -- dovecot -F`, uid/gid1000, with pre-owned mail, index
+The entrypoint is `tini -- dovecot -F`, uid/gid 61143, with pre-owned mail, index
 and run directories; edge Dovecot replaces the command with
 `nuntius-dovecot-start edge` and runs as 0:0 (pklnx/nuntius#49). There is no runtime chown, setuid helper, file capability,
 wrapper supervisor or generic active config. Root-owned loader configuration

@@ -749,9 +749,9 @@ edge_dovecot_audit() {
 	bad=$(awk '
 		$1 == 0 && $4 == "setpriv" && $5 == "/usr/bin/setpriv" && $6 == "--reuid=65534" && $7 == "--regid=65534" && $8 == "--clear-groups" { next }
 		$1 == 0 && $4 != "tini" && $4 != "dovecot" && $4 != "config" { print "root " $4 }
-		$4 == "anvil" && $1 != 1000 { print "anvil uid " $1 }
+		$4 == "anvil" && $1 != 61143 { print "anvil uid " $1 }
 		$4 ~ /-login$/ && ($1 != 2527 || $2 != 2527 || $3 != "2527") { print $4 " " $1 ":" $2 "[" $3 "]" }
-		("," $3 ",") ~ /,2526,/ && !($4 == "auth" && $1 == 1000 && $0 ~ /dovecot\/auth(-worker| -w)/) { print $4 " " $1 " has 2526" }
+		("," $3 ",") ~ /,2526,/ && !($4 == "auth" && $1 == 61143 && $0 ~ /dovecot\/auth(-worker| -w)/) { print $4 " " $1 " has 2526" }
 		$4 ~ /-login$/ { l++ }
 		$4 == "anvil" { a++ }
 		END { if (l < 1) print "no login process"; if (a != 1) print a + 0 " anvil" }
@@ -760,7 +760,7 @@ edge_dovecot_audit() {
 		fail "test 10: edge-dovecot process audit: $bad (processes: $(tr '\n' ';' <<<"$procs"))"
 		ok=1
 	fi
-	[ "$ok" = 0 ] && pass "test 10: edge-dovecot: read-only, tini and nuntius-dovecot-start edge, probe as nobody; root only tini, dovecot, config; anvil 1000; logins 2527 without 2526; 2526 only on the auth worker"
+	[ "$ok" = 0 ] && pass "test 10: edge-dovecot: read-only, tini and nuntius-dovecot-start edge, probe as nobody; root only tini, dovecot, config; anvil 61143; logins 2527 without 2526; 2526 only on the auth worker"
 	return "$ok"
 }
 
@@ -861,7 +861,7 @@ if [ -n "$c" ]; then
 	[ "$got" = '[["/usr/bin/tini","--"],["/usr/local/bin/nuntius-dovecot-start","store"]]' ] &&
 		pass "test 10: store-dovecot runs nuntius-dovecot-start store" || fail "test 10: store-dovecot runs $got, want nuntius-dovecot-start store after tini"
 fi
-for want in 'edge 0:2528 reload who "proxy kick" "process status" stop' 'store 1000:1000 reload'; do
+for want in 'edge 0:2528 reload who "proxy kick" "process status" stop' 'store 61143:61143 reload'; do
 	read -r r owner allowed <<<"$want"
 	mounted=""
 	for s in "${expected_services[@]}" "${oneshot_services[@]}"; do
@@ -946,7 +946,7 @@ fi
 # appending load users after seeding mail can race the first load login.
 # full@ has a quota of 1 MiB; the master's password is made here (test 25).
 store_master=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-helper --network none --user 65532:1000 -e STORE_MASTER="$store_master" --entrypoint sh -v "${project}_store-dovecot:/d" "$(docker inspect -f '{{.Image}}' "$(container store-dovecot)")" \
+helper --network none --user 65532:61143 -e STORE_MASTER="$store_master" --entrypoint sh -v "${project}_store-dovecot:/d" "$(docker inspect -f '{{.Image}}' "$(container store-dovecot)")" \
 	-c 'set -e
 	cd /d
 	openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out private.pem
@@ -954,9 +954,9 @@ helper --network none --user 65532:1000 -e STORE_MASTER="$store_master" --entryp
 	{
 	  echo "probe@example.org:{PLAIN}compose-test::::::"
 	  i=0
-	  echo "full@example.org::1000:1000::::userdb_quota_storage_size=1048576"
-	  echo "index@example.org::1000:1000::::userdb_quota_storage_size=0"
-	  echo "packed@example.org::1000:1000::::userdb_quota_storage_size=0"
+	  echo "full@example.org::61143:61143::::userdb_quota_storage_size=1048576"
+	  echo "index@example.org::61143:61143::::userdb_quota_storage_size=0"
+	  echo "packed@example.org::61143:61143::::userdb_quota_storage_size=0"
 	  while [ "$i" -lt 220 ]; do
 	    printf "load%s@example.org:{PLAIN}compose-test::::/srv/vmail/example.org/probe::\n" "$i"
 	    i=$((i+1))
@@ -976,19 +976,19 @@ if [[ $lmtp == *"250 2.0.0 <probe@example.org>"*"Saved"* ]]; then
 else
 	fail "test 11: LMTP to store-dovecot did not save the message: $(tr '\n' ' ' <<<"$lmtp" | cut -c1-400)"
 fi
-# The mail volumes belong to the Dovecot user (1000).
-files=$(helper --network none --user 1000:1000 --entrypoint sh -v "${project}_store-mail:/m:ro" "$helper_image" \
+# The mail volumes belong to the Dovecot user (61143).
+files=$(helper --network none --user 61143:61143 --entrypoint sh -v "${project}_store-mail:/m:ro" "$helper_image" \
 	-c 'find /m -path "*/Maildir/new/*" -type f' 2>&1 || true)
 if [[ $files == /m/example.org/probe/Maildir/new/* ]]; then
 	files=${files%%$'\n'*}
 	pass "test 11: the message is in the named volume store-mail: ${files#/m/}"
-	plain=$(helper --network none --user 1000:1000 --entrypoint sh -v "${project}_store-mail:/m:ro" "$helper_image" \
+	plain=$(helper --network none --user 61143:61143 --entrypoint sh -v "${project}_store-mail:/m:ro" "$helper_image" \
 		-c 'grep -rlF "test 11 plain text" /m; grep -qF CRYPTED "$1" || echo "no mail_crypt header"' _ "$files" 2>&1 || true)
 	[ -z "$plain" ] && pass "test 11: it is stored encrypted" || fail "test 11: not stored encrypted: $plain"
 else
 	fail "test 11: no message in the named volume store-mail (found: [$files])"
 fi
-edge_files=$(helper --network none --user 1000:1000 --entrypoint sh -v "${project}_edge-vmail:/v:ro" "$helper_image" \
+edge_files=$(helper --network none --user 61143:61143 --entrypoint sh -v "${project}_edge-vmail:/v:ro" "$helper_image" \
 	-c 'find /v -mindepth 1' 2>&1 || true)
 if [ -z "$edge_files" ]; then
 	pass "test 11: edge-vmail is empty"
