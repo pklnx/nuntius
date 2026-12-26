@@ -65,6 +65,13 @@ func TestUserIndexRevoked(t *testing.T) {
 			p.Aliases, p.AliasDomains, p.SendAs = p.Aliases[:1], []AliasDomain{}, []SendAs{}
 			p.Groups[0].Name = "group-new"
 		}, nil},
+		{"everything for sending", func(p *Payload) {
+			p.Domains[0].Sending, p.AliasDomains[0].Sending = true, true
+			p.MailboxLimits, p.SendingLimits = []MailboxLimit{{1, ptr(1), nil}, {2, nil, ptr(1)}}, SendingLimits{1, 2, 3}
+			p.ExternalTargets, p.MailName, p.BanExempt = []ExternalTarget{{1, "b@outside.test"}}, "mail.example.test", []string{"192.0.2.0/24"}
+			p.Filters = []Filter{{1, "mail-one.filter.nuntius.internal", nil, nil}}
+			p.Role.SRSKeys = []string{testKey(t)}
+		}, nil},
 		{"master credential", func(p *Payload) {
 			p.Role.MasterPassword = strings.Repeat("B", 42) + "A"
 		}, nil},

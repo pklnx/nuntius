@@ -11,7 +11,7 @@ import (
 // implementation. The production decoder must preserve the complete contract,
 // including escaped names, integer spelling and nullable pointer fields.
 func FuzzStrictJSONEquivalent(f *testing.F) {
-	fixture := newFixture(f)
+	fixture := sendingFixture(f)
 	payload, err := json.Marshal(fixture.p)
 	if err != nil {
 		f.Fatal(err)

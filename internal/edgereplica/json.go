@@ -30,7 +30,7 @@ func legacyStrictJSON(data []byte, dst any) error {
 
 var rawType = reflect.TypeFor[json.RawMessage]()
 
-// The two wire roots have a finite, nonrecursive schema. Build field lookups
+// The wire roots have a finite, nonrecursive schema. Build field lookups
 // once from those types, never from incoming JSON or caller-supplied types.
 // Readers only consult this immutable table; per-object presence stays local.
 var wireFields = func() map[reflect.Type]map[string]int {
@@ -61,6 +61,7 @@ var wireFields = func() map[reflect.Type]map[string]int {
 	}
 	visit(reflect.TypeFor[Envelope]())
 	visit(reflect.TypeFor[Payload]())
+	visit(reflect.TypeFor[v1Payload]())
 	return fields
 }()
 

@@ -321,7 +321,7 @@ func replicaRows(edgeGate string) edgereplica.Payload {
 	p := edgereplica.Payload{Groups: []edgereplica.Group{{ID: 1, Name: "customer"}}, Domains: []edgereplica.Domain{{ID: 1, GroupID: 1, Name: "example.test", Active: true}}, AliasDomains: []edgereplica.AliasDomain{},
 		Stores:  []edgereplica.Store{{ID: 1, ServerID: 1, GateName: "one.store.nuntius.internal", GateIPv4: &ip, EgressPort: &port, State: "active"}},
 		Aliases: []edgereplica.Alias{}, SendAs: []edgereplica.SendAs{},
-		Role: edgereplica.Role{EdgeGateIPv4: edgeGate, MasterUser: "nuntius-master", MasterPassword: base64.RawURLEncoding.EncodeToString(make([]byte, 32))}}
+		Role: edgereplica.Role{EdgeGateIPv4: edgeGate, MasterUser: "nuntius-master", MasterPassword: base64.RawURLEncoding.EncodeToString(make([]byte, 32))}}.WithoutSending()
 	for i, local := range []string{"a", "b", "c", "d"} {
 		p.Mailboxes = append(p.Mailboxes, edgereplica.Mailbox{ID: int64(i + 1), DomainID: 1, LocalPart: local, StoreID: 1, PasswordHash: testHash(0), IMAP: true, POP3: true, SMTP: true, State: "active"})
 	}
