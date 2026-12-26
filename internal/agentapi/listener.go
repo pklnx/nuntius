@@ -181,6 +181,9 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener, allowed []netip.Ad
 			}
 		},
 	}
+	// The agent opens a connection for each request. On the join side, where
+	// anybody in the mesh gets in, a connection then ends with its first answer.
+	srv.SetKeepAlivesEnabled(agent)
 	done := make(chan struct{})
 	go func() {
 		select {

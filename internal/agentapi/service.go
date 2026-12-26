@@ -51,9 +51,11 @@ type Service struct {
 	activation                 activationHooks
 	afterSelect                func() // test-only barrier after authorization releases its DB transaction
 	small, large, db, joins    chan struct{}
+	lists                      chan struct{} // the join side's reads, which never take small
 	agentSlots, bootstrapSlots chan struct{}
 	mu                         sync.Mutex
 	rendering                  map[int64]bool
+	limitWarned                map[string]time.Time // last WARN per server and purpose
 }
 
 // New creates one admission domain for every listener of this control process.
@@ -61,7 +63,7 @@ func New(st *store.Store, kr *secrets.Keyring, release string) (*Service, error)
 	if st == nil || len(agentprotocol.Compatible(release)) == 0 {
 		return nil, errors.New("unsupported control release")
 	}
-	return &Service{Store: st, Keyring: kr, Release: release, activateLimit: activationLimit, agentSlots: make(chan struct{}, 32), bootstrapSlots: make(chan struct{}, 8), small: make(chan struct{}, 4), large: make(chan struct{}, 2), db: make(chan struct{}, 4), joins: make(chan struct{}, 1), rendering: map[int64]bool{}}, nil
+	return &Service{Store: st, Keyring: kr, Release: release, activateLimit: activationLimit, agentSlots: make(chan struct{}, 32), bootstrapSlots: make(chan struct{}, 8), small: make(chan struct{}, 4), large: make(chan struct{}, 2), db: make(chan struct{}, 4), joins: make(chan struct{}, 1), lists: make(chan struct{}, 1), rendering: map[int64]bool{}, limitWarned: map[string]time.Time{}}, nil
 }
 func (s *Service) now() time.Time {
 	if s.Now != nil {
@@ -86,6 +88,38 @@ func (s *Service) claim(id int64) bool {
 	}
 	s.rendering[id] = true
 	return true
+}
+
+// admit takes the one place of the peer's server and then lanes, or answers busy.
+// So one server never holds more than one place of a lane that all share. The
+// gate has verified the certificate that names the server; the request's own
+// authorization still follows. A handler reads the request's body before it.
+func (s *Service) admit(w http.ResponseWriter, r *http.Request, lanes ...chan struct{}) (leave func(), ok bool) {
+	id, known := pki.ClientServerID(peer(r))
+	if !known {
+		failure(w, errForbidden)
+		return nil, false
+	}
+	if !s.claim(id) {
+		failure(w, errBusy)
+		return nil, false
+	}
+	taken := 0
+	leave = func() {
+		for _, l := range lanes[:taken] {
+			drop(l)
+		}
+		s.release(id)
+	}
+	for _, l := range lanes {
+		if !take(l) {
+			leave()
+			failure(w, errBusy)
+			return nil, false
+		}
+		taken++
+	}
+	return leave, true
 }
 func (s *Service) release(id int64) { s.mu.Lock(); defer s.mu.Unlock(); delete(s.rendering, id) }
 func fixed(w http.ResponseWriter, status int, code string) {
@@ -158,7 +192,7 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request, agent bool) {
 	} else {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/join/v1/lists":
-			s.lists(w, r)
+			s.readLists(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/join/v1/redeem" && r.URL.RawQuery == "":
 			s.redeem(w, r)
 		default:
@@ -282,7 +316,6 @@ func peer(r *http.Request) *x509.Certificate {
 func (s *Service) selectPublication(r *http.Request, kind string) (store.Server, store.DesiredPublication, error) {
 	var sv store.Server
 	var raw store.DesiredPublication
-	claimed := false
 	err := s.transaction(r.Context(), func(ctx context.Context, tx *store.AgentTx) error {
 		var err error
 		sv, err = s.authorize(ctx, tx.PKI, peer(r))
@@ -292,16 +325,9 @@ func (s *Service) selectPublication(r *http.Request, kind string) (store.Server,
 		if kind != "" && !slices.Contains(agentprotocol.Kinds(sv.Roles), kind) {
 			return errForbidden
 		}
-		if !s.claim(sv.ID) {
-			return errBusy
-		}
-		claimed = true
 		raw, err = tx.Publication(ctx)
 		return err
 	})
-	if err != nil && claimed {
-		s.release(sv.ID)
-	}
 	return sv, raw, err
 }
 func (s *Service) read(w http.ResponseWriter, r *http.Request, kind string) {
@@ -326,24 +352,20 @@ func (s *Service) read(w http.ResponseWriter, r *http.Request, kind string) {
 			return
 		}
 	}
+	lanes := []chan struct{}{s.large}
 	if kind == "" {
-		if !take(s.small) {
-			failure(w, errBusy)
-			return
-		}
-		defer drop(s.small)
+		lanes = []chan struct{}{s.small, s.large}
 	}
-	if !take(s.large) {
-		failure(w, errBusy)
+	leave, ok := s.admit(w, r, lanes...)
+	if !ok {
 		return
 	}
-	defer drop(s.large)
+	defer leave()
 	sv, raw, err := s.selectPublication(r, kind)
 	if err != nil {
 		failure(w, err)
 		return
 	}
-	defer s.release(sv.ID)
 	if s.afterSelect != nil {
 		s.afterSelect()
 	}
@@ -381,7 +403,10 @@ func (s *Service) render(raw store.DesiredPublication, sv store.Server, kind str
 	return jsonBytes(m, agentprotocol.MaxManifest)
 }
 
-func (s *Service) lists(w http.ResponseWriter, r *http.Request) {
+// readLists needs no client certificate. So that its callers cannot keep the
+// agents out, it has places of its own, gives its place back before the answer
+// is written, and with redeem leaves one of the database places free.
+func (s *Service) readLists(w http.ResponseWriter, r *http.Request) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(q) > 1 || len(q["anchors"]) > 1 || len(q) == 1 && len(q["anchors"]) != 1 {
 		fixed(w, 400, "invalid_request")
@@ -404,17 +429,17 @@ func (s *Service) lists(w http.ResponseWriter, r *http.Request) {
 		seen[n] = true
 	}
 	slices.Sort(names)
-	if !take(s.small) {
+	if !take(s.lists) {
 		failure(w, errBusy)
 		return
 	}
-	defer drop(s.small)
 	var lists []store.CRLRow
 	err = s.transaction(r.Context(), func(ctx context.Context, tx *store.AgentTx) error {
 		var e error
 		lists, e = tx.PKI.AgentCRLs(ctx)
 		return e
 	})
+	drop(s.lists)
 	if err != nil {
 		failure(w, err)
 		return
@@ -443,12 +468,10 @@ func (s *Service) lists(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(200)
 	_, _ = w.Write(out)
 }
+
+// redeem reads and checks the whole request before it takes the one join place:
+// anybody in the mesh can open a request here and leave it unfinished.
 func (s *Service) redeem(w http.ResponseWriter, r *http.Request) {
-	if !take(s.joins) {
-		failure(w, errBusy)
-		return
-	}
-	defer drop(s.joins)
 	var req agentprotocol.RedeemRequest
 	if body(r, &req) != nil || req.Version != 1 || len(req.Token) > 512 {
 		fixed(w, 400, "invalid_request")
@@ -464,13 +487,22 @@ func (s *Service) redeem(w http.ResponseWriter, r *http.Request) {
 		fixed(w, 403, "join_refused")
 		return
 	}
+	if !take(s.joins) {
+		failure(w, errBusy)
+		return
+	}
 	if !take(s.db) {
+		drop(s.joins)
 		failure(w, errBusy)
 		return
 	}
 	resp, err := join.Redeem(r.Context(), s.Store, s.Keyring, token, csr, s.now())
 	drop(s.db)
+	drop(s.joins)
 	if err != nil {
+		if errors.Is(err, pki.ErrListsTooLarge) && s.Log != nil {
+			s.Log.Warn("a server cannot join again: its certificates cannot be revoked, the revocation lists would be too large")
+		}
 		fixed(w, 403, "join_refused")
 		return
 	}
@@ -486,11 +518,6 @@ func (s *Service) redeem(w http.ResponseWriter, r *http.Request) {
 	output(w, r, b, false)
 }
 func (s *Service) certificate(w http.ResponseWriter, r *http.Request) {
-	if !take(s.small) {
-		failure(w, errBusy)
-		return
-	}
-	defer drop(s.small)
 	var req agentprotocol.CertificateRequest
 	if body(r, &req) != nil || req.Version != 1 {
 		fixed(w, 400, "invalid_request")
@@ -517,6 +544,11 @@ func (s *Service) certificate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sum := sha256.Sum256(spki)
+	leave, ok := s.admit(w, r, s.small)
+	if !ok {
+		return
+	}
+	defer leave()
 	if !take(s.db) {
 		failure(w, errBusy)
 		return
@@ -562,6 +594,11 @@ func (s *Service) certificate(w http.ResponseWriter, r *http.Request) {
 		return sv.Name, map[string]any{"purpose": req.Purpose, "serial": cert.SerialNumber.Text(16)}, true, nil
 	})
 	drop(s.db)
+	if errors.Is(err, pki.ErrTooManyCertificates) {
+		s.warnCertificateLimit(sv.Name, req.Purpose)
+		fixed(w, http.StatusTooManyRequests, "certificate_limit")
+		return
+	}
 	if err != nil {
 		failure(w, err)
 		return
@@ -573,28 +610,38 @@ func (s *Service) certificate(w http.ResponseWriter, r *http.Request) {
 	}
 	output(w, r, b, false)
 }
-func (s *Service) status(w http.ResponseWriter, r *http.Request) {
-	if !take(s.small) {
-		failure(w, errBusy)
-		return
+
+// warnCertificateLimit tells the operator, at most once an hour for each server
+// and purpose: the server repeats its request.
+func (s *Service) warnCertificateLimit(server, purpose string) {
+	key, now := server+"/"+purpose, s.now()
+	s.mu.Lock()
+	last, warned := s.limitWarned[key]
+	due := !warned || now.Sub(last) >= time.Hour
+	if due {
+		s.limitWarned[key] = now
 	}
-	defer drop(s.small)
+	s.mu.Unlock()
+	if due && s.Log != nil {
+		s.Log.Warn("a server asks for more certificates than it may have; none is issued", "server", server, "purpose", purpose, "max_in_10_days", pki.MaxNewCertificates)
+	}
+}
+func (s *Service) status(w http.ResponseWriter, r *http.Request) {
 	var req agentprotocol.StatusRequest
 	if body(r, &req) != nil || agentprotocol.ValidateStatus(req) != nil {
 		fixed(w, 400, "invalid_request")
 		return
 	}
-	if !take(s.large) {
-		failure(w, errBusy)
+	leave, ok := s.admit(w, r, s.small, s.large)
+	if !ok {
 		return
 	}
-	defer drop(s.large)
+	defer leave()
 	sv, raw, err := s.selectPublication(r, req.RoleDigest.Kind)
 	if err != nil {
 		failure(w, err)
 		return
 	}
-	defer s.release(sv.ID)
 	if s.afterSelect != nil {
 		s.afterSelect()
 	}

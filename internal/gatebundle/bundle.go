@@ -104,7 +104,7 @@ func encodePEM(b *Bundle, key []byte) ([]byte, error) {
 		add(pemCRL, b.Lists[name], h)
 	}
 	if buf.Len() > maxBundle {
-		return nil, fmt.Errorf("%w: encoded bundle exceeds %d bytes", ErrRefused, maxBundle)
+		return nil, fmt.Errorf("%w: %w: encoded bundle exceeds %d bytes", ErrRefused, ErrTooLarge, maxBundle)
 	}
 	return buf.Bytes(), nil
 }

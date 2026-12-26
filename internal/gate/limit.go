@@ -1,6 +1,11 @@
 package gate
 
-import "sync/atomic"
+import (
+	"net/netip"
+	"sync"
+	"sync/atomic"
+	"time"
+)
 
 // deliveryReserve is how many of the gate's connections IMAP and POP3 leave
 // free, on the store and for the edge's store routes: 20 LMTP sessions
@@ -8,39 +13,137 @@ import "sync/atomic"
 // never keep mail out (pklnx/nuntius#5).
 const deliveryReserve = 36
 
+// joinConns is the most connections of the join port, which needs no client
+// certificate: the eight that the agent API serves at once and eight that wait.
+// The agent port leaves the same number free, so neither can close the other.
+const joinConns = 16
+
+// serverConns is the most connections of one server on the agent port. An agent
+// has one at a time; the others are for connections that are just ending.
+const serverConns = 4
+
+// controlLifetime ends a connection of the agent and join ports. An agent opens
+// one for each request and gives it up after 20 s (internal/agent/transport.go).
+// Without it a client that keeps its own side open would hold its place after
+// the agent API has closed the connection.
+const controlLifetime = 30 * time.Second
+
+// class is a kind of connection with a cap of its own, inside the gate's.
+type class int
+
+const (
+	classOther class = iota
+	// classClient: mail programs, IMAP and POP3 together.
+	classClient
+	// classAgent and classJoin: the agent and the join port.
+	classAgent
+	classJoin
+)
+
 // connCap is the gate-wide cap of open connections (G13). A connection
 // over the cap is accepted and closed at once, so its caller tempfails
 // instead of queueing in the kernel's backlog.
 type connCap struct {
 	max  int64
 	open atomic.Int64
-	// clients are the open connections of mail programs, IMAP and POP3
-	// together, which have a cap of their own.
-	clients atomic.Int64
+	// The open connections of each class with a cap of its own.
+	clients, agents, joins atomic.Int64
 }
 
 // clientMax is the cap of the mail programs' connections. A small --max-conns
 // keeps at most a quarter free.
 func (c *connCap) clientMax() int64 { return c.max - min(deliveryReserve, c.max/4) }
 
-func (c *connCap) acquire(client bool) bool {
-	if client && c.clients.Add(1) > c.clientMax() {
-		c.clients.Add(-1)
+// joinMax is the cap of the join port. A small --max-conns gives it a quarter.
+func (c *connCap) joinMax() int64 { return min(joinConns, max(c.max/4, 1)) }
+
+// agentMax is the cap of the agent port.
+func (c *connCap) agentMax() int64 { return c.max - min(joinConns, c.max/4) }
+
+// sourceMax is the most places of the port that one address holds without a
+// verified certificate: half of the join port, and a quarter of all connections
+// for handshakes on the agent port. Several servers can have one address, behind
+// a NAT for example, so it is far more than one server needs.
+func (c *connCap) sourceMax(k class) int {
+	if k == classJoin {
+		return int(max(c.joinMax()/2, 1))
+	}
+	return int(max(c.max/4, 1))
+}
+
+// source is an address on a port.
+type source struct {
+	class class
+	addr  netip.Addr
+}
+
+// sources counts the places that addresses hold without a verified certificate.
+type sources struct {
+	mu   sync.Mutex
+	held map[source]int
+}
+
+// take takes a place, unless s has most already. free gives it back; it can be
+// called more than once.
+func (t *sources) take(s source, most int) (free func(), ok bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.held[s] >= most {
+		return nil, false
+	}
+	if t.held == nil {
+		t.held = map[source]int{}
+	}
+	t.held[s]++
+	return sync.OnceFunc(func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.held[s]--; t.held[s] == 0 {
+			delete(t.held, s)
+		}
+	}), true
+}
+
+// own is the class's counter and cap; nil for classOther.
+func (c *connCap) own(k class) (*atomic.Int64, int64) {
+	switch k {
+	case classClient:
+		return &c.clients, c.clientMax()
+	case classAgent:
+		return &c.agents, c.agentMax()
+	case classJoin:
+		return &c.joins, c.joinMax()
+	}
+	return nil, 0
+}
+
+// portMax is the most connections that a port of class k gets, for the log.
+func (c *connCap) portMax(k class) int64 {
+	if own, most := c.own(k); own != nil {
+		return most
+	}
+	return c.max
+}
+
+func (c *connCap) acquire(k class) bool {
+	own, most := c.own(k)
+	if own != nil && own.Add(1) > most {
+		own.Add(-1)
 		return false
 	}
 	if c.open.Add(1) > c.max {
 		c.open.Add(-1)
-		if client {
-			c.clients.Add(-1)
+		if own != nil {
+			own.Add(-1)
 		}
 		return false
 	}
 	return true
 }
 
-func (c *connCap) release(client bool) {
+func (c *connCap) release(k class) {
 	c.open.Add(-1)
-	if client {
-		c.clients.Add(-1)
+	if own, _ := c.own(k); own != nil {
+		own.Add(-1)
 	}
 }

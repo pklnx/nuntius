@@ -260,26 +260,30 @@ func TestStoreServerGetsNothingOfOthers(t *testing.T) {
 
 func TestBootstrapRouteSeparationAndRedemption(t *testing.T) {
 	f := newFixture(t)
-	c := f.dial(t, false, nil)
-	r, b := c.request("GET", "/join/v1/lists", "", "")
+	// The join side answers one request for each connection.
+	ask := func(method, path, body string) (*http.Response, []byte) {
+		t.Helper()
+		return f.dial(t, false, nil).request(method, path, body, "")
+	}
+	r, b := ask("GET", "/join/v1/lists", "")
 	status(t, r, 200, b)
 	lists := join.ParseLists(b)
 	if len(lists) != 1 || r.Header.Get("Cache-Control") != "no-store" {
 		t.Fatal("bootstrap lists scope/cache")
 	}
 	for _, path := range []string{"/agent/v1/manifest", "/join/v1/lists/", "/join/v1/redeem?token=do-not-log"} {
-		r, b = c.request("GET", path, "", "")
+		r, b = ask("GET", path, "")
 		status(t, r, 404, b)
 	}
 	for _, query := range []string{"anchors=service,service", "anchors=unknown", "extra=x", "anchors=service&anchors=agent"} {
-		r, b = c.request("GET", "/join/v1/lists?"+query, "", "")
+		r, b = ask("GET", "/join/v1/lists?"+query, "")
 		status(t, r, 400, b)
 	}
 	token, err := join.AddServer(context.Background(), f.st, f.keys.Anchor(pki.AnchorService).Cert, "new-agent", []string{"store"}, join.DefaultTTL, f.now())
 	must(t, err)
 	csr, key := pkitest.CSR(t)
 	req, _ := json.Marshal(agentprotocol.RedeemRequest{Version: 1, Token: token.String(), CSR: base64.StdEncoding.EncodeToString(csr)})
-	r, b = c.request("POST", "/join/v1/redeem", string(req), "")
+	r, b = ask("POST", "/join/v1/redeem", string(req))
 	status(t, r, 200, b)
 	var out agentprotocol.RedeemResponse
 	must(t, desiredstate.DecodeJSON(b, &out))
@@ -293,7 +297,7 @@ func TestBootstrapRouteSeparationAndRedemption(t *testing.T) {
 		t.Fatal("join identity/public-key/trust binding")
 	}
 	before := f.counts(t)
-	r, b = c.request("POST", "/join/v1/redeem", string(req), "")
+	r, b = ask("POST", "/join/v1/redeem", string(req))
 	status(t, r, 403, b)
 	if f.counts(t) != before {
 		t.Fatal("replay changed source")
@@ -301,7 +305,7 @@ func TestBootstrapRouteSeparationAndRedemption(t *testing.T) {
 	// Public list recovery remains reachable with expired signed lists; the
 	// client decides freshness after fetching and never sends credentials here.
 	f.clock.Add(int64((8 * 24 * time.Hour) / time.Second))
-	r, b = c.request("GET", "/join/v1/lists", "", "")
+	r, b = ask("GET", "/join/v1/lists", "")
 	status(t, r, 200, b)
 	a := f.dial(t, true, f.leaf)
 	r, b = a.request("GET", "/agent/v1/manifest", "", "")
@@ -531,12 +535,13 @@ func TestAdmissionRefusesWithoutQueueAndReleasesOnFailure(t *testing.T) {
 	if !take(f.s.joins) {
 		t.Fatal("join lane capacity")
 	}
-	r, b = boot.request("POST", "/join/v1/redeem", `{}`, "")
+	r, b = f.dial(t, false, nil).request("POST", "/join/v1/redeem", f.redeemBody(t), "")
 	status(t, r, 503, b)
 	drop(f.s.joins)
+	f.publish(t) // the token changed the source
 	r, b = c.request("GET", "/agent/v1/manifest", "", "")
 	status(t, r, 200, b)
-	if cap(f.s.agentSlots) != 32 || cap(f.s.bootstrapSlots) != 8 || len(f.s.large) != 0 || len(f.s.small) != 0 || len(f.s.db) != 0 || len(f.s.joins) != 0 {
+	if cap(f.s.agentSlots) != 32 || cap(f.s.bootstrapSlots) != 8 || len(f.s.large) != 0 || len(f.s.small) != 0 || len(f.s.db) != 0 || len(f.s.joins) != 0 || len(f.s.lists) != 0 {
 		t.Fatal("admission capacity or lifetime differs")
 	}
 }

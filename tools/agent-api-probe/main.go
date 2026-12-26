@@ -40,12 +40,23 @@ type wireClient struct {
 	peer     []*x509.Certificate
 	r        *bufio.Reader
 	response *join.Response
+	// redial opens a new connection for each request: control ends one of the join
+	// side with its first answer.
+	redial func(context.Context) (*wireClient, error)
 }
 
 func (c *wireClient) request(ctx context.Context, method, path string, body []byte, headers http.Header) (int, http.Header, []byte, error) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return 0, nil, nil, errors.New("probe requires deadline")
+	}
+	if c.redial != nil {
+		n, err := c.redial(ctx)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		_ = c.c.Close()
+		c.c, c.peer, c.r = n.c, n.peer, n.r
 	}
 	if err := c.c.SetDeadline(minTime(deadline, time.Now().Add(20*time.Second))); err != nil {
 		return 0, nil, nil, err
@@ -162,10 +173,14 @@ func run(ctx context.Context, gate, backend string) error {
 		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
 			return nil, errors.New("bootstrap requested a certificate")
 		}}
-	bootstrap, err := connect(ctx, net.JoinHostPort(gate, "7401"), cfg)
+	dial := func(ctx context.Context) (*wireClient, error) {
+		return connect(ctx, net.JoinHostPort(gate, "7401"), cfg)
+	}
+	bootstrap, err := dial(ctx)
 	if err != nil {
 		return err
 	}
+	bootstrap.redial = dial
 	defer func() { _ = bootstrap.c.Close() }()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

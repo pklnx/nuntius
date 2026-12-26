@@ -42,6 +42,9 @@ const (
 // content. Its errors name the file and the fault, never the content.
 var ErrRefused = errors.New("gate material refused")
 
+// ErrTooLarge comes with ErrRefused: the bundle is larger than a gate reads.
+var ErrTooLarge = errors.New("too large")
+
 // generationPattern is CD35's form: 1-19 decimal digits without a leading
 // zero (or 0), and at most one trailing newline.
 var generationPattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,18})\n?$`)

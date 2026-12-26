@@ -60,10 +60,14 @@ constants. A store function that inserts a published row counts after the insert
 own transaction. That transaction holds lock `(9801, 0)`, so two changes cannot both take
 the last place. Changes that add no row are not checked and work above a limit too.
 Control accepts `MaxRows` records, which is `MaxRecords` less 1,024 entries for each of the
-four revocation lists: removing a server is never refused for a limit, and its revocations
-always fit into the record budget. The limit of 1,024 entries for one list is not checked
-beforehand. Neither are the byte limits, 8 MiB for an edge and 12 MiB
-for the source. **An installation can reach the 8 MiB below the record limit with ordinary
+four revocation lists, so the revocations of a removed server always fit into the record
+budget. The lists have narrower limits: an entry takes about 50 bytes, so the 32 KiB of
+one list hold about 640, and the 64 KiB of a gate's file about 440 on each of its two
+lists. `pki.CheckPublishable` checks both before a removal or a rejoin commits, and refuses it
+otherwise. With at most 16 certificates of a server for each purpose
+([agent API](agent-api.md#certificates-of-one-server)) 25 servers can be removed within
+30 days. Only `server remove --force` commits lists that cannot be published. The byte
+limits, 8 MiB for an edge and 12 MiB for the source, are not checked beforehand. **An installation can reach the 8 MiB below the record limit with ordinary
 names:** with 20,000 mailboxes (Argon2id hashes), 20,000 aliases with one target each and
 send-as grants, about 75,000 records were published and about 80,000 refused. That is far
 above the target size of 50 mailboxes. `server list` then warns too, but names no limit.
