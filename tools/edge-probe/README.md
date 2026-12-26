@@ -59,11 +59,11 @@ for the agent's authenticated replica delivery. All records are synthetic.
 
 - `-mode init-ipc -dir <volume> -dir-mode 0750|0700` gives a fresh volume the
   caller's group and the socket parent's mode, never world access.
-- `-mode init-local -dir <volume> -generation N [-partial-route] [-stale] [-locked] [-password P] [-argon2id]`
+- `-mode init-local -dir <volume> -generation N [-partial-route] [-stale] [-locked] [-stored-hash H] [-argon2id]`
   writes `identity.json` and a signed `replica.json` (both 0400) with a locally
   created store-client anchor. `-partial-route` adds an alias with an
   unroutable target; `-stale` backdates the material past its store deadline;
-  `-locked` disables `one@example.test`, and `-password` gives it another password;
+  `-locked` disables `one@example.test`, and `-stored-hash` gives it another password;
   `-argon2id` stores production-cost Argon2id hashes instead of the cheap
   salted SHA-256 (each distinct password hashed once, each 64 MiB array
   returned before the next: about 68 MiB peak).

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/pklnx/nuntius/internal/password"
 )
 
 // sessionCase is a session that is open while something changes: before and
@@ -121,10 +123,10 @@ func TestSessions(t *testing.T) {
 	ready := func() {
 		r.must("exec", r.edge, "/fixture-probe", "-mode", "health", "-phase", "ready", "-generation", strconv.Itoa(generation))
 	}
-	newLogin := func(password, want string) {
+	newLogin := func(pw, want string) {
 		r.t.Helper()
 		for _, port := range []string{":465", ":587"} {
-			session := login(port, "PLAIN", one, password)
+			session := login(port, "PLAIN", one, pw)
 			if want == "250 2.0.0 " {
 				session = append(append(session, from(one, to)...), "DATA", "=100", ".")
 				delivered++
@@ -137,6 +139,10 @@ func TestSessions(t *testing.T) {
 	publish()
 	cases := sessionCases(one, to)
 	another := rand.Text()
+	stored, err := password.Hash(another)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, s := range []struct {
 		name   string
 		change func()
@@ -148,7 +154,7 @@ func TestSessions(t *testing.T) {
 			newLogin("short", "535 5.7.8 ")
 			publish()
 		}},
-		{"new password", func() { publish("-password", another) }, "421 4.7.0 ", "closed", func() {
+		{"new password", func() { publish("-stored-hash", stored) }, "421 4.7.0 ", "closed", func() {
 			newLogin("short", "535 5.7.8 ")
 			newLogin(another, "250 2.0.0 ")
 			publish()
