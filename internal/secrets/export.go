@@ -428,7 +428,7 @@ func Restore(ctx context.Context, st *store.Store, c Config, passphrase, export 
 		}
 		seen[r.Name] = r.Version
 		if err := authenticateHistory(sl, store.SecretRow{Name: r.Name, Version: r.Version, Public: r.Public, KEKID: r.KEKID, Sealed: r.Sealed}); err != nil {
-			return refuse("archive secrets invalid")
+			return refuse("archive secrets invalid: %v", err)
 		}
 	}
 	for _, n := range secretNames() {
@@ -444,7 +444,7 @@ func Restore(ctx context.Context, st *store.Store, c Config, passphrase, export 
 		}
 		return authenticateHistory(sl, r)
 	}); err != nil {
-		return refuse("database secret history invalid or exceeds bound")
+		return refuse("database secret history invalid or exceeds bound: %v", err)
 	}
 	if err := writeNew(c.newPath(), kek); err != nil {
 		return KEKID{}, err
