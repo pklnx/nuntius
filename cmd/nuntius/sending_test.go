@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/pklnx/nuntius/internal/config"
+	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/edgereplica"
 	"github.com/pklnx/nuntius/internal/secrets"
 	"github.com/pklnx/nuntius/internal/store"
 	"github.com/pklnx/nuntius/internal/store/storetest"
@@ -105,8 +108,13 @@ func TestDKIMCommands(t *testing.T) {
 		code, out, _, msg := c.run(t, "", nil, "dkim", "show", domain)
 		table, records, _ := strings.Cut(out, "\n\n")
 		lines := strings.Split(table, "\n")
-		if code != 0 || len(lines) != 3 || strings.Join(strings.Fields(lines[0]), " ") != "SELECTOR STATE MADE ACTIVE SINCE REPLACED" ||
-			strings.Join(strings.Fields(lines[1])[:2], " ") != "one active" || strings.Join(strings.Fields(lines[2])[:2], " ") != "two old" ||
+		d, err := c.st.SendingDomain(context.Background(), domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := func(selector string) string { return store.DKIMSecretName(d.Key(selector).ID) }
+		if code != 0 || len(lines) != 3 || strings.Join(strings.Fields(lines[0]), " ") != "SELECTOR STATE KEY MADE ACTIVE SINCE REPLACED" ||
+			strings.Join(strings.Fields(lines[1])[:3], " ") != "one active "+key("one") || strings.Join(strings.Fields(lines[2])[:3], " ") != "two old "+key("two") ||
 			records != c.wantRecord(t, domain, "one")+c.wantRecord(t, domain, "two") {
 			t.Errorf("dkim show: exit %d, %q\n%s", code, msg, out)
 		}
@@ -258,6 +266,87 @@ func TestSendingLimitCommands(t *testing.T) {
 	}
 }
 
+// Aliases that lead outside: the commands, every refusal, and the SRS key that the
+// first one makes.
+func TestOutsideTargetCommands(t *testing.T) {
+	c := newSendingCLI(t)
+	srsKeys := func(want int) {
+		t.Helper()
+		var n int
+		if err := c.conn.QueryRow(context.Background(), "SELECT count(*) FROM control_secrets WHERE name = 'srs'").Scan(&n); err != nil || n != want {
+			t.Errorf("%d SRS keys (%v), want %d", n, err, want)
+		}
+	}
+	c.ok(t, "mailbox ann@example.org added on store store-a\n", hashSSHA512, "mailbox", "add", "ann@example.org", "--quota", "1", "--store", "store-a", "--password-hash-stdin")
+	const off = "sending is off for example.org: an alias can lead outside only when it is on"
+	c.fail(t, exitFailed, off, "", "alias", "add", "team@example.org", "--add-external", "a@outside.example")
+	c.ok(t, "alias info@example.org added (1 targets)\n", "", "alias", "add", "info@example.org", "--target", "ann@example.org")
+	c.fail(t, exitFailed, off, "", "alias", "set", "info@example.org", "--add-external", "a@outside.example")
+	srsKeys(0)
+	for _, args := range [][]string{{"dkim", "add", "example.org", "--selector", "one"}, {"dkim", "activate", "example.org", "--selector", "one"}, {"domain", "sending", "on", "example.org"}} {
+		if code, _, _, msg := c.run(t, "", nil, args...); code != 0 {
+			t.Fatal(msg)
+		}
+	}
+	c.ok(t, "alias team@example.org added (1 targets)\n", "", "alias", "add", "team@example.org", "--add-external", "O'Neil+News@Outside.example")
+	srsKeys(1)
+	c.ok(t, "alias info@example.org updated\n", "", "alias", "set", "info@example.org", "--add-external", "b@outside.example", "--add-external", "a@outside.example")
+	srsKeys(1)
+	c.ok(t, "ALIAS             TARGETS                                              ACTIVE\n"+
+		"info@example.org  ann@example.org,a@outside.example,b@outside.example  true\n"+
+		"team@example.org  o'neil+news@outside.example                          true\n", "", "alias", "list")
+	c.fail(t, exitExists, "alias info@example.org already leads to a@outside.example", "", "alias", "set", "info@example.org", "--add-external", "a@outside.example")
+	c.ok(t, "alias info@example.org updated\n", "", "alias", "set", "info@example.org", "--remove-external", "A@outside.example", "--remove-target", "ann@example.org")
+	c.fail(t, exitFailed, "outside target a@outside.example: not found", "", "alias", "set", "info@example.org", "--remove-external", "a@outside.example")
+	c.fail(t, exitFailed, "rule alias_without_target", "", "alias", "set", "info@example.org", "--remove-external", "b@outside.example")
+
+	c.fail(t, exitFailed, "a catch-all cannot lead outside", "", "alias", "add", "@example.org", "--target", "ann@example.org", "--add-external", "a@outside.example")
+	c.fail(t, exitFailed, "x@example.net is in a domain of this installation: use --target", "", "alias", "add", "more@example.org", "--add-external", "x@example.net")
+	c.fail(t, exitFailed, "x@example.info is in a domain of this installation: use --add-target", "", "alias", "set", "info@example.org", "--add-external", "x@example.info")
+	c.exec(t, "UPDATE mail_settings SET mail_name = 'mail.example.org'")
+	c.fail(t, exitFailed, "x@mail.example.org is at the mail name of this installation", "", "alias", "set", "info@example.org", "--add-external", "x@mail.example.org")
+	c.fail(t, exitUsage, `invalid outside address "-x@outside.example"`, "", "alias", "set", "info@example.org", "--add-external=-x@outside.example")
+	c.fail(t, exitUsage, `invalid outside address "outside.example"`, "", "alias", "add", "more@example.org", "--add-external", "outside.example")
+	// Without the KEK the key cannot be sealed, and nothing is added.
+	t.Setenv(config.EnvKEKFile, filepath.Join(t.TempDir(), "kek"))
+	c.fail(t, exitFailed, "KEK", "", "alias", "add", "more@example.org", "--add-external", "a@outside.example")
+}
+
+// A change of who can log in names the servers that do not get it.
+func TestOutdatedServerWarnings(t *testing.T) {
+	c := newSendingCLI(t)
+	c.ok(t, "mailbox ann@example.org added on store store-a\n", hashSSHA512, "mailbox", "add", "ann@example.org", "--quota", "1", "--store", "store-a", "--password-hash-stdin")
+	const updated = "mailbox ann@example.org updated\n"
+	lock := []string{"mailbox", "set", "ann@example.org", "--state", "disabled"}
+	c.ok(t, updated, "", lock...)
+	c.exec(t, "INSERT INTO servers (name, roles, joined_at, removed_at) VALUES ('mail-two','{edge}',now(),NULL), ('mail-three','{edge}',now(),NULL), ('waiting','{edge}',NULL,NULL), ('gone','{edge}',now(),now()), ('good','{edge}',now(),NULL)")
+	c.exec(t, "INSERT INTO agent_release SELECT id, CASE name WHEN 'mail-three' THEN 'unknown' ELSE '0.2.0' END, name = 'good', now() FROM servers WHERE name IN ('mail-two','mail-three','waiting','gone','good')")
+	const warning = "warning: mail-three runs an unknown release and does not get this change: update it now\n" +
+		"warning: mail-two still runs 0.2.0 and does not get this change: update it now\n"
+	c.warned(t, updated, warning, lock...)
+	for _, flag := range []string{"--imap=false", "--pop3=false", "--smtp=false"} {
+		c.warned(t, updated, warning, "mailbox", "set", "ann@example.org", flag)
+	}
+	if code, _, stderr, msg := c.run(t, hashSSHA512, nil, "mailbox", "set", "ann@example.org", "--password-hash-stdin"); code != 0 || stderr != warning {
+		t.Errorf("a new password: exit %d, %q, stderr %q", code, msg, stderr)
+	}
+	c.ok(t, updated, "", "mailbox", "set", "ann@example.org", "--quota", "2")
+	if code, _, stderr, msg := c.run(t, "", nil, "server", "remove", "good"); code != 0 || !strings.HasSuffix(stderr, warning) {
+		t.Errorf("server remove: exit %d, %q, stderr %q", code, msg, stderr)
+	}
+	code, out, _, msg := c.run(t, "", nil, "server", "list")
+	if code != 0 {
+		t.Fatal(msg)
+	}
+	for name, want := range map[string]string{"mail-two": " 0.2.0 (needs the update) ", "mail-three": " unknown (needs the update) ", "gone": " -  "} {
+		if !slices.ContainsFunc(strings.Split(out, "\n"), func(l string) bool { return strings.HasPrefix(l, name+" ") && strings.Contains(l, want) }) {
+			t.Errorf("server list: no line of %s with %q:\n%s", name, want, out)
+		}
+	}
+	c.exec(t, "UPDATE agent_release SET release = '0.3.0', compatible = true")
+	c.ok(t, updated, "", lock...)
+}
+
 func TestTrustedSenderCommands(t *testing.T) {
 	c := newCLIDB(t)
 	seedCLI(t, c)
@@ -274,7 +363,22 @@ func TestTrustedSenderCommands(t *testing.T) {
 	c.fail(t, exitUsage, "too large", "", "trusted-sender", "add", "example.org", "10.0.0.0/8")
 }
 
-// What a command accepts, the database accepts, and the other way round.
+// encodes tells whether the edge's file takes a value that put writes into it.
+func encodes(put func(p *edgereplica.Payload, s string)) func(string) bool {
+	return func(s string) bool {
+		p := edgereplica.Payload{
+			Groups: []edgereplica.Group{{ID: 1, Name: "acme"}}, Domains: []edgereplica.Domain{{ID: 1, GroupID: 1, Name: "example.org", Active: true}}, AliasDomains: []edgereplica.AliasDomain{},
+			Stores:    []edgereplica.Store{{ID: 1, ServerID: 1, GateName: "store-a.store.nuntius.internal", State: "joining"}},
+			Mailboxes: []edgereplica.Mailbox{{ID: 1, DomainID: 1, StoreID: 1, LocalPart: "ann", PasswordHash: hashSSHA512, State: "active"}},
+			Aliases:   []edgereplica.Alias{}, SendAs: []edgereplica.SendAs{},
+		}.WithoutSending()
+		put(&p, s)
+		return edgereplica.ValidateRows(p) == nil
+	}
+}
+
+// What a command accepts, the database accepts, and the other way round, and the
+// publication takes it.
 func TestSendingValuesAgree(t *testing.T) {
 	c := newCLIDB(t)
 	ctx := context.Background()
@@ -286,27 +390,49 @@ func TestSendingValuesAgree(t *testing.T) {
 	for _, tc := range []struct {
 		what, sql string
 		command   func(string) bool
-		values    map[string]bool
+		// encoded is whether the edge's file takes the value.
+		encoded func(string) bool
+		values  map[string]bool
 	}{
-		{"selector", "SELECT nuntius_is_label($1::text)", func(s string) bool { n, err := parseSelector(s); return err == nil && n == s }, map[string]bool{
+		{"outside address", "SELECT nuntius_is_external_address($1::text)", func(s string) bool { a, err := parseExternal([]string{s}); return err == nil && a[0] == s }, encodes(func(p *edgereplica.Payload, s string) {
+			local := "team"
+			p.Aliases = []edgereplica.Alias{{ID: 1, DomainID: 1, LocalPart: &local, Active: true, Targets: []int64{}}}
+			p.ExternalTargets = []edgereplica.ExternalTarget{{AliasID: 1, Address: s}}
+		}), map[string]bool{
+			"name+word@outside.example": true, "a.b_c-d='x@outside.example": true, "=x@a.b": true, "_@a.b": true, strings.Repeat("a", 64) + "@a.b": true, strings.Repeat("a", 65) + "@a.b": false,
+			"-x@a.b": false, ".x@a.b": false, "x.@a.b": false, "x..y@a.b": false, "X@a.b": false, "x@A.b": false, "@a.b": false, "x@b": false, "x@a.b@c.d": false, "x y@a.b": false, "x@a.b\n": false,
+			`"x"@a.b`: false, "x%y@a.b": false, "ä@a.b": false, "": false, "x@192.0.2.1": false, "x@[192.0.2.1]": false,
+		}},
+		{"selector", "SELECT nuntius_is_label($1::text)", func(s string) bool { n, err := parseSelector(s); return err == nil && n == s }, nil, map[string]bool{
 			"n20261226": true, "a": true, "a-b": true, strings.Repeat("a", 63): true, strings.Repeat("a", 64): false, "": false, "-a": false, "a-": false, "a.b": false, "A": false, "a_b": false, "ä": false,
 		}},
-		{"mail name", "SELECT nuntius_is_domain($1::text)", isDomain, map[string]bool{
+		{"mail name", "SELECT nuntius_is_domain($1::text)", isDomain, encodes(func(p *edgereplica.Payload, s string) { p.MailName = s }), map[string]bool{
 			"mail.example.org": true, "a.b": true, "xn--mller-kva.example": true, "mail": false, "": false, "mail.example.org.": false, "Mail.example.org": false, "192.0.2.1": false,
 			"mail..example.org": false, "mail example.org": false, "mail.example.org\n": false, "_mail.example.org": false,
 		}},
-		{"network", "SELECT nuntius_is_trusted_network($1::text::cidr)", func(s string) bool { _, err := parseTrustedNetwork(s); return err == nil }, map[string]bool{
+		{"network", "SELECT nuntius_is_trusted_network($1::text::cidr)", func(s string) bool { _, err := parseTrustedNetwork(s); return err == nil }, func(s string) bool {
+			n, err := parseTrustedNetwork(s)
+			_, ok := desiredstate.ValidTrustedNetwork(n.String())
+			return err == nil && ok
+		}, map[string]bool{
 			"192.0.2.0/24": true, "10.1.0.0/16": true, "10.0.0.0/15": false, "0.0.0.0/0": false, "192.0.2.1": true, "192.0.2.1/24": false, "192.0.2.0/33": false,
 			"2001:db8::/32": true, "2001:db8::/31": false, "::/0": false, "2001:db8::1": true, "2001:db8::1/64": false, "::ffff:192.0.2.0/120": false, "::ffff:192.0.2.1": false,
 			"fe80::1%eth0": false, "": false, "example.org": false,
 		}},
-		{"limit", "SELECT $1::text::integer BETWEEN 1 AND 100000", func(s string) bool { _, err := parseLimit("x", s); return err == nil }, map[string]bool{
+		{"limit", "SELECT $1::text::integer BETWEEN 1 AND 100000", func(s string) bool { _, err := parseLimit("x", s); return err == nil }, encodes(func(p *edgereplica.Payload, s string) {
+			n, _ := strconv.Atoi(s)
+			p.MailboxLimits = []edgereplica.MailboxLimit{{MailboxID: 1, Hour: &n}}
+		}), map[string]bool{
 			"1": true, "100000": true, "0": false, "100001": false, "-1": false, "": false, "x": false, "4294967297": false,
 		}},
 	} {
 		for value, want := range tc.values {
 			if command, db := tc.command(value), inDB(tc.sql, value); command != want || db != want {
 				t.Errorf("%s %q: the command says %v, the database %v, want %v", tc.what, value, command, db, want)
+			}
+			// A value that the others accept must never stop the publication.
+			if tc.encoded != nil && want && !tc.encoded(value) {
+				t.Errorf("%s %q: the command and the database accept it, the publication does not", tc.what, value)
 			}
 		}
 	}

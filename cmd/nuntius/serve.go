@@ -122,7 +122,7 @@ func runServe(ctx context.Context, cfg config.Config, logw io.Writer, o options)
 			return err
 		}
 		defer notificationStore.Close()
-		publisher := &desiredstate.Publisher{Store: publisherStore, Notifications: notificationStore, Keyring: kr, Mesh: mesh, EdgePrivate: edge}
+		publisher := &desiredstate.Publisher{Store: publisherStore, Notifications: notificationStore, Keyring: kr, Mesh: mesh, EdgePrivate: edge, Log: log}
 		if _, err := publisher.Publish(ctx, time.Now()); err != nil {
 			log.Warn("desired state not ready", "code", "publication_invalid")
 		}
