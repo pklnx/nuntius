@@ -84,7 +84,8 @@ agent_checks() {
 	got=$(docker inspect "$c" | jq -c '.[0] | [.Config.User, (.HostConfig.GroupAdd | sort), .HostConfig.ReadonlyRootfs, .HostConfig.CapAdd,
 		.HostConfig.Memory, .HostConfig.MemorySwap, .HostConfig.NanoCpus, .HostConfig.PidsLimit, (.HostConfig.PortBindings | length),
 		([.Config.Env[] | select(startswith("PATH=") or startswith("SSL_CERT_FILE=") | not)] | sort)]')
-	want='["65532:65532",["61143","2528"],true,null,100663296,100663296,1000000000,64,0,["GOMAXPROCS=1","GOMEMLIMIT=24MiB"]]'
+	# jq sorts the groups as text.
+	want='["65532:65532",["2528","61143"],true,null,100663296,100663296,1000000000,64,0,["GOMAXPROCS=1","GOMEMLIMIT=24MiB"]]'
 	[ "$got" = "$want" ] && pass "test 24: the agent's runtime $got" || fail "test 24: the agent's runtime $got, want $want"
 	for s in agent edge-dovecot store-dovecot; do
 		got=$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$(container "$s")")

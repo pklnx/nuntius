@@ -158,9 +158,11 @@ sudo nft list table inet nuntius_edge
   [control's file](tls.md#limit-controls-way-out), which has the same rule. On a server with
   both, name `nuntius-egress` in that command too.
 - **Two installations on one host** need two files. In the second one's `.env` choose
-  another `NUNTIUS_EDGE_BRIDGE`, and in its copy the same name for `edge_bridge` and another
-  one for the table, everywhere `nuntius_edge` stands. With the same table name, loading one
-  file removes the rules of the other.
+  another `NUNTIUS_EDGE_BRIDGE`. Give its copy a file name of its own, in it the same name for
+  `edge_bridge` and another one for the table, everywhere `nuntius_edge` stands. Then write a
+  second unit with a name of its own and the new file name in `ExecStart` and `ExecReload`, and
+  use these names in the commands on this page. With the same table name, loading one file
+  removes the rules of the other.
 - **0.3.0 needs another file.** It sends mail to other servers, for which this one has to
   open port 25 and the name server's port 53. With the old copy, outgoing mail would wait.
 
@@ -171,9 +173,16 @@ What it does not cover:
 - **Forged addresses.** Somebody who can send packets with the address of one of your
   offices, or of another mail server, can use up its places without any answer: 12
   packets a minute keep it out of port 25, 465 or 587, and 250 out of 993. Open connections go
-  on, and mail from another server is late, not lost. If it happens, unload the file with
-  `sudo nft delete table inet nuntius_edge`. Very many forged addresses switch the limit
-  off for new clients.
+  on, and mail from another server is late, not lost. If it happens, switch off only the limit:
+
+  ```sh
+  sudo sed -i '/jump clients/s/^/#/' /etc/nuntius-edge-firewall.nft
+  sudo systemctl restart nuntius-edge-firewall
+  ```
+
+  Then one address can take all connections again, but the containers still may only answer. Do
+  not delete the table: that would allow them everything. To switch the limit on again, run the
+  same with `s/^#//`. Very many forged addresses switch the limit off for new clients.
 - A provider's load balancer or proxy that puts its own address in place of the
   client's: then everybody shares the numbers of one address. Raise them, or do not use it.
 - Rootless Docker and Docker Desktop: there the bridge is not in the host's network, and

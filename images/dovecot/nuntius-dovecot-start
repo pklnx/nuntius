@@ -42,12 +42,13 @@ refuse() {
 # The uid and gid of vmail (internal/vmail); check 8 compares it with the image's.
 vmail=61143
 
-# old_volume <owner>: what to do about a volume of a test version before 0.2.0,
-# where vmail had the ids 1000.
+# old_volume <owner>: what to do about a volume that belongs to 1000. That was
+# vmail in test versions before 0.2.0; it is also the usual first person of a
+# host, who has perhaps copied a backup without its owners.
 old_volume() {
 	case $1 in
 	1000:1000* | 65532:1000*)
-		printf '%s' '; this volume is from a test version before 0.2.0 and cannot be used: see "Volumes of an earlier test version" in docs/operations/agent.md'
+		printf '%s' '; this volume is from a test version before 0.2.0, or a restore has lost its owner: delete nothing and read "Volumes that belong to 1000" in docs/operations/agent.md'
 		;;
 	esac
 }

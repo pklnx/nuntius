@@ -265,7 +265,8 @@ Measured once each with 300 and 700 connections from one address: without the li
   drops answers that it did not ask for. Measured: 12 such packets closed port 25 to that
   address for 60 s; 993 takes 250. Without the file this is not possible against one chosen
   client. In the same way 65,535 forged addresses a minute fill a list, and then further
-  clients have no limit. There is no small way out in nft: a rule that counts only answered
+  clients have no limit. The operator's way out switches off only the limit; the containers
+  still may only answer. There is no smaller one in nft: a rule that counts only answered
   connections counted nothing (Linux 7.2: 6 of 6 opened with a limit of 2), and a shorter
   time for unanswered ones only means more packets.
 - Two addresses, or two /64 of a larger IPv6 network, can fill all 10 password
@@ -718,7 +719,7 @@ image exits 127 (no `nuntius-dovecot-start`) and fails closed; an old
 template with a new image runs the old rootless mode, with the exposure
 above. Volumes of a test
 version before 0.2.0 belong to 1000 instead of 61143 (`vmail`, `internal/vmail`)
-and are refused ([the agent](../operations/agent.md#volumes-of-an-earlier-test-version)).
+and are refused ([the agent](../operations/agent.md#volumes-that-belong-to-1000)).
 
 **Diagnostics.** `docker compose exec edge-dovecot` is root with the five
 capabilities, but without `DAC_OVERRIDE` it cannot open vmail's 0600

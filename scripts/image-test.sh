@@ -857,10 +857,10 @@ edge_case() {
 	pass "start check, $label: $out"
 }
 
-# What a refusal adds for a volume of a test version before 0.2.0. The name of
+# What a refusal adds for a volume that belongs to 1000. The name of
 # the document after it is not here: check-image-pins would read that file as
 # something this script runs.
-old_volume='; this volume is from a test version before 0.2.0 and cannot be used: see "Volumes of an earlier test version"'
+old_volume='; this volume is from a test version before 0.2.0, or a restore has lost its owner: delete nothing and read "Volumes that belong to 1000"'
 
 # edge_matrix: the start check's matrix (pklnx/nuntius#49, tests).
 edge_matrix() {

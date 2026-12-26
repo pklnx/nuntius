@@ -63,24 +63,32 @@ func TestEveryPlaceHasTheNumber(t *testing.T) {
 }
 
 // oldID finds the former number where it stands for an account. In other
-// places 1000 is a limit, a time or a number of rounds.
-var oldID = regexp.MustCompile(`\b1000:(1000|2525)\b|65532:1000\b|[ug]id ?[= ]? ?1000\b|--group-add[ =]1000\b|--re[ug]id=1000\b|\bgroups?[ =](0,)?1000\b`)
+// places 1000 is a limit, a time or a number of rounds. Text for people may name
+// it ("uid 1000"); there only oldIDCommand counts.
+var (
+	oldIDCommand = regexp.MustCompile(`\b1000:(1000|2525)\b|65532:1000\b|--(group-add|re[ug]id|groups)[ =](0,)?1000\b`)
+	oldID        = regexp.MustCompile(oldIDCommand.String() + `|[ug]id ?[= ]? ?1000\b|\bgroups?[ =](0,)?1000\b`)
+)
 
-// oldIDAllowed are the files where the former number is right.
-var oldIDAllowed = map[string]string{
-	"internal/dovecotset/migrate.go":              "the exact text of an old file",
-	"internal/agent/dovecot_native_test.go":       "the exact text of an old file",
-	"internal/vmail/vmail_test.go":                "this test",
-	"docker-compose.yml":                          "filter-clamd, see lowUsers",
-	"images/dovecot/nuntius-dovecot-start":        "names a volume of an earlier test version",
-	"scripts/image-test.sh":                       "tests a volume of an earlier test version",
-	"docs/development/edge-service.md":            "says how it was before",
-	"scripts/testdata/protection/coverage_lab.py": "the ClamAV image's user",
-	"scripts/testdata/protection/scanner_lab.py":  "the ClamAV image's user",
+// oldIDAllowed are the files where the former number is right, with the number
+// of such lines; 0 is any number.
+var oldIDAllowed = map[string]struct {
+	lines int
+	why   string
+}{
+	"internal/dovecotset/migrate.go":              {1, "the exact text of an old file"},
+	"internal/agent/dovecot_native_test.go":       {1, "the exact text of an old file"},
+	"internal/agent/oldvolume_test.go":            {0, "tests a volume that belongs to it"},
+	"internal/vmail/vmail_test.go":                {0, "this test"},
+	"docker-compose.yml":                          {1, "filter-clamd, see lowUsers"},
+	"images/dovecot/nuntius-dovecot-start":        {1, "names a volume that belongs to it"},
+	"scripts/image-test.sh":                       {0, "tests a volume that belongs to it"},
+	"scripts/testdata/protection/coverage_lab.py": {0, "the ClamAV image's user"},
+	"scripts/testdata/protection/scanner_lab.py":  {0, "the ClamAV image's user"},
 }
 
 func TestNoPlaceKeepsTheOldNumber(t *testing.T) {
-	used := map[string]bool{}
+	used := map[string]int{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -107,23 +115,29 @@ func TestNoPlaceKeepsTheOldNumber(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		name = filepath.ToSlash(name)
+		pattern := oldID
+		if strings.HasSuffix(name, ".md") || name == "scripts/release-notes.sh" {
+			pattern = oldIDCommand
+		}
+		allowed, ok := oldIDAllowed[name]
 		for i, line := range strings.Split(string(raw), "\n") {
-			if !strings.Contains(line, "1000") || !oldID.MatchString(line) {
+			if !strings.Contains(line, "1000") || !pattern.MatchString(line) {
 				continue
 			}
-			if oldIDAllowed[filepath.ToSlash(name)] == "" {
+			used[name]++
+			if !ok || allowed.lines > 0 && used[name] > allowed.lines {
 				t.Errorf("%s:%d has the former uid or gid of vmail: %s", name, i+1, strings.TrimSpace(line))
 			}
-			used[filepath.ToSlash(name)] = true
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name := range oldIDAllowed {
-		if !used[name] {
-			t.Errorf("%s is allowed the former number but does not have it", name)
+	for name, allowed := range oldIDAllowed {
+		if used[name] < max(allowed.lines, 1) {
+			t.Errorf("%s has the former number in %d lines, allowed are %d (%s)", name, used[name], allowed.lines, allowed.why)
 		}
 	}
 }
@@ -164,13 +178,17 @@ var lowUsers = map[string]string{
 }
 
 func TestNoContainerRunsAsALikelyHostAccount(t *testing.T) {
-	var low []string
+	var low, users []string
 	add := func(what, id string) {
 		n, err := strconv.Atoi(id)
 		if err != nil {
 			t.Errorf("%s: %q is no number", what, id)
 		} else if n < 10000 {
 			low = append(low, what+" "+id)
+		}
+		// Every Debian has 65534 (nobody), so the command would always print it.
+		if !strings.HasSuffix(what, " group") && id != "0" && id != "65534" {
+			users = append(users, id)
 		}
 	}
 	for name, s := range compose(t) {
@@ -184,18 +202,19 @@ func TestNoContainerRunsAsALikelyHostAccount(t *testing.T) {
 	if err != nil || len(files) < 5 {
 		t.Fatalf("%d Dockerfiles, %v", len(files), err)
 	}
-	account := regexp.MustCompile(`(user|group)add --system --[ug]id (\S+)`)
+	account := regexp.MustCompile(`\b(?:(user|group)add|add(user|group)) --system --[ug]id (\S+)`)
+	anyAccount := regexp.MustCompile(`\b(?:(?:user|group)add|add(?:user|group)) `)
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
 		found := account.FindAllStringSubmatch(string(raw), -1)
-		if len(found) != strings.Count(string(raw), "useradd ")+strings.Count(string(raw), "groupadd ") {
+		if len(found) != len(anyAccount.FindAllString(string(raw), -1)) {
 			t.Errorf("%s: an account without --system and its number", f)
 		}
 		for _, m := range found {
-			add("image "+filepath.Base(filepath.Dir(f))+" "+m[1], m[2])
+			add("image "+filepath.Base(filepath.Dir(f))+" "+m[1]+m[2], m[3])
 		}
 	}
 	for _, l := range low {
@@ -207,5 +226,18 @@ func TestNoContainerRunsAsALikelyHostAccount(t *testing.T) {
 		if !slices.Contains(low, l) {
 			t.Errorf("%s is excepted but does not exist", l)
 		}
+	}
+
+	// The command for the operator names each of them.
+	const doc = "docs/operations/agent.md"
+	line := regexp.MustCompile(`(?m)^getent passwd ([\d ]+)$`).FindAllStringSubmatch(read(t, doc), -1)
+	if len(line) != 1 {
+		t.Fatalf("%s: %d lines with getent passwd, want 1", doc, len(line))
+	}
+	named := strings.Fields(line[0][1])
+	slices.Sort(named)
+	slices.Sort(users)
+	if users = slices.Compact(users); !slices.Equal(named, users) {
+		t.Errorf("%s: getent passwd asks for %v, the containers run as %v", doc, named, users)
 	}
 }

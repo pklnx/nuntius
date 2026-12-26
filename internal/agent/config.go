@@ -273,26 +273,23 @@ func (c Config) checkPlaces() error {
 }
 
 // oldVmail is the group of the Dovecot volumes in test versions before 0.2.0.
-const oldVmail = 1000
+// A variable only for the test, which cannot make files of any group.
+var oldVmail uint32 = 1000
 
-// ErrOldVolume is a Dovecot volume of a test version before 0.2.0. The agent
-// stops before it changes anything; there is no migration.
-var ErrOldVolume = errors.New("this volume is from a test version before 0.2.0 and cannot be used: see \"Volumes of an earlier test version\" in docs/operations/agent.md")
+// ErrOldVolume is a Dovecot volume of that group: from such a version, or from a
+// restore that lost the owners. The agent stops before it changes anything.
+var ErrOldVolume = errors.New("this volume is from a test version before 0.2.0, or a restore has lost its owner: delete nothing and read \"Volumes that belong to 1000\" in docs/operations/agent.md")
 
 // checkOldVolumes names such a volume at the start. Otherwise the agent would
 // stop only at its first write, with the message of a damaged journal.
 func (c Config) checkOldVolumes() error {
-	return c.checkVolumeGroup(oldVmail)
-}
-
-func (c Config) checkVolumeGroup(old uint32) error {
 	for _, v := range []Volume{EdgeDovecot, StoreDovecot} {
 		info, e := os.Lstat(c.Volumes[v])
 		if e != nil {
 			continue // Not mounted, or judged where it is opened.
 		}
-		if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Gid == old {
-			return fmt.Errorf("volume %s has group %d: %w", v, old, ErrOldVolume)
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Gid == oldVmail {
+			return fmt.Errorf("volume %s has group %d: %w", v, oldVmail, ErrOldVolume)
 		}
 	}
 	return nil

@@ -28,7 +28,7 @@ core commit `0cbb641`):
 - uid and gid 61143 (`vmail`, `internal/vmail`; 1000 before 0.2.0) with
   `VOLUME /srv/vmail` and `/var/lib/dovecot` owned by it. A volume of a test
   version with 1000 is refused at the start ([the
-  agent](../operations/agent.md#volumes-of-an-earlier-test-version));
+  agent](../operations/agent.md#volumes-that-belong-to-1000));
   pklnx/nuntius#49 adds the user `dovenull` (2527) and the groups
   `nuntius-edge-auth` (2526) and `nuntius-dovecot-api` (2528), and
   `/run/dovecot` is 61143:61143 0755 (with 0700 a root master would repair
