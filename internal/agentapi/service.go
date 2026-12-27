@@ -55,8 +55,8 @@ type Service struct {
 	agentSlots, bootstrapSlots chan struct{}
 	mu                         sync.Mutex
 	rendering                  map[int64]bool
-	limitWarned                map[string]time.Time         // last WARN per server and purpose
-	releases                   map[int64]store.AgentRelease // last recorded, so that not every request writes
+	limitWarned                map[string]time.Time  // last WARN per server and purpose
+	releases                   map[int64]releaseNote // last recorded, so that not every request writes
 }
 
 // New creates one admission domain for every listener of this control process.
@@ -64,7 +64,7 @@ func New(st *store.Store, kr *secrets.Keyring, release string) (*Service, error)
 	if st == nil || len(agentprotocol.Compatible(release)) == 0 {
 		return nil, errors.New("unsupported control release")
 	}
-	return &Service{Store: st, Keyring: kr, Release: release, activateLimit: activationLimit, agentSlots: make(chan struct{}, 32), bootstrapSlots: make(chan struct{}, 8), small: make(chan struct{}, 4), large: make(chan struct{}, 2), db: make(chan struct{}, 4), joins: make(chan struct{}, 1), lists: make(chan struct{}, 1), rendering: map[int64]bool{}, limitWarned: map[string]time.Time{}, releases: map[int64]store.AgentRelease{}}, nil
+	return &Service{Store: st, Keyring: kr, Release: release, activateLimit: activationLimit, agentSlots: make(chan struct{}, 32), bootstrapSlots: make(chan struct{}, 8), small: make(chan struct{}, 4), large: make(chan struct{}, 2), db: make(chan struct{}, 4), joins: make(chan struct{}, 1), lists: make(chan struct{}, 1), rendering: map[int64]bool{}, limitWarned: map[string]time.Time{}, releases: map[int64]releaseNote{}}, nil
 }
 func (s *Service) now() time.Time {
 	if s.Now != nil {

@@ -138,10 +138,12 @@ schema, but the agent no longer reports it.
 
 **Which release a server runs** is in `agent_release`: control notes it from a manifest
 request and from every request that it refuses with 426, if it changed or after 10
-minutes. It needs a certificate that is valid at that moment. It is an observation: no
+minutes. A refused request is noted at most once a minute for each server, whatever name it
+sends, and the first one that works again at once. It needs a certificate that is valid at that moment. It is an observation: no
 audit entry, no new publication, and a failure changes no answer. A name with other
 characters than `a-z 0-9 . -`, or longer than 32, is noted as `unknown`. `server list` shows it in the
-column `RELEASE`, and control logs WARN once when a server needs the update. `mailbox set`
+column `RELEASE`, and control logs WARN when a server starts to need the
+update, at most once an hour for each server and without the name of the release. `mailbox set`
 (state, password, protocols) and `server remove` name such servers on stderr.
 
 ## Store activation

@@ -19,7 +19,6 @@ import (
 	"github.com/pklnx/nuntius/internal/desiredstate"
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/secrets"
-	"github.com/pklnx/nuntius/internal/store"
 	"github.com/pklnx/nuntius/internal/testwait"
 )
 
@@ -96,7 +95,7 @@ func TestReleaseOfAServer(t *testing.T) {
 	ask(f.leaf, header("dev"), "/agent/v1/manifest", 200)
 	wantRecord("dev true", 0)
 	for _, headers := range []string{"", header(""), header("0.2.0;rm"), header(strings.Repeat("a", 33)), header("dev") + header("dev"), header("0.2.0") + header("dev")} {
-		f.s.releases = map[int64]store.AgentRelease{}
+		clear(f.s.releases)
 		_, err := f.sql.Exec(context.Background(), "DELETE FROM agent_release")
 		must(t, err)
 		ask(f.leaf, headers, "/agent/v1/manifest", 426)
@@ -143,8 +142,75 @@ func TestReleaseOfAServer(t *testing.T) {
 		t.Errorf("recorded %q beside another request of the server", got)
 	}
 	f.s.release(f.sid)
+	f.clock.Add(int64(warnedAgain / time.Second))
 	ask(f.leaf, header("0.2.0"), "/agent/v1/manifest", 426)
 	wantRecord("0.2.0 false", 1)
+}
+
+// A server that names another release in each request causes one row a minute and
+// one line an hour. That it works again is recorded at once.
+func TestReleaseNamesThatChange(t *testing.T) {
+	f := newFixture(t)
+	log := &logLines{}
+	f.s.Log = slog.New(slog.NewJSONHandler(log, nil))
+	f.publish(t)
+	c := f.dial(t, true, f.leaf)
+	n := 0
+	refused := func() string {
+		t.Helper()
+		n++
+		name := fmt.Sprintf("r%d", n)
+		if got := c.as("Nuntius-Agent-Release: "+name+"\r\n", "/agent/v1/manifest"); got != 426 {
+			t.Fatalf("%s: %d, want 426", name, got)
+		}
+		return name + " false"
+	}
+	want := func(what, record string, warnings int) {
+		t.Helper()
+		if got := f.recorded(t, f.sid); got != record {
+			t.Errorf("%s: recorded %q, want %q", what, got, record)
+		}
+		lines := log.take(t)
+		if len(lines) != warnings {
+			t.Errorf("%s: %d log lines, want %d", what, len(lines), warnings)
+		}
+		for _, l := range lines {
+			if s := fmt.Sprint(l); l["server"] != "edge-one" || strings.Contains(s, fmt.Sprintf("r%d", n)) {
+				t.Errorf("%s: log line %s", what, s)
+			}
+		}
+	}
+	after := func(d time.Duration) { f.clock.Add(int64(d / time.Second)) }
+
+	first := refused()
+	want("first", first, 1)
+	for range 20 {
+		refused()
+	}
+	want("in the same second", first, 0)
+	after(refusedAgain - time.Second)
+	refused()
+	want("before a minute", first, 0)
+	after(time.Second)
+	want("after a minute", refused(), 0)
+	for range 3 {
+		if got := c.as("Nuntius-Agent-Release: dev\r\n", "/agent/v1/manifest"); got != 200 {
+			t.Fatalf("dev: %d, want 200", got)
+		}
+		want("after the update", "dev true", 0)
+		refused()
+		want("refused again in the same minute", "dev true", 0)
+	}
+	after(warnedAgain - refusedAgain - time.Second)
+	want("before an hour", refused(), 0)
+	after(refusedAgain)
+	last := refused()
+	want("after an hour", last, 1)
+	// The same name is not warned about again.
+	after(2 * warnedAgain)
+	n--
+	refused()
+	want("the same name later", last, 0)
 }
 
 // The bundle with the DKIM keys: named and served only while the server has the
