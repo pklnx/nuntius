@@ -1,6 +1,7 @@
 package edgereplica
 
 import (
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -61,6 +62,16 @@ func parseAddress(input string) (string, string, bool) {
 	}
 	local, domain, ok := strings.Cut(normalized, "@")
 	return local, domain, ok && validLocal(local) && validHost(domain, true)
+}
+
+// LoginName is the form of a user name in which BeginAuth looks for a mailbox. ok
+// is false for a name that no mailbox can have.
+func LoginName(input string) (name string, ok bool) {
+	local, domain, ok := parseAddress(input)
+	if !ok {
+		return "", false
+	}
+	return local + "@" + domain, true
 }
 
 // parseRecipient is parseAddress for the address of a new mail: name+word is
@@ -296,6 +307,14 @@ func protocolEnabled(m Mailbox, protocol string) bool {
 		return m.SMTP
 	}
 	return false
+}
+
+// BanExempt reports whether the address, in its plain form (netip.Addr.Unmap, no
+// zone), is in a network that the operator never wants banned.
+func (l *Loader) BanExempt(a netip.Addr) bool {
+	s, ok := l.begin()
+	defer l.mu.Unlock()
+	return ok && slices.ContainsFunc(s.neverBanned, func(n netip.Prefix) bool { return n.Contains(a) })
 }
 
 // BeginAuth accepts only an actual mailbox on its own canonical domain. It does

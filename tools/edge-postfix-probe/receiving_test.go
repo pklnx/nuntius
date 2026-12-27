@@ -30,6 +30,7 @@ type receiving struct {
 	mainCF, masterCF, tls           string
 	edge, post, dove, client, other string
 	ca                              string // the certificates so far, without keys
+	outside                         string // a further network of Postfix, for TestBans
 }
 
 func (r *receiving) must(args ...string) string {
@@ -75,6 +76,9 @@ func (r *receiving) startPostfix(name, spool string) {
 	r.must(args...)
 	r.remove(name)
 	r.must("network", "connect", "--ip", r.net4+".3.10", "--ip6", r.net6+":3::10", r.prefix+"-public", name)
+	if r.outside != "" {
+		r.must("network", "connect", "--ip", outside4, "--ip6", outside6, r.outside, name)
+	}
 	r.must("start", name)
 	r.until("Postfix greets", func() bool { _, code := docker(r.t, "exec", name, "nuntius-health"); return code == 0 })
 }

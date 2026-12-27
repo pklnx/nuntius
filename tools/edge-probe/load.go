@@ -224,7 +224,9 @@ func classes(m map[string]int) string {
 // clients, each on its own connection to Dovecot's auth-client socket, send
 // PLAIN logins for -user one after another for -hold, every login from its
 // own remote address (Dovecot's auth penalty is per address), the even
-// clients with the -password-b64 password, the odd ones with a wrong one.
+// clients with the -password-b64 password, the odd ones with a new wrong one
+// each time, because nuntius-edge answers a repeated one without a check. The
+// addresses are private, so none is banned.
 // It fails on a wrong password accepted, a right one refused, any answer
 // that is not OK or FAIL, or a connection error.
 func authFlood(s settings) error {
@@ -284,9 +286,13 @@ func authClientLoop(client int, user, secret string, until time.Time, count func
 		}
 		ready = scan.Text() == "DONE"
 	}
-	resp := base64.StdEncoding.EncodeToString([]byte("\x00" + user + "\x00" + secret))
 	wrong := strings.HasPrefix(secret, "wrong-")
 	for id := 1; time.Now().Before(until); id++ {
+		pw := secret
+		if wrong {
+			pw += strconv.Itoa(id)
+		}
+		resp := base64.StdEncoding.EncodeToString([]byte("\x00" + user + "\x00" + pw))
 		// SMTP has no places per user (internal/edge/places.go), so every right
 		// password counts.
 		if _, err = fmt.Fprintf(c, "AUTH\t%d\tPLAIN\tservice=smtp\trip=10.81.%d.%d\tresp=%s\n", id, client, id%250+1, resp); err != nil {

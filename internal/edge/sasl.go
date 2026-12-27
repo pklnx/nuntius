@@ -143,14 +143,7 @@ func (s *service) saslConnection(ctx context.Context, c net.Conn) {
 // "_" and "-" around one "@", nothing that could start a new field or line. The rest
 // is one fixed word, because somebody may have typed a password there.
 func loggedName(user string) string {
-	// Not strings.ToLower: it makes ASCII letters of a few others.
-	name := strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			r += 'a' - 'A'
-		}
-		return r
-	}, user)
-	if edgereplica.ValidMailboxAddress(name) {
+	if name, ok := edgereplica.LoginName(user); ok {
 		return name
 	}
 	return "not-an-address"

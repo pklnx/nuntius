@@ -180,7 +180,14 @@ func TestSMTPNameIsOfTheCheckedPassword(t *testing.T) {
 		f.p.Mailboxes[0].PasswordHash = storedHash(rand.Text())
 		f.publish(t, 2, f.clock.Now())
 	}
-	f.s.clock = &changingClock{f.clock, arrives}
+	// The service looks at its clock for the first time after the check when the
+	// replica has accepted it.
+	clock, verify := &changingClock{Clock: f.clock}, f.s.verify
+	f.s.clock = clock
+	f.s.verify = func(stored string, pw []byte) (bool, error) {
+		clock.change = arrives
+		return verify(stored, pw)
+	}
 	answer, name := f.s.saslLogin(t.Context(), testClient(1), login.User, []byte("päss"))
 	if answer != saslAccepted || name != before || before == f.name(0) {
 		t.Fatalf("answer %d %q, want the name of the checked password %q", answer, name, before)
