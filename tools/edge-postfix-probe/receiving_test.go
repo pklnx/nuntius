@@ -162,8 +162,12 @@ func (r *receiving) productionConfig(dir string) {
 	}
 }
 
-// newReceiving starts everything; nuntius-edge has no data yet.
-func newReceiving(t *testing.T) *receiving {
+// connectionRate is a line of master.cf, once for each port.
+const connectionRate = "  -o smtpd_client_connection_rate_limit=60"
+
+// newReceiving starts everything; nuntius-edge has no data yet. without are lines
+// of master.cf that this test cannot have.
+func newReceiving(t *testing.T, without ...string) *receiving {
 	t.Helper()
 	r := &receiving{t: t, nuntius: os.Getenv("NUNTIUS_EDGE_TEST_IMAGE"), postfix: os.Getenv("NUNTIUS_POSTFIX_TEST_IMAGE")}
 	if r.nuntius == "" || r.postfix == "" {
@@ -186,6 +190,15 @@ func newReceiving(t *testing.T) *receiving {
 		t.Fatal(err)
 	}
 	r.productionConfig(dir)
+	for _, line := range without {
+		text, err := os.ReadFile(r.masterCF)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(r.masterCF, []byte(strings.ReplaceAll(string(text), line+"\n", "")), 0o644); err != nil { // #nosec G306 -- public configuration
+			t.Fatal(err)
+		}
+	}
 
 	for i, name := range []string{"-private", "-public"} {
 		n := strconv.Itoa(i + 2)
@@ -221,9 +234,10 @@ func newReceiving(t *testing.T) *receiving {
 }
 
 // TestReceiving runs mail from outside through Postfix's production
-// configuration (pklnx/nuntius#5, part 2).
+// configuration (pklnx/nuntius#5, part 2). Its one client connects more than 60 times
+// in a minute; TestSending has that limit.
 func TestReceiving(t *testing.T) {
-	r := newReceiving(t)
+	r := newReceiving(t, connectionRate)
 	addresses := []string{r.net4 + ".3.10:25", "[" + r.net6 + ":3::10]:25"}
 
 	step := func(name string, f func(t *testing.T)) {

@@ -18,7 +18,7 @@ import (
 )
 
 // The modes of the tests with the production main.cf and master.cf
-// (receiving_test.go, submission_test.go, sessions_test.go). They use only the test's networks.
+// (receiving_test.go, submission_test.go, sessions_test.go, sending_test.go). They use only the test's networks.
 
 // trust accepts only the test's certificates in ca, for the name they carry.
 func trust(ca string) *tls.Config {

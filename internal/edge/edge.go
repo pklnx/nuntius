@@ -1,5 +1,5 @@
 // Package edge serves the private, bounded Dovecot authentication socket,
-// the Postfix socketmaps and SMTP logins, the loopback health endpoint and the agent's status
+// the Postfix socketmaps, SMTP logins and sending limits, the loopback health endpoint and the agent's status
 // socket of `nuntius edge`. It has no database client, no network
 // listener beyond loopback health, and writes no credentials.
 package edge
@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -28,7 +29,7 @@ import (
 
 const (
 	ioTimeout = 2 * time.Second
-	// mapGroup is Postfix's supplementary group for the map and SASL sockets.
+	// mapGroup is Postfix's supplementary group for the map, SASL and policy sockets.
 	mapGroup = 2525
 	// authGroup is the dedicated auth-socket group, shared only by the edge
 	// Dovecot and nuntius-edge (not 61143, which owns Dovecot's key files).
@@ -36,7 +37,8 @@ const (
 )
 
 // Config contains only local role paths and addresses, never a database URL.
-// The SASL socket lies beside MapSocket (saslSocketName).
+// The SASL and the policy socket lie beside MapSocket (saslSocketName,
+// policySocketName).
 type Config struct {
 	ReplicaDir   string
 	IdentityFile string
@@ -47,9 +49,10 @@ type Config struct {
 	HealthListen string
 }
 
-// Options supplies the clock and readiness notification used by command tests.
-// Ready means listeners exist, not that a valid publication has been applied.
+// Options supplies the log, and the clock and readiness notification used by command
+// tests. Ready means listeners exist, not that a valid publication has been applied.
 type Options struct {
+	Log   *slog.Logger // nil: slog.Default()
 	Clock edgereplica.Clock
 	Ready func(net.Addr)
 }
@@ -127,13 +130,17 @@ type service struct {
 	places    loginPlaces
 	verify    func(string, []byte) (bool, error)
 	nameKey   [32]byte // smtpName
+	log       *slog.Logger
+	started   time.Time // with the monotonic clock's reading: sending limits need elapsed time
+	sending   sending
 }
 
 func newService(clock edgereplica.Clock, gateIP string) *service {
 	if clock == nil {
 		clock = edgereplica.SystemClock{}
 	}
-	s := &service{clock: clock, gateIP: gateIP, passwords: defaultPasswordAdmission(), requests: make(chan struct{}, maxAuthRequests), sasl: make(chan struct{}, maxSASLVerify), verify: password.Verify}
+	s := &service{clock: clock, gateIP: gateIP, passwords: defaultPasswordAdmission(), requests: make(chan struct{}, maxAuthRequests), sasl: make(chan struct{}, maxSASLVerify), verify: password.Verify,
+		log: slog.Default(), started: clock.Now(), sending: sending{mailboxes: map[string]*sender{}}}
 	_, _ = rand.Read(s.nameKey[:]) // never fails (crypto/rand)
 	return s
 }
@@ -153,6 +160,9 @@ func run(ctx context.Context, cfg Config, opt Options, bind func(string, socketP
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s := newService(opt.Clock, cfg.EdgeGateIP)
+	if opt.Log != nil {
+		s.log = opt.Log
+	}
 	auth, err := bind(cfg.AuthSocket, authPolicy)
 	if err != nil {
 		return err
@@ -168,6 +178,11 @@ func run(ctx context.Context, cfg Config, opt Options, bind func(string, socketP
 		return err
 	}
 	defer func() { _ = sasl.Close() }()
+	policy, err := siblingListener(maps, policySocketName)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = policy.Close() }()
 	status, err := bind(cfg.StatusSocket, statusPolicy)
 	if err != nil {
 		return err
@@ -181,10 +196,11 @@ func run(ctx context.Context, cfg Config, opt Options, bind func(string, socketP
 	healthServer := s.healthServer()
 	statusServer := s.statusServer()
 	authServer := s.authServer()
-	results := make(chan error, 6)
+	results := make(chan error, 7)
 	go func() { results <- authServer.Serve(s.authListener(auth)) }()
 	go func() { results <- s.serveMaps(ctx, s.mapListener(maps)) }()
 	go func() { results <- s.serveSASL(ctx, sasl) }()
+	go func() { results <- s.servePolicy(ctx, policy) }()
 	go func() { results <- healthServer.Serve(healthListener(health)) }()
 	go func() { results <- statusServer.Serve(newStatusListener(status)) }()
 	go func() { results <- s.load(ctx, cfg) }()
@@ -192,7 +208,7 @@ func run(ctx context.Context, cfg Config, opt Options, bind func(string, socketP
 		opt.Ready(health.Addr())
 	}
 	var failure error
-	remaining := 6
+	remaining := 7
 	select {
 	case <-ctx.Done():
 	case failure = <-results:
@@ -207,6 +223,7 @@ func run(ctx context.Context, cfg Config, opt Options, bind func(string, socketP
 	_ = healthServer.Close()
 	_ = maps.Close()
 	_ = sasl.Close()
+	_ = policy.Close()
 	if l := s.loader.Load(); l != nil {
 		l.Close()
 	}

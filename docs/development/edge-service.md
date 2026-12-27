@@ -14,7 +14,8 @@ This page covers pklnx/nuntius#4: the core, the maps and the status socket
 (part 2, pklnx/nuntius#34), and the Compose service with its volumes,
 groups and workload (part 3, pklnx/nuntius#35). The agent's replica writer
 and status reader are in [agent](agent.md#reports-pklnxnuntius41); Postfix uses the
-maps since pklnx/nuntius#5, part 2, and its logins since part 3 ("SMTP logins").
+maps since pklnx/nuntius#5, part 2, its logins since part 3 ("SMTP logins"), and its
+policy service since pklnx/nuntius#136 ("Sending limits").
 
 ## Startup and private paths
 
@@ -24,7 +25,7 @@ maps since pklnx/nuntius#5, part 2, and its logins since part 3 ("SMTP logins").
 | `--identity-file` | `/var/lib/nuntius-edge/identity.json`: exactly `<replica-dir>/identity.json`; owner 65532, mode 0400 |
 | `--edge-gate-ip` | required: canonical IPv4 literal of this edge's private gate |
 | `--auth-socket` | `/run/nuntius-edge-auth/auth.sock`: edge RW, edge Dovecot RO |
-| `--map-socket` | `/run/nuntius-edge-maps/maps.sock`: edge RW, Postfix RO. The SASL socket `sasl.sock` is always beside it |
+| `--map-socket` | `/run/nuntius-edge-maps/maps.sock`: edge RW, Postfix RO. The SASL socket `sasl.sock` and the policy socket `policy.sock` are always beside it |
 | `--status-socket` | `/run/nuntius-edge-status/status.sock`: edge RW, agent RO |
 | `--health-listen` | `127.0.0.1:8083`: a numeric loopback address only |
 
@@ -503,7 +504,8 @@ service is not running at all, `smtpd` cannot start: the connection closes, and 
 tries again after 5 s (`service_throttle_time`; the default of 60 s would keep both ports
 shut for a minute after the service is back). Port 25 has no login and is not affected.
 Postfix allows one client 30 logins a minute on each of the ports 465 and 587
-(`smtpd_client_auth_rate_limit`) and 10 connections at once on each.
+(`smtpd_client_auth_rate_limit`), 60 connections a minute on each and on port 25
+(`smtpd_client_connection_rate_limit`; more get `421`), and 10 connections at once on each.
 
 Postfix sends the client's address with every login (`rip=`), and it counts for the
 6 places per source together with the client's IMAP and POP3 logins. No client can
@@ -580,6 +582,46 @@ targets are all disabled is unknown; an alias with an unroutable active
 target defers as a whole; unknown, disabled and inactive-domain recipients
 get the same `550 5.1.1` text (R-DISABLED-AS-UNKNOWN); unauthenticated
 foreign recipients get `554` (no relay), also with the null sender.
+
+## Sending limits
+
+Before the text of each mail on the ports 465 and 587 Postfix asks `policy.sock` (group
+2525, beside the map socket) whether the mailbox may send to so many recipients
+(`check_policy_service` in `smtpd_data_restrictions`, right after `smtp_session`;
+`internal/edge/policy.go` and `sending.go`, pklnx/nuntius#136). Postfix gives the number
+of accepted recipients at `DATA`, and for `BDAT` too, so a mail goes out whole or not at all.
+
+| Question | Answer |
+|---|---|
+| no login name | `DUNNO`; the last restriction refuses the mail |
+| the name is not current | `421 4.7.0 Please log in again`, as from `smtp_session` |
+| within the limits | `DUNNO`, and the recipients are counted |
+| the mail alone has more recipients than the mailbox may ever send to at once | `550 5.5.3`, with the smaller number of hour and day |
+| above the day or the hour of the mailbox | `450 4.7.1`, with the number |
+| above the hour of the edge | `450 4.7.1` |
+| no data, data past the store deadline, a store without a route | `451 4.3.0` |
+| another state than `DATA`, no number of recipients, not readable | the connection closes: `451` |
+
+- **The limits** are those of `Loader.SendingLimits` ([edge contracts](edge-contracts.md),
+  "Data for sending"). One mailbox gets at most half of the edge's hour, rounded up
+  (`edgereplica.MailboxHourMax`), so that one stolen password does not stop everybody. The
+  hour that counts is the smaller of the two, and a day limit below it counts too.
+- **What counts:** every recipient that Postfix accepted, also one on this server; an alias
+  is one. A refused mail counts nothing. A mail that breaks off after `DATA` counts, and one
+  that got `451` at its end counts again when it is sent again.
+- **The windows slide**, exact to the minute: a mail leaves the hour 60 minutes later.
+  Minutes are counted from the start of the process with the monotonic clock, so setting
+  the time of day changes nothing.
+- **Counters are only in memory.** A restart starts from zero, and with several edges each
+  counts for itself. A mailbox has at most one entry of 16 bytes for each minute of a day;
+  what no limit counts any more is dropped.
+- **The log** says `sending limit reached` (WARN) with the mailbox, the limit (`hour`,
+  `day` or `edge`) and its number, at most once an hour for each mailbox and once
+  for the edge. It never names recipients, the subject or the client.
+- **Protocol:** Postfix's policy protocol, lines `name=value` up to an empty line. A line has at
+  most 4096 bytes, a question 16 KiB. Between two questions there is no time limit,
+  because Postfix keeps the connection for the whole session; once a question has begun, the rest
+  must arrive within 2 s. At most 64 connections; Postfix needs 30.
 
 ## Compose service
 
@@ -1054,7 +1096,8 @@ with every refusal code and its admission bounds, the closed auth request
 contract, canonical logins and protocol scoping, route validation per
 field, crypto admission (queue, timeout, memory release after a
 disconnect), concurrent logins of one user, the counters and the close
-order, and the names of SMTP sessions with the map `smtp_session`. Tests wait for signals or a fake clock, never for time.
+order, the names of SMTP sessions with the map `smtp_session`, and the sending limits with
+the policy protocol. Tests wait for signals or a fake clock, never for time.
 
 `scripts/edge-postfix-test.sh` runs real Postfix against the real service
 (`nuntius edge` built from the checkout, inside the verified Nuntius
@@ -1097,6 +1140,12 @@ end of the text, the last part with `BDAT`, a whole mail in one packet). Then th
 locked or gets a new password, or `nuntius-edge` starts again: every session gets `421` and
 nothing is delivered. While `nuntius-edge` is stopped each gets `451` and stays, and after
 new data without a change for the mailbox each goes on.
+
+`TestSending` opens 61 connections in a minute to each of 25, 465 and 587: the last gets
+`421`, and another client gets in. Then a mailbox sends 200 recipients in two mails, with
+`BDAT` and `DATA`: the next mail gets `450`, also with an empty sender, one with 201
+recipients `550`, and another mailbox still sends. With only the policy socket missing a mail
+gets `451`. `TestReceiving` runs without the limit of 60, because its one client needs more.
 
 `TestPostfixIntegration` still uses `nuntius-dovecot` as Postfix's SASL server, over
 the service's auth socket and the shipped `nuntius.lua`. The template does not do this;

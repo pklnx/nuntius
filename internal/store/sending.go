@@ -287,9 +287,10 @@ type SendingLimits struct {
 }
 
 // MailboxHourMax is the most that one mailbox gets of the edge's hour: half of
-// it, so that one stolen password does not stop everybody. The edge enforces it
-// (pklnx/nuntius#136).
-func (l SendingLimits) MailboxHourMax() int32 { return max(1, l.EdgeHour/2) }
+// it, rounded up, so that one stolen password does not stop everybody. The edge
+// enforces it with edgereplica.MailboxHourMax, and a test in internal/desiredstate
+// keeps the two the same (pklnx/nuntius#136).
+func (l SendingLimits) MailboxHourMax() int32 { return (l.EdgeHour + 1) / 2 }
 
 func mailSettings(ctx context.Context, q *db.Queries) (MailSettings, error) {
 	r, err := q.MailSettings(ctx)

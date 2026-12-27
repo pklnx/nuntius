@@ -316,3 +316,12 @@ func TestRecipientSpellings(t *testing.T) {
 		})
 	}
 }
+
+// Half of the edge's limit is rounded up: with a limit of 1 one mail still goes out.
+func TestMailboxHourMax(t *testing.T) {
+	for edge, want := range map[int]int{1: 1, 2: 1, 3: 2, 1999: 1000, 2000: 1000, MaxLimit: MaxLimit / 2} {
+		if got := MailboxHourMax(edge); got != want {
+			t.Errorf("half of %d is %d, want %d", edge, got, want)
+		}
+	}
+}

@@ -414,8 +414,8 @@ services:
         target: /etc/nuntius/check-edge-addresses.sh
     volumes:
       - postfix-spool:/var/spool/postfix
-      # nuntius-edge's map and SASL sockets (65532:2525 0660 in a 0750 parent);
-      # Postfix's user is in group 2525 (images/postfix/Dockerfile).
+      # nuntius-edge's map, SASL and policy sockets (65532:2525 0660 in a 0750
+      # parent); Postfix's user is in group 2525 (images/postfix/Dockerfile).
       - edge-socketmaps:/run/nuntius-edge-maps:ro
       - postfix-config:/var/lib/nuntius/postfix:ro
     # Only to the edge addresses. Unset, they are documentation addresses
