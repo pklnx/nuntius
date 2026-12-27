@@ -430,9 +430,9 @@ mounts it, read-write; the control gate (#97 part 2) mounts it read-only.
 ## Gates
 
 `nuntius gate` runs the role's compiled listener table. It takes
-`--role control|store|edge`, `--private` (comma-separated fixed IP literals),
-`--dir` (absolute material directory), and optional `--max-conns`. Control
-and store also require `--mesh` and `--target`. Store and edge require
+`--role control|store|edge|filter`, `--private` (comma-separated fixed IP literals),
+`--dir` (absolute material directory), and optional `--max-conns`. Control,
+store and filter also require `--mesh` and `--target`. Store, edge and filter require
 `--control` and `--mesh-net`; edge refuses `--mesh` and `--target`, and
 control refuses `--control`. Host names and wildcard addresses are refused.
 The Compose file supplies these flags; gates never resolve DNS.

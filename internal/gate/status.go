@@ -24,10 +24,10 @@ type Status struct {
 	RoutesSHA256      string        `json:"routes_sha256"`
 	Trust             []StatusTrust `json:"trust"`
 	RefusalCode       string        `json:"refusal_code"`
-	// Mail is the way of mail to the filter: MailReady, or why mail waits. The
-	// filter gate has it always; the edge gate when it has a filter. There it does
-	// not change Ready: logins and the way to control do not need the filter.
-	Mail string `json:"mail,omitempty"`
+	// Mail is the way of mail to the filter: MailReady, or why mail waits. Empty
+	// where there is no such way; the agent wants every member. At the edge gate it
+	// does not change Ready: logins and the way to control do not need the filter.
+	Mail string `json:"mail"`
 }
 
 // StatusTrust fingerprints one active anchor and its actually held list.
