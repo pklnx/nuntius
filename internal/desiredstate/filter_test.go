@@ -249,11 +249,11 @@ func TestSendingDataReachesFilterAndEdge(t *testing.T) {
 		GateName: "mail-one.filter.nuntius.internal", MailName: "mail.example.org",
 		Domains:         []FilterDomain{{id["example.org"], "example.org", true, true}, {id["example.net"], "example.net", true, false}},
 		AliasDomains:    []FilterAliasDomain{{"example.info", id["example.org"], true, true}},
-		DKIMKeys:        p.DKIMKeys,
 		ExternalAliases: []ExternalAlias{{id["example.org"], "away"}, {id["example.org"], "team"}},
 		TrustedSenders:  []TrustedSender{{id["example.org"], "192.0.2.0/24"}, {id["example.net"], "::c000:200/120"}},
 		Certificates:    []Certificate{}, Trust: p.Trust,
 	}
+	p.DKIMKeys = nil // compared above; a failure must not print them
 	if !reflect.DeepEqual(p, want) {
 		t.Errorf("filter payload\n%+v\nwant\n%+v", p, want)
 	}

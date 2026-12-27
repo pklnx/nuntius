@@ -251,7 +251,7 @@ func run(ctx context.Context, gate, backend string) error {
 		break
 	}
 	if len(manifest.Bundles) != 1 || manifest.Bundles[0].Kind != "agent" {
-		return errors.New("filter fixture received unintended role")
+		return errors.New("the server without a bundle of its own got another one than agent")
 	}
 	desc := manifest.Bundles[0]
 	path := "/agent/v1/bundles/agent?generation=" + strconv.FormatInt(manifest.Generation, 10)
@@ -271,6 +271,7 @@ func run(ctx context.Context, gate, backend string) error {
 		code int
 	}{
 		{"/agent/v1/bundles/store?generation=" + strconv.FormatInt(manifest.Generation, 10), 403},
+		{"/agent/v1/bundles/filter?generation=" + strconv.FormatInt(manifest.Generation, 10), 403},
 		{"/join/v1/lists", 404},
 	} {
 		code, _, _, err = agent.request(ctx, "GET", check.path, nil, headers)
