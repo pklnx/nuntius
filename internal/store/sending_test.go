@@ -574,6 +574,7 @@ func TestOutsideTargets(t *testing.T) {
 	exec(t, d.conn, "INSERT INTO alias_external_targets (alias_id, address) SELECT $1, 'b'||n||'@b.example' FROM generate_series(1, $2::integer) n", f.sales, rest)
 	exec(t, d.conn, "ALTER TABLE alias_external_targets ENABLE TRIGGER USER")
 	wantLimit(t, d, "one outside target more", "the installation would have 1001 outside targets, the limit is 1000", func() error { return add("more", "b@b.example") })
+	must(t, d.st.UpdateAlias(ctx, org("more"), store.AliasChange{AddExternal: []string{"b@b.example"}, RemoveExternal: []string{"a@b.example"}, SealSRS: seal}))
 }
 
 // The release of a server is an observation: nothing is published for it.

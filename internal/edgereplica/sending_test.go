@@ -2,6 +2,7 @@ package edgereplica
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -109,7 +110,8 @@ func TestSendingFields(t *testing.T) {
 		"filter IPv6 as IPv4":            {func(p *Payload) { p.Filters[0].GateIPv6 = ptr("10.1.0.1") }, false},
 		"no key":                         {func(p *Payload) { p.Role.SRSKeys = []string{} }, true},
 		"3 keys":                         {func(p *Payload) { p.Role.SRSKeys = append(p.Role.SRSKeys, testKey(t)) }, false},
-		"short key":                      {func(p *Payload) { p.Role.SRSKeys[1] = p.Role.SRSKeys[1][:42] }, false},
+		"short key":                      {func(p *Payload) { p.Role.SRSKeys[1] = base64.RawURLEncoding.EncodeToString(make([]byte, 16)) }, false},
+		"same key twice":                 {func(p *Payload) { p.Role.SRSKeys[1] = p.Role.SRSKeys[0] }, false},
 		"key not base64url":              {func(p *Payload) { p.Role.SRSKeys[0] = "+" + p.Role.SRSKeys[0][1:] }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -179,6 +181,11 @@ func TestSendingFieldsNull(t *testing.T) {
 
 func TestSendingLookups(t *testing.T) {
 	f := sendingFixture(t)
+	inside := f.p
+	inside.ExternalTargets = nil
+	if both, only := count(f.p, 0).Targets, count(inside, 0).Targets; both != only+3 {
+		t.Errorf("%d targets with 3 outside, %d without", both, only)
+	}
 	f.p.Domains = append(f.p.Domains, Domain{2, 1, "quiet.test", true, false}, Domain{3, 1, "off.test", false, true})
 	f.p.AliasDomains = append(f.p.AliasDomains, AliasDomain{2, "quiet-alias.test", 1, true, false}, AliasDomain{3, "off-alias.test", 1, false, true}, AliasDomain{4, "alias-of-off.test", 3, true, true}, AliasDomain{5, "own.test", 2, true, true})
 	three := f.p.Mailboxes[0]

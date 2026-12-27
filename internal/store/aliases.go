@@ -61,7 +61,7 @@ func (s *Store) AddAlias(ctx context.Context, n NewAlias) (Alias, error) {
 				return audit{}, err
 			}
 		}
-		if err := addExternal(ctx, q, row.ID, addr, n.External, n.SealSRS, "--target"); err != nil {
+		if err := addExternal(ctx, q, row.ID, addr, n.External, n.SealSRS, 0, "--target"); err != nil {
 			return audit{}, err
 		}
 		if err := checkTargets(ctx, q, row.ID, addr, growsAliases); err != nil {
@@ -120,7 +120,7 @@ func (s *Store) UpdateAlias(ctx context.Context, addr Address, c AliasChange) er
 				return audit{}, notFound("alias target", t.String())
 			}
 		}
-		if err := addExternal(ctx, q, id, addr, c.AddExternal, c.SealSRS, "--add-target"); err != nil {
+		if err := addExternal(ctx, q, id, addr, c.AddExternal, c.SealSRS, len(c.RemoveExternal), "--add-target"); err != nil {
 			return audit{}, err
 		}
 		for _, t := range c.RemoveExternal {
@@ -169,9 +169,9 @@ func addTarget(ctx context.Context, q *db.Queries, alias int64, t Address) error
 // addExternal adds outside addresses to the alias addr. Whether an address is
 // outside, and that sending is on, are rules of the commands: the edge's file
 // checks only the form of an address. The first outside target of the
-// installation makes the SRS key. targetOption is the command's option for a
-// mailbox.
-func addExternal(ctx context.Context, q *db.Queries, alias int64, addr Address, addresses []string, seal SealSRSKey, targetOption string) error {
+// installation makes the SRS key. removes is how many outside targets the same
+// change takes away later. targetOption is the command's option for a mailbox.
+func addExternal(ctx context.Context, q *db.Queries, alias int64, addr Address, addresses []string, seal SealSRSKey, removes int, targetOption string) error {
 	if len(addresses) == 0 {
 		return nil
 	}
@@ -213,7 +213,7 @@ func addExternal(ctx context.Context, q *db.Queries, alias int64, addr Address, 
 	if err != nil {
 		return err
 	}
-	if n > MaxExternalTargets {
+	if n -= int64(removes); n > MaxExternalTargets {
 		return refusef("the installation would have %d outside targets, the limit is %d", n, MaxExternalTargets)
 	}
 	_, err = q.LatestSRSKey(ctx)

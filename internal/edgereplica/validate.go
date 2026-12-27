@@ -177,6 +177,9 @@ func decodeAt(data []byte, id Identity, now *time.Time) (*snapshot, error) {
 			return nil, errInvalid
 		}
 	}
+	if k := p.Role.SRSKeys; len(k) == 2 && k[0] == k[1] {
+		return nil, errInvalid
+	}
 	s := rowSnapshot(p)
 	s.generation, s.digest, s.material = e.Generation, sha256.Sum256(data), material
 	if s.validate() != nil {

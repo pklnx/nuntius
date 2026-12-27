@@ -913,7 +913,7 @@ maintainer (M1, 6816994463).
 - **One agent per server**, `nuntius agent`, **pulls** desired state over
   mutual TLS from the control plane: rendered config per role, the routing
   and user replica, certificates and keys. Per role it receives:
-  - edge: all mailboxes, hashes and routes;
+  - edge: all mailboxes, hashes and routes, and the SRS keys;
   - store: only its own users, quota, Sieve prefilters, the master
     credential's hash, and the **global mail_crypt private key**;
   - filter: the DKIM keys in use and the domains, aliases and networks that its rules
