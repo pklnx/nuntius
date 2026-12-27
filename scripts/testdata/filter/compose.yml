@@ -47,6 +47,23 @@ services:
     networks:
       filter-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.40
+  # The same in front of the two gates, as on an edge server.
+  test-gates:
+    image: ${NUNTIUS_POSTFIX_IMAGE:-unset}
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    mem_limit: 512m
+    stop_grace_period: 1s
+    configs:
+      - source: test-gates-main
+        target: /etc/postfix/main.cf
+      - source: test-postfix-master
+        target: /etc/postfix/master.cf
+    networks:
+      edge-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.2.46
+      filter-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.46
   # A test server in place of clamd.
   test-clamd:
     <<: *python
@@ -101,34 +118,8 @@ configs:
   filter-clamd: !override
     file: ${FILTER_TEST_DIR:-.}/clamd.conf
   test-postfix-main:
-    content: |
-      compatibility_level = 3.10
-      myhostname = mail.example.test
-      maillog_file = /dev/stdout
-      inet_interfaces = all
-      inet_protocols = ipv4
-      mydestination =
-      mynetworks =
-      smtpd_relay_restrictions = reject_unauth_destination
-      smtpd_peername_lookup = no
-      smtp_dns_support_level = disabled
-      lmtp_host_lookup = native
-      alias_maps =
-      alias_database =
-      local_recipient_maps =
-      virtual_mailbox_domains = inline:{example.test=1}
-      virtual_mailbox_maps = inline:{b@example.test=1}
-      virtual_transport = lmtp:inet:[${NUNTIUS_SUBNET4:-172.29}.5.42]:24
-      message_size_limit = 104857600
-      # The test opens more connections than one client may.
-      smtpd_client_connection_count_limit = 0
-      smtpd_client_event_limit_exceptions = static:all
-      smtpd_milters = inet:${NUNTIUS_SUBNET4:-172.29}.5.10:11332
-      non_smtpd_milters =
-      milter_default_action = tempfail
-      milter_protocol = 6
-      milter_connect_timeout = 30s
-      milter_command_timeout = 30s
-      milter_content_timeout = 300s
+    file: ${FILTER_TEST_DIR:-.}/main.cf
+  test-gates-main:
+    file: ${FILTER_TEST_DIR:-.}/main-gates.cf
   test-postfix-master:
     file: ./deploy/edge/postfix/master.cf

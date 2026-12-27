@@ -154,6 +154,11 @@ def links(size):
     return bytes(out) + b"</body></html>\r\n"
 
 
+# The sizes of ask.py's series: the largest mail, and just below the limits of the
+# filter gate's places (internal/gate/large.go).
+SERIES = (99 * MIB, int(7.9 * MIB), int(0.9 * MIB))
+
+
 def costly(number):
     # 100 MiB that look like programs in every place. The mail has about 0.5 MB.
     block = b"MZ" + bytes(range(200))
