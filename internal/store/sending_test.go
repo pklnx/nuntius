@@ -372,7 +372,7 @@ func TestSendingLimits(t *testing.T) {
 	if desiredWriterSnapshot(t, d) != quiet {
 		t.Error("the same limit again changed something")
 	}
-	for edge, want := range map[int32]int32{1: 1, 2: 1, 3: 1, 2000: 1000, 100000: 50000} {
+	for edge, want := range map[int32]int32{1: 1, 2: 1, 3: 2, 1999: 1000, 2000: 1000, 100000: 50000} {
 		if got := (store.SendingLimits{EdgeHour: edge}).MailboxHourMax(); got != want {
 			t.Errorf("half of %d is %d, want %d", edge, got, want)
 		}

@@ -7,7 +7,19 @@ import (
 	"testing"
 
 	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/store"
 )
+
+// The commands name the same half of the edge's limit that the edge enforces
+// (pklnx/nuntius#136).
+func TestHalfOfTheEdgeLimit(t *testing.T) {
+	for edge := 1; edge <= edgereplica.MaxLimit; edge++ {
+		limits := store.SendingLimits{EdgeHour: int32(edge)} //nolint:gosec // at most MaxLimit
+		if commands, enforced := int(limits.MailboxHourMax()), edgereplica.MailboxHourMax(edge); commands != enforced || enforced < 1 {
+			t.Fatalf("an edge limit of %d: the commands say %d, the edge %d", edge, commands, enforced)
+		}
+	}
+}
 
 func sourceFixture() source {
 	hash := "{SSHA256}" + base64.StdEncoding.EncodeToString(make([]byte, 36))

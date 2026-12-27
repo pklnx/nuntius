@@ -569,7 +569,7 @@ write), and the hash never appears in an audit row, an output or an error.
     the new key.
   - Sending limits count recipients: 200 in an hour and 1,000 in a day for a
     mailbox, 2,000 in an hour for all mailboxes of one edge. One mailbox gets at
-    most half of the edge's hour, so a higher limit is stored, and a warning on
+    most half of the edge's hour, rounded up, so a higher limit is stored, and a warning on
     stderr names the number that counts.
   - A trusted sender is a network that may send mail as an address of the domain:
     IPv4 from /16, IPv6 from /32, or one address.

@@ -15,6 +15,12 @@ type Limits struct {
 	Edge int
 }
 
+// MailboxHourMax is the most that one mailbox gets of the hour of an edge: half
+// of it, so that one stolen password does not stop everybody. Rounded up, or
+// nobody could send with a limit of 1. store.SendingLimits has the same rule for
+// the commands.
+func MailboxHourMax(edgeHour int) int { return (edgeHour + 1) / 2 }
+
 // SendingLimits returns the limits of a canonical mailbox, also of a disabled
 // one: its own, and the default where it has none.
 func (l *Loader) SendingLimits(input string) Limits {
