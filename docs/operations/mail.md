@@ -513,7 +513,6 @@ hour, on IMAP, POP3 and SMTP, also with the right password. The log of `nuntius-
 - **It ends by itself after an hour.** If the same address is banned again within a day after
   that, the ban lasts 4 hours, and the next one 24 hours. It never gets longer than that.
   After a quiet day it is one hour again.
-
 - **The same wrong password again counts once.** One phone with an old password does not
   ban its office, however often it tries. The server remembers up to 32 such old logins for
   each address. If more devices than that have an old password, for example after you changed
