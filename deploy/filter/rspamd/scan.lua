@@ -122,6 +122,8 @@ local function ask_parts(task, s, limit)
   for _, part in ipairs(task:get_parts() or {}) do
     local text = part:get_content()
     if text and #text > 0 then texts[#texts + 1] = text end
+    -- A multipart without parts is damaged.
+    if part:is_multipart() and #(part:get_children() or {}) == 0 then mark(s, 'damaged file') end
   end
   local function ask(i)
     if i > #texts then

@@ -269,6 +269,15 @@ part_mails() {
 	echo "---- mails with many parts have no mark, and each part is asked about up to max_clean_parts"
 	ask postfix photos-60=250 newsletter-60=250 clean-most=250 "clean-too-many=mark:too many parts"
 	ask milter photos-60-virus=554 clean-most-virus=554
+	ask postfix "empty-multipart=mark:damaged file" multipart-in-multipart=250
+	local answers
+	broken "s/^    if part:is_multipart() .*\$/    /"
+	rspamd
+	answers=$(docker exec "$client" python3 /test/ask.py postfix "empty-multipart=mark:damaged file" || true)
+	[[ $answers == *"got '250' with marks []"* ]] && pass "counter-proof: without the check for a multipart without parts there is no mark" ||
+		fail "counter-proof: without the check for a multipart without parts: $answers"
+	rule
+	rspamd
 	echo "---- ways to send the test virus"
 	ask forms
 	local without_parts without_both

@@ -231,6 +231,9 @@ MAILS = {
     "clean-most": lambda: texts(CLEAN_PARTS),
     "clean-most-virus": lambda: texts(CLEAN_PARTS - 1, b"", second_type(b"message/news")),
     "clean-too-many": lambda: texts(CLEAN_PARTS + 1),
+    # A part that says it has parts, and has none.
+    "empty-multipart": lambda: mixed(HELLO, b'Content-Type: multipart/mixed; boundary="CC"\r\n\r\nno parts'),
+    "multipart-in-multipart": lambda: mixed(HELLO, mixed(HELLO, HELLO, boundary=b"CC")[len(HEAD):]),
     # Every question about it takes 3 s (clamd.py).
     "slow-parts": lambda: mixed(*[b"Content-Type: text/plain\r\n\r\nX-Fake: late"] * 6),
     # Sizes.
