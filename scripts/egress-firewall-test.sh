@@ -104,9 +104,16 @@ flt-unbound:10:53:nuntius-filter:
 freshclam:10:12:nuntius-filter:"
 
 sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1 net.ipv6.conf.default.accept_dad=0
+# The kernel limits how many ICMP errors a namespace sends. It then drops one without
+# a word, and a refused UDP packet looks like a lost one. Two at the same moment are
+# enough, when the allowance is empty, as it is in a new namespace. So no type counts
+# towards these limits here. The second value is a list, and type 0 is never sent.
+no_icmp_limits="net.ipv4.icmp_ratemask=0 net.ipv6.icmp.ratemask=0"
+sysctl -qw $no_icmp_limits
 ip link set lo up
 for n in out $(cut -d: -f1 <<<"$containers"); do
 	ip netns add "$n"
+	ip netns exec "$n" sysctl -qw $no_icmp_limits
 	ip -n "$n" link set lo up
 done
 
@@ -432,6 +439,14 @@ start flt-unbound 8080
 
 n4=172.29.9.10 u4=172.29.9.53 n6=fd7c:3b9e:5a21:9::10 u6=fd7c:3b9e:5a21:9::53
 public4=203.0.113.2 public6=2001:db8:f::2
+# The first packets over the new way out can get lost. The kernel asks for the
+# neighbour again only after a second, and of the many packets of a check just some
+# wait for that. So the checks begin when the outside has answered the host.
+for ((i = 0; i < 30; i++)); do
+	! python3 /run/probe.py check 0 <<<"open tcp - $public4 443
+open tcp - $public6 443" >/run/outside_first || break
+done
+[ "$i" -lt 30 ] || fail "the outside does not answer: $(</run/outside_first)"
 host4="172.29.9.1 192.0.2.10 203.0.113.1" host6="fd7c:3b9e:5a21:9::1 2001:db8::10 2001:db8:f::1"
 
 allowed_nuntius="tcp $n4 $public4 443
