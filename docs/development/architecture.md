@@ -1292,8 +1292,8 @@ internal hop"), as revised by the plan in Revision 4 to one gate per role.
   (`deploy/resolver/unbound.conf` for edge and filter, `deploy/control/unbound.conf`).
   Its list names single containers, because a question can carry data out past
   every firewall file: on the edge only Postfix may ask, never edge Dovecot,
-  which holds the edge's key for the stores; on the filter nobody until rspamd's
-  own requests to third parties are off (pklnx/nuntius#160). It listens on IPv4 only:
+  which holds the edge's key for the stores; on the filter only
+  rspamd, whose configuration asks no third party (pklnx/nuntius#160). It listens on IPv4 only:
   over IPv6 a container can send with another one's address. One agent per server joins the private
   network of every role on that server (reload signals; the doveadm API is
   a Unix socket, see [Dovecot reload and apply](#dovecot-reload-and-apply)) and
@@ -1609,6 +1609,36 @@ second counter-proof in every run.
   1.0 runs on one server anyway. Valkey placement and replication are 1.2.0
   work (section 11).
 
+### The rule of the filter
+
+`deploy/filter/rspamd/scan.lua` decides about a mail (pklnx/nuntius#160). rspamd reads
+only our `rspamd.conf`, not the image's, and loads nothing else. So it asks no map
+server, no fuzzy storage and no block list. No mail reaches the filter yet: that comes
+with the gates and Postfix's switch.
+
+- **A mail passes only if every check that it needs has finished.** ClamAV gets the
+  whole mail, and the parts singly where it may have left something out. olefy gets the
+  Office files. A virus is refused (`554`). No answer, an answer that the rule does not
+  know, or an error in the rule means "try again later" (`451`). Without the file or
+  with a syntax error rspamd does not start. An **empty** file would accept every mail;
+  only a proof from outside finds that, and it comes with the filter's gate.
+- **Not everything can be read.** An encrypted file, one above a limit, a damaged one,
+  or one that takes too long does not keep the mail back. It is delivered with the header
+  `X-Nuntius-Scan: incomplete (<reason>)`, one of six fixed texts. A header of this name
+  from outside is removed. Archives inside archives are checked only up to the limits of
+  ClamAV.
+- **The longest wait.** A mail is answered after at most about 180 s: the last question
+  starts within 60 s, and the longest question is olefy's, 120 s. rspamd's own 240 s are
+  only the last resort. Usually it is far less: ClamAV stops after 25 s, olevba after 10 s.
+- **One mail does not hold up the others.** The files of one mail are checked one after
+  another, so it has one place in ClamAV and one in olefy at a time.
+- **A taken-over rspamd** could let mail pass and ask the filter's resolver. It has no
+  certificate, and no way to the stores, to control's data or to the edge's keys.
+- **Its log has names from mails**: the message ID, sender, recipients, login name and
+  the name of a virus.
+
+`scripts/filter-test.sh` shows all this with the real programs.
+
 ### Traffic between roles
 
 - **No plaintext mail between servers.** The milter protocol has no TLS, so
@@ -1881,7 +1911,7 @@ cached yet).
 | edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
 | edge | rspamd-proxy | predicted | 128 MiB |
 | store | dovecot | measured idle 7.4 MiB (#26); 200 IMAP sessions hold 391 MiB after the login and up to 653 MiB under load (pklnx/nuntius#5, "The store limit scales with sessions" below) | 1 GiB for 200 IMAP, 20 POP3 and 20 LMTP sessions |
-| filter | rspamd | measured idle 104 MiB (#26) | 512 MiB |
+| filter | rspamd | measured: at most 848 MiB for one mail of 100 MiB, HTML with very many links (pklnx/nuntius#160) | 1024 MiB |
 | filter | clamd + freshclam | measured 956 MiB for clamd with its signatures loaded (#26); upstream: 1.2 GiB for the engine, about 2.4 GiB during the daily concurrent reload; 3 GiB minimum, 4 GiB preferred | 3 GiB (clamd 2944 MiB, freshclam 128 MiB) |
 | filter | olefy | measured: one 20 MB attachment is OOM-killed at 128 MiB and handled at 256 MiB (#44); idle 13.5 MiB (#26) | 256 MiB |
 | groupware | sogo | measured idle 24 MiB without a database (#26) | 512 MiB |
@@ -1991,15 +2021,15 @@ a machine that does not count it to the containers:
   (before 33). Without delay there is no loss.
 
 Per role (sum of the limits above, without gate, agent and `unbound`):
-control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
+control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 4352 MiB, groupware
 640 MiB.
 
-- **All roles on one server:** the sum of the limits is **8480 MiB, about
-  8.3 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
+- **All roles on one server:** the sum of the limits is **8992 MiB, about
+  8.8 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
   of it.
 
-  Arithmetic: per role 896 + 1184 + 1024 + 3840 + 640 = 7584, plus gates
-  3 × 32 + 192 + 128 = 416, the agent 96 and `unbound` 3 × 128 = 384, gives 8480.
+  Arithmetic: per role 896 + 1184 + 1024 + 4352 + 640 = 8096, plus gates
+  3 × 32 + 192 + 128 = 416, the agent 96 and `unbound` 3 × 128 = 384, gives 8992.
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
@@ -2007,7 +2037,8 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   - 0.2.0 adds three gates (352 MiB), the agent (96 MiB), `nuntius-edge`
     (384 MiB), `edge-acme` (32 MiB), 128 MiB for the edge's Dovecot,
     512 MiB for the store's and 128 MiB for Postfix (pklnx/nuntius#5), so the
-    0.2.0 template totals **8096 MiB**. Without the profile `acme` it is 8064 MiB.
+    0.2.0 template totals 8096 MiB. Without the profile `acme` it is 8064 MiB.
+  - rspamd got 512 MiB more for 0.3.0 (pklnx/nuntius#160): the template totals **8608 MiB**.
   - The filter and groupware gates (64 MiB), rspamd-proxy (128 MiB),
     groupware-web (64 MiB) and freshclam (128 MiB) add 384 MiB in later
     milestones.
@@ -2024,7 +2055,7 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   from 8 GiB with the Argon2id limits), **with Docker Engine 28 or later**
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
-  8480 MiB. All limits follow from one target size, 50 active mailboxes on
+  8992 MiB. All limits follow from one target size, 50 active mailboxes on
   such a server (maintainer, 2026-12-24; [Every limit](#every-limit)). The rest is for the host, Docker and the page cache. Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204
@@ -2192,8 +2223,16 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Edge Dovecot and Postfix: receive buffer | 524288 | `net.ipv4.tcp_rmem` in bytes, `x-client-sockets`, `docker-compose.yml` | For each connection, also over IPv6. The sender waits: about 3.5 MB/s at 50 ms |
 | Edge Dovecot and Postfix: send buffer | 1048576 | `net.ipv4.tcp_wmem`, same place | As above: about 9 MB/s at 50 ms |
 | Mail size | 104857600 | `message_size_limit` in bytes, `edge-postfix-main`, `docker-compose.yml` | 100 MiB, about 73 MB of attachments. A larger mail is refused for good (`552`) |
-| Attachment that ClamAV scans | 20000000 | `max_size` in bytes, `deploy/filter/rspamd/local.d/antivirus.conf` | A larger one is not scanned. No mail reaches the filter before 0.3.0 |
-| Attachment that olefy scans | 10000000 | `max_size` in bytes, `deploy/filter/rspamd/local.d/external_services.conf` | As above |
+| Filter: largest file that ClamAV reads | 110 MiB | `MaxFileSize`, `docker-compose.yml` | The mail is delivered with the mark ([the rule](#the-rule-of-the-filter)). No mail reaches the filter yet |
+| Filter: all that ClamAV reads of one mail | 440 MiB | `MaxScanSize`, same place | As above |
+| Filter: milliseconds of ClamAV for one mail | 25000 | `MaxScanTime`, same place | As above; the parts are then not asked about singly |
+| Filter: largest Office file for olefy | 10000000 | `max_office_file` in bytes, `deploy/filter/rspamd/rspamd.conf` | The mark. ClamAV has still read it |
+| Filter: seconds of olevba for one file | 10 | `SECONDS`, `images/olefy/nuntius-olevba` | The mark; no further Office file of this mail |
+| Filter: parts and Office files asked about singly | 20 | `max_parts`, `deploy/filter/rspamd/rspamd.conf` | The mark |
+| Filter: seconds until the last question of a mail | 60 | `last_question`, same file | The mark for a file that was not asked about; no second try |
+| Filter: seconds of a question to ClamAV | 60 | `clamd_timeout`, same file | The mail waits at the sender (`451`) |
+| Filter: seconds of a question to olefy | 120 | `olefy_timeout`, same file | As above |
+| Filter: seconds of a mail in rspamd | 240 | `task_timeout`, same file | As above |
 | Memory / processes of `nuntius` | 256 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. `GOMEMLIMIT` and the CLI share it |
 | Memory / processes of `postgres` | 384 MiB / 256 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. One process per connection, 100 connections by default |
 | Memory / processes of `valkey` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
@@ -2206,7 +2245,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `edge-dovecot` | 384 MiB / 200 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If a login process ends, up to 64 connections end with it |
 | Memory / processes of `edge-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `store-dovecot` | 1024 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. One process per session |
-| Memory / processes of `filter-rspamd` | 512 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `filter-rspamd` | 1024 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Mail waits until it is back |
 | Memory / processes of `filter-clamd` | 2944 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. The daily reload needs most of it |
 | Memory / processes of `filter-olefy` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `filter-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |

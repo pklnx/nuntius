@@ -56,16 +56,19 @@ COPY --from=source --chmod=u=rwX,go=rX /src/olefy/LICENSE /usr/share/doc/olefy/L
 # context is images/, so images/common/ holds the copies of the repository's
 # LICENSE and NOTICE (scripts/notice-copies-test.sh keeps them equal).
 COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/nuntius/
-COPY --chmod=0755 olefy/nuntius-health /usr/local/bin/nuntius-health
+COPY --chmod=0755 olefy/nuntius-health olefy/nuntius-olevba /usr/local/bin/
 
 # olefy reads its settings from the environment. It listens on loopback
 # only by default; Compose sets the container's private address
-# (R-BIND-PRIVATE) and NUNTIUS_HEALTH_ADDR to match.
+# (R-BIND-PRIVATE) and NUNTIUS_HEALTH_ADDR to match. It runs olevba through
+# nuntius-olevba, which gives each file a time limit, and looks at small files
+# too: by default it leaves out those below 500 bytes (pklnx/nuntius#160).
 ENV OLEFY_BINDADDRESS=127.0.0.1 \
     OLEFY_BINDPORT=10050 \
     OLEFY_TMPDIR=/tmp \
     OLEFY_PYTHON_PATH=/usr/bin/python3 \
-    OLEFY_OLEVBA_PATH=/usr/local/bin/olevba \
+    OLEFY_OLEVBA_PATH=/usr/local/bin/nuntius-olevba \
+    OLEFY_MINLENGTH=1 \
     OLEFY_LOGLVL=20
 USER 10055:10055
 EXPOSE 10050

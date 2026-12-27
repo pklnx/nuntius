@@ -62,7 +62,7 @@ The recorded local image executions report:
 
 | Component | Actual executable/source |
 | --- | --- |
-| rspamd | `4.3.0-git.25c9ecc95`; upstream source `25c9ecc959b328834557a8a48013d39dbeced464` |
+| rspamd | `4.3.1` (it prints `4.3.1-dev`, `git.73b8fe1d6`). The first runs had 4.3.0; all results are the same with 4.3.1 (pklnx/nuntius#160) |
 | Valkey | `9.2.1`, jemalloc 5.3.0 (`valkey-server --version` of the pinned image, #52) |
 | ClamAV and freshclam | `1.4.7` |
 | Postfix | `3.10.13` |
@@ -244,8 +244,10 @@ the actual pinned engines. Whole-message and decoded-part digests appear in
 the receipt. Empty scanner OK and partial coverage cannot become complete.
 The Lua hook requires matching message digest and complete=true. This is a
 candidate contract, not a deployed scanner coordinator or a repair to stock
-olefy's unbounded/blocking implementation. Those production bounds remain
-unresolved.
+olefy's unbounded/blocking implementation. The bound for
+one file is now `images/olefy/nuntius-olevba`, and the rule that decides is
+`deploy/filter/rspamd/scan.lua` ([architecture](architecture.md#the-rule-of-the-filter),
+pklnx/nuntius#160).
 
 ## SRS and network boundary
 

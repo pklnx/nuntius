@@ -48,7 +48,7 @@
 # the gates carry authenticated inter-role traffic. Each unbound answers only its
 # own role: control's knows one name, the ACME issuer's; the edge's and the
 # filter's know every name (deploy/resolver/unbound.conf), but the edge's answers
-# only Postfix and the filter's nobody yet. nuntius-edge has no
+# only Postfix and the filter's only rspamd. nuntius-edge has no
 # network at all (network_mode: none): it is reached only over its private
 # sockets in the volumes edge-auth-http, edge-socketmaps and edge-status.
 #
@@ -734,40 +734,39 @@ services:
   filter-rspamd:
     <<: *service
     profiles: [filter]
-    image: rspamd/rspamd:4.3.0@sha256:0d89891908f93ab1ce53c17fa90430130b48ad720216192ec44e646997c0a8e1
+    image: rspamd/rspamd:4.3.1@sha256:48abfb002120face66eab1f43bd1a22d98cbe058749a412fb3e9403449a022c7
     user: "11333:11333"
     read_only: true
-    mem_limit: 512m
-    # Its workers scale with the host's CPUs.
+    # Highest with one mail of 100 MiB: 848 MiB, of HTML with very many links
+    # (architecture section 9).
+    mem_limit: 1024m
     pids_limit: 512
+    # Our own configuration, whole: the image's is not read (rspamd.conf says why).
+    command: ["rspamd", "-f", "-c", "/etc/nuntius/rspamd.conf"]
     environment:
-      # The normal and proxy workers' address (the image's rspamd.conf);
-      # the controller stays on loopback (override.d/worker-controller.inc).
+      # rspamd.conf reads RSPAMD_X as env.X.
       RSPAMD_LOCAL_ADDR: ${NUNTIUS_SUBNET4:-172.29}.5.10
-      RSPAMD_LOG_TYPE: console
-      RSPAMD_OLEFY_SERVER: ${NUNTIUS_SUBNET4:-172.29}.7.11:10050
-      RSPAMD_CLAMD_SERVER: ${NUNTIUS_SUBNET4:-172.29}.5.11:3310
+      RSPAMD_CLAMD: ${NUNTIUS_SUBNET4:-172.29}.5.11:3310
+      RSPAMD_OLEFY: ${NUNTIUS_SUBNET4:-172.29}.7.11:10050
+      RSPAMD_DNS: ${NUNTIUS_SUBNET4:-172.29}.5.53
     configs:
-      - source: filter-rspamd-controller
-        target: /etc/rspamd/override.d/worker-controller.inc
-      - source: filter-rspamd-external-services
-        target: /etc/rspamd/local.d/external_services.conf
-      - source: filter-rspamd-antivirus
-        target: /etc/rspamd/local.d/antivirus.conf
+      - source: filter-rspamd
+        target: /etc/nuntius/rspamd.conf
+      - source: filter-rspamd-scan
+        target: /etc/nuntius/scan.lua
     tmpfs:
       - /tmp:uid=11333,gid=11333,mode=0700,size=64m
     volumes:
       - rspamd-data:/var/lib/rspamd
     healthcheck:
       <<: *health
-      # Replaces the image's check, which asks the controller on
-      # 127.0.0.1: GET /ping on the normal worker's private address must
-      # answer pong.
+      # Replaces the image's check, which asks a worker that does not run. The milter
+      # port must answer the greeting of the protocol (an "O" packet) with its own.
       test:
         - CMD
         - bash
         - -c
-        - exec 3<>"/dev/tcp/$$0/11333" && printf 'GET /ping HTTP/1.0\r\n\r\n' >&3 && timeout 4 cat <&3 | grep -q '^pong'
+        - exec 3<>"/dev/tcp/$$0/11332" && printf '\0\0\0\15O\0\0\0\6\0\0\1\377\0\37\377\377' >&3 && test "$$(timeout 4 head -c 5 <&3 | tail -c 1)" = O
         - ${NUNTIUS_SUBNET4:-172.29}.5.10
     dns: ["${NUNTIUS_SUBNET4:-172.29}.5.53"]
     networks:
@@ -813,7 +812,7 @@ services:
     user: "10055:10055"
     read_only: true
     # One 20 MB attachment OOM-killed it at 128 MiB; 256 MiB handled it
-    # (#44). rspamd sends parts up to 10 MB (local.d/external_services.conf).
+    # (#44). rspamd sends files up to 10 MB (max_office_file, rspamd.conf).
     mem_limit: 256m
     pids_limit: 64
     environment:
@@ -1175,10 +1174,10 @@ configs:
       server:
         # IPv4 only, as in edge-unbound.
         interface: ${NUNTIUS_SUBNET4:-172.29}.5.53
-        # Nobody may ask yet: rspamd would ask its vendor and list providers at
-        # once. pklnx/nuntius#160 switches these off and then adds rspamd,
-        # `access-control: ${NUNTIUS_SUBNET4:-172.29}.5.10/32 allow`. freshclam
-        # (pklnx/nuntius#165) gets .5.12 here and .10.12 on filter-egress.
+        # rspamd alone. Its configuration has it ask no third party
+        # (deploy/filter/rspamd/rspamd.conf). freshclam (pklnx/nuntius#165) gets
+        # .5.12 here and .10.12 on filter-egress.
+        access-control: ${NUNTIUS_SUBNET4:-172.29}.5.10/32 allow
 
   # Postfix reads no environment and has no include, so main.cf is here
   # whole. It replaces the image's, whose inet_interfaces is loopback-only
@@ -1305,12 +1304,10 @@ configs:
     content: |
       listen = ${NUNTIUS_SUBNET4:-172.29}.4.10
 
-  filter-rspamd-controller:
-    file: ./deploy/filter/rspamd/override.d/worker-controller.inc
-  filter-rspamd-external-services:
-    file: ./deploy/filter/rspamd/local.d/external_services.conf
-  filter-rspamd-antivirus:
-    file: ./deploy/filter/rspamd/local.d/antivirus.conf
+  filter-rspamd:
+    file: ./deploy/filter/rspamd/rspamd.conf
+  filter-rspamd-scan:
+    file: ./deploy/filter/rspamd/scan.lua
 
   # clamd reads no environment and has no include, so clamd.conf is here
   # whole. No LogFile: with /dev/stdout clamd exits (M2); in the
@@ -1323,3 +1320,16 @@ configs:
       TCPAddr ${NUNTIUS_SUBNET4:-172.29}.5.11
       LocalSocket /tmp/clamd.sock
       LogTime yes
+      # Above the largest mail (message_size_limit, 100 MiB).
+      StreamMaxLength 110M
+      MaxFileSize 110M
+      MaxScanSize 440M
+      # Milliseconds. One mail must not keep a processor busy for long: what is not
+      # looked at by then is delivered with the mark (deploy/filter/rspamd/scan.lua).
+      MaxScanTime 25000
+      # Say so if a file is encrypted, has macros or is above a limit. A real virus
+      # name goes before.
+      AlertEncrypted yes
+      AlertExceedsMax yes
+      AlertOLE2Macros yes
+      HeuristicScanPrecedence no

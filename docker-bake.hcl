@@ -95,8 +95,8 @@ target "unbound" {
   }
 }
 
-# olefy and the two wheels (#44). Nuntius's own nuntius-health is
-# LicenseRef-PolyForm-Strict-1.0.0; the licences of olefy and the wheels
+# olefy and the two wheels (#44). Nuntius's own nuntius-health and
+# nuntius-olevba are LicenseRef-PolyForm-Strict-1.0.0; the licences of olefy and the wheels
 # apply to the rest of the image's content (#55), read from the pinned
 # wheels' files (#59):
 # - olefy at 9c01c571: Apache-2.0 (its LICENSE and olefy.py's header).

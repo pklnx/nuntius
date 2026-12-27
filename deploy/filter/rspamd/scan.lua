@@ -1,0 +1,324 @@
+-- Nuntius, filter role: the rule that decides about a mail (pklnx/nuntius#160).
+--
+-- A mail passes only if every check that it needs has finished. Everything else is
+-- "try again later" (451), also an error in this file: silence is never "clean".
+--   NUNTIUS_LOGIN    first: the login name without the edge's prefix
+--   NUNTIUS_SCAN     asks clamd about the mail and olefy about its Office files
+--   NUNTIUS_VERDICT  last: 554 for a virus, 451 without an answer, or delivery
+--
+-- A check that ended without having seen everything (an encrypted file, a limit, a
+-- damaged file) lets the mail pass with the header X-Nuntius-Scan. Its text is one of
+-- the reasons in this file, never a name from the mail.
+--
+-- A module that is added to rspamd.conf must not use a priority of 1000 or more, the
+-- flag "skip", or switch these symbols off: that would get past this rule.
+-- scripts/filter-test.sh shows both.
+local tcp = require 'rspamd_tcp'
+local util = require 'rspamd_util'
+local log = require 'rspamd_logger'
+local ucl = require 'ucl'
+
+local cfg = rspamd_config:get_all_opt('nuntius')
+local STATE = 'nuntius_scan'
+local HEADER = 'X-Nuntius-Scan'
+
+local function endpoint(text)
+  local host, port = text:match('^(.+):(%d+)$')
+  return { host = host, port = tonumber(port) }
+end
+local clamd, olefy = endpoint(cfg.clamd), endpoint(cfg.olefy)
+
+local function later(task, why)
+  log.errx(task, 'nuntius: not checked: %s', why)
+  task:set_pre_result('soft reject', 'this mail could not be checked, try again later', 'nuntius', 0, 1000)
+end
+
+-- Every function that rspamd calls runs in here: an error delays the mail.
+local function guard(task, what, fn)
+  return function(...)
+    local ok, err = pcall(fn, ...)
+    if not ok then
+      local s = task:cache_get(STATE)
+      if s then s.broken = what end
+      later(task, what .. ': ' .. tostring(err))
+    end
+  end
+end
+
+-- The mail is delivered, but not all of it was looked at.
+local function mark(s, reason) s.mark = s.mark or reason end
+
+-- One mail must not keep a scanner busy for long: after this no further file of it
+-- is asked about, and no question a second time.
+local function in_time(s) return util.get_time() - s.start < cfg.last_question end
+
+-- What clamd says about a file that it cannot read, word for word (cl_strerror of
+-- ClamAV 1.4). A text that is not here means 451, never "clean".
+local clamd_errors = {
+  ['Bad format or broken data'] = 'damaged file',
+  ["Can't parse data"] = 'damaged file',
+  ["Can't unpack some data"] = 'damaged file',
+  ['Exceeded max recursion depth'] = 'above a limit',
+  ['Exceeded max scan size'] = 'above a limit',
+  ['Exceeded max scan files'] = 'above a limit',
+  ['Exceeded time limit'] = 'time limit',
+}
+
+-- Asks clamd about one text. Calls done with 'clean', 'virus', 'more' (clamd has
+-- named something, so it may have left something out) or 'time'. Without an answer it
+-- does not call done, and the mail waits.
+-- A second question follows only after an error, not after silence.
+local function ask_clamd(task, s, body, done, first, again)
+  first = first or ''
+  local function failed(why, silent)
+    if silent or again or not in_time(s) then
+      s.why = 'clamd: ' .. why
+    else
+      ask_clamd(task, s, body, done, first, true)
+    end
+  end
+  local sent = tcp.request({
+    task = task, host = clamd.host, port = clamd.port, timeout = cfg.clamd_timeout, stop_pattern = '\0',
+    data = { util.pack('c9 c1 >I4', 'zINSTREAM', '\0', #first + #body), first, body, util.pack('>I4', 0) },
+    callback = guard(task, 'answer of clamd', function(err, data)
+      if err then return failed(tostring(err), tostring(err) == 'IO timeout') end
+      data = tostring(data):gsub('%z', '')
+      if data == 'stream: OK' then return done('clean') end
+      log.infox(task, 'nuntius: clamd: %s', data)
+      local name = data:match('^stream: (.+) FOUND$')
+      if name and not name:match('^Heuristics%.') then
+        s.virus = name
+        return done('virus')
+      elseif name then
+        -- A guess is never a virus. Its name is in the log; the points for it come
+        -- with pklnx/nuntius#165.
+        if name:match('^Heuristics%.Encrypted%.') then
+          mark(s, 'encrypted file')
+        elseif name == 'Heuristics.Limits.Exceeded.MaxScanTime' then
+          mark(s, 'time limit')
+          return done('time')
+        elseif name:match('^Heuristics%.Limits%.Exceeded%.') then
+          mark(s, 'above a limit')
+        end
+        return done('more')
+      end
+      local reason = clamd_errors[data:match('^stream: (.+) ERROR$') or '']
+      if reason == 'time limit' then
+        mark(s, reason)
+        return done('time')
+      elseif reason and (again or not in_time(s)) then
+        mark(s, reason)
+        return done('more')
+      end
+      failed(data)
+    end),
+  })
+  if not sent then failed('no connection') end
+end
+
+-- The parts singly, one after another.
+local function ask_parts(task, s)
+  local texts = {}
+  for _, part in ipairs(task:get_parts() or {}) do
+    local text = part:get_content()
+    if text and #text > 0 then texts[#texts + 1] = text end
+  end
+  local function ask(i)
+    if i > #texts then
+      s.clamd = true
+    elseif i > cfg.max_parts then
+      mark(s, 'too many parts')
+      s.clamd = true
+    elseif not in_time(s) then
+      mark(s, 'time limit')
+      s.clamd = true
+    else
+      ask_clamd(task, s, texts[i], function(answer)
+        if answer == 'virus' or answer == 'time' then s.clamd = true else ask(i + 1) end
+      end)
+    end
+  end
+  ask(1)
+end
+
+local function check_viruses(task, s)
+  -- clamd does not look into these.
+  local other = false
+  for _, part in ipairs(task:get_parts() or {}) do
+    local kind, sub = part:get_type()
+    if kind == 'message' and sub ~= 'rfc822' then other = true end
+  end
+  -- The line in front makes clamd read the text as a mail, whatever its own first line
+  -- is. Only clamd gets it.
+  ask_clamd(task, s, task:get_content(), function(answer)
+    -- After a time limit the parts would cost the same time again.
+    if answer == 'more' or (answer == 'clean' and other) then
+      ask_parts(task, s)
+    else
+      s.clamd = true
+    end
+  end, 'Received: from nuntius\r\n')
+end
+
+-- What olefy and nuntius-olevba say about a file that olevba cannot read.
+local olefy_errors = {
+  ['Decrypt failed'] = 'encrypted file',
+  ['Unhandled error - too short olevba response'] = 'Office file with an error',
+  ['Unhandled oletools error'] = 'Office file with an error',
+  ['olevba: ended early'] = 'Office file with an error',
+  ['olevba: answer too long'] = 'above a limit',
+  ['olevba: time limit'] = 'time limit',
+}
+
+-- Reads olefy's answer: 'read', or nil and the reason for the mark, or nothing.
+local function read_olefy(text)
+  local parser = ucl.parser()
+  local list = parser:parse_string(text) and parser:get_object()
+  if type(list) ~= 'table' or #list == 0 then return end
+  local read, reason
+  for _, entry in ipairs(list) do
+    if type(entry) ~= 'table' then return end
+    if entry.json_conversion_successful == true then
+      read = true
+    elseif entry.type == 'error' and tostring(entry.message):find('which cannot contain VBA Macros', 1, true) then
+      read = true -- RTF
+    elseif entry.type == 'error' or entry.level == 'ERROR' then
+      reason = reason or 'Office file with an error'
+    elseif entry.error then
+      return nil, olefy_errors[entry.error]
+    end
+  end
+  if read then return 'read' end
+  return nil, reason
+end
+
+-- Asks olefy about one file; done and the second question as for clamd.
+local function ask_olefy(task, s, body, done, again)
+  local function failed(why, silent)
+    if silent or again or not in_time(s) then
+      s.why = 'olefy: ' .. why
+    else
+      ask_olefy(task, s, body, done, true)
+    end
+  end
+  local sent = tcp.request({
+    task = task, host = olefy.host, port = olefy.port, timeout = cfg.olefy_timeout,
+    shutdown = true, stop_pattern = '\t\n\n\t',
+    data = { 'OLEFY/1.0\nMethod: oletools\nRspamd-ID: ' .. task:get_uid() .. '\n\n', body },
+    callback = guard(task, 'answer of olefy', function(err, data)
+      if err then return failed(tostring(err), tostring(err) == 'IO timeout') end
+      local read, reason = read_olefy(tostring(data))
+      if read then return done() end
+      if not reason then return failed('an answer that is not known') end
+      if reason ~= 'time limit' and not again and in_time(s) then return failed(reason) end
+      log.infox(task, 'nuntius: olefy: %s', reason)
+      mark(s, reason)
+      done(reason)
+    end),
+  })
+  if not sent then failed('no connection') end
+end
+
+local office = {}
+for name in ([[doc dot docx docm dotm dotx xls xlt xla xlsx xlsm xltx xltm xlsb xlam
+  ppt pps pot ppa pptx pptm potx potm ppsx ppsm ppam ole slk mht]]):gmatch('%S+') do
+  office[name] = true
+end
+
+local function is_office(part)
+  local name = (part:get_filename() or ''):lower():gsub('[%s%.]+$', '')
+  return office[part:get_detected_ext() or ''] or office[name:match('%.(%w+)$') or '']
+end
+
+-- The Office files, one after another: olefy looks at one file at a time, so other
+-- mails get their turn in between.
+local function check_office(task, s)
+  local files = {}
+  for _, part in ipairs(task:get_parts() or {}) do
+    local text = is_office(part) and part:get_content()
+    if text and #text > cfg.max_office_file then
+      mark(s, 'above a limit')
+    elseif text and #text > 0 then
+      files[#files + 1] = text
+    end
+  end
+  local function ask(i)
+    if i > #files then
+      s.olefy = true
+    elseif i > cfg.max_parts then
+      mark(s, 'too many parts')
+      s.olefy = true
+    elseif not in_time(s) then
+      mark(s, 'time limit')
+      s.olefy = true
+    else
+      ask_olefy(task, s, files[i], function(reason)
+        if reason == 'time limit' then s.olefy = true else ask(i + 1) end
+      end)
+    end
+  end
+  ask(1)
+end
+
+-- clamd reads a file in a ZIP only up to its limit and says OK all the same. So look at
+-- the sizes in the list of each attached archive.
+local function check_archives(task, s)
+  for _, part in ipairs(task:get_parts() or {}) do
+    local archive = part:is_archive() and part:get_archive()
+    local sum = 0
+    for _, file in ipairs(archive and archive:get_files_full() or {}) do
+      local size = tonumber(file.uncompressed_size) or 0
+      sum = sum + size
+      if size > cfg.max_file or sum > cfg.max_archive then mark(s, 'above a limit') end
+    end
+  end
+end
+
+-- From the edge the login name comes as <8 hex digits>/<address>.
+rspamd_config:register_symbol({
+  name = 'NUNTIUS_LOGIN', type = 'prefilter', priority = 10, flags = 'empty,nostat,ignore_passthrough',
+  callback = function(task)
+    guard(task, 'login name', function()
+      local user = task:get_user()
+      local name = user and user:match('^' .. ('%x'):rep(8) .. '/(.+)$')
+      if name then task:set_user(name) end
+    end)()
+  end,
+})
+
+rspamd_config:register_symbol({
+  name = 'NUNTIUS_SCAN', type = 'normal', score = 0.0, flags = 'empty,nostat,ignore_passthrough',
+  callback = function(task)
+    guard(task, 'start of the checks', function()
+      local s = { start = util.get_time() }
+      task:cache_set(STATE, s)
+      check_viruses(task, s)
+      check_archives(task, s)
+      check_office(task, s)
+      s.started = true
+    end)()
+  end,
+})
+
+rspamd_config:register_symbol({
+  name = 'NUNTIUS_VERDICT', type = 'idempotent', flags = 'empty,nostat,ignore_passthrough',
+  callback = function(task)
+    guard(task, 'verdict', function()
+      local s = task:cache_get(STATE)
+      if not s or not s.started then return later(task, 'the checks did not start') end
+      if s.broken then return later(task, s.broken) end
+      if s.virus then
+        log.infox(task, 'nuntius: refused: %s', s.virus)
+        task:set_pre_result('reject', 'this mail contains a virus', 'nuntius', 0, 1001)
+        return
+      end
+      if not s.clamd then return later(task, s.why or 'no answer of clamd') end
+      if not s.olefy then return later(task, s.why or 'no answer of olefy') end
+      -- One from outside goes first.
+      local headers = { remove_headers = { [HEADER] = 0 } }
+      if s.mark then headers.add_headers = { [HEADER] = 'incomplete (' .. s.mark .. ')' } end
+      task:set_milter_reply(headers)
+      log.infox(task, 'nuntius: checked%s', s.mark and ', incomplete: ' .. s.mark or '')
+    end)()
+  end,
+})

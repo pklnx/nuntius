@@ -14,7 +14,7 @@
 #
 # Shown for each resolver:
 #   - who may not ask gets REFUSED, for the health zone too. On the edge that is
-#     everybody but Postfix, on the filter everybody. Up to here the resolver has
+#     everybody but Postfix, on the filter everybody but rspamd. Up to here the resolver has
 #     sent nothing but these answers, unbound-control dump_infra is empty and
 #     total.num.queries is 0; after a question all three show it. So the same
 #     two signs in test 26 (scripts/compose-egress-test.sh) mean something;
@@ -23,7 +23,6 @@
 #   - private and metadata addresses are taken out of the answers, and a name
 #     server at such an address is not asked;
 #   - the resolver does not report its root key to the root servers (RFC 8145).
-# The filter's list is still empty, so there one added line lets the asker in.
 #
 # Counter-proofs, with the edge's configuration changed:
 #   - no private-address: the private addresses come. The name server at a private
@@ -253,17 +252,10 @@ echo "PASS counter-proof: $run: the forged address comes, Dovecot gets answers, 
 role filter-unbound filter-private
 prepare 'as shipped'
 start
-may_ask
-refused 10 11
-record_stop
-echo "PASS $run: nobody gets an answer, and nobody is asked"
-
-prepare 'with rspamd in the list'
-printf '  access-control: %s.10/32 allow\n' "${address%.*}" >>"$tmp/conf/filter-unbound"
-start
+may_ask "${address%.*}.10/32 allow"
 refused 11
 resolves
 answers SERVFAIL 10 "forged.$issuer"
 filtered
 inside
-echo "PASS $run: checked signatures, no private addresses (${SECONDS}s)"
+echo "PASS $run: only rspamd gets answers, with checked signatures and without private addresses; nobody is asked before (${SECONDS}s)"
