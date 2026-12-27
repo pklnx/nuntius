@@ -7,8 +7,14 @@
 #
 # In both cases it prints an error in the form of olefy's own errors.
 # deploy/filter/rspamd/scan.lua knows the texts: the mail is delivered with the mark.
-import subprocess
+import os
 import sys
+
+if not sys.flags.isolated:
+    # olefy starts this file with python3 and without -I.
+    os.execv(sys.executable, [sys.executable, "-I", *sys.argv])
+
+import subprocess
 
 SECONDS = 10
 # The answer for a table of 5 MB with a link in each line had 16 MB.
@@ -22,7 +28,7 @@ def answer(text):
 
 try:
     # run() stops olevba at the limit.
-    done = subprocess.run([sys.executable, "/usr/local/bin/olevba", *sys.argv[1:]],
+    done = subprocess.run([sys.executable, "-I", "/usr/local/bin/olevba", *sys.argv[1:]],
                           stdout=subprocess.PIPE, timeout=SECONDS)
 except subprocess.TimeoutExpired:
     answer("olevba: time limit")

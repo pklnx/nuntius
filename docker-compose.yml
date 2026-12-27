@@ -737,7 +737,8 @@ services:
     image: rspamd/rspamd:4.3.1@sha256:48abfb002120face66eab1f43bd1a22d98cbe058749a412fb3e9403449a022c7
     user: "11333:11333"
     read_only: true
-    # Highest with one mail of 100 MiB: about 900 MiB, of HTML with very many links
+    # Highest with one mail of 100 MiB: about 900 MiB, of HTML with very many links.
+    # A series of them reaches the limit; mail then waits
     # (architecture section 9).
     mem_limit: 1024m
     pids_limit: 512

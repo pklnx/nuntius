@@ -116,8 +116,8 @@ local function ask_clamd(task, s, body, done, first, again)
   if not sent then failed('no connection') end
 end
 
--- The parts singly, one after another.
-local function ask_parts(task, s)
+-- The parts singly, one after another, up to a limit.
+local function ask_parts(task, s, limit)
   local texts = {}
   for _, part in ipairs(task:get_parts() or {}) do
     local text = part:get_content()
@@ -126,7 +126,7 @@ local function ask_parts(task, s)
   local function ask(i)
     if i > #texts then
       s.clamd = true
-    elseif i > cfg.max_parts then
+    elseif i > limit then
       mark(s, 'too many parts')
       s.clamd = true
     elseif not in_time(s) then
@@ -142,18 +142,17 @@ local function ask_parts(task, s)
 end
 
 local function check_viruses(task, s)
-  -- clamd does not look into these.
-  local other = false
-  for _, part in ipairs(task:get_parts() or {}) do
-    local kind, sub = part:get_type()
-    if kind == 'message' and sub ~= 'rfc822' then other = true end
-  end
   -- The line in front makes clamd read the text as a mail, whatever its own first line
   -- is. Only clamd gets it.
   ask_clamd(task, s, task:get_content(), function(answer)
-    -- After a time limit the parts would cost the same time again.
-    if answer == 'more' or (answer == 'clean' and other) then
-      ask_parts(task, s)
+    -- clamd does not see everything in a specially built mail, so the parts are asked
+    -- about after a clean answer too. Then many are allowed: an ordinary mail with many
+    -- pictures must not get the mark, and last_question bounds the time. After another
+    -- answer the limit is low. After a time limit the parts would cost the same time again.
+    if answer == 'clean' then
+      ask_parts(task, s, cfg.max_clean_parts)
+    elseif answer == 'more' then
+      ask_parts(task, s, cfg.max_parts)
     else
       s.clamd = true
     end
@@ -170,7 +169,9 @@ local olefy_errors = {
   ['olevba: time limit'] = 'time limit',
 }
 
--- Reads olefy's answer: 'read', or nil and the reason for the mark, or nothing.
+-- Reads olefy's answer: 'read', or nil and the reason for the mark, or nothing. An error
+-- counts more than a success beside it: olevba writes both for a file with a password
+-- and for macros that it cannot unpack.
 local function read_olefy(text)
   local parser = ucl.parser()
   local list = parser:parse_string(text) and parser:get_object()
@@ -183,13 +184,14 @@ local function read_olefy(text)
     elseif entry.type == 'error' and tostring(entry.message):find('which cannot contain VBA Macros', 1, true) then
       read = true -- RTF
     elseif entry.type == 'error' or entry.level == 'ERROR' then
-      reason = reason or 'Office file with an error'
+      local text = tostring(entry.msg or entry.message or '')
+      reason = reason or text:find('Decrypt failed', 1, true) and 'encrypted file' or 'Office file with an error'
     elseif entry.error then
       return nil, olefy_errors[entry.error]
     end
   end
+  if reason then return nil, reason end
   if read then return 'read' end
-  return nil, reason
 end
 
 -- Asks olefy about one file; done and the second question as for clamd.

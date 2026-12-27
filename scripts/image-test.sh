@@ -1381,12 +1381,14 @@ print(reply.decode("utf-8", "replace"))
 	pass "scan over olefy's protocol: olevba 0.60.2 answered (${#out} bytes)"
 	docker rm -f "$prefix-scan" >/dev/null
 	# The time limit and the bound of the answer around olevba, which olefy itself does
-	# not have, with a script in olevba's place. scan.lua knows the three texts.
+	# not have, with a script in olevba's place. scan.lua knows the three texts. It is
+	# started as olefy starts it, and must not load the module that lies beside it.
 	for want in 'import time; time.sleep(60)|olevba: time limit' \
 		'import os; os.kill(os.getpid(), 9)|olevba: ended early' \
 		'print("x" * (1 << 20))|olevba: answer too long' 'print("{}")|{}'; do
 		out=$(docker run --rm --name "$prefix-olevba" --network none --cap-drop ALL --user 0 --entrypoint sh "$ref" \
-			-c 'printf "%s\n" "$1" >/usr/local/bin/olevba && exec nuntius-olevba' sh "${want%%|*}")
+			-c 'printf "%s\n" "$1" >/usr/local/bin/olevba && echo "raise SystemExit(\"not isolated\")" >/usr/local/bin/subprocess.py &&
+				exec python3 /usr/local/bin/nuntius-olevba' sh "${want%%|*}")
 		[ "$(grep -oF -- "${want#*|}" <<<"$out")" = "${want#*|}" ] || fail "nuntius-olevba for [${want%%|*}]: ${out:0:300}"
 	done
 	pass "nuntius-olevba: an error after its time limit, for an olevba that was ended, and for a very long answer"

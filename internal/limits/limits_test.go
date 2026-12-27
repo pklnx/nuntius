@@ -145,6 +145,7 @@ var sources = map[string]struct{ file, expr string }{
 	"Filter: largest Office file for olefy":               {filterConf, constant("max_office_file")},
 	"Filter: seconds of olevba for one file":              {"images/olefy/nuntius-olevba", constant("SECONDS")},
 	"Filter: parts and Office files asked about singly":   {filterConf, constant("max_parts")},
+	"Filter: parts of a clean mail asked about singly":    {filterConf, constant("max_clean_parts")},
 	"Filter: seconds until the last question of a mail":   {filterConf, seconds("last_question")},
 	"Filter: seconds of a question to ClamAV":             {filterConf, seconds("clamd_timeout")},
 	"Filter: seconds of a question to olefy":              {filterConf, seconds("olefy_timeout")},
@@ -269,6 +270,10 @@ func TestFilterLimits(t *testing.T) {
 		if order.inner >= order.outer {
 			t.Errorf("%s: %d is not below %d", order.what, order.inner, order.outer)
 		}
+	}
+	// The test's mails go up to the limit and one above.
+	if got, want := number("scripts/testdata/filter/mails.py", constant("CLEAN_PARTS")), number(filterConf, constant("max_clean_parts")); got != want {
+		t.Errorf("mails.py tests %d parts, the limit is %d", got, want)
 	}
 	// The rule looks at the sizes in an archive with ClamAV's limits.
 	for name, setting := range map[string]string{"max_file": "MaxFileSize", "max_archive": "MaxScanSize"} {

@@ -1621,7 +1621,7 @@ server, no fuzzy storage and no block list. No mail reaches the filter yet: that
 with the gates and Postfix's switch.
 
 - **A mail passes only if every check that it needs has finished.** ClamAV gets the
-  whole mail, and the parts singly where it may have left something out. olefy gets the
+  whole mail, and then the parts singly, also after a clean answer. olefy gets the
   Office files. A virus is refused (`554`). No answer, an answer that the rule does not
   know, or an error in the rule means "try again later" (`451`). Without the file or
   with a syntax error rspamd does not start. An **empty** file would accept every mail;
@@ -1630,7 +1630,7 @@ with the gates and Postfix's switch.
   or one that takes too long does not keep the mail back. It is delivered with the header
   `X-Nuntius-Scan: incomplete (<reason>)`, one of six fixed texts. A header of this name
   from outside is removed. Archives inside archives are checked only up to the limits of
-  ClamAV.
+  ClamAV, and it does not see everything in damaged or specially built files.
 - **The longest wait.** A mail is answered after at most about 180 s: the last question
   starts within 60 s, and the longest question is olefy's, 120 s. rspamd's own 240 s are
   only the last resort. Usually it is far less: ClamAV stops after 25 s, olevba after 10 s.
@@ -1915,7 +1915,7 @@ cached yet).
 | edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
 | edge | rspamd-proxy | predicted | 128 MiB |
 | store | dovecot | measured idle 7.4 MiB (#26); 200 IMAP sessions hold 391 MiB after the login and up to 653 MiB under load (pklnx/nuntius#5, "The store limit scales with sessions" below) | 1 GiB for 200 IMAP, 20 POP3 and 20 LMTP sessions |
-| filter | rspamd | measured: about 900 MiB for one mail of 100 MiB, HTML with very many links (pklnx/nuntius#160) | 1024 MiB |
+| filter | rspamd | measured: about 900 MiB for one mail of 100 MiB, HTML with very many links; not all of it is given back, and a series of such mails reached the limit (pklnx/nuntius#160) | 1024 MiB |
 | filter | clamd + freshclam | measured 956 MiB for clamd with its signatures loaded (#26); upstream: 1.2 GiB for the engine, about 2.4 GiB during the daily concurrent reload; 3 GiB minimum, 4 GiB preferred | 3 GiB (clamd 2944 MiB, freshclam 128 MiB) |
 | filter | olefy | measured: one 20 MB attachment is OOM-killed at 128 MiB and handled at 256 MiB (#44); idle 13.5 MiB (#26) | 256 MiB |
 | groupware | sogo | measured idle 24 MiB without a database (#26) | 512 MiB |
@@ -2235,7 +2235,8 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Filter: milliseconds of ClamAV for one mail | 25000 | `MaxScanTime`, same place | As above; the parts are then not asked about singly |
 | Filter: largest Office file for olefy | 10000000 | `max_office_file` in bytes, `deploy/filter/rspamd/rspamd.conf` | The mark. ClamAV has still read it |
 | Filter: seconds of olevba for one file | 10 | `SECONDS`, `images/olefy/nuntius-olevba` | The mark; no further Office file of this mail |
-| Filter: parts and Office files asked about singly | 20 | `max_parts`, `deploy/filter/rspamd/rspamd.conf` | The mark |
+| Filter: parts and Office files asked about singly | 20 | `max_parts`, `deploy/filter/rspamd/rspamd.conf` | The mark. For parts only if ClamAV did not call the whole mail clean |
+| Filter: parts of a clean mail asked about singly | 1000 | `max_clean_parts`, same file | The mark. An ordinary mail with many pictures stays below |
 | Filter: seconds until the last question of a mail | 60 | `last_question`, same file | The mark for a file that was not asked about; no second try |
 | Filter: seconds of a question to ClamAV | 60 | `clamd_timeout`, same file | The mail waits at the sender (`451`) |
 | Filter: seconds of a question to olefy | 120 | `olefy_timeout`, same file | As above |
@@ -2252,7 +2253,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `edge-dovecot` | 384 MiB / 200 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If a login process ends, up to 64 connections end with it |
 | Memory / processes of `edge-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `store-dovecot` | 1024 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. One process per session |
-| Memory / processes of `filter-rspamd` | 1024 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Mail waits until it is back |
+| Memory / processes of `filter-rspamd` | 1024 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Mail waits until it is back. A series of the largest mails can reach it, also one at a time |
 | Memory / processes of `filter-clamd` | 2944 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. The daily reload needs most of it |
 | Memory / processes of `filter-olefy` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `filter-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
