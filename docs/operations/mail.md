@@ -488,7 +488,7 @@ database: the keys are stored there, sealed. The export has the key that opens t
 | The mail program says | Meaning |
 |---|---|
 | Wrong password (`535`, `AUTHENTICATIONFAILED`) | The password, the address or the protocol is really not allowed. The answer comes after 2 seconds |
-| Temporary error (`454`, `450`, `421`, `UNAVAILABLE`, `SYS/TEMP`), or the connection closes | A part of the server is away, a limit is reached, or the address is banned for an hour ([below](#when-an-address-is-banned)). The password is not the reason; the program tries again |
+| Temporary error (`454`, `450`, `421`, `UNAVAILABLE`, `SYS/TEMP`), or the connection closes | A part of the server is away, a limit is reached, or the address is banned for 1 to 24 hours ([below](#when-an-address-is-banned)). The password is not the reason; the program tries again |
 
 The log of `edge-postfix` (`authentication failed`) and of `edge-dovecot` names the address
 and the account of a failed login. `not-an-address` means that the user name was no plain
@@ -536,7 +536,9 @@ hour, on IMAP, POP3 and SMTP, also with the right password. The log of `nuntius-
 The list has the start, the end and the edge that made the ban. With `--all` it also has the
 bans of the last 30 days that are over. `ban remove` ends the ban on every edge, usually
 within 15 seconds, and the next ban of this address lasts one hour again. For an IPv6 address
-it means the whole /64.
+it means the whole /64. `ban remove` of a larger network, such as 198.51.100.0/24, does not end
+the bans of single addresses inside it and says `no active ban`: name each address, or use
+`ban allow`, which ends them all.
 
 **Never ban an office.** Give its network, or its one address:
 

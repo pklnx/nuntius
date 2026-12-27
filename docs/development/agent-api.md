@@ -54,7 +54,6 @@ codes and never quote a decoder error, CSR, token, database URL or supplied text
 | 8081 | POST `/agent/v1/status` | `{version,generation,role_digest,components,healthy,error_code}`; bounded observation only. |
 | 8081 | GET `/agent/v1/tls` | Edges only. The envelope of [public TLS](public-tls.md) with one of its four states, at most 128 KiB. ETag is `"<tls_sequence>-<content_id>"`; it never bypasses authorization. State that does not verify gives 503, never `none`. |
 | 8081 | POST `/agent/v1/tls-status` | Edges only. `{version,tls_sequence,content_id,state,conflict,challenge,challenge_epoch,challenge_id,postfix_version,dovecot_version}`; observation only. Response `{version}`. |
-
 | 8081 | POST `/agent/v1/bans` | Edges only. `{version,reports}` with 0 to 100 bans of this edge. Response `{version,taken,bans}` with the bans of all edges ([Bans](#bans)). |
 
 The envelope's `dropped_sequence` is the T of the drop with `dropped`, else 0.
