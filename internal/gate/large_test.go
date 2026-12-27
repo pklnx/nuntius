@@ -298,14 +298,20 @@ func TestLargePlaceHasALongestTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.fc.Advance(placeHold - time.Second)
-	next := l.send(l.edge(2), largeMail+1<<20)
+	d := l.edge(2)
+	next := l.send(d, largeMail+1<<20)
 	l.waiting()
 	l.fc.Advance(time.Second)
 	closed(t, c)
 	l.log.waitLine(t, "a large mail kept its place too long")
 	l.arrived(1)
-	// The next one has its own time: the first one's is over.
+	// Each mail has its own time, also on one connection.
 	l.fc.Advance(placeHold - time.Second)
+	l.say("c")
+	l.answered(next, 'c')
+	next = l.send(d, largeMail+1<<20)
+	l.arrived(2)
+	l.fc.Advance(2 * time.Second)
 	l.say("c")
 	l.answered(next, 'c')
 }

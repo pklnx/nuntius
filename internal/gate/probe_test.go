@@ -356,6 +356,8 @@ func TestHandshakeAcrossTheClosing(t *testing.T) {
 	unblock := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(unblock)
 	p.wait()
+	// So near to the next test virus that the handshake does not run out of time.
+	p.fc.Advance(probeOpen - handshakeTimeout/2)
 	p.g.mu.Lock()
 	p.g.hooks.verified = func(string, error) {
 		close(inVerify)
@@ -372,7 +374,7 @@ func TestHandshakeAcrossTheClosing(t *testing.T) {
 		t.Fatal("no handshake")
 	}
 	p.m.answer("c")
-	p.fc.Advance(probeOpen)
+	p.fc.Advance(handshakeTimeout / 2)
 	p.wait()
 	dialRefused(t, p.port())
 	unblock()

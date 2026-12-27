@@ -1706,7 +1706,7 @@ takes a place without a mail:
 - A mail waits for its place at most 240 s, because Postfix gives up after 300 s. Then
   its sender tries again.
 - What is not the milter protocol, or a packet above 256 KiB, ends the connection, and
-  the mail waits. Postfix's largest packet is a header of 100 KiB.
+  the mail waits. Postfix's largest packet has 64 KiB.
 - **rspamd gets 1536 MiB.** It keeps 250 to 340 MiB after such a mail, so with 1024 MiB a
   series of nine reached the limit. Measured on arm64, always one large mail at a time: a series
   alone needs up to 1095 MiB and then grows no more; with six mails of 7.9 MiB and twenty

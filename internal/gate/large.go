@@ -31,8 +31,8 @@ const (
 	// servers. Postfix sends a mail only when it has all of it, so a slow sender does
 	// not count.
 	placeHold = 600 * time.Second
-	// maxMailPacket bounds a packet. Postfix sends a body in parts of 64 KiB and a
-	// header of at most 100 KiB (header_size_limit).
+	// maxMailPacket bounds a packet. Postfix sends at most 64 KiB in one, also of a
+	// longer header (measured).
 	maxMailPacket = 256 << 10
 )
 
