@@ -6,7 +6,9 @@
 # First a public certificate for the edge, which the logins below need.
 #
 #  1. A mailbox, name+word, an alias, an alias domain and a catch-all reach the
-#     right store [2]; unknown and disabled names get 550 [3].
+#     right store [2]; unknown and disabled names get 550 [3]. The mark for the
+#     folder Junk counts only when it does not come from the sender
+#     (pklnx/nuntius#162).
 #  2. A full mailbox keeps its mail waiting, not that of others [14].
 #  3. A store is away, or hangs: the other store's mail arrives, also the copy of
 #     one mail to both; the rest arrives once afterwards [10].
@@ -24,7 +26,9 @@ both=("mail-one alice" "store-two bob")
 
 # smtp25 <mail or -> <bytes> <recipient...>: one SMTP session. Prints "RCPT
 # <recipient> <reply>" and, when all of them are taken, "QUEUED <ID>" or "DATA
-# <reply>". With - it only asks for the recipients. <mail> as in lmtp.
+# <reply>". With - it only asks for the recipients. <mail> as in lmtp. $header is one
+# more header line.
+header=
 smtp25() {
 	(
 		exec 3<>"/dev/tcp/${EDGE_IPV4:?}/25" || exit 0
@@ -48,7 +52,7 @@ smtp25() {
 		say DATA
 		[[ $r == 354\ * ]] || { echo "DATA $r"; exit 0; }
 		{
-			printf '%s\r\n' "Message-ID: <$mail@probe.example.test>" "Subject: subject_$mail" "" "text_$mail is the text."
+			printf '%s\r\n' "Message-ID: <$mail@probe.example.test>" "Subject: subject_$mail" ${header:+"$header"} "" "text_$mail is the text."
 			[ "$bytes" = 0 ] || yes "$(printf '%070d\r' 0)" | head -n $((bytes / 72))
 			printf '.\r\n'
 		} >&3
@@ -162,6 +166,28 @@ refused "a disabled mailbox" frank@example.test
 in_force_now "both servers know erin and that frank is active"
 inbound erin@example.test "mail-one erin"
 inbound frank@example.test "store-two frank"
+
+echo "---- 29: the folder Junk"
+# in_folder <what> <mail> <folder>: erin has the mail there.
+in_folder() {
+	local got
+	got=$(on mail-one doveadm search -u erin@example.test mailbox "$3" header message-id "<$2@probe.example.test>" | wc -l)
+	[ "$got" -eq 1 ] && pass "$1: in $3" || fail "$1: $got times in $3, want once"
+}
+# Past Postfix, as after the filter: edge Dovecot and the gate leave the mark as it is.
+if deliver marked-1 erin; then
+	lies "a mail with the mark of the filter" marked-1 "mail-one erin"
+	in_folder "a mail with the mark of the filter" marked-1 Junk
+fi
+# Each of these goes to Junk when Postfix does not remove it.
+forged=0
+for header in 'X-Nuntius-Junk: yes' 'x-nuntius-JUNK : yes' $'X-NUNTIUS-JUNK\t:\tYES'; do
+	accept "forged-$((forged += 1))" erin@example.test || continue
+	sent "a mail with a forged mark" "$id" erin
+	lies "a mail with a forged mark" "forged-$forged" "mail-one erin"
+	in_folder "a mail with a forged mark, ${header//$'\t'/ }" "forged-$forged" INBOX
+done
+header=
 
 echo "---- 29: a full mailbox [14]"
 # The mail that crosses the limit still arrives.

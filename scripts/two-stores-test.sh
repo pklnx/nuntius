@@ -131,7 +131,8 @@ client() {
 }
 # lmtp <network> <host> <mail> <mailbox...>: one LMTP transaction. Prints "RCPT
 # <mailbox> <reply>" and, for those that were taken, "DATA <mailbox> <reply>".
-# <mail> is a name: it makes the Message-ID, subject_<mail> and text_<mail>.
+# <mail> is a name: it makes the Message-ID, subject_<mail> and text_<mail>. A mail
+# named marked-<n> has the mark for the folder Junk.
 lmtp() {
 	client "$1" 'exec 3<>"/dev/tcp/$1/24" || exit 0; mail=$2; shift 2
 		cr=$(printf "\r")
@@ -142,6 +143,7 @@ lmtp() {
 		for m; do say "RCPT TO:<$m@example.test>"; echo "RCPT $m $r"; [[ $r != 250\ * ]] || taken+=("$m"); done
 		[ ${#taken[@]} -gt 0 ] || exit 0
 		say DATA; [[ $r == 354\ * ]] || { echo "no DATA: $r"; exit 0; }
+		[[ $mail != marked-* ]] || printf "X-Nuntius-Junk: yes\r\n" >&3
 		printf "%s\r\n" "Message-ID: <$mail@probe.example.test>" "Subject: subject_$mail" "" "text_$mail is the text." . >&3
 		for m in "${taken[@]}"; do reply; echo "DATA $m $r"; done' "${@:2}"
 }

@@ -60,7 +60,7 @@ decisions.
 | Topic | Decision | Applied in |
 |---|---|---|
 | Outbound mail to the internet | Moves to 0.3.0, with DNS recursion and DKIM. In 0.2.0, external recipients are deferred, not bounced. | §12 |
-| ManageSieve, Sieve execution, internal submission | Move to 0.4.0 | §5a, §6, §12 |
+| ManageSieve, Sieve execution, internal submission | Move to 0.4.0. Since 0.3.0 the store runs one fixed script of the image, for the folder `Junk` (pklnx/nuntius#162) | §5a, §6, §12 |
 | Placement | Automatic: lowest allocated quota, then fewest mailboxes, then name. `--store` overrides. | §2 |
 | Full mailbox | 4xx (defer) | §2, §13 |
 | Public TLS | Let's Encrypt in 0.2.0 with TLS-ALPN-01 on 443, and a pinned Pebble in CI | §1, §5a, §14 |
@@ -1623,6 +1623,14 @@ second counter-proof in every run.
   **Never `mynetworks` over Docker subnets.** **Test (0.4.0, which builds
   internal submission; #93):** part of section 5a's listener test.
 
+- **The mark for the folder `Junk`** (pklnx/nuntius#162): the header line
+  `X-Nuntius-Junk: yes`. Postfix's `cleanup` on the edge removes every line of that
+  name from a mail that comes in, on ports 25, 465 and 587
+  (`deploy/edge/postfix/master.cf`); what a milter adds is not touched. So the mark
+  that reaches the store comes from the filter alone. The store's fixed Sieve script
+  (`images/dovecot/junk.sieve`) reads nothing else. Scripts of users do not run, not
+  even one that lies in a mailbox's home.
+
 ## 7. Docker
 
 - **One Compose project per server**, from **one Compose file with a profile
@@ -2296,7 +2304,8 @@ out of scope for 1.0. Nothing in this design blocks them.
 | KEK export and restore, and the first-start warning | control (section 8) | 0.2.0 |
 | Outbound delivery to the internet (0.2.0 defers external recipients) | edge Postfix over `edge-public`, with `unbound` and DKIM | 0.3.0 |
 | Per-mailbox Sieve prefilters | control → agent → store `sieve_before` | 0.4.0 |
-| Sieve execution on the store, ManageSieve, internal submission (Sieve redirects, vacation; control's notifications: section 14, Known gaps) | store, edge | 0.4.0 |
+| The folder `Junk`: one fixed Sieve script in the Dovecot image files mail with the filter's mark there | edge (removes a sender's mark), filter (sets it), store (sorts) | 0.3.0 |
+| Sieve scripts of users on the store, ManageSieve, internal submission (Sieve redirects, vacation; control's notifications: section 14, Known gaps) | store, edge | 0.4.0 |
 | Vacation and filters through SOGo | groupware via edge ManageSieve → store | 0.5.0 |
 | rspamd with Bayes, DKIM signing per domain, ClamAV, olefy, greylisting, rate limits per domain, DNS blocklists | filter (with rspamd-proxy on the edge, Valkey on control, `unbound` per role) | 0.3.0 |
 | Quarantine with notifications | filter → control (`quarantine`): rspamd's metadata exporter posts the message through the filter's egress gate to the control gate (section 5a; predicted, 0.3.0), and control encrypts the body under a quarantine key derived from the key-encryption key; control sends the notifications via the internal submission relay (internal submission comes in 0.4.0; see section 14, Known gaps) | 0.3.0 |
@@ -2339,7 +2348,9 @@ reviews. The bold parts are the refinement.
    (0.3.0), then 7 (maintainer, 2026-12-24), because until then the edge cannot tell a
    sender at another server that a mail was given up. The change back to 7 days ends
    all mail that has waited longer at its next try. Mail refused with 4xx follows
-   the sender's queue lifetime.
+   the sender's queue lifetime. **A mail that the filter marks as doubtful goes to the
+   folder `Junk` of the mailbox, never away: if the script that sorts it is missing or
+   fails, the mail is in the inbox, or it waits** (pklnx/nuntius#162).
 4. Secrets and keys stay protected; **each server receives only the secrets
    of its roles; the edge's auth sockets are unix sockets shared only by the
    edge's Dovecot and Postfix; no internal listener relies on an

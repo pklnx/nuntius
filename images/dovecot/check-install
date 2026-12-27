@@ -13,6 +13,17 @@ done
 for f in lib10_quota_plugin.so lib11_imap_quota_plugin.so lib20_mail_compress_plugin.so lib10_mail_crypt_plugin.so libdcrypt_openssl.so libssl_iostream_openssl.so libdovecot-lua.so; do
     test -f "/usr/lib/dovecot/$f"
 done
+# Of Pigeonhole exactly the files of the list (pklnx/nuntius#162): the plugin and
+# the compiler are there, and no ManageSieve, no plugin that starts programs.
+[ "$(find /usr/bin /usr/sbin /usr/lib /usr/libexec -iname '*sieve*' -o -iname '*pigeonhole*' | LC_ALL=C sort)" = "$(cat "$base/pigeonhole-files.txt")" ] ||
+    { echo 'the files of Pigeonhole are not those of pigeonhole-files.txt' >&2; exit 1; }
+# The compiled script, as Dovecot wants it: newer than the script. Both belong to
+# root, and vmail can read them.
+script=/usr/share/dovecot/nuntius/junk
+[ -s "$script.svbin" ] && [ "$script.svbin" -nt "$script.sieve" ] ||
+    { echo 'the compiled Sieve script is missing, empty or older than the script' >&2; exit 1; }
+[ "$(stat -c '%u:%g %a' "${script%/*}" "$script.sieve" "$script.svbin" | xargs)" = '0:0 755 0:0 644 0:0 644' ] ||
+    { echo 'vmail cannot read the Sieve script, or could change it' >&2; exit 1; }
 while IFS= read -r f; do
     magic=$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')
     [ "$magic" = 7f454c46 ] || continue

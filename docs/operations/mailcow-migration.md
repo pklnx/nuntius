@@ -207,6 +207,8 @@ subsection.
 
 Facts: F14, F4. Mapping row: Sieve. The dry run compiles every script with
 2.4's `sievec`. Postfilters in use are MQ6.
+Nuntius runs no scripts of users before 0.4.0: a `.dovecot.sieve` or a folder `sieve`
+in the home of a mailbox has no effect (pklnx/nuntius#162).
 
 ### 3.2 DKIM
 

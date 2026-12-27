@@ -22,6 +22,7 @@ make -C src/lib-compression -j2 check WGET=/bin/false
 make -C src/lib-dcrypt -j2 check WGET=/bin/false
 make -C src/lib-ssl-iostream -j2 check WGET=/bin/false
 make install DESTDIR=/out WGET=/bin/false
+sh /recipe/build-pigeonhole.sh
 cp config.log config.h /evidence/
 sha256sum src/lib/unicode-data-tables.c src/lib/unicode-data-tables.h src/lib/unicode-data-types.c src/lib/unicode-data-types.h > /evidence/generated-unicode.sha256
 cp /usr/share/nuntius/packages.txt /evidence/build-packages.txt
@@ -47,7 +48,7 @@ install -m 0644 /recipe/json-adapter.lua /recipe/check-install /out/usr/share/do
 (cd /out && sha256sum usr/share/dovecot/nuntius/rxi-json.lua usr/share/dovecot/nuntius/json-adapter.lua) > /evidence/json.sha256
 find /out -printf '%y %m %U %G %p %l\n' | LC_ALL=C sort > /evidence/install-modes-links.txt
 cp -R /evidence /out/usr/share/doc/nuntius-dovecot/build
-cp /recipe/auxiliary.json /recipe/core-source.sha256 /recipe/json-source.sha256 /recipe/configure.args /out/usr/share/doc/nuntius-dovecot/build/
+cp /recipe/auxiliary.json /recipe/core-source.sha256 /recipe/json-source.sha256 /recipe/pigeonhole-source.sha256 /recipe/pigeonhole-files.txt /recipe/configure.args /out/usr/share/doc/nuntius-dovecot/build/
 cp -R /recipe/patches /out/usr/share/doc/nuntius-dovecot/build/
 # Keep debug symbols: no separate unaccounted binary artifact. Record every
 # installed program/module's bytes and resolve every ELF in the final stage.

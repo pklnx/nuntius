@@ -17,9 +17,9 @@
 echo "---- 29: sending, from one store to the other [4]"
 # hand_in <port> <user> <mail> <mailbox>: as accept, with a login.
 hand_in() {
-	local got
+	local got more=${header:+$header$'\r\n'}
 	got=$(smtp "$1" "$2" "$password" "MAIL FROM:<$2@example.test>" "RCPT TO:<$4@example.test>" DATA \
-		"Message-ID: <$3@probe.example.test>"$'\r\n'"Subject: subject_$3"$'\r\n\r\n'"text_$3 is the text."$'\r\n.')
+		"Message-ID: <$3@probe.example.test>"$'\r\n'"Subject: subject_$3"$'\r\n'"$more"$'\r\n'"text_$3 is the text."$'\r\n.')
 	id=$(sed -n 's/^250 2\.0\.0 Ok: queued as //p' <<<"$got")
 	[ -n "$id" ] || fail "$2 cannot send to $4 on $1: $got"
 }
@@ -51,6 +51,14 @@ hand_in 587 bob "$last" alice
 if [ -n "$id" ]; then
 	sent "bob's mail for the other store" "$id" alice
 	lies "bob's mail for the other store" "$last" "mail-one alice"
+fi
+header='X-Nuntius-Junk: yes'
+hand_in 587 alice forged-user erin
+header=
+if [ -n "$id" ]; then
+	sent "alice's mail with a forged mark" "$id" erin
+	lies "alice's mail with a forged mark" forged-user "mail-one erin"
+	in_folder "alice's mail with a forged mark" forged-user INBOX
 fi
 until_ok 60 "the queue is empty" queue_empty || fail "$(docker compose exec -T edge-postfix postqueue -p)"
 # Every mail of this test has text_ in its text.

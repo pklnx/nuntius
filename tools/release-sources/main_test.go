@@ -293,7 +293,7 @@ func TestRepositoryDockerfiles(t *testing.T) {
 		"images/unbound/Dockerfile": {},
 		"images/olefy/Dockerfile":   {"HeinleinSupport/olefy", "oletools", "pcodedmp"},
 		"images/sogo/Dockerfile":    {"Alinto/sope", "Alinto/sogo"},
-		"images/dovecot/Dockerfile": {"dovecot/core", "rxi/json.lua", "dovecot/auxiliary"},
+		"images/dovecot/Dockerfile": {"dovecot/core", "rxi/json.lua", "dovecot/pigeonhole", "dovecot/auxiliary"},
 	}
 	for rel, names := range want {
 		src, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(rel)))

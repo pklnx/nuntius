@@ -46,7 +46,8 @@ store_checks() {
 # store_index <container>: after everything mail programs ask for, no text of a
 # mail is in a file of the store, neither in the index nor in the mail. The
 # subject must be found in the index: it may be there, and it shows that this
-# search finds what Dovecot caches.
+# search finds what Dovecot caches. One of the two mails is in the folder Junk
+# (pklnx/nuntius#162).
 store_index() {
 	local out want
 	out=$(store_probe -phase index 2>&1) && pass "test 25: $out" || { fail "test 25: index: $out"; return; }

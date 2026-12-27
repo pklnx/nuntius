@@ -59,17 +59,19 @@ does not grant #157–159 readiness or native acceptance.
 | Component | Exact input | Archive SHA256 |
 | --- | --- | --- |
 | Dovecot core 2.4.5 | `dovecot/core` commit `0cbb641e3e88d1616c2e8c1ff109c67c0985ddc6`, GitHub API commit tarball | `86b505af09f05134213165016e11fabb169da8ab290460a90bc475dcfc19b3d6` |
+| Pigeonhole 2.4.5 | `dovecot/pigeonhole` commit `742bb8923b5aab398f8d962e827fcde7ad4a3f73`, GitHub API commit tarball | `b1b3e0d4fb61d62c43fc3dfdd4f3acdf96380540c361bbadb1753fd971753855` |
 | Released auxiliary data | `https://dovecot.org/releases/2.4/dovecot-2.4.5.tar.gz` | `868c2686a61b5f8e00a3e4721789b1ab46e6528fd773a5fbed07a6ecba7731e6` |
 | rxi/json.lua 0.1.2 | `rxi/json.lua` commit `d1e3b0f5d0f3d3493c7dadd0bb54135507fcebd7`, GitHub API commit tarball | `6c8d8163d0410fe1ad4a167730cacb5b8f02766543dbfd5ce9316dccf220247d` |
 
 The literal URLs and checksums are in `images/dovecot/Dockerfile`. Core Git tree
 `fb31d503c08b06a12f5cda2badb19d965ff76d4f` has 2647 listing entries; JSON tree
-`a836c656b5dcd1114ef09ae92a960406f4e8fae7` has 12. Their manifests were generated
+`a836c656b5dcd1114ef09ae92a960406f4e8fae7` has 12, Pigeonhole's tree 1112. Their manifests were generated
 independently from exact Git objects using the documented invocation:
 
 ```sh
 bash scripts/source-listing.sh /path/to/core.git 0cbb641e3e88d1616c2e8c1ff109c67c0985ddc6
 bash scripts/source-listing.sh /path/to/json.git d1e3b0f5d0f3d3493c7dadd0bb54135507fcebd7
+bash scripts/source-listing.sh /path/to/pigeonhole.git 742bb8923b5aab398f8d962e827fcde7ad4a3f73
 ```
 
 `common/check-source` verifies every extracted byte, path, directory and Git
@@ -110,6 +112,32 @@ are under `/usr/share/doc/nuntius-dovecot/build`. Runtime package provenance sta
 in `/usr/share/nuntius/packages.txt`. The install check resolves every installed
 ELF and requires every selected program/module; dlopen/plugin initialization is
 also exercised by the isolated native fixture.
+
+### Pigeonhole (Sieve)
+
+Pigeonhole (pklnx/nuntius#162) gives the store the LMTP plugin that runs the one script
+`junk.sieve`: mail with the filter's mark goes to the folder `Junk`.
+`images/dovecot/build-pigeonhole.sh` builds it against the core of the same build,
+without ManageSieve, LDAP and manual pages.
+
+- **`pigeonhole-files.txt` is the whole list of what the image keeps of it.** The build
+  deletes the rest, and `check-install` refuses any other file with "sieve" or
+  "pigeonhole" in its name: no ManageSieve, no plugin that runs programs, no plugin for
+  IMAP. `libdovecot-managesieve` is there because Dovecot's settings library needs it; it
+  is no service. `sievec` stays for the compiled script and the tests.
+- **The script is compiled in the image** (`junk.svbin`). Dovecot uses that file only from
+  the same path and only if it is newer than the script, so the script is not a file of
+  the Compose template. Dovecot cannot write the file again: the directory belongs to
+  root. An old one does no harm, the mail is still sorted, but the log gets errors for
+  each mail, and `image-test.sh` fails.
+- The limits stand in `deploy/store/dovecot/dovecot.conf`: only `fileinto`, no scripts of
+  users, no redirects, five seconds. The compiler refuses the other extensions. A script
+  with `redirect` to a fixed address compiles; it fails when it runs, the mail is then in
+  the inbox and nothing is sent.
+
+**Raise core and Pigeonhole together**, always to the same release: the plugin carries the
+core's ABI string, and Dovecot refuses another one. Change the commit, the checksum, the
+manifest and the version line in `build-pigeonhole.sh`.
 
 ## Runtime and tests
 
@@ -163,7 +191,7 @@ python3 images/dovecot/source_test.py
 go test ./tools/release-sources
 go vet ./tools/release-sources
 bash -n scripts/image-test.sh
-sh -n images/dovecot/build.sh images/dovecot/check-install images/dovecot/nuntius-health
+for f in build.sh build-pigeonhole.sh check-install nuntius-health; do sh -n images/dovecot/$f; done
 ```
 
 Deliberate wrong-source, wrong-mode, unsafe auxiliary entry, patch-drift and
@@ -179,9 +207,10 @@ regression (`TestDovecotInterop`) runs against this image.
 The upstream aggregate is MIT, LGPL-2.1-only, BSD-3-Clause, Unicode-3.0 and
 public-domain exceptions as specified by its `COPYING`; the complete UnicodeV3
 and BSD notices are retained there. `COPYING.MIT`, `COPYING.LGPL`, `AUTHORS` and
-the provider's MIT license accompany the image. Detailed Debian source/license
+the provider's MIT license accompany the image, and Pigeonhole's `COPYING`,
+`COPYING.LGPL` (LGPL-2.1-only) and `AUTHORS` in `pigeonhole/` beside them. Detailed Debian source/license
 attribution comes from the runtime SBOM. Source release entries include all
-three checksum-pinned downloads and the Nuntius commit containing patches,
+four checksum-pinned downloads and the Nuntius commit containing patches,
 manifest, adapter and build scripts; reconstruction uses that exact source.
 The six-image/twelve-SBOM inventories stay closed and fail on missing inputs.
 Preparing those inventories does not authorize a release.

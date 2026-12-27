@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import tarfile
 import tempfile
 import unittest
@@ -134,6 +135,27 @@ class Sources(unittest.TestCase):
             self.assertRegex(row["sha256"], r"^[0-9a-f]{64}$")
             self.assertGreaterEqual(row["bytes"], 0)
         self.assertEqual(next(r["bytes"] for r in rows if r["path"] == "doc/stamp-man"), 0)
+
+    def test_pigeonhole_and_the_junk_script(self):
+        # The manifest names the commit that the Dockerfile downloads, and the
+        # core has the same release (docs/development/dovecot-source.md).
+        docker = (HERE / "Dockerfile").read_text()
+        for name in ("core", "json", "pigeonhole"):
+            manifest = (HERE / (name + "-source.sha256")).read_text()
+            commit = re.search(r"^# commit ([0-9a-f]{40})$", manifest, re.MULTILINE).group(1)
+            self.assertEqual(docker.count("/tarball/" + commit + " "), 1, name)
+            self.assertRegex(manifest, r"(?m)^listing [0-9a-f]{64} [0-9]+$")
+        self.assertIn("(742bb89)", (HERE / "build-pigeonhole.sh").read_text())
+        # Nothing that serves scripts, runs programs or works on a mailbox.
+        files = (HERE / "pigeonhole-files.txt").read_text().splitlines()
+        self.assertEqual(files, sorted(files))
+        self.assertEqual([f for f in files if "/lib/" not in f], ["/usr/bin/sievec"])
+        self.assertEqual([f for f in files if f.endswith("_plugin.so")], ["/usr/lib/dovecot/lib90_sieve_plugin.so"])
+        # The script does one thing, with the mark that Postfix removes.
+        code = re.sub(r"(?m)^#.*\n", "", (HERE / "junk.sieve").read_text())
+        self.assertEqual(code, 'require "fileinto";\nif header :is "X-Nuntius-Junk" "yes" {\n  fileinto "Junk";\n}\n')
+        master = (HERE.parents[1] / "deploy/edge/postfix/master.cf").read_text()
+        self.assertIn("/^X-Nuntius-Junk[[:space:]]*:/ IGNORE", master)
 
     def test_health_requires_two_protocol_banners_and_fixed_ipv4(self):
         # This fake is an offline protocol-result fixture, never a real socket.

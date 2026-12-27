@@ -676,6 +676,17 @@ A mailbox with quota 0 has no limit. For the others:
 - A user can keep up to 100 MB above the quota in the trash for good. Count 100 MB more
   per mailbox when you plan the disk.
 
+### The folder Junk
+
+Every mailbox has the folder `Junk`. Doubtful mail arrives there instead of in the inbox.
+**Nothing arrives there yet**: the spam filter that decides this is not connected yet.
+
+- Look into it now and then: a normal mail can be there by mistake. Move it to the inbox.
+- Nuntius deletes nothing from it, and it counts for the quota.
+- If a mail program shows two such folders, for example "Spam" and "Junk", doubtful mail
+  is in `Junk`.
+- **POP3 programs do not show this folder.** Use IMAP.
+
 ### Number of connections
 
 The limits are made for about 50 active mailboxes on one store:

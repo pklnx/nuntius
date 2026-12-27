@@ -32,7 +32,7 @@ const (
 
 func main() {
 	mode := flag.String("mode", "", "ready, groups, socket, recipients, senders, partial, unavailable or sasl-unavailable (synthetic only)")
-	address := flag.String("addr", "", "address and port of the modes talk, hold and lmtp")
+	address := flag.String("addr", "", "address and port of the modes talk, hold, lmtp and milter")
 	count := flag.Int("n", 1, "connections of the mode hold")
 	wait := flag.Duration("wait", 10*time.Second, "longest wait for a greeting in the mode hold")
 	secure := flag.Bool("tls", false, "the mode hold: with TLS")
@@ -45,6 +45,8 @@ func main() {
 		err = hold(*address, *ca, *count, *wait, *secure)
 	case "lmtp":
 		err = lmtp(context.Background(), *address)
+	case "milter":
+		err = milter(context.Background(), *address)
 	case "talk":
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()

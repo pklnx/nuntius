@@ -11,6 +11,13 @@ ADD --checksum=sha256:6c8d8163d0410fe1ad4a167730cacb5b8f02766543dbfd5ce9316dccf2
 RUN --network=none --mount=type=bind,source=common/check-source,target=/tmp/check-source --mount=type=bind,source=dovecot/json-source.sha256,target=/tmp/json-source.sha256 \
     sh /tmp/check-source /tmp/json.tar.gz /tmp/json-source.sha256 /src/json
 
+# Pigeonhole: Sieve for the store (pklnx/nuntius#162), of the same release as
+# the core. Raise both together (docs/development/dovecot-source.md).
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS pigeonhole-source
+ADD --checksum=sha256:b1b3e0d4fb61d62c43fc3dfdd4f3acdf96380540c361bbadb1753fd971753855 https://api.github.com/repos/dovecot/pigeonhole/tarball/742bb8923b5aab398f8d962e827fcde7ad4a3f73 /tmp/pigeonhole.tar.gz
+RUN --network=none --mount=type=bind,source=common/check-source,target=/tmp/check-source --mount=type=bind,source=dovecot/pigeonhole-source.sha256,target=/tmp/pigeonhole-source.sha256 \
+    sh /tmp/check-source /tmp/pigeonhole.tar.gz /tmp/pigeonhole-source.sha256 /src/pigeonhole
+
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
 ARG SOURCE_DATE_EPOCH
 RUN --mount=type=bind,source=common/nuntius-apt-install,target=/tmp/nuntius-apt-install --mount=type=secret,id=ca,required=false,mode=0444 \
@@ -18,6 +25,7 @@ RUN --mount=type=bind,source=common/nuntius-apt-install,target=/tmp/nuntius-apt-
 ADD --checksum=sha256:868c2686a61b5f8e00a3e4721789b1ab46e6528fd773a5fbed07a6ecba7731e6 https://dovecot.org/releases/2.4/dovecot-2.4.5.tar.gz /tmp/auxiliary.tar.gz
 COPY --from=core-source /src/core /src/core
 COPY --from=json-source /src/json /src/json
+COPY --from=pigeonhole-source /src/pigeonhole /src/pigeonhole
 COPY dovecot /recipe
 WORKDIR /src/core
 RUN --network=none python3 /recipe/prepare-source.py /tmp/auxiliary.tar.gz /recipe/auxiliary.json /recipe/patches /src/core /evidence \
@@ -36,6 +44,17 @@ COPY --chmod=0644 dovecot/loader.conf /etc/ld.so.conf.d/nuntius-dovecot.conf
 # The edge's start check (pklnx/nuntius#49): refuses a wrong runtime, then
 # runs the root master (edge-service.md, "Privileges").
 COPY --chmod=0755 dovecot/nuntius-dovecot-start /usr/local/bin/nuntius-dovecot-start
+# The store's Sieve script (pklnx/nuntius#162). Dovecot uses the compiled file
+# only if it is newer than the script and was made for the same path; else it
+# compiles the script for every mail and logs an error each time. So the script
+# gets an old date, and sievec runs here, at the final place. sievec needs a
+# configuration, and the image has none.
+COPY --chmod=0644 dovecot/junk.sieve /usr/share/dovecot/nuntius/junk.sieve
+RUN --network=none printf 'dovecot_config_version = 2.4.3\ndovecot_storage_version = 2.4.0\nsieve_extensions = fileinto\nsieve_max_redirects = 0\n' >/tmp/sievec.conf \
+ && ldconfig \
+ && touch -d @1 /usr/share/dovecot/nuntius/junk.sieve \
+ && sievec -c /tmp/sievec.conf /usr/share/dovecot/nuntius/junk.sieve \
+ && rm /tmp/sievec.conf
 # Identities (pklnx/nuntius#49, design 1): vmail 61143 runs the store and the
 # edge's auth, auth worker, stats, anvil, log and LMTP proxy; dovenull 2527
 # (no home, no shell, no supplementary group) runs the edge's chrooted login

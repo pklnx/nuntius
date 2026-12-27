@@ -49,7 +49,8 @@
 #   both historical edge-vmail shapes and with or without the agent
 #   directory, and refuses every wrong item of its design 4 with its one
 #   line (edge_matrix); the store's start refuses a wrong uid and listen
-#   address, and every start has a new start token (store_matrix).
+#   address, and every start has a new start token (store_matrix); the folder
+#   Junk and its script, also broken (junk_matrix, pklnx/nuntius#162).
 #
 # Every wait reads a signal (docker events, a log line, docker wait), bounded
 # by a timeout. No network: the containers run with --network none.
@@ -1143,6 +1144,8 @@ store_matrix() {
 	rm -rf "$dir"
 }
 
+. "$(dirname "$0")/store-junk-test.sh"
+
 check_notices
 
 case $name in
@@ -1234,6 +1237,16 @@ dovecot)
 		--entrypoint sh "$ref" /usr/share/dovecot/nuntius/check-install; then
 		fail 'missing quota module escaped installed-byte verification'
 	fi
+	# The same for Sieve (pklnx/nuntius#162): a program too many, and no compiled
+	# script. The first is a new, empty file.
+	for file in '/usr/libexec/dovecot/managesieve|the files of Pigeonhole are not those of' \
+		'/usr/share/dovecot/nuntius/junk.svbin|the compiled Sieve script is missing'; do
+		out=$(docker run --rm --pull never --network none --read-only --cap-drop ALL --cap-add DAC_READ_SEARCH --user 0:0 \
+			--security-opt no-new-privileges:true --memory 128m --pids-limit 32 --mount "type=bind,src=/dev/null,dst=${file%%|*},readonly" \
+			--entrypoint sh "$ref" /usr/share/dovecot/nuntius/check-install 2>&1) && fail "check-install accepts ${file%%|*}"
+		[[ $out == *"${file#*|}"* ]] || fail "check-install, ${file%%|*}: $out"
+		pass "check-install refuses ${file%%|*}: ${out##*$'\n'}"
+	done
 	for v4 in 192.0.2.10 0.0.0.0; do
 		rc=0
 		docker run --rm --pull never --network none --read-only --cap-drop ALL \
@@ -1247,6 +1260,7 @@ dovecot)
 	pass 'coherent Dovecot source, Lua, modules, protocol health and address helper; no lifetime claim'
 	edge_matrix
 	store_matrix
+	junk_matrix
 	;;
 # The Go image. The pattern matches exactly the bake target's name. That name
 # is never a word of its own in this file (hence the [n] here, the regular
