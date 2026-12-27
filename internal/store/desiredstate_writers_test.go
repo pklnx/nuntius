@@ -30,11 +30,12 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
 	// checks are bounded reads. AlignTLSContent raises only T, under 9801.
 	// ConfigureTLS/ImportTLS/RenewTLS/RaiseTLSAfterRestore and TLSWorkerSession serialize through tlsWrite's9801
 	// boundary but intentionally do not dirty G: TestPublicTLSKeepsRealBasePublication.
+	// RemoveBan changes no source data: TestBansAndTheGeneration.
 	// TLS fences/rollback/cancellation have dedicated state-preservation tests.
 	want := map[string][]string{
 		"write": {"AddAlias", "AddMailbox", "ConfigureServer", "CreateAliasDomain", "CreateDomain", "CreateGroup", "CreateMailbox", "CreateSendAs", "CreateServer", "CreateStore", "PKIWrite", "PKIWriteChanged", "RenameGroup", "SetDomainActive", "SetSendAsActive", "SetServerRoles", "SetStoreRouting", "SetStoreState", "UpdateAlias", "UpdateAliasDomain", "UpdateMailbox",
-			"ActivateDKIMKey", "AddDKIMKey", "AddTrustedSender", "RemoveTrustedSender", "RetireDKIMKey", "RotateSRSKey", "SetFilterRole", "SetMailName", "SetSending", "SetSendingLimits"},
-		"BeginTx":  {"AgentTransaction", "AlignTLSContent", "CreateSecrets", "PKITransaction", "PublicationTransaction", "TLSDelivery", "WalkSecrets", "WithHashLock", "tlsState", "tlsWrite", "write"},
+			"ActivateDKIMKey", "AddDKIMKey", "AddTrustedSender", "AllowNetwork", "DisallowNetwork", "RemoveTrustedSender", "RetireDKIMKey", "RotateSRSKey", "SetFilterRole", "SetMailName", "SetSending", "SetSendingLimits"},
+		"BeginTx":  {"AgentTransaction", "AlignTLSContent", "CreateSecrets", "PKITransaction", "PublicationTransaction", "RemoveBan", "TLSDelivery", "WalkSecrets", "WithHashLock", "tlsState", "tlsWrite", "write"},
 		"Query":    {"OptionalSecrets", "Secrets", "TLSObservations", "WalkSecrets"},
 		"QueryRow": {"AlignTLSContent", "DesiredPublication", "InstallMasterHash", "Keyring", "LockTLSWorker", "MasterHash", "Ping", "Secrets", "Silent"},
 		"Exec":     {"ConfigureTLS", "CreateSecrets", "Failed", "ImportTLS", "InstallMasterHash", "Issued", "ListenCRL", "ListenDesiredState", "LockSecrets", "Ordered", "RaiseTLSAfterRestore", "RenewTLS", "Select", "SetLastExport", "exec"},
@@ -108,6 +109,7 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
         SetMailName SetSendingLimits InsertTrustedSender DeleteTrustedSender DeleteSRSKeysBefore SetFilterGate ClearFilterGate
         InsertExternalTarget DeleteExternalTarget
         RecordAgentRelease
+        InsertBanAllowed DeleteBanAllowed InsertBan PurgeBans LiftBansOf LiftBansInside
         DeleteAgentStatus`) // reports, no source data: part of a rejoin's source write
 	var queryGot []string
 	files, err := filepath.Glob("queries/*.sql")

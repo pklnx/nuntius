@@ -55,7 +55,7 @@ type Service struct {
 	agentSlots, bootstrapSlots chan struct{}
 	mu                         sync.Mutex
 	rendering                  map[int64]bool
-	limitWarned                map[string]time.Time  // last WARN per server and purpose
+	limitWarned                map[string]time.Time  // last WARN of dueWarning
 	releases                   map[int64]releaseNote // last recorded, so that not every request writes
 }
 
@@ -188,6 +188,8 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request, agent bool) {
 			s.publicTLS(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/agent/v1/tls-status" && r.URL.RawQuery == "":
 			s.publicTLSStatus(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/agent/v1/bans" && r.URL.RawQuery == "":
+			s.bans(w, r)
 		default:
 			fixed(w, 404, "not_found")
 		}
@@ -616,18 +618,23 @@ func (s *Service) certificate(w http.ResponseWriter, r *http.Request) {
 	output(w, r, b, false)
 }
 
-// warnCertificateLimit tells the operator, at most once an hour for each server
-// and purpose: the server repeats its request.
-func (s *Service) warnCertificateLimit(server, purpose string) {
-	key, now := server+"/"+purpose, s.now()
+// dueWarning is true at most once an hour for each key.
+func (s *Service) dueWarning(key string) bool {
+	now := s.now()
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	last, warned := s.limitWarned[key]
 	due := !warned || now.Sub(last) >= time.Hour
 	if due {
 		s.limitWarned[key] = now
 	}
-	s.mu.Unlock()
-	if due && s.Log != nil {
+	return due
+}
+
+// warnCertificateLimit tells the operator, at most once an hour for each server
+// and purpose: the server repeats its request.
+func (s *Service) warnCertificateLimit(server, purpose string) {
+	if s.dueWarning(server+"/"+purpose) && s.Log != nil {
 		s.Log.Warn("a server asks for more certificates than it may have; none is issued", "server", server, "purpose", purpose, "max_in_10_days", pki.MaxNewCertificates)
 	}
 }

@@ -86,8 +86,11 @@ type source struct {
 	Settings        sourceSettings               `json:"settings"`
 	DKIMKeys        []sourceDKIM                 `json:"dkim_keys"`
 	SRSKeys         []sourceSecret               `json:"srs_keys"`
-	Versions        map[string]int               `json:"versions"`
-	MasterHash      string                       `json:"master_hash"`
+	// The networks that are never banned (pklnx/nuntius#161). A stored source
+	// from before them has none.
+	BanAllowed []string       `json:"ban_allowed"`
+	Versions   map[string]int `json:"versions"`
+	MasterHash string         `json:"master_hash"`
 }
 type sourceBudget struct{ bytes, rows int }
 
@@ -102,8 +105,7 @@ func (s source) recordCount() int {
 func (s source) edgeRows() edgereplica.Payload {
 	rows := edgereplica.Payload{Groups: s.Groups, Domains: s.Domains, AliasDomains: s.AliasDomains, Stores: s.Stores, Mailboxes: make([]edgereplica.Mailbox, 0, len(s.Mailboxes)), Aliases: s.Aliases, SendAs: s.SendAs,
 		MailboxLimits: []edgereplica.MailboxLimit{}, ExternalTargets: s.ExternalTargets, SendingLimits: s.Settings.Limits, MailName: s.Settings.MailName,
-		// pklnx/nuntius#161 adds the networks that are never banned.
-		BanExempt: []string{}, Filters: []edgereplica.Filter{}}
+		BanExempt: append([]string{}, s.BanAllowed...), Filters: []edgereplica.Filter{}}
 	for _, m := range s.Mailboxes {
 		rows.Mailboxes = append(rows.Mailboxes, m.Mailbox)
 		if m.LimitHour != nil || m.LimitDay != nil {
@@ -331,11 +333,35 @@ func readSource(ctx context.Context, t *store.PublicationTx, hash string) (sourc
 // sealedColumns is a sourceSecret of the row s of control_secrets.
 const sealedColumns = `json_build_object('name',s.name,'version',s.version,'public',encode(s.public,'base64'),'kek_id',encode(s.kek_id,'base64'),'sealed',encode(s.sealed,'base64'))`
 
+// readBanAllowed reads the networks that are never banned, spelled as Go does:
+// PostgreSQL writes some IPv6 networks in another way.
+func readBanAllowed(ctx context.Context, t *store.PublicationTx) ([]string, error) {
+	rows, err := t.Tx.Query(ctx, `SELECT network FROM ban_allowed_networks ORDER BY network LIMIT $1`, edgereplica.MaxBanExempt+1)
+	if err != nil {
+		return nil, err
+	}
+	networks, err := pgx.CollectRows(rows, pgx.RowTo[netip.Prefix])
+	if err != nil {
+		return nil, err
+	}
+	if len(networks) > edgereplica.MaxBanExempt {
+		return nil, ErrInvalid
+	}
+	out := make([]string, 0, len(networks))
+	for _, n := range networks {
+		out = append(out, n.String())
+	}
+	return out, nil
+}
+
 func readSending(ctx context.Context, t *store.PublicationTx, s *source, b *sourceBudget) (err error) {
 	if s.ExternalTargets, err = readRows[edgereplica.ExternalTarget](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT alias_id,address FROM alias_external_targets ORDER BY alias_id,address COLLATE "C") r`, b); err != nil {
 		return err
 	}
 	if s.TrustedSenders, err = readRows[TrustedSender](ctx, t.Tx, `SELECT row_to_json(r) FROM (SELECT domain_id,network::text AS network FROM trusted_senders ORDER BY domain_id,network) r`, b); err != nil {
+		return err
+	}
+	if s.BanAllowed, err = readBanAllowed(ctx, t); err != nil {
 		return err
 	}
 	settings, err := readRows[sourceSettings](ctx, t.Tx, `SELECT json_build_object('mail_name',coalesce(mail_name,''),'limits',json_build_object('mailbox_hour',mailbox_hour,'mailbox_day',mailbox_day,'edge_hour',edge_hour)) FROM mail_settings WHERE id`, b)

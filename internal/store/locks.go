@@ -50,6 +50,12 @@ import (
 //     agent's report (Observe) locks only the servers row and never
 //     LockClassDesiredState, so an activation runs after the report's
 //     transaction, never inside it.
+//   - LockClassBans is the last lock of its transaction: after
+//     LockClassDesiredState in `ban allow`, and after the servers row in an
+//     edge's exchange of bans, which never takes LockClassDesiredState. So the
+//     order is 9801, servers row, 16100. After it only rows of the two ban
+//     tables follow; the foreign key of a new ban asks for the servers row that
+//     the exchange already holds.
 const (
 	// LockClassDesiredState serializes source writers and publication.
 	LockClassDesiredState int32 = 9801
@@ -77,6 +83,10 @@ const (
 	// LockClassCRL serializes every read of a revocation list's number or
 	// revoked set with its reissue (#96 part 2, CD36).
 	LockClassCRL int32 = 9602
+	// LockClassBans serializes every write of bans and of the networks that are
+	// never banned (pklnx/nuntius#161), so two edges that report one address at
+	// once make one ban, and the counts hold; the key is 0.
+	LockClassBans int32 = 16100
 )
 
 // ErrLockTimeout is wrapped by the error of an operation that waited
