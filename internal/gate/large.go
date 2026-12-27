@@ -17,7 +17,7 @@ const (
 	// only large place instead.
 	mediumMail   = 1 << 20
 	largeMail    = 8 << 20
-	mediumPlaces = 4
+	mediumPlaces = 2
 	largePlaces  = 1
 	// placeWait bounds the wait: Postfix gives up after 300 s
 	// (milter_content_timeout), and the gate does not see that while it does not

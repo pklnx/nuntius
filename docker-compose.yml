@@ -737,10 +737,11 @@ services:
     image: rspamd/rspamd:4.3.1@sha256:48abfb002120face66eab1f43bd1a22d98cbe058749a412fb3e9403449a022c7
     user: "11333:11333"
     read_only: true
-    # Highest with one mail of 100 MiB: about 900 MiB, of HTML with very many links.
-    # A series of them reaches the limit; mail then waits
+    # One mail of 100 MiB of HTML with very many links needs up to 930 MiB, a series
+    # of them one after another up to 1100 MiB. filter-gate lets large mails in one
+    # at a time, and the smaller ones beside them need the rest
     # (architecture section 9).
-    mem_limit: 1024m
+    mem_limit: 1536m
     pids_limit: 512
     # Our own configuration, whole: the image's is not read (rspamd.conf says why).
     command: ["rspamd", "-f", "-c", "/etc/nuntius/rspamd.conf"]
@@ -920,7 +921,7 @@ services:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.6.11
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:6::11
 
-  # Only these three role gates join network 8. No gate resolves names.
+  # Only these four role gates join network 8. No gate resolves names.
 
   control-gate:
     <<: *service
@@ -953,9 +954,9 @@ services:
     build: .
     user: "65532:65532"
     read_only: true
-    # 512 connections with about 256 KiB each in socket buffers, and 24 MiB for
-    # Go (docs/development/architecture.md, section 9).
-    mem_limit: 192m
+    # 512 connections and 72 for the filter, with about 256 KiB each in socket
+    # buffers, and 24 MiB for Go (docs/development/architecture.md, section 9).
+    mem_limit: 224m
     pids_limit: 64
     environment:
       GOMEMLIMIT: 24MiB
@@ -996,6 +997,33 @@ services:
       mesh:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.8.40
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::40
+
+  # Mail comes in only while rspamd refuses a test virus (pklnx/nuntius#160). Nobody
+  # writes its certificate yet, so it waits for it; the agent will.
+  filter-gate:
+    <<: *service
+    profiles: [filter]
+    image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
+    build: .
+    user: "65532:65532"
+    read_only: true
+    # As for edge-gate, with 128 connections.
+    mem_limit: 96m
+    pids_limit: 64
+    environment:
+      GOMEMLIMIT: 24MiB
+      GOMAXPROCS: "2"
+    command: ["gate", "--role", "filter", "--private", "${NUNTIUS_SUBNET4:-172.29}.5.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:5::20", "--dir", "/var/lib/nuntius/gate", "--mesh", "${NUNTIUS_SUBNET4:-172.29}.8.50,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::50", "--target", "${NUNTIUS_SUBNET4:-172.29}.5.10", "--control", "${NUNTIUS_SUBNET4:-172.29}.8.10", "--mesh-net", "${NUNTIUS_SUBNET4:-172.29}.8.0/24,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::/64"]
+    volumes:
+      - filter-gate-pki:/var/lib/nuntius/gate:ro
+      - filter-gate-status:/var/lib/nuntius/gate-status
+    networks:
+      filter-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.20
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:5::20
+      mesh:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.8.50
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::50
 
 networks:
   control-private:
@@ -1114,8 +1142,10 @@ volumes:
   control-gate-status:
   store-gate-status:
   edge-gate-status:
+  filter-gate-status:
   store-gate-pki:
   edge-gate-pki:
+  filter-gate-pki:
   nuntius-kek:
   control-gate-pki:
   postgres-data:

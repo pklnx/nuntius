@@ -124,12 +124,12 @@ die() {
 	exit 1
 }
 
-# The planned services: the 20 containers of the five roles, including three gates and the agent.
+# The planned services: the 21 containers of the five roles, including four gates and the agent.
 expected_services=(
 	nuntius control-gate postgres valkey control-unbound
 	nuntius-edge edge-postfix edge-dovecot edge-unbound edge-gate edge-acme
 	store-dovecot store-gate
-	filter-rspamd filter-clamd filter-olefy filter-unbound
+	filter-rspamd filter-clamd filter-olefy filter-unbound filter-gate
 	groupware-sogo groupware-memcached
 	agent
 )
@@ -147,6 +147,7 @@ declare -A want_networks=(
 	[control-gate]="control-private mesh"
 	[edge-gate]="edge-private mesh"
 	[store-gate]="mesh store-private"
+	[filter-gate]="filter-private mesh"
 	[postgres]="control-private"
 	[valkey]="control-private"
 	[control-unbound]="control-egress control-private"

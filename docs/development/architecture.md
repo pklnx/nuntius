@@ -1425,9 +1425,9 @@ Postfix listener that relays only for the gate's fixed private addresses
 (`/32` and `/128`), so `mynetworks` never covers a Docker subnet (security
 property 1).
 
-### Gate listeners in 0.2.0
+### Gate listeners
 
-Only the three gates join internal, isolated network 8 (`mesh`). Each gate
+Only the four gates join internal, isolated network 8 (`mesh`). Each gate
 binds its fixed IPv4 and IPv6 addresses, never a wildcard, and resolves no
 names. Control also binds its two ingress ports on control-private.
 
@@ -1438,10 +1438,14 @@ names. Control also binds its two ingress ports on control-private.
 | store | mesh | 7143 / 7110 / 7024 | verified edge-dovecot mTLS to store:143 / :110 / :24 |
 | store, edge | own private network | 7400 / 7401 | keyless passthrough to control mesh:7400 / :7401 |
 | edge | edge-private | P / P+1 / P+2 | keyless passthrough to store mesh:7143 / :7110 / :7024 |
+| filter | mesh | 7332 | verified edge mTLS to rspamd:11332, only with [the proof](#the-proof-of-the-filter) (0.3.0) |
+| filter | filter-private | 7400 / 7401 | as store and edge |
+| edge | edge-private | 7332 | mTLS to filter mesh:7332 ([the way](#the-way-to-the-filter), 0.3.0) |
 
 Store and edge Dovecot answer POP3 since pklnx/nuntius#5.
-The edge's routes are `egress.json`, published before `generation`; its
-material contains no leaf or private key. Gate volumes are read-only in
+The edge's routes are `egress.json`, published before `generation`. Its
+material has a private key only in the part for the filter, and nobody writes that part
+yet. Nobody writes `filter-gate-pki` yet either: `filter-gate` waits for its material. Gate volumes are read-only in
 readers, with mode 0700 roots owned by 65532. Only nuntius writes
 `control-gate-pki`; the agent supplies the other writers in #98. No release
 falls between gate integration and that agent integration.
@@ -1618,14 +1622,14 @@ second counter-proof in every run.
 `deploy/filter/rspamd/scan.lua` decides about a mail (pklnx/nuntius#160). rspamd reads
 only our `rspamd.conf`, not the image's, and loads nothing else. So it asks no map
 server, no fuzzy storage and no block list. No mail reaches the filter yet: that comes
-with the gates and Postfix's switch.
+with its certificates and Postfix's switch.
 
 - **A mail passes only if every check that it needs has finished.** ClamAV gets the
   whole mail, and then the parts singly, also after a clean answer. olefy gets the
   Office files. A virus is refused (`554`). No answer, an answer that the rule does not
   know, or an error in the rule means "try again later" (`451`). Without the file or
-  with a syntax error rspamd does not start. An **empty** file would accept every mail;
-  only a proof from outside finds that, and it comes with the filter's gate.
+  with a syntax error rspamd does not start. An **empty** file accepts every mail;
+  only [the proof from outside](#the-proof-of-the-filter) finds that.
 - **Not everything can be read.** An encrypted file, one above a limit, a damaged one,
   or one that takes too long does not keep the mail back. It is delivered with the header
   `X-Nuntius-Scan: incomplete (<reason>)`, one of six fixed texts. A header of this name
@@ -1635,13 +1639,71 @@ with the gates and Postfix's switch.
   starts within 60 s, and the longest question is olefy's, 120 s. rspamd's own 240 s are
   only the last resort. Usually it is far less: ClamAV stops after 25 s, olevba after 10 s.
 - **One mail does not hold up the others.** The files of one mail are checked one after
-  another, so it has one place in ClamAV and one in olefy at a time.
-- **A taken-over rspamd** could let mail pass and ask the filter's resolver. It has no
+  another, so it has one place in ClamAV and one in olefy at a time. rspamd's memory is
+  another matter: see [large mails](#large-mails).
+- **A taken-over rspamd** could let mail pass and ask the filter's resolver. The proof
+  does not find that: it can answer the test virus as it should. It has no
   certificate, and no way to the stores, to control's data or to the edge's keys.
 - **Its log has names from mails**: the message ID, sender, recipients, login name and
   the name of a virus.
 
 `scripts/filter-test.sh` shows all this with the real programs.
+
+### The proof of the filter
+
+The filter gate lets mail in only while rspamd refuses a test virus (pklnx/nuntius#160).
+`filter-gate` sends rspamd a mail with the EICAR test file, over the way that every
+mail takes. The listener for mail is open only after the right answer, which is the
+rule's own text.
+
+- **How often:** every 30 s while the port is open, every 5 s while it is closed. So a
+  rule that breaks while rspamd runs on can let mail pass for about 30 s.
+- **An answer that is not the right one closes the port at once**, with all its
+  connections: also a refused connection, another refusal, or a connection that ends
+  without an answer.
+- **"Try again later" (`451`), silence, or 120 s without an answer** close it only when
+  this happens three times in a row. A filter that is busy or loads new signatures does
+  this for a time, and lets no virus pass by it.
+- **With the port closed mail waits** at its sender (`451`); nothing passes unchecked. The gate's
+  health check is red and says why.
+
+### The way to the filter
+
+Postfix speaks the milter protocol, which has no TLS, to the edge gate on edge-private,
+port 7332. The gate sends it over mTLS to a filter gate, mesh port 7332, with the
+edge's client certificate of purpose `edge`, and checks the filter gate's certificate
+and the service list as every caller does (section 5a).
+
+- **`egress.json`, version 2,** has the part `filter`: up to eight filter gates (name
+  and address), and the client certificate with its key, the service anchor and its
+  list. So the edge gate's volume has a private key from then on. Version 1 stays valid.
+- **A fault in this part closes only the filter listener.** Logins, delivery and the way
+  to control go on, also after a restart, and the edge gate stays healthy. Its health
+  answer and `mail` in its status say what is wrong.
+- **A new list ends open connections** to a filter gate that it revokes, at once.
+- **Several filter gates:** the first that answers takes the connection. One that did
+  not answer comes last for 30 s. If none answers within 20 s, the mail waits.
+- **Places of their own:** 72 connections, two more than Postfix has places for mail (40
+  on port 25, 15 on each login port). They do not count in the 512 of the edge gate, so
+  logins and mail do not take each other's.
+
+### Large mails
+
+One mail of 100 MiB needs up to 930 MiB in rspamd (HTML with very many links; an ordinary
+large mail needs far less), and rspamd has no limit for all mails together. So
+`filter-gate` counts what a mail has sent and holds it back before rspamd has it:
+
+- above 8 MiB **one at a time**, above 1 MiB **two at a time**, smaller ones freely. A mail keeps its
+  place until rspamd has answered.
+- A mail waits for its place at most 240 s, because Postfix gives up after 300 s. Then
+  its sender tries again.
+- **rspamd gets 1536 MiB.** It keeps 250 to 340 MiB after such a mail, so with 1024 MiB a
+  series of nine reached the limit. Measured on arm64, always one large mail at a time: a series
+  alone needs up to 1095 MiB and then grows no more; with six mails of 7.9 MiB and twenty
+  of 0.9 MiB beside it all the time, 1495 MiB without the two places, and with them 1346
+  MiB through both gates.
+  **Rejected:** a restart after a number of mails (rspamd has no such setting, and each
+  one ends the mails under way); a smaller largest mail (it takes something from users).
 
 ### Traffic between roles
 
@@ -2025,15 +2087,15 @@ a machine that does not count it to the containers:
   (before 33). Without delay there is no loss.
 
 Per role (sum of the limits above, without gate, agent and `unbound`):
-control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 4352 MiB, groupware
+control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 4864 MiB, groupware
 640 MiB.
 
-- **All roles on one server:** the sum of the limits is **8992 MiB, about
-  8.8 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
+- **All roles on one server:** the sum of the limits is **9600 MiB, about
+  9.4 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
   of it.
 
-  Arithmetic: per role 896 + 1184 + 1024 + 4352 + 640 = 8096, plus gates
-  3 × 32 + 192 + 128 = 416, the agent 96 and `unbound` 3 × 128 = 384, gives 8992.
+  Arithmetic: per role 896 + 1184 + 1024 + 4864 + 640 = 8608, plus gates
+  2 × 32 + 96 + 224 + 128 = 512, the agent 96 and `unbound` 3 × 128 = 384, gives 9600.
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
@@ -2042,9 +2104,10 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 4352 MiB, groupware
     (384 MiB), `edge-acme` (32 MiB), 128 MiB for the edge's Dovecot,
     512 MiB for the store's and 128 MiB for Postfix (pklnx/nuntius#5), so the
     0.2.0 template totals 8096 MiB. Without the profile `acme` it is 8064 MiB.
-  - rspamd got 512 MiB more for 0.3.0 (pklnx/nuntius#160): the template totals **8608 MiB**.
-  - The filter and groupware gates (64 MiB), rspamd-proxy (128 MiB),
-    groupware-web (64 MiB) and freshclam (128 MiB) add 384 MiB in later
+  - For 0.3.0 (pklnx/nuntius#160) rspamd got 1024 MiB more, `filter-gate` 96 MiB and
+    `edge-gate` 32 MiB more: the template totals **9248 MiB**.
+  - The groupware gate (32 MiB), rspamd-proxy (128 MiB),
+    groupware-web (64 MiB) and freshclam (128 MiB) add 352 MiB in later
     milestones.
 
   The one-shot `edge-addresses` (16 MiB, #61) runs only for a moment at
@@ -2059,7 +2122,7 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 4352 MiB, groupware
   from 8 GiB with the Argon2id limits), **with Docker Engine 28 or later**
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
-  8992 MiB. All limits follow from one target size, 50 active mailboxes on
+  9600 MiB. All limits follow from one target size, 50 active mailboxes on
   such a server (maintainer, 2026-12-24; [Every limit](#every-limit)). The rest is for the host, Docker and the page cache. Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204
@@ -2115,10 +2178,10 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 4352 MiB, groupware
 
   `nuntius-edge` checks the login and holds nothing for a session. Its highest value,
   196 MiB of 384 MiB, comes from two password checks at once. No limit was
-  reached and nothing was killed. While all 200 read, `edge-gate` needed up to 34 MiB of
-  192. Test 29 prints these figures in every CI run.
+  reached and nothing was killed. While all 200 read, `edge-gate` needed up to 34 MiB
+  (its limit was 192 then). Test 29 prints these figures in every CI run.
 - **Without ClamAV** (clamd and freshclam left out) the same server needs
-  about 4.9 GiB (4992 MiB, predicted from the limits). Option kept here:
+  about 6.4 GiB (6528 MiB, predicted from the limits). Option kept here:
   `ConcurrentDatabaseReload no` saves about 1.2 GiB (upstream) but blocks
   scans during the reload, which would defer mail; not chosen.
 - **CPU:** idle 0.00–0.02 % per Dovecot and Postfix container (measured,
@@ -2214,6 +2277,15 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Control gate: seconds of a connection | 30 | `controlLifetime`, same file | Closed, on the agent and join ports of every gate. An agent gives up after 20 s |
 | Certificates that a server gets in 10 days | 4 | `MaxNewCertificates`, `internal/pki/issuer.go` | For each purpose. None is issued (`429`), and control logs it ([agent](../operations/agent.md#too-many-certificates)). So one server has at most 16 valid ones |
 | Edge and store gate: connections kept for mail | 36 | `deliveryReserve`, `internal/gate/limit.go` | IMAP and POP3 cannot take them, so logins never keep mail out |
+| Filter gate: connections | 128 | `DefaultMaxConns`, `internal/gate/config.go` | Closed at once: the mail waits (`451`) |
+| Filter: connections of one edge | 72 | `filterConns`, `internal/gate/limit.go` | As above, at the edge gate and at the filter gate. Postfix has 70 places for mail |
+| Filter gate: size of a medium mail | 1 MiB | `mediumMail`, `internal/gate/large.go` | [Large mails](#large-mails) |
+| Filter gate: size of a large mail | 8 MiB | `largeMail`, same file | As above |
+| Filter gate: medium mails at once | 2 | `mediumPlaces`, same file | Further ones wait for a place |
+| Filter gate: large mails at once | 1 | `largePlaces`, same file | As above |
+| Filter gate: seconds that a mail waits for its place | 240 | `placeWait`, same file | The connection ends, and the mail waits at its sender |
+| Filter gate: seconds between two test viruses | 30 | `probeOpen`, `internal/gate/probe.go` | The longest time that a broken rule stays unseen; 5 while the port is closed |
+| Filter gate: seconds of a test virus | 120 | `probeLimit`, same file | No result; three in a row close the port |
 | Gates: receive buffer, each side | 32 KiB | `recvBuffer`, `internal/gate/buffers.go` | Linux doubles it. The sender waits until the reader goes on |
 | Gates: send buffer, each side | 32 KiB | `sendBuffer`, same file | As above |
 | Control: agent connections | 32 | `agentSlots`, `internal/agentapi/service.go` | Further ones wait |
@@ -2253,15 +2325,16 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `edge-dovecot` | 384 MiB / 200 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If a login process ends, up to 64 connections end with it |
 | Memory / processes of `edge-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `store-dovecot` | 1024 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. One process per session |
-| Memory / processes of `filter-rspamd` | 1024 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Mail waits until it is back. A series of the largest mails can reach it, also one at a time |
+| Memory / processes of `filter-rspamd` | 1536 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Mail waits until it is back. [Large mails](#large-mails) come one at a time, so that they fit |
 | Memory / processes of `filter-clamd` | 2944 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. The daily reload needs most of it |
 | Memory / processes of `filter-olefy` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `filter-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `groupware-sogo` | 512 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `groupware-memcached` | 64 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Its own limit is 48 MiB (`-m 48`): it then drops the oldest entries |
 | Memory / processes of `control-gate` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Goes with its connections |
-| Memory / processes of `edge-gate` | 192 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | As for `control-gate`. Has room for all its connections with full buffers |
+| Memory / processes of `edge-gate` | 224 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | As for `control-gate`. Has room for all its connections with full buffers |
 | Memory / processes of `store-gate` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | As for `edge-gate` |
+| Memory / processes of `filter-gate` | 96 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | As for `edge-gate` |
 
 **The rule for the publication.** Control refuses a change that would go above one
 of these limits: exit 1, a message that names the limit, and nothing is kept
