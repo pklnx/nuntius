@@ -256,7 +256,7 @@ func nativeReplica(t *testing.T, deployment string, g int64, now time.Time) []by
 		p := edgereplica.Payload{Groups: []edgereplica.Group{}, Domains: []edgereplica.Domain{}, AliasDomains: []edgereplica.AliasDomain{}, Stores: []edgereplica.Store{},
 			Mailboxes: []edgereplica.Mailbox{}, Aliases: []edgereplica.Alias{}, SendAs: []edgereplica.SendAs{},
 			Role: edgereplica.Role{EdgeGateIPv4: "172.30.1.2", MasterUser: "nuntius-master", MasterPassword: base64.RawURLEncoding.EncodeToString(make([]byte, 32)),
-				StoreClientMaterial: edgereplica.Material{Generation: uint64(n), AnchorDER: base64.StdEncoding.EncodeToString(anchor.Cert.Raw), CRLDER: base64.StdEncoding.EncodeToString(der)}}} // #nosec G115 -- a test's small G.
+				StoreClientMaterial: edgereplica.Material{Generation: uint64(n), AnchorDER: base64.StdEncoding.EncodeToString(anchor.Cert.Raw), CRLDER: base64.StdEncoding.EncodeToString(der)}}}.WithoutSending() // #nosec G115 -- a test's small G.
 		raw, e := edgereplica.Encode(edgereplica.Identity{DeploymentID: deployment, EdgeServerID: 1, EdgeGateIP: "172.30.1.2"}, uint64(n), p, now) // #nosec G115 -- a test's small G.
 		must(t, e)
 		must(t, os.WriteFile(path(n), raw, 0o600))

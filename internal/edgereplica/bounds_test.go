@@ -93,6 +93,35 @@ func TestReplicaAdmissionBounds(t *testing.T) {
 		t.Fatal("target cap omitted")
 	}
 }
+
+// TestSendingMaximumSize measures the largest file with everything that
+// version 2 adds: 1,000 long outside targets, a limit of its own for every
+// mailbox, full lists and both keys. The records stay at MaxRecords.
+func TestSendingMaximumSize(t *testing.T) {
+	f := maximumFixture(t)
+	before := len(f.wire(t))
+	f.p.MailboxLimits = make([]MailboxLimit, MaxMailboxes)
+	for i := range f.p.MailboxLimits {
+		f.p.MailboxLimits[i] = MailboxLimit{int64(i + 1), ptr(MaxLimit), ptr(MaxLimit)}
+	}
+	limits := len(f.wire(t)) - before
+	domain := strings.Repeat("d", 60) + "." + strings.Repeat("e", 60) + "." + strings.Repeat("f", 60) + ".test"
+	for i := range 10 {
+		f.p.Aliases[i].Targets = []int64{}
+		for j := range MaxTargets {
+			f.p.ExternalTargets = append(f.p.ExternalTargets, ExternalTarget{int64(i + 1), fmt.Sprintf("b%063d@%s", j, domain)})
+		}
+	}
+	for i := range MaxFilters {
+		f.p.Filters = append(f.p.Filters, Filter{int64(i + 1), strings.Repeat("s", 40) + fmt.Sprint(i) + ".filter.nuntius.internal", ptr("10.100.100.100"), ptr("fd00:1111:2222:3333:4444:5555:6666:7777")})
+	}
+	f.p.MailName, f.p.Role.SRSKeys = domain, []string{testKey(t), testKey(t)}
+	data := f.wire(t)
+	t.Logf("largest file: %d bytes before version 2, %d for the limits, %d in all, limit %d", before, limits, len(data), MaxBytes)
+	if _, err := Encode(f.id, 1, f.p, fixtureTime); err != nil {
+		t.Fatal(err)
+	}
+}
 func TestReplicaMaximumShapeRetires(t *testing.T) {
 	f := maximumFixture(t)
 	l := loadFixture(t, f, newClock(fixtureTime))

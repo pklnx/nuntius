@@ -16,7 +16,7 @@ import (
 // Admission bounds include the entire encoded file and all referenced targets.
 // Control checks the counts of internal/store before it accepts a change.
 const (
-	Version        = 1
+	Version        = 2
 	MaxBytes       = 8 << 20
 	MaxRecords     = store.MaxRecords
 	MaxMailboxes   = store.MaxMailboxes
@@ -27,6 +27,10 @@ const (
 	MaxAnchorBytes = 4 << 10
 	MaxCRLBytes    = 32 << 10
 	MaxCRLEntries  = store.MaxCRLEntries
+	MaxLimit       = store.MaxSendingLimit
+	MaxFilters     = store.MaxFilterServers
+	MaxBanExempt   = 1000
+	MaxSRSKeys     = 2
 )
 
 // Identity is pinned by the trusted local agent before the first load. EdgeGateIP
@@ -37,7 +41,7 @@ type Identity struct {
 	EdgeGateIP   string
 }
 
-// Envelope is the wire v1 object. Payload bytes are checksummed without reencoding.
+// Envelope is the outer wire object, the same in both versions. Payload bytes are checksummed without reencoding.
 type Envelope struct {
 	Version       int             `json:"version"`
 	DeploymentID  string          `json:"deployment_id"`
@@ -62,7 +66,10 @@ type Counts struct {
 	CRLEntries   int `json:"crl_entries"`
 }
 
-// Payload contains complete arrays, including inactive and disabled rows.
+// Payload is the content of version 2 (v1.go reads the older one). It contains
+// complete arrays, including inactive and disabled rows. The numbers of
+// Counts.Targets are the targets of both kinds; the other new lists are bounded
+// by the rows that they refer to or by a constant above.
 type Payload struct {
 	Groups       []Group       `json:"groups"`
 	Domains      []Domain      `json:"domains"`
@@ -71,7 +78,19 @@ type Payload struct {
 	Mailboxes    []Mailbox     `json:"mailboxes"`
 	Aliases      []Alias       `json:"aliases"`
 	SendAs       []SendAs      `json:"send_as"`
-	Role         Role          `json:"role"`
+	// MailboxLimits has only the mailboxes with a limit of their own.
+	MailboxLimits []MailboxLimit `json:"mailbox_limits"`
+	// ExternalTargets has the targets outside this installation. Only an alias
+	// with a row here can have empty Targets.
+	ExternalTargets []ExternalTarget `json:"external_targets"`
+	SendingLimits   SendingLimits    `json:"sending_limits"`
+	// MailName is the name of the mail server, the domain of rewritten senders;
+	// "" while control does not know it.
+	MailName string `json:"mail_name"`
+	// BanExempt lists networks that are never banned.
+	BanExempt []string `json:"ban_exempt"`
+	Filters   []Filter `json:"filters"`
+	Role      Role     `json:"role"`
 }
 
 // Group is one customer group. IDs are unique within each entity type only.
@@ -86,6 +105,8 @@ type Domain struct {
 	GroupID int64  `json:"group_id"`
 	Name    string `json:"name"`
 	Active  bool   `json:"active"`
+	// Sending allows mail to the internet; it counts only while Active.
+	Sending bool `json:"sending"`
 }
 
 // AliasDomain maps directly to a canonical domain, never another alias domain.
@@ -94,6 +115,8 @@ type AliasDomain struct {
 	Name     string `json:"name"`
 	DomainID int64  `json:"domain_id"`
 	Active   bool   `json:"active"`
+	// Sending counts only while this name and its domain are Active.
+	Sending bool `json:"sending"`
 }
 
 // Store is one backing route. Joining stores may have nullable route fields.
@@ -139,12 +162,48 @@ type SendAs struct {
 	Active    bool    `json:"active"`
 }
 
+// MailboxLimit is a mailbox's own limit, in recipients; nil is the default of
+// SendingLimits. At least one of the two is set. The names are short because
+// every mailbox can have a row: with longer ones the largest file does not fit
+// into MaxBytes (TestSendingMaximumSize).
+type MailboxLimit struct {
+	MailboxID int64 `json:"id"`
+	Hour      *int  `json:"h"`
+	Day       *int  `json:"d"`
+}
+
+// ExternalTarget is one address outside to which an alias leads.
+type ExternalTarget struct {
+	AliasID int64  `json:"alias_id"`
+	Address string `json:"address"`
+}
+
+// SendingLimits are the recipients that a mailbox without a limit of its own
+// reaches in an hour and in a day, and all mailboxes of one edge in an hour.
+type SendingLimits struct {
+	MailboxHour int `json:"mailbox_hour"`
+	MailboxDay  int `json:"mailbox_day"`
+	EdgeHour    int `json:"edge_hour"`
+}
+
+// Filter is the gate of a server with the role filter; an address is nil until
+// the operator has configured it.
+type Filter struct {
+	ServerID int64   `json:"server_id"`
+	GateName string  `json:"gate_name"`
+	GateIPv4 *string `json:"gate_ipv4"`
+	GateIPv6 *string `json:"gate_ipv6"`
+}
+
 // Role contains only the edge's required role material, never a private key.
 type Role struct {
 	EdgeGateIPv4        string   `json:"edge_gate_ipv4"`
 	MasterUser          string   `json:"master_user"`
 	MasterPassword      string   `json:"master_password"`
 	StoreClientMaterial Material `json:"store_client_material"`
+	// SRSKeys sign the rewritten senders of forwarded mail: 32 bytes each in
+	// base64url, the newest first. The first one signs, all of them count.
+	SRSKeys []string `json:"srs_keys"`
 }
 
 // Material links the public signed bytes to one logical control publication.
@@ -193,7 +252,7 @@ func Validate(data []byte, id Identity, now time.Time) error {
 }
 
 func count(p Payload, entries int) Counts {
-	n := 0
+	n := len(p.ExternalTargets)
 	for _, a := range p.Aliases {
 		n += len(a.Targets)
 	}

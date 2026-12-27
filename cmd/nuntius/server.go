@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/pklnx/nuntius/internal/agentprotocol"
 	"github.com/pklnx/nuntius/internal/config"
 	"github.com/pklnx/nuntius/internal/join"
 	"github.com/pklnx/nuntius/internal/pki"
@@ -61,6 +62,35 @@ func (e *cliEnv) keyring(ctx context.Context, stderr io.Writer) (*secrets.Keyrin
 	}
 	warnUnexported(stderr, kr.Exported(), e.cfg.KEKFile)
 	return kr, nil
+}
+
+// warnOutdated names the servers that do not get a change that was just stored,
+// because their release does not work with this control. For a locked mailbox, a
+// changed password or a removed server that matters at once. The change stands,
+// so nothing here is an error of the command.
+func warnOutdated(ctx context.Context, stderr io.Writer, st *store.Store) {
+	servers, err := st.OutdatedServers(ctx)
+	if err != nil {
+		fmt.Fprintln(stderr, "warning: cannot tell whether every server gets this change:", err)
+	}
+	for _, s := range servers {
+		runs := "still runs " + s.Release
+		if s.Release == agentprotocol.UnknownRelease {
+			runs = "runs an unknown release"
+		}
+		fmt.Fprintf(stderr, "warning: %s %s and does not get this change: update it now\n", s.Name, runs)
+	}
+}
+
+// releaseText is the column RELEASE of server list.
+func releaseText(r store.AgentRelease, known bool) string {
+	switch {
+	case !known:
+		return "-"
+	case !r.Compatible:
+		return r.Release + " (needs the update)"
+	}
+	return r.Release
 }
 
 // warnUnexported prints CD28's warning while the secrets were never
@@ -248,8 +278,11 @@ func newServerRemoveCmd(o options) *cobra.Command {
 			if unpublished != nil {
 				return fmt.Errorf("the server %s was removed and %d certificates revoked, but the new lists do not reach every gate: %w; %s", args[0], n, unpublished, listsTooLargeHelp)
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "removed %s: %d certificates revoked, revocation lists reissued\n", args[0], n)
-			return err
+			if _, err = fmt.Fprintf(cmd.OutOrStdout(), "removed %s: %d certificates revoked, revocation lists reissued\n", args[0], n); err != nil {
+				return err
+			}
+			warnOutdated(ctx, cmd.ErrOrStderr(), e.st)
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "remove the server although the revocation lists cannot be published then")
@@ -261,9 +294,10 @@ const listsTooLargeHelp = `cut the server off from the network; see "Revocation 
 func newServerListCmd(o options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "List the servers: roles, store state, joined, removed, the agent certificate's expiry and the id",
+		Short: "List the servers: roles, store state, release, joined, removed, the agent certificate's expiry and the id",
 		Long: "Lists the servers. While a change has not been published to them, or the daily renewal is overdue, it warns on\n" +
-			"stderr and names an exceeded limit.",
+			"stderr and names an exceeded limit. RELEASE is what the server's agent last named. A server that needs the update\n" +
+			"gets no change: it goes on with its old data.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -288,6 +322,10 @@ func newServerListCmd(o options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			releases, err := e.st.AgentReleases(ctx)
+			if err != nil {
+				return err
+			}
 			stores, err := e.st.ListStores(ctx)
 			if err != nil {
 				return err
@@ -297,7 +335,7 @@ func newServerListCmd(o options) *cobra.Command {
 				states[s.Server] = s.State
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tROLES\tSTORE\tJOINED\tREMOVED\tAGENT CERTIFICATE EXPIRES\tID")
+			fmt.Fprintln(w, "NAME\tROLES\tSTORE\tRELEASE\tJOINED\tREMOVED\tAGENT CERTIFICATE EXPIRES\tID")
 			for _, s := range servers {
 				agent, state := "-", "-"
 				if v, ok := states[s.Name]; ok && s.RemovedAt == nil {
@@ -306,7 +344,8 @@ func newServerListCmd(o options) *cobra.Command {
 				if t, ok := expiry[s.ID]; ok && s.RemovedAt == nil {
 					agent = timeText(&t)
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n", s.Name, strings.Join(s.Roles, ","), state, timeText(s.JoinedAt), timeText(s.RemovedAt), agent, s.ID)
+				release, known := releases[s.ID]
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n", s.Name, strings.Join(s.Roles, ","), state, releaseText(release, known && s.RemovedAt == nil), timeText(s.JoinedAt), timeText(s.RemovedAt), agent, s.ID)
 			}
 			return w.Flush()
 		},

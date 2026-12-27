@@ -188,6 +188,10 @@ func newMailboxSetCmd(o options) *cobra.Command {
 						warnHourLimit(cmd.ErrOrStderr(), addr.String(), *c.LimitHour, m.Limits)
 					}
 				}
+				// Who can log in must reach every server.
+				if pw.password != "" || c.PasswordHash != nil || c.State != nil || c.IMAP != nil || c.POP3 != nil || c.SMTP != nil {
+					warnOutdated(cmd.Context(), cmd.ErrOrStderr(), st)
+				}
 				return nil
 			})
 		},

@@ -354,7 +354,8 @@ locked state above.
   `--force` commits all the same and fails afterwards
   ([Revocation lists too large](../operations/agent.md#revocation-lists-too-large)).
 - **`./nuntius server list`** shows name, roles, the state of the store
-  (`joining`, `active`, or `-` without a store and for a removed server), joined,
+  (`joining`, `active`, or `-` without a store and for a removed server), the release
+  that its agent last named (`0.2.0 (needs the update)` if control does not serve it), joined,
   removed, the expiry of the agent certificate and the ID that `tls configure --edge`
   takes, and no secret.
 
@@ -516,9 +517,9 @@ write), and the hash never appears in an audit row, an output or an error.
 | `mailbox add <addr>` | `--quota` (required), `--store <gate-name>`, `--imap`, `--pop3`, `--smtp` (default true), `--password-stdin` or `--password-hash-stdin` | `mailbox <addr> added on store <gate-name>` |
 | `mailbox list` | `--domain`, `--group`, `--store` | `ADDRESS  GROUP  STORE  QUOTA  IMAP  POP3  SMTP  STATE  SCHEME` (the scheme only, never the hash) |
 | `mailbox set <addr>` | `--quota`, `--imap`, `--pop3`, `--smtp`, `--state active\|disabled`, `--limit-hour <n\|default>`, `--limit-day <n\|default>`, `--password-stdin` or `--password-hash-stdin`; no `--store` | `mailbox <addr> updated` |
-| `alias add <alias-addr>` | `--target <addr>`, repeatable, at least one | `alias <alias-addr> added (<n> targets)` |
-| `alias list` | `--domain`, `--group` | `ALIAS  TARGETS  ACTIVE` (targets sorted, comma-separated) |
-| `alias set <alias-addr>` | `--add-target`, `--remove-target` (repeatable), `--active=<bool>` | `alias <alias-addr> updated` |
+| `alias add <alias-addr>` | `--target <addr>`, `--add-external <address>`, both repeatable, at least one | `alias <alias-addr> added (<n> targets)` |
+| `alias list` | `--domain`, `--group` | `ALIAS  TARGETS  ACTIVE` (targets sorted, comma-separated, outside ones last) |
+| `alias set <alias-addr>` | `--add-target`, `--remove-target`, `--add-external`, `--remove-external` (repeatable), `--active=<bool>` | `alias <alias-addr> updated` |
 | `send-as add <addr> <addr-or-@domain>` | | `<addr> may send as <x>` |
 | `send-as list` | `--mailbox`, `--group` | `MAILBOX  SEND AS  ACTIVE` |
 | `send-as set <addr> <addr-or-@domain>` | `--active=<bool>` (revokes or restores) | `send-as <addr> <x> updated` |
@@ -541,7 +542,7 @@ write), and the hash never appears in an audit row, an output or an error.
   most 254 characters. `<addr>` is `local@domain` on a domain, never on an
   alias domain; `<alias-addr>` may also be `@domain`, the domain's
   catch-all. Alias targets are mailboxes of the alias's own group, so
-  aliases never chain. `--quota` takes `unlimited` or `0`, a number of
+  aliases never chain; for addresses outside see the next point. `--quota` takes `unlimited` or `0`, a number of
   bytes, or a number with `KiB`, `MiB`, `GiB` or `TiB`; `list` shows the
   largest unit that divides it exactly. Boolean flags take `--flag=false`.
   A `set` needs at least one change flag. A disabled mailbox has no login
@@ -557,6 +558,12 @@ write), and the hash never appears in an audit row, an output or an error.
   - A name has at most one new and one active key. The key that was replaced can
     be activated again until it is retired. It can be retired after 14 full days,
     or at once with `--now` if it was stolen.
+  - **An alias leads outside** with `--add-external`, while sending is on for its domain.
+    A catch-all cannot. The address may have capitals, which become small letters, and
+    `+`, `=` and `'` before the `@`. It must not be in a domain, an alias domain or at
+    the mail name of this installation. The first one makes the SRS key. Until
+    pklnx/nuntius#166 mail to such an alias waits at the sender. If #166 is not in 0.3.0,
+    these options are taken out before the release.
   - `srs rotate` keeps the key before and refuses another change within 22 days,
     because the addresses of forwarded mail count for 21 days. `--now` keeps only
     the new key.
@@ -576,7 +583,8 @@ write), and the hash never appears in an audit row, an output or an error.
   change that adds no record always works, also above a limit. Targets can be
   removed (`alias set --remove-target`); there is no command that deletes a
   mailbox, an alias or another record, so stop before the limit. There are at
-  most 128 DKIM keys and 1,000 trusted senders; these can be removed. The numbers
+  most 128 DKIM keys, 1,000 trusted senders and 1,000 outside targets of all aliases
+  together, which also count as targets and records; these can be removed. The numbers
   are in `internal/store/limits.go`: the edges take 100,000 records, and
   4,096 of them are kept for revoked certificates.
 - **Exit codes.** 0 success; 1 refused or failed (not found, a rule of the

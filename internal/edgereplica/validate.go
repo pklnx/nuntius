@@ -84,6 +84,10 @@ func validHost(s string, domain bool) bool {
 	}
 	return nonNumeric
 }
+
+// ValidDomain checks a mail domain: at least two labels, lower case.
+func ValidDomain(s string) bool { return validHost(s, true) }
+
 func validLocal(s string) bool              { return localPattern.MatchString(s) && !strings.Contains(s, "..") }
 func address(d Domain, local string) string { return local + "@" + d.Name }
 func validAddress(d Domain, local string) bool {
@@ -95,6 +99,22 @@ func validAddress(d Domain, local string) bool {
 func ValidMailboxAddress(s string) bool {
 	local, domain, ok := strings.Cut(s, "@")
 	return ok && validHost(domain, true) && validAddress(Domain{Name: domain}, local)
+}
+
+var externalLocalPattern = regexp.MustCompile(`^[a-z0-9_+='][a-z0-9._+='-]{0,63}$`)
+
+// ValidExternalAddress checks an address outside this installation. It is the
+// rule of nuntius_is_external_address in the database. It does not normalize.
+func ValidExternalAddress(s string) bool {
+	local, domain, ok := strings.Cut(s, "@")
+	return ok && len(s) <= 254 && externalLocalPattern.MatchString(local) && !strings.HasSuffix(local, ".") && !strings.Contains(local, "..") && validHost(domain, true)
+}
+
+// ParseNetwork reads a network without address bits behind its mask and without
+// an IPv4 address in IPv6 form. Two texts of one network give the same value.
+func ParseNetwork(s string) (netip.Prefix, bool) {
+	p, err := netip.ParsePrefix(s)
+	return p, err == nil && p == p.Masked() && !p.Addr().Is4In6()
 }
 
 func validIP(s string, v4 bool) bool {
@@ -118,7 +138,7 @@ func decodeAt(data []byte, id Identity, now *time.Time) (*snapshot, error) {
 		return nil, errInvalid
 	}
 	var e Envelope
-	if envelopeView(data, &e) != nil || e.Version != Version || e.Generation == 0 || e.DeploymentID != id.DeploymentID || e.EdgeServerID != id.EdgeServerID || e.PayloadBytes != len(e.Payload) {
+	if envelopeView(data, &e) != nil || (e.Version != Version && e.Version != 1) || e.Generation == 0 || e.DeploymentID != id.DeploymentID || e.EdgeServerID != id.EdgeServerID || e.PayloadBytes != len(e.Payload) {
 		return nil, errInvalid
 	}
 	sum := sha256.Sum256(e.Payload)
@@ -126,7 +146,15 @@ func decodeAt(data []byte, id Identity, now *time.Time) (*snapshot, error) {
 		return nil, errInvalid
 	}
 	p, err := payloadForCounts(e.Counts, len(e.Payload))
-	if err != nil || strictJSON(e.Payload, &p) != nil {
+	if err != nil {
+		return nil, errInvalid
+	}
+	if e.Version == 1 {
+		p, err = decodeV1(e.Payload, p)
+	} else {
+		err = strictJSON(e.Payload, &p)
+	}
+	if err != nil {
 		return nil, errInvalid
 	}
 	material, entries, err := verifyMaterial(p.Role.StoreClientMaterial, id, e.Generation, now)
@@ -139,6 +167,17 @@ func decodeAt(data []byte, id Identity, now *time.Time) (*snapshot, error) {
 	}
 	credential, err := base64.RawURLEncoding.Strict().DecodeString(p.Role.MasterPassword)
 	if err != nil || len(credential) != 32 || len(p.Role.MasterPassword) != 43 || p.Role.MasterUser != "nuntius-master" || p.Role.EdgeGateIPv4 != id.EdgeGateIP {
+		return nil, errInvalid
+	}
+	if len(p.Role.SRSKeys) > MaxSRSKeys {
+		return nil, errInvalid
+	}
+	for _, encoded := range p.Role.SRSKeys {
+		if key, err := base64.RawURLEncoding.Strict().DecodeString(encoded); err != nil || len(key) != 32 || len(encoded) != 43 {
+			return nil, errInvalid
+		}
+	}
+	if k := p.Role.SRSKeys; len(k) == 2 && k[0] == k[1] {
 		return nil, errInvalid
 	}
 	s := rowSnapshot(p)
@@ -181,7 +220,7 @@ func payloadForCounts(c Counts, payloadBytes int) (Payload, error) {
 // rows. It does not validate delivery identity, secrets, signed material or the
 // final encoded size; Encode remains mandatory for every edge projection.
 func ValidateRows(p Payload) error {
-	if p.Groups == nil || p.Domains == nil || p.AliasDomains == nil || p.Stores == nil || p.Mailboxes == nil || p.Aliases == nil || p.SendAs == nil {
+	if p.Groups == nil || p.Domains == nil || p.AliasDomains == nil || p.Stores == nil || p.Mailboxes == nil || p.Aliases == nil || p.SendAs == nil || p.MailboxLimits == nil || p.ExternalTargets == nil || p.BanExempt == nil || p.Filters == nil {
 		return errInvalid
 	}
 	c := count(p, 0)
@@ -286,6 +325,7 @@ func (s *snapshot) validate() error {
 		s.addresses[a] = m.ID
 	}
 	last = 0
+	external := p.ExternalTargets // of this alias and the ones after it
 	for i, a := range p.Aliases {
 		d := s.domains[a.DomainID]
 		key := addressKey{domain: d.ID}
@@ -295,7 +335,16 @@ func (s *snapshot) validate() error {
 			}
 			key.local = *a.LocalPart
 		}
-		if a.ID <= last || d.ID == 0 || s.aliases[key] != 0 || s.addresses[key] != 0 || len(a.Targets) == 0 || len(a.Targets) > MaxTargets {
+		outside := 0
+		for outside < len(external) && external[outside].AliasID == a.ID {
+			address := external[outside].Address
+			if a.LocalPart == nil || !ValidExternalAddress(address) || outside > 0 && address <= external[outside-1].Address {
+				return errInvalid
+			}
+			outside++
+		}
+		external = external[outside:]
+		if n := len(a.Targets) + outside; a.ID <= last || d.ID == 0 || s.aliases[key] != 0 || s.addresses[key] != 0 || n == 0 || n > MaxTargets {
 			return errInvalid
 		}
 		prev := int64(0)
@@ -308,6 +357,10 @@ func (s *snapshot) validate() error {
 		}
 		last = a.ID
 		s.aliases[key] = i + 1
+	}
+	// What is left has an unknown alias or is not in order.
+	if len(external) > 0 {
+		return errInvalid
 	}
 	last = 0
 	grants := map[sendAsKey]bool{}
@@ -330,6 +383,47 @@ func (s *snapshot) validate() error {
 		}
 		last = g.ID
 		grants[key] = true
+	}
+	return s.validateSending()
+}
+
+func inLimit(n int) bool { return n >= 1 && n <= MaxLimit }
+
+// validateSending checks only the form of each value. That a value fits to
+// another one, for example that an outside address is not in an own domain, is
+// a rule of the commands: a later change elsewhere cannot make a file invalid.
+func (s *snapshot) validateSending() error {
+	p := s.payload
+	if l := p.SendingLimits; !inLimit(l.MailboxHour) || !inLimit(l.MailboxDay) || !inLimit(l.EdgeHour) || l.MailboxHour > l.MailboxDay {
+		return errInvalid
+	}
+	last := int64(0)
+	for _, l := range p.MailboxLimits {
+		if l.MailboxID <= last || s.mailboxes[l.MailboxID] == 0 || l.Hour == nil && l.Day == nil ||
+			l.Hour != nil && !inLimit(*l.Hour) || l.Day != nil && !inLimit(*l.Day) || l.Hour != nil && l.Day != nil && *l.Hour > *l.Day {
+			return errInvalid
+		}
+		last = l.MailboxID
+	}
+	if p.MailName != "" && !validHost(p.MailName, true) || len(p.BanExempt) > MaxBanExempt || len(p.Filters) > MaxFilters {
+		return errInvalid
+	}
+	networks := make(map[netip.Prefix]bool, len(p.BanExempt))
+	for _, text := range p.BanExempt {
+		n, ok := ParseNetwork(text)
+		if !ok || n.Bits() == 0 || networks[n] {
+			return errInvalid
+		}
+		networks[n] = true
+	}
+	last = 0
+	names := map[string]bool{}
+	for _, f := range p.Filters {
+		if f.ServerID <= last || !validHost(f.GateName, false) || names[f.GateName] || f.GateIPv4 != nil && !validIP(*f.GateIPv4, true) || f.GateIPv6 != nil && !validIP(*f.GateIPv6, false) {
+			return errInvalid
+		}
+		last = f.ServerID
+		names[f.GateName] = true
 	}
 	return nil
 }

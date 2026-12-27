@@ -282,6 +282,7 @@ func TestReadCommittedRequired(t *testing.T) {
 			{"T5 alias, " + level, []string{"SET TRANSACTION ISOLATION LEVEL " + level, "INSERT INTO aliases (domain_id, local_part) SELECT id, 'grace' FROM domains WHERE name = 'example.org'"}, true, "25001", "read_committed_required"},
 			{"T6 target removal, " + level, []string{"SET TRANSACTION ISOLATION LEVEL " + level, "DELETE FROM alias_targets WHERE alias_id = (SELECT id FROM aliases WHERE local_part = 'info')"}, true, "25001", "read_committed_required"},
 			{"T8 roles, " + level, []string{"SET TRANSACTION ISOLATION LEVEL " + level, "UPDATE servers SET roles = '{store,edge}' WHERE name = 'srv4'"}, true, "25001", "read_committed_required"},
+			{"T10 sending, " + level, []string{"SET TRANSACTION ISOLATION LEVEL " + level, "UPDATE domains SET sending = true WHERE name = 'example.org'", "SET CONSTRAINTS ALL IMMEDIATE"}, true, "25001", "read_committed_required"},
 			{"READ COMMITTED, " + level + " row", []string{"SET TRANSACTION ISOLATION LEVEL READ COMMITTED", "UPDATE servers SET roles = '{store,edge}' WHERE name = 'srv4'"}, false, "", ""},
 		})
 	}

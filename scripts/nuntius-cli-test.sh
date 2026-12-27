@@ -20,7 +20,8 @@
 #  5. Two mailbox adds with a password run at the same time and both exit
 #     0 (the hash lock queues them).
 #  6. A DKIM key, from dkim add to domain sending on: sending is refused before
-#     the key is active, the record is printed, and no private part is.
+#     the key is active, the record is printed, and no private part is. Then an
+#     alias leads outside, which seals the SRS key.
 #  7. nuntius was not OOM-killed (State.OOMKilled false, RestartCount and
 #     the cgroup's memory.events oom_kill unchanged), and the nuntius
 #     cgroup's memory.peak, read from the runner and printed before and
@@ -146,6 +147,9 @@ out=$(./nuntius dkim activate example.org --selector ci)
 grep -q '^example\.org now signs with ci\.$' <<<"$out" || fail "dkim activate: $out"
 out=$(./nuntius domain sending on example.org)
 [ "$out" = "sending is on for example.org" ] || fail "domain sending on: $out"
+out=$(./nuntius alias add away@example.org --add-external someone@outside.example)
+[ "$out" = "alias away@example.org added (1 targets)" ] || fail "alias add --add-external: $out"
+[ "$(psql_q "SELECT count(*) FROM control_secrets WHERE name = 'srs'")" = 1 ] || fail "the first outside target made no SRS key"
 
 # 7. nuntius survived, within the memory limit of this test.
 peak=$(<"$cg/memory.peak")

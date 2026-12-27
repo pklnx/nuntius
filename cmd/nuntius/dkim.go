@@ -83,7 +83,9 @@ func newDKIMShowCmd(o options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <domain>",
 		Short: "Show the DKIM keys of a domain or an alias domain, their state and DNS records",
-		Args:  cobra.ExactArgs(1),
+		Long: "Shows the DKIM keys of a domain or an alias domain, their state and DNS records. KEY is the name of the key in\n" +
+			"control's log and in the messages of secrets export and secrets restore.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name, err := parseDomain(args[0])
 			if err != nil {
@@ -101,9 +103,9 @@ func newDKIMShowCmd(o options) *cobra.Command {
 				}
 				rows := make([][]string, 0, len(d.Keys))
 				for _, k := range d.Keys {
-					rows = append(rows, []string{k.Selector, k.State, timeText(&k.CreatedAt), timeText(k.ActivatedAt), timeText(k.ReplacedAt)})
+					rows = append(rows, []string{k.Selector, k.State, store.DKIMSecretName(k.ID), timeText(&k.CreatedAt), timeText(k.ActivatedAt), timeText(k.ReplacedAt)})
 				}
-				if err := printTable(cmd, []string{"SELECTOR", "STATE", "MADE", "ACTIVE SINCE", "REPLACED"}, rows); err != nil {
+				if err := printTable(cmd, []string{"SELECTOR", "STATE", "KEY", "MADE", "ACTIVE SINCE", "REPLACED"}, rows); err != nil {
 					return err
 				}
 				fmt.Fprintln(out)

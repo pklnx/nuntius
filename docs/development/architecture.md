@@ -537,7 +537,7 @@ user in a passwd-file is a 550 at the edge (#18 review, N1). It stays
 a documented fallback only if a later image drops the Lua module; the 2.4.5
 image has it (review 1, measured).
 
-The bounded version1 replica and read-only lookup primitives are specified in
+The bounded replica and read-only lookup primitives are specified in
 [Edge contracts](edge-contracts.md) (#99 part1). The service is
 `nuntius edge` ([Edge service](edge-service.md), pklnx/nuntius#4): its core,
 socketmaps and status socket are part 1 (pklnx/nuntius#33), Dovecot
@@ -913,10 +913,11 @@ maintainer (M1, 6816994463).
 - **One agent per server**, `nuntius agent`, **pulls** desired state over
   mutual TLS from the control plane: rendered config per role, the routing
   and user replica, certificates and keys. Per role it receives:
-  - edge: all mailboxes, hashes and routes;
+  - edge: all mailboxes, hashes and routes, and the SRS keys;
   - store: only its own users, quota, Sieve prefilters, the master
     credential's hash, and the **global mail_crypt private key**;
-  - filter: DKIM keys and per-domain rspamd settings;
+  - filter: the DKIM keys in use and the domains, aliases and networks that its rules
+    need ([bundle](desired-state-publication.md#bundle-of-the-role-filter));
   - groupware: SOGo config and its database credentials.
 
   It writes them into volumes that the role containers mount read-only, each
@@ -975,8 +976,10 @@ maintainer (M1, 6816994463).
   mailbox is ready. Each component's row is evidence, not a claim that a step
   ran, and it never goes back, also across lost answers and crashes
   (pklnx/nuntius#41, [agent](agent.md#reports-pklnxnuntius41)).
-- **Version skew:** the agent API accepts the current and the previous
-  release, so a multi-server deployment upgrades server by server.
+- **Version skew:** control serves only the releases of a fixed table. 0.3.0 works only
+  with itself (pklnx/nuntius#159). A server with another release goes on with its old data
+  for at least 5 days, but no change reaches it, so all servers get the update on the
+  same day ([releases](agent-api.md#releases-that-work-together)).
 - **Keys** (M1): the control plane stores secrets (DKIM private keys, the
   mail_crypt private key, the anchor keys, optional public-TLS account/challenge/mail
   keys, TOTP secrets, and the store master

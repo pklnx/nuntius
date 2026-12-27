@@ -203,7 +203,7 @@ func fixturePayload(ip, storeIP string, hash func(string) (string, error)) (edge
 		},
 		SendAs: []edgereplica.SendAs{{ID: 1, MailboxID: 1, DomainID: 1, LocalPart: pointer("send"), Active: true}},
 		Role:   edgereplica.Role{EdgeGateIPv4: ip, MasterUser: "nuntius-master", MasterPassword: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))},
-	}
+	}.WithoutSending()
 	for i, item := range []struct {
 		name, pw string
 		domain   int64

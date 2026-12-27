@@ -31,6 +31,9 @@ const (
 	// MaxDKIMKeys keeps the keys at about 282 KiB of the 704 KiB of an export:
 	// enough for 60 domains in the middle of a rotation.
 	MaxDKIMKeys = 128
+	// MaxExternalTargets is for all aliases together. They also count as
+	// targets of their alias and as records.
+	MaxExternalTargets = 1000
 	// MaxTrustedSenders is for all domains together.
 	MaxTrustedSenders = 1000
 	// MaxFilterServers counts the servers with the role filter that are not
