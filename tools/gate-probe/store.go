@@ -365,24 +365,31 @@ func storeProbe(ctx context.Context, s settings) error {
 		fmt.Printf("pop3: mails=%d uidl=%q first=%q\n", len(uidl), uidl[0], strings.Join(mail, "|"))
 		return nil
 	case "index":
-		c, r, e := dial("24")
-		if e != nil {
-			return e
+		// The same mail once in the inbox and, with the filter's mark, once in the
+		// folder Junk (pklnx/nuntius#162).
+		for _, mail := range []struct{ folder, header string }{{"INBOX", ""}, {"Junk", "X-Nuntius-Junk: yes\r\n"}} {
+			c, r, e := dial("24")
+			if e != nil {
+				return e
+			}
+			defer c.Close()
+			if line, e := lmtpEnvelope(c, r, "index@example.org"); e != nil || !strings.HasPrefix(line, "250") {
+				return fmt.Errorf("RCPT: %q %w", line, e)
+			}
+			line, e := lmtpWrite(c, r, func(w *bufio.Writer) { _, _ = w.WriteString(mail.header + indexMail) })
+			if e != nil || !strings.HasPrefix(line, "250") {
+				return fmt.Errorf("DATA: %q %w", line, e)
+			}
+			c, r, e = dial("143")
+			if e != nil {
+				return e
+			}
+			defer c.Close()
+			if e = indexCommands(c, r, mail.folder); e != nil {
+				return fmt.Errorf("%s: %w", mail.folder, e)
+			}
 		}
-		defer c.Close()
-		if line, e := lmtpEnvelope(c, r, "index@example.org"); e != nil || !strings.HasPrefix(line, "250") {
-			return fmt.Errorf("RCPT: %q %w", line, e)
-		}
-		line, e := lmtpWrite(c, r, func(w *bufio.Writer) { _, _ = w.WriteString(indexMail) })
-		if e != nil || !strings.HasPrefix(line, "250") {
-			return fmt.Errorf("DATA: %q %w", line, e)
-		}
-		c, r, e = dial("143")
-		if e != nil {
-			return e
-		}
-		defer c.Close()
-		return indexCommands(c, r)
+		return nil
 	}
 	return fmt.Errorf("unknown store phase %q", s.phase)
 }
@@ -430,9 +437,9 @@ func imapMaster(c net.Conn, r *bufio.Reader, user string) error {
 }
 
 // indexCommands does what mail programs do with a folder, twice, so that
-// Dovecot also stores what it caches only on repeated use. The preview must
-// have the start of the text.
-func indexCommands(c net.Conn, r *bufio.Reader) error {
+// Dovecot also stores what it caches only on repeated use. The folder has one
+// mail, and its preview must have the start of the text.
+func indexCommands(c net.Conn, r *bufio.Reader, folder string) error {
 	if e := imapMaster(c, r, "index@example.org"); e != nil {
 		return e
 	}
@@ -441,7 +448,7 @@ func indexCommands(c net.Conn, r *bufio.Reader) error {
 		"FETCH 1:* (BODY.PEEK[HEADER.FIELDS (SUBJECT)])", "SEARCH TEXT wordend", "SEARCH BODY wordattached",
 		"SORT (SUBJECT FROM) UTF-8 ALL", "THREAD REFERENCES UTF-8 ALL", "FETCH 1:* BODY.PEEK[]",
 	}
-	if line, e := imapCommand(c, r, "b", "SELECT INBOX"); e != nil || !strings.HasPrefix(line, "b OK") {
+	if line, e := imapCommand(c, r, "b", "SELECT "+folder); e != nil || !strings.HasPrefix(line, "b OK") {
 		return fmt.Errorf("SELECT: %q %w", line, e)
 	}
 	previews := 0
@@ -473,7 +480,7 @@ func indexCommands(c net.Conn, r *bufio.Reader) error {
 	if line, e := imapCommand(c, r, "z", "LOGOUT"); e != nil || !strings.HasPrefix(line, "z OK") {
 		return fmt.Errorf("LOGOUT: %q %w", line, e)
 	}
-	fmt.Printf("index: %d commands, preview right both times\n", 2*len(commands))
+	fmt.Printf("index: %s: %d commands, preview right both times\n", folder, 2*len(commands))
 	return nil
 }
 
