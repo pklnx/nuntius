@@ -133,3 +133,21 @@ func TestReceivingSettings(t *testing.T) {
 		}
 	}
 }
+
+// TestClientAddressIsReal: XCLIENT and the PROXY protocol let a client name
+// another address. Both are off in Postfix unless a file sets them. An address
+// decides about bans (pklnx/nuntius#161), so a client could otherwise get
+// others banned and never be banned itself.
+func TestClientAddressIsReal(t *testing.T) {
+	_, main, found := strings.Cut(file(t, "docker-compose.yml"), "\n  edge-postfix-main:\n")
+	main, _, end := strings.Cut(main, "\n  edge-postfix-master:\n")
+	if !found || !end {
+		t.Fatal("no main.cf in docker-compose.yml")
+	}
+	setting := regexp.MustCompile(`(?m)^[^#\n]*(?:smtpd_authorized_xclient_hosts|_upstream_proxy_protocol).*$`)
+	for name, text := range map[string]string{"main.cf": main, "master.cf": file(t, "deploy/edge/postfix/master.cf")} {
+		if line := setting.FindString(text); line != "" {
+			t.Errorf("%s: %q lets clients name another address", name, strings.TrimSpace(line))
+		}
+	}
+}

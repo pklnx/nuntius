@@ -271,9 +271,11 @@ Measured once each with 300 and 700 connections from one address: without the li
   connections counted nothing (Linux 7.2: 6 of 6 opened with a limit of 2), and a shorter
   time for unanswered ones only means more packets.
 - Two addresses, or two /64 of a larger IPv6 network, can fill all 10 password
-  places. Other users' logins are then temporary failures while it lasts; bans come
-  with 0.3.0.
-- An attacker behind the same address as an office can take that office's 6.
+  places. Other users' logins are then temporary failures until both are banned
+  ([Bans](#bans)), after 10 different guesses each. A larger IPv6 network has many /64,
+  each with 10 guesses of its own, and can go on.
+- An attacker behind the same address as an office can take that office's 6, and can get
+  that address banned.
 
 Dovecot runs the Lua passdb in auth workers (`passdb_use_worker` defaults
 to yes), one nuntius-edge request at a time each, and password
@@ -295,11 +297,81 @@ Timing and enumeration: unknown, disabled and alias logins are refused
 without a verification, a wrong password for a mailbox costs one Argon2id
 (about 0.1–0.3 s at the edge), both behind Dovecot's fixed 2 s failure
 delay; under a flood an existing user gets a temporary failure where an
-unknown one is refused. This leaks little next to the MX's RCPT answers,
+unknown one is refused. A repeated wrong password is refused without a verification too, so
+somebody behind the same address can see that it was tried lately. This leaks little next to the MX's RCPT answers,
 so there is no dummy verification. Password memory hygiene is best
 effort: the decoded password, the request body and the encoded answer are
 cleared, but the base64 string in the decoded request and net/http's read
 buffers keep copies until the garbage collector reuses them.
+
+### Bans
+
+An address that guesses passwords gets no password check for an hour
+(`internal/edge/bans.go`, pklnx/nuntius#161). One memory in `nuntius-edge` serves IMAP, POP3
+and SMTP. **Each edge bans alone** until the second part of pklnx/nuntius#161, and the way
+to lift a ban early is to restart `nuntius-edge`: that forgets all bans.
+
+| Number | Value |
+|---|---|
+| Different wrong logins within 10 minutes that lead to a ban | 10 |
+| The same, if the address had a good login in the last 24 hours | 30 |
+| Length of a ban | 1 hour. It ends by itself, without a job |
+| Wrong logins remembered for one address | the 32 used last, each for 24 hours after its last use |
+| Addresses remembered | 5,000. Above that the oldest 500 go, first those without a good login |
+| Bans at once | 1,000. Above that the one that ends first goes, with a WARN at most once an hour |
+
+An address is an IPv4 address or an IPv6 /64 (`sourcelimit.Source`), never more: a larger
+network can belong to many customers of one provider.
+
+**The order inside a login** is fixed, because an answer without a check depends on it:
+
+1. Is the address in a network that is never banned? Then step 2 is skipped.
+2. Is it banned? Then `tempfail`: `UNAVAILABLE` on IMAP, `SYS/TEMP` on POP3, `454` on SMTP.
+   Also the right password gets it. Nothing is counted.
+3. `BeginAuth` gives the stored hash.
+4. Did this address have the same login refused before? Then `auth_failed` without a check.
+   The memory is asked with the hash of step 3, so after a new password, or for a mailbox
+   that was switched on again, nothing old applies.
+5. The place, the check, `FinishAuth`.
+6. The login is remembered as wrong only if the answer is `Absent`, and as good if it is
+   `Found`, also if the user has no login place left then.
+
+**What counts** is every login that ends as a wrong password: a wrong password, an unknown
+or disabled mailbox, a protocol that is switched off, an alias. The user name has the form in
+which `BeginAuth` looks for it (`edgereplica.LoginName`), so capital letters change nothing.
+Not counted are temporary answers, and names that no mailbox can have, such as `anna`: they
+cost no check, and some programs try them before `anna@example.org`.
+
+- **A login that is repeated counts once and costs one check.** So a device with an old
+  password never bans its office, and endless repeats do not take the password places. Each
+  repeat keeps it remembered. An address with more than 32 such devices is the limit: then
+  the ones used longest ago are checked and counted again.
+- **A ban clears only the count.** What is remembered stays, or the old devices of an office
+  would ban it again each time.
+- **A good login does not clear the count.** Otherwise somebody with one mailbox could
+  guess without end.
+- Up to 5 checks that already run can go beyond the limit.
+- Open sessions, port 25 and the LMTP lookup do not ask for bans.
+
+**Never banned** are: a missing address (the fault would be ours), private networks
+(RFC 1918, ULA), loopback, link-local, 100.64.0.0/10 (private overlay networks) and the
+networks in `ban_exempt` of the edge's file, which control leaves empty until the second
+part. The template's own networks are private. An IPv4 address in IPv6 form is compared as
+IPv4. These logins count apart from the rest of their /64. When one of them reaches the
+limit, the log says `many wrong logins from an address that is never banned` (WARN, at
+most once an hour). If that names the gateway of a Docker network, Docker hides the
+clients' addresses, and nobody can be banned.
+
+**Memory and privacy.** A wrong login is 8 bytes of an HMAC-SHA256 over the user, the stored
+hash and the password, each with its length in front, with a random key for each
+process. It is only in memory, like the address and the time of its last good login, and
+goes with the first login after 24 hours. The full tables take about 3.3 MiB
+(`TestBansMemory`). The log has one INFO line `address banned` for each ban, with the address, the
+protocol and the number of guesses; never a user or a password. Times are counted from the
+start of the process, as for [sending limits](#sending-limits).
+
+**What it does not stop:** slow guessing (9 in 10 minutes from each address) and many
+addresses at once. The limits above stay for them.
 
 ### Throughput tuning
 
@@ -1147,6 +1219,10 @@ new data without a change for the mailbox each goes on.
 recipients `550`, and another mailbox still sends. With only the policy socket missing a mail
 gets `451`. `TestReceiving` runs without the limit of 60, because its one client needs more.
 
+`TestBans` bans an address over both login ports: `454` also for the right password, while
+another address and IPv6 still log in and port 25 takes mail. A private address is not
+banned, and after a restart of `nuntius-edge` the banned one logs in again.
+
 `TestPostfixIntegration` still uses `nuntius-dovecot` as Postfix's SASL server, over
 the service's auth socket and the shipped `nuntius.lua`. The template does not do this;
 the test keeps the verdicts for `smtp` through the Lua passdb covered. It checks
@@ -1178,7 +1254,8 @@ every identity replayed, kick before and after a reload, the forged
 `CONNECT` checks and a clean stop; `TestEdgeDovecotClientAddress`: the address
 the service is told, also when the client claims another one; `TestEdgeDovecotClientPorts`: the ports 993
 and 995 with and without a certificate, mail without one, outages, and the logins of
-one user at once). The production-configuration tests
+one user at once; `TestEdgeDovecotBans`: an address that guesses over 993 and 995 is banned
+on both, another one and a private one are not). The production-configuration tests
 start `nuntius-dovecot-start edge` with the Compose runtime; the adapter
 and soak tests keep a rootless fixture configuration.
 With `NUNTIUS_EDGE_SOAK=<rounds>`

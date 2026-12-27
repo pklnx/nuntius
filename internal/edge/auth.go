@@ -186,14 +186,15 @@ func decodeAuthRequest(data []byte, auth bool) (authRequest, []byte, error) {
 // authenticate answers one request. Only a canonical mailbox authenticates;
 // the LMTP lookup is password-free and LMTP only. A found result for imap,
 // pop3 or lmtp always carries a complete, valid route (R-ROUTE-COMPLETE,
-// R-ROUTE-VALID), SMTP never one (R-PROXY-FIELDS-SCOPE).
+// R-ROUTE-VALID), SMTP never one (R-PROXY-FIELDS-SCOPE). A banned address gets
+// the temporary answer before anything else, also with the right password.
 func (s *service) authenticate(ctx context.Context, req authRequest, pw []byte) authResponse {
 	r, hash := edgereplica.Result{Status: edgereplica.Temporary}, ""
 	if l := s.loader.Load(); l != nil {
 		if req.Protocol == "lmtp" {
 			r = l.LookupLMTP(req.User)
-		} else {
-			r, hash = s.verifyLogin(ctx, l, req, pw)
+		} else if from := s.origin(l, req.client); !s.bans.banned(from, s.elapsed()) {
+			r, hash = s.verifyLogin(ctx, l, from, req, pw)
 		}
 	}
 	response := authResponse{Version: 1, Verdict: verdictTempfail, Generation: strconv.FormatUint(r.Generation, 10)}
@@ -226,10 +227,24 @@ func (s *service) authenticate(ctx context.Context, req authRequest, pw []byte) 
 // released, even when the caller has gone. The second result is the stored hash
 // that was checked: a new password can arrive at any moment, and a hash that is
 // read afterwards would make the old password's session one of the new password.
-func (s *service) verifyLogin(ctx context.Context, l *edgereplica.Loader, req authRequest, pw []byte) (edgereplica.Result, string) {
+//
+// What ends as a wrong password counts for the ban of its origin, a user name
+// that no mailbox can have excepted: that costs no check. A repeated wrong login
+// gets its answer without a check. This is right only with the stored hash of
+// this BeginAuth; asked before it, an old entry could answer for a new password.
+func (s *service) verifyLogin(ctx context.Context, l *edgereplica.Loader, from origin, req authRequest, pw []byte) (edgereplica.Result, string) {
 	a, status := l.BeginAuth(req.User, req.Protocol)
-	if status != edgereplica.Found {
+	user, named := edgereplica.LoginName(req.User)
+	if status == edgereplica.Temporary || !named {
 		return edgereplica.Result{Status: status}, ""
+	}
+	login := s.bans.login(user, a.StoredHash(), pw)
+	if status != edgereplica.Found {
+		s.wrongLogin(from, req.Protocol, login)
+		return edgereplica.Result{Status: status}, ""
+	}
+	if s.bans.repeated(from, login, s.elapsed()) {
+		return edgereplica.Result{Status: edgereplica.Absent}, ""
 	}
 	release, admitted := s.passwords.acquire(ctx, req.client, &s.counters)
 	if !admitted {
@@ -244,7 +259,14 @@ func (s *service) verifyLogin(ctx context.Context, l *edgereplica.Loader, req au
 	if err != nil {
 		return edgereplica.Result{Status: edgereplica.Temporary}, ""
 	}
-	return l.FinishAuth(a, good), a.StoredHash()
+	r := l.FinishAuth(a, good)
+	switch r.Status {
+	case edgereplica.Absent:
+		s.wrongLogin(from, req.Protocol, login)
+	case edgereplica.Found:
+		s.bans.good(from, s.elapsed())
+	}
+	return r, a.StoredHash()
 }
 
 // validRoute is the service's own check of a route before it leaves the

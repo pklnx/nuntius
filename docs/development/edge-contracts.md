@@ -145,7 +145,7 @@ reads them. All are mandatory.
 | `external_targets` | `alias_id`, `address`: where aliases lead outside. Sorted by both, at most 100 targets of both kinds for one alias, none for a catch-all | #163, #166, #167 |
 | `mail_name` | the name of the mail server, domain of the SRS addresses; `""` while control does not know it | #166 |
 | `role.srs_keys` | 32 bytes each. The first one signs, all of them count | #166 |
-| `ban_exempt` | at most 1000 networks that are never banned; empty until #161 | #161 |
+| `ban_exempt` | at most 1000 networks that are never banned ([edge service](edge-service.md#bans)); control leaves it empty until the second part of #161 | #161 |
 | `filters` | at most 8: `server_id`, `gate_name`, `gate_ipv4`, `gate_ipv6` (addresses or null, null is "not configured"). The joined servers with the role filter; the edge checks the gate's certificate against `gate_name` | #160 |
 
 - **The names `id`, `h` and `d` are short on purpose.** 20,000 mailboxes with limits of
@@ -393,9 +393,10 @@ by a garbage collection before the worker slot is released, instead of
 `debug.FreeOSMemory`, and independent map/LMTP/health admission ([Edge service](edge-service.md),
 "Admission and resource limits" and "Throughput tuning", with the measured
 choice). One source gets at most 6 of the 10 places, so a wrong-password flood
-needs several sources to fill them. Connections to 993 and 995 have a limit per
+needs several sources to fill them, and each is banned for an hour after 10 different
+guesses ([Bans](edge-service.md#bans)). Connections to 993 and 995 have a limit per
 source only where the operator loads `deploy/edge/egress.nft`
-([mail](../operations/mail.md#load-the-firewall-file)), and there are no bans in 0.2.
+([mail](../operations/mail.md#load-the-firewall-file)).
 
 ## Reproducible verification
 

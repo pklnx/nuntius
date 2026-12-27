@@ -154,7 +154,8 @@ func TestEdgeWorkload(t *testing.T) {
 	attack(140, func(ctx context.Context) error { return heldConn(ctx, mapPath, "", "") })
 
 	// The flood: until the reloads are done, half the clients with the
-	// right password, half with a wrong one.
+	// right password, half with a new wrong one each time. The addresses are
+	// private, so none is banned and every login costs a check.
 	reloadsDone := make(chan struct{})
 	type outcome struct{ ok, failed, tempfail, wrongAccepted, errors atomic.Int64 }
 	var floodOut outcome
@@ -164,17 +165,18 @@ func TestEdgeWorkload(t *testing.T) {
 	cpuBefore := processCPU(t)
 	for i := range floodClients {
 		floodWG.Go(func() {
+			from := netip.AddrFrom4([4]byte{10, 0, 0, byte(i)})
 			pw := throughputPassword
-			if i%2 == 1 {
-				pw = "wrong-" + throughputPassword
-			}
 			for n := i; ; n += floodClients {
+				if i%2 == 1 {
+					pw = fmt.Sprintf("wrong-%d-%s", n, throughputPassword)
+				}
 				select {
 				case <-reloadsDone:
 					return
 				default:
 				}
-				verdict, err := workloadAuth(t.Context(), flood, testClient(i), names[n%len(names)], pw)
+				verdict, err := workloadAuth(t.Context(), flood, from, names[n%len(names)], pw)
 				switch {
 				case err != nil:
 					floodOut.errors.Add(1)
