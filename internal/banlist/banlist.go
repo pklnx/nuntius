@@ -25,12 +25,14 @@ const (
 	MaxAllowed = 1000
 
 	// First is the length of a ban, and of every ban that an edge makes alone.
-	// Control gives Second to a network whose last ban ended less than Again
-	// ago, and Longest if that ban was already longer than First.
-	First   = time.Hour
-	Second  = 4 * time.Hour
+	First = time.Hour
+	// Second is the length that control gives to a network whose last ban ended
+	// less than Again ago.
+	Second = 4 * time.Hour
+	// Longest is the length if that last ban was already longer than First.
 	Longest = 24 * time.Hour
-	Again   = 24 * time.Hour
+	// Again is how long after its end a ban makes the next one longer.
+	Again = 24 * time.Hour
 
 	// MinGuesses and MaxGuesses are the bounds of what a report counts.
 	MinGuesses = 10

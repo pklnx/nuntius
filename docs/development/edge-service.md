@@ -308,17 +308,17 @@ buffers keep copies until the garbage collector reuses them.
 
 An address that guesses passwords gets no password check for an hour
 (`internal/edge/bans.go`, pklnx/nuntius#161). One memory in `nuntius-edge` serves IMAP, POP3
-and SMTP. **Each edge bans alone** until the second part of pklnx/nuntius#161, and the way
-to lift a ban early is to restart `nuntius-edge`: that forgets all bans.
+and SMTP. The edge makes its bans alone, and the agent shares them with the other edges
+through control ([Bans of every edge](#bans-of-every-edge)).
 
 | Number | Value |
 |---|---|
 | Different wrong logins within 10 minutes that lead to a ban | 10 |
 | The same, if the address had a good login in the last 24 hours | 30 |
-| Length of a ban | 1 hour. It ends by itself, without a job |
-| Wrong logins remembered for one address | the 32 used last, each for 24 hours after its last use |
+| Length of a ban | 1 hour, by control's list up to 24 hours. It ends by itself, without a job |
+| Wrong logins remembered for one address | the 32 used last, each for 24 hours after its last use, or after the end of the address's last ban if that is later |
 | Addresses remembered | 5,000. Above that the oldest 500 go, first those without a good login |
-| Bans at once | 1,000. Above that the one that ends first goes, with a WARN at most once an hour |
+| Own bans at once | 1,000. Above that the one that ends first goes, with a WARN at most once an hour |
 
 An address is an IPv4 address or an IPv6 /64 (`sourcelimit.Source`), never more: a larger
 network can belong to many customers of one provider.
@@ -326,7 +326,7 @@ network can belong to many customers of one provider.
 **The order inside a login** is fixed, because an answer without a check depends on it:
 
 1. Is the address in a network that is never banned? Then step 2 is skipped.
-2. Is it banned? Then `tempfail`: `UNAVAILABLE` on IMAP, `SYS/TEMP` on POP3, `454` on SMTP.
+2. Is it banned, by this edge or by control's list? Then `tempfail`: `UNAVAILABLE` on IMAP, `SYS/TEMP` on POP3, `454` on SMTP.
    Also the right password gets it. Nothing is counted.
 3. `BeginAuth` gives the stored hash.
 4. Did this address have the same login refused before? Then `auth_failed` without a check.
@@ -345,9 +345,14 @@ cost no check, and some programs try them before `anna@example.org`.
 - **A login that is repeated counts once and costs one check.** So a device with an old
   password never bans its office, and endless repeats do not take the password places. Each
   repeat keeps it remembered. An address with more than 32 such devices is the limit: then
-  the ones used longest ago are checked and counted again.
+  the ones used longest ago are checked and counted again. The old logins share the 32
+  places with new ones: beside more than two old ones, a new wrong login can be forgotten
+  within the 10 minutes and count twice.
 - **A ban clears only the count.** What is remembered stays, or the old devices of an office
-  would ban it again each time.
+  would ban it again each time. During a ban no device can use its login, so the memory
+  outlives the ban: also after 24 hours the old devices are still known. An edge knows only
+  the devices that failed at itself, so with several edges each of them can ban an office
+  once.
 - **A good login does not clear the count.** Otherwise somebody with one mailbox could
   guess without end.
 - Up to 5 checks that already run can go beyond the limit.
@@ -355,8 +360,9 @@ cost no check, and some programs try them before `anna@example.org`.
 
 **Never banned** are: a missing address (the fault would be ours), private networks
 (RFC 1918, ULA), loopback, link-local, 100.64.0.0/10 (private overlay networks) and the
-networks in `ban_exempt` of the edge's file, which control leaves empty until the second
-part. The template's own networks are private. An IPv4 address in IPv6 form is compared as
+networks in `ban_exempt` of the edge's file, which `nuntius ban allow` fills. The first
+question comes before the second, so a list of control that names such an address changes
+nothing. The template's own networks are private. An IPv4 address in IPv6 form is compared as
 IPv4. These logins count apart from the rest of their /64. When one of them reaches the
 limit, the log says `many wrong logins from an address that is never banned` (WARN, at
 most once an hour). If that names the gateway of a Docker network, Docker hides the
@@ -364,14 +370,40 @@ clients' addresses, and nobody can be banned.
 
 **Memory and privacy.** A wrong login is 8 bytes of an HMAC-SHA256 over the user, the stored
 hash and the password, each with its length in front, with a random key for each
-process. It is only in memory, like the address and the time of its last good login, and
-goes with the first login after 24 hours. The full tables take about 3.3 MiB
+process. It is only in memory, like the address and the time of its last good login. What is
+older than 24 hours (after a ban: 24 hours after its end) is not used any more. It leaves the
+memory with the first login after that which counts or is good, from any address; a login
+that is refused for a ban, or repeated, does not clean up. The full tables take about 3.3 MiB
 (`TestBansMemory`). The log has one INFO line `address banned` for each ban, with the address, the
 protocol and the number of guesses; never a user or a password. Times are counted from the
 start of the process, as for [sending limits](#sending-limits).
 
 **What it does not stop:** slow guessing (9 in 10 minutes from each address) and many
 addresses at once. The limits above stay for them.
+
+### Bans of every edge
+
+The agent does this in every pass ([agent](agent.md#bans-pklnxnuntius161)), over the
+[status socket](#status-socket):
+
+1. `GET /bans` gives up to 100 of this edge's own bans that control has not taken yet, each
+   with a random id, the network, the protocol, the number of guesses and its age. Those that
+   were asked for least often come first, then the oldest. So a ban that control refuses does
+   not stand in front of a newer one.
+2. `PUT /bans` brings the ids that control took and the bans of all edges, each with the
+   seconds that are left. It replaces control's list and drops the taken own bans in one
+   step. From then on only control's list counts for them: it can be longer, and a ban that
+   the operator removed ends here too.
+
+An address is banned if its own ban or control's list says so. A list that is not complete or
+has a wrong value changes nothing.
+
+- **Ages and remaining seconds, no times of day.** The servers' clocks can differ.
+- **Without control** the list goes on until each ban ends, and own bans last an hour.
+- **After a start** both lists are empty. Control's comes back with the next pass; own bans
+  that control had not taken are gone.
+
+How control decides the length is in [agent API](agent-api.md#bans).
 
 ### Throughput tuning
 
@@ -1097,12 +1129,15 @@ pklnx/nuntius#2).
 ## Status socket
 
 The agent reads the edge's applied state from the status socket
-(`--edge-replica-status-dir`, pklnx/nuntius#41), as it does for the gates. Admission is the gate status
-socket's: `GET /status` only (no query, body or other path), no keep-alive,
+(`--edge-replica-status-dir`, pklnx/nuntius#41), as it does for the gates. The same socket
+carries the bans ([Bans of every edge](#bans-of-every-edge)). Admission is the gate status
+socket's: `GET /status`, `GET /bans` (at most 16 KiB of response) and `PUT /bans` (at most
+256 KiB of body, 2,000 bans and 100 ids), without a query or another path, no keep-alive,
 at most 4 raw connections (a fifth is closed at accept), 2 handlers at a
 time, a 1 s header deadline and an absolute 2 s deadline per connection,
 headers bounded by `MaxHeaderBytes: 4096` (net/http allows about 4 KiB
-of slack on top, so roughly 8 KiB in practice) and at most 4 KiB of response.
+of slack on top, so roughly 8 KiB in practice) and at most 4 KiB of response
+for the status.
 
 Schema 1 has exactly these fields; it carries no credentials, routes or
 user data:

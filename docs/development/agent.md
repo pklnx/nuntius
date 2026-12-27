@@ -883,6 +883,24 @@ the pass: `revocation_pass_test.go`. Against real Dovecots, `nuntius.lua` and a 
 `nuntius-edge`: the `revoke` phases of the
 [native fixture](#native-dovecot-apply-fixture).
 
+## Bans (pklnx/nuntius#161)
+
+On an edge every pass begins, right after the revocations, with an exchange of
+[bans](edge-service.md#bans-of-every-edge) (`internal/agent/bans.go`): `GET /bans` from
+nuntius-edge, `POST /agent/v1/bans` to control, `PUT /bans` to nuntius-edge. The three have
+five seconds together. Nothing of it fails the pass or needs a publication, and nothing is
+stored on disk.
+
+| What happens | Effect |
+|---|---|
+| Normal | a ban is at the other edges after one pass of each agent, about 10 to 15 seconds |
+| The agents wait after errors | each wait is at most 60 seconds. If the second agent asks just before the first one reports, both waits count: a little more than two minutes after an outage (`TestBansAfterAnOutage`) |
+| nuntius-edge does not run | the step is left out without a line; the reports already say that it is not ready |
+| nuntius-edge is of an older release (400) | the step is left out |
+| Control gives no answer, or one that cannot be right | nuntius-edge keeps the list it has |
+
+Each cause is logged once (WARN `bans: …`), and once when it is over.
+
 ## Public TLS (pklnx/nuntius#100)
 
 On an edge, every pass also asks control for [public TLS](public-tls.md), keeps

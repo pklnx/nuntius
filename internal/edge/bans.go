@@ -25,7 +25,7 @@ import (
 const (
 	// banGuesses different wrong logins within banWindow lead to a ban, or
 	// banGuessesKnown from an address with a good login in the last banMemory.
-	banGuesses      = banlist.MinGuesses
+	banGuesses      = 10
 	banGuessesKnown = 30
 	banWindow       = 10 * time.Minute
 	banLength       = banlist.First

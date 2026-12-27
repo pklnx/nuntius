@@ -342,7 +342,9 @@ left behind silently. Table names refer to `data/web/inc/init_db.inc.php`.
 - Tags, `fido2`, `tfa` and `user_acl`.
 - Mailbox `kind` (SOGo resources).
 - Quarantine (F11).
-- Netfilter bans.
+- Netfilter bans, and the lists of networks beside them. Nuntius has
+  [bans of its own](mail.md#when-an-address-is-banned); for a network that is
+  never banned use `./nuntius ban allow`.
 - Quota usage counters (`quota2`); Dovecot recounts them (predicted).
 - Pending MQ6: Sieve postfilters, shared folders and IMAP ACLs
   (`acl = vfile`, `data/conf/dovecot/dovecot.conf:194`), mailbox groups, and
