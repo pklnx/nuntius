@@ -34,12 +34,19 @@ func TestPublicationAtTheAcceptedLimits(t *testing.T) {
 	must(err)
 	_, err = st.CreateAliasDomain(ctx, "example.net", "example.org")
 	must(err)
+	_, err = sql.Exec(ctx, `INSERT INTO alias_external_targets(alias_id,address) SELECT id,'a@b.example' FROM aliases`)
+	must(err)
 	publish()
 	pub, err := p.Current(ctx)
 	must(err)
 	_, err = sql.Exec(ctx, `INSERT INTO customer_groups(name) SELECT 'fill-'||n FROM generate_series(1,$1::integer) n`, store.MaxRows-pub.source.recordCount())
 	must(err)
 	if _, err := st.CreateGroup(ctx, "one-more"); !errors.Is(err, store.ErrRefused) {
+		t.Fatalf("control and the publisher count different rows: %v", err)
+	}
+	_, err = sql.Exec(ctx, `DELETE FROM customer_groups WHERE name='fill-1'`)
+	must(err)
+	if _, err := st.CreateGroup(ctx, "one-more"); err != nil {
 		t.Fatalf("control and the publisher count different rows: %v", err)
 	}
 	// A certificate and its revocation add no row, but an entry of a list.

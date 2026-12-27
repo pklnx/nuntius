@@ -554,3 +554,30 @@ func TestServeStoresTheMailName(t *testing.T) {
 	}
 	start("b.example", "mx.example.org", "ERROR", "aliases lead to outside addresses at b.example")
 }
+
+// The operator sees a broken DKIM key in the log of serve.
+func TestServeLogsABrokenKey(t *testing.T) {
+	ctx := context.Background()
+	c := newCLIDB(t)
+	c.ok(t, "group acme added\n", "", "group", "add", "acme")
+	c.ok(t, "domain example.org added to group acme\n", "", "domain", "add", "example.org", "--group", "acme")
+	cfg := secrets.Config{KEKFile: filepath.Join(t.TempDir(), "kek")}
+	t.Setenv(config.EnvKEKFile, cfg.KEKFile)
+	if _, err := secrets.Bootstrap(ctx, c.st, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secrets.AddDKIMKey(ctx, c.st, cfg, "example.org", "one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.st.ActivateDKIMKey(ctx, "example.org", "one", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	c.exec(t, "UPDATE control_secrets SET sealed = set_byte(sealed, 40, get_byte(sealed, 40) # 1) WHERE name LIKE 'dkim/%'")
+	_, stop, log := startServeLog(t)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if lines := logLines(log.String(), "a DKIM key does not open"); len(lines) == 0 {
+		t.Errorf("serve logged no broken key:\n%s", log.String())
+	}
+}

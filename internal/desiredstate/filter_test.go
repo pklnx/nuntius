@@ -112,7 +112,7 @@ func newSendingFixture(t *testing.T) *sendingFixture {
 	}))
 	inactive := false
 	filterMust(t, st.UpdateAlias(ctx, at("off"), store.AliasChange{Active: &inactive}))
-	for domain, network := range map[string]string{"example.org": "192.0.2.0/24", "example.net": "2001:db8:0:0:1::/80"} {
+	for domain, network := range map[string]string{"example.org": "192.0.2.0/24", "example.net": "::192.0.2.0/120"} {
 		filterMust(t, st.AddTrustedSender(ctx, store.TrustedSender{Domain: domain, Network: netip.MustParsePrefix(network)}))
 	}
 	_, err = st.SetMailName(ctx, "mail.example.org")
@@ -251,7 +251,7 @@ func TestSendingDataReachesFilterAndEdge(t *testing.T) {
 		AliasDomains:    []FilterAliasDomain{{"example.info", id["example.org"], true, true}},
 		DKIMKeys:        p.DKIMKeys,
 		ExternalAliases: []ExternalAlias{{id["example.org"], "away"}, {id["example.org"], "team"}},
-		TrustedSenders:  []TrustedSender{{id["example.org"], "192.0.2.0/24"}, {id["example.net"], "2001:db8:0:0:1::/80"}},
+		TrustedSenders:  []TrustedSender{{id["example.org"], "192.0.2.0/24"}, {id["example.net"], "::c000:200/120"}},
 		Certificates:    []Certificate{}, Trust: p.Trust,
 	}
 	if !reflect.DeepEqual(p, want) {
@@ -333,6 +333,29 @@ func TestDKIMKeysGoOnlyToTheFilter(t *testing.T) {
 	}
 	if hasKey(source, srs) {
 		t.Error("the stored publication holds the SRS key in clear")
+	}
+}
+
+// A publication checks the filter's bundle like the others, with its list.
+func TestPublicationChecksTheFilter(t *testing.T) {
+	f := newSendingFixture(t)
+	f.p.project = func(pub *Publication, kind string, server int64, kr *secrets.Keyring, at time.Time) ([]byte, error) {
+		if kind == "filter" {
+			return nil, ErrInvalid
+		}
+		return pub.Bundle(kind, server, kr, at)
+	}
+	if wrote, err := f.p.Publish(context.Background(), f.now); wrote || !errors.Is(err, ErrInvalid) {
+		t.Errorf("a broken bundle of the filter: wrote=%v err=%v", wrote, err)
+	}
+	f.p.project = nil
+	pub := f.publish()
+	p, raw := f.filter(pub)
+	der, err := base64.StdEncoding.DecodeString(p.Trust[0].CRLDER)
+	filterMust(t, err)
+	filterMust(t, verifyProjectionTrust("filter", raw, pub.Generation, []store.CRLRow{{Anchor: "service", DER: der}}, f.p.Keyring))
+	if err := verifyProjectionTrust("filter", raw, pub.Generation, []store.CRLRow{{Anchor: "service", DER: der[1:]}}, f.p.Keyring); !errors.Is(err, ErrInvalid) {
+		t.Errorf("another list of the anchor: %v", err)
 	}
 }
 
