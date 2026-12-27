@@ -112,8 +112,9 @@ def costly(number):
     return attach("a.zip", pack(("a.bin", block * (100 * MIB // len(block)) + b"%d" % number)))
 
 
-def largest(size=104_857_600, more=0):
-    """A mail of this many bytes, with the two header lines that ask.py adds."""
+def largest(more=0, size=104_857_600):
+    """A mail of this many bytes, with the two header lines that ask.py adds. Postfix
+    counts the envelope in its queue file too, so 4 KiB below the limit must pass."""
     head = text(b"")
     more -= len("X-Id: \r\nX-Accepted: yes\r\n") + 32
     line = random.Random(1).randbytes(38).hex().encode() + b"\r\n"
@@ -158,7 +159,7 @@ MAILS = {
     "parts-20": lambda: external(19),
     "parts-21": lambda: external(20),
     # Sizes.
-    "largest": largest,
+    "largest": lambda: largest(more=-4096),
     "above-largest": lambda: largest(more=1),
     "links-100": lambda: text(links(99 * MIB), kind=b"text/html"),
 }
