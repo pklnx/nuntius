@@ -52,7 +52,38 @@ const (
 
 // encode checks b and returns bundle.pem's content.
 func encode(b *Bundle) ([]byte, error) {
-	if err := check(b); err != nil {
+	return encodeAs(b, serverLeaf)
+}
+
+// EncodeClient is the same form for a gate's client certificate: the edge gate's
+// for the filter, which stands in egress.json (pklnx/nuntius#160). The service
+// anchor and its list are the whole trust.
+func EncodeClient(b *Bundle) ([]byte, error) { return encodeAs(b, edgeLeaf) }
+
+// DecodeClient reads what EncodeClient wrote, with the checks of Read.
+func DecodeClient(raw []byte) (*Bundle, error) {
+	if len(raw) > maxBundle {
+		return nil, fmt.Errorf("%w: more than %d bytes", ErrRefused, maxBundle)
+	}
+	return decode(raw, edgeLeaf)
+}
+
+// serverLeaf and edgeLeaf check the structure of a bundle's leaf against its service
+// anchor, at the leaf's NotBefore: its validity is left to the holder.
+func serverLeaf(leaf, service *x509.Certificate) error {
+	if len(leaf.DNSNames) != 1 {
+		return errors.New("it must have exactly one DNS name")
+	}
+	_, err := pki.VerifyServerChain([]*x509.Certificate{leaf}, service, leaf.DNSNames[0], leaf.NotBefore)
+	return err
+}
+
+func edgeLeaf(leaf, service *x509.Certificate) error {
+	return pki.CheckClientChain([]*x509.Certificate{leaf}, service, []pki.Purpose{pki.PurposeEdge}, leaf.NotBefore)
+}
+
+func encodeAs(b *Bundle, leaf func(leaf, service *x509.Certificate) error) ([]byte, error) {
+	if err := check(b, leaf); err != nil {
 		return nil, err
 	}
 	key, err := x509.MarshalPKCS8PrivateKey(b.Key)
@@ -120,12 +151,12 @@ func sortedNames(m map[pki.AnchorName]*x509.Certificate) []pki.AnchorName {
 
 // check is what Read accepts (X108-1, X108-3): the key belongs to the
 // leaf; the leaf chains to the bundle's service anchor, which is the
-// presented chain's second certificate, with serverAuth and exactly one
-// DNS SAN (any name: callers check it); every anchor is a known one and
+// presented chain's second certificate, and passes verify (serverLeaf, any
+// name: callers check it; or edgeLeaf); every anchor is a known one and
 // has exactly one list, signed by it with its subject as the issuer. It
 // checks neither the leaf's validity nor the lists' nextUpdate: the
 // holder does, with its own clock and its held lists.
-func check(b *Bundle) error {
+func check(b *Bundle, verify func(leaf, service *x509.Certificate) error) error {
 	if len(b.Chain) != 2 || b.Chain[0] == nil || b.Chain[1] == nil {
 		return fmt.Errorf("%w: the chain must be the leaf and the service anchor", ErrRefused)
 	}
@@ -137,12 +168,7 @@ func check(b *Bundle) error {
 	if !bytes.Equal(b.Chain[1].Raw, service.Raw) {
 		return fmt.Errorf("%w: the presented chain does not end in the bundle's service anchor", ErrRefused)
 	}
-	if len(leaf.DNSNames) != 1 {
-		return fmt.Errorf("%w: the leaf must have exactly one DNS name", ErrRefused)
-	}
-	// The chain is checked at the leaf's NotBefore, so its structure is
-	// checked and its validity left to the holder.
-	if _, err := pki.VerifyServerChain(b.Chain[:1], service, leaf.DNSNames[0], leaf.NotBefore); err != nil {
+	if err := verify(leaf, service); err != nil {
 		return fmt.Errorf("%w: the leaf: %w", ErrRefused, err)
 	}
 	pub, ok := b.Key.Public().(*ecdsa.PublicKey)
@@ -183,7 +209,15 @@ func Read(dir string) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	bad := func(what string) error { return fmt.Errorf("%w: %s: %s", ErrRefused, path, what) }
+	b, err := decode(raw, serverLeaf)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return b, nil
+}
+
+func decode(raw []byte, leaf func(leaf, service *x509.Certificate) error) (*Bundle, error) {
+	bad := func(what string) error { return fmt.Errorf("%w: %s", ErrRefused, what) }
 	var blocks []*pem.Block
 	rest := raw
 	for {
@@ -240,8 +274,8 @@ func Read(dir string) (*Bundle, error) {
 		b.Anchors[name] = c
 		b.Lists[name] = lb.Bytes
 	}
-	if err := check(b); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	if err := check(b, leaf); err != nil {
+		return nil, err
 	}
 	return b, nil
 }

@@ -65,6 +65,15 @@ func PublishWithFloor(dir, name string, content []byte, reserved uint64, generat
 	return PublishWithFloorState(dir, name, content, reserved, reserved != 0, generation, reserve)
 }
 
+// maxContent is the reader's limit for the file: internal/gate's MaxEgressFile, or
+// maxBundle.
+func maxContent(name string) int {
+	if name == BundleFile {
+		return maxBundle
+	}
+	return 128 << 10
+}
+
 // PublishWithFloorState is PublishWithFloor where published says whether a
 // publication ever completed on dir. A missing counter is refused only
 // then (a wiped volume); with a reservation but no completed publication
@@ -73,7 +82,7 @@ func PublishWithFloor(dir, name string, content []byte, reserved uint64, generat
 // above the reservation. Any leftover of an interrupted write is still
 // refused for operator recovery.
 func PublishWithFloorState(dir, name string, content []byte, reserved uint64, published bool, generation int64, reserve func(uint64) error) (uint64, error) {
-	if (name != BundleFile && name != "egress.json") || len(content) == 0 || len(content) > maxBundle || reserve == nil {
+	if (name != BundleFile && name != "egress.json") || len(content) == 0 || len(content) > maxContent(name) || reserve == nil {
 		return 0, ErrRefused
 	}
 	d, err := privatefile.Open(dir)

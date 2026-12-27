@@ -38,27 +38,43 @@ type Identity struct {
 //   - is not on crl, which must be anchor's and valid at now: without a
 //     valid list there is no connection.
 func VerifyClient(peer []*x509.Certificate, anchor *x509.Certificate, purposes []Purpose, crl *CRL, now time.Time) (Identity, error) {
-	if err := oneAnchor(purposes); err != nil {
-		return Identity{}, err
-	}
-	leaf, err := verifyChain(peer, anchor, x509.ExtKeyUsageClientAuth, "", now)
+	leaf, id, err := verifyClientChain(peer, anchor, purposes, now)
 	if err != nil {
 		return Identity{}, err
-	}
-	if len(leaf.URIs) != 1 || len(leaf.DNSNames) != 0 || len(leaf.IPAddresses) != 0 || len(leaf.EmailAddresses) != 0 {
-		return Identity{}, fmt.Errorf("%w: a client certificate needs exactly one URI SAN and no other", ErrPeer)
-	}
-	purpose, id, err := parseClientURI(leaf.URIs[0])
-	if err != nil {
-		return Identity{}, fmt.Errorf("%w: %w", ErrPeer, err)
-	}
-	if !slices.Contains(purposes, purpose) {
-		return Identity{}, fmt.Errorf("%w: the purpose %s is not accepted here", ErrPeer, purpose)
 	}
 	if err := crl.checkCurrent(anchor, leaf.SerialNumber, now); err != nil {
 		return Identity{}, err
 	}
-	return Identity{Purpose: purpose, ServerID: id}, nil
+	return id, nil
+}
+
+// CheckClientChain is VerifyClient without the revocation check, for the holder of
+// a client certificate that checks what it is about to store. A listener uses
+// VerifyClient.
+func CheckClientChain(peer []*x509.Certificate, anchor *x509.Certificate, purposes []Purpose, now time.Time) error {
+	_, _, err := verifyClientChain(peer, anchor, purposes, now)
+	return err
+}
+
+func verifyClientChain(peer []*x509.Certificate, anchor *x509.Certificate, purposes []Purpose, now time.Time) (*x509.Certificate, Identity, error) {
+	if err := oneAnchor(purposes); err != nil {
+		return nil, Identity{}, err
+	}
+	leaf, err := verifyChain(peer, anchor, x509.ExtKeyUsageClientAuth, "", now)
+	if err != nil {
+		return nil, Identity{}, err
+	}
+	if len(leaf.URIs) != 1 || len(leaf.DNSNames) != 0 || len(leaf.IPAddresses) != 0 || len(leaf.EmailAddresses) != 0 {
+		return nil, Identity{}, fmt.Errorf("%w: a client certificate needs exactly one URI SAN and no other", ErrPeer)
+	}
+	purpose, id, err := parseClientURI(leaf.URIs[0])
+	if err != nil {
+		return nil, Identity{}, fmt.Errorf("%w: %w", ErrPeer, err)
+	}
+	if !slices.Contains(purposes, purpose) {
+		return nil, Identity{}, fmt.Errorf("%w: the purpose %s is not accepted here", ErrPeer, purpose)
+	}
+	return leaf, Identity{Purpose: purpose, ServerID: id}, nil
 }
 
 // ClientServerID is the server id that a client certificate names. It verifies

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -174,6 +175,59 @@ func TestBundleRefusesMismatch(t *testing.T) {
 	replace(t, dir, swapped)
 	if _, err := Read(dir); !errors.Is(err, ErrRefused) || strings.Contains(err.Error(), "MII") {
 		t.Errorf("reordered blocks: %v", err)
+	}
+}
+
+// The edge gate's certificate for the filter: only the service anchor's certificate of
+// purpose edge, with its key, and no error has a part of the content.
+func TestClientBundle(t *testing.T) {
+	keys := pkitest.NewKeys(t, testNow)
+	service := keys.Anchor(pki.AnchorService)
+	bundle := func(purpose pki.Purpose) *Bundle {
+		leaf, err := pki.ClientLeaf(purpose, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := controlBundle(t, keys)
+		cert, err := pki.Issue(service, leaf, b.Key.Public(), testNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Chain[0] = cert
+		return b
+	}
+	good := bundle(pki.PurposeEdge)
+	raw, err := EncodeClient(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeClient(raw)
+	if err != nil || !got.Leaf().Equal(good.Leaf()) || !good.Key.(*ecdsa.PrivateKey).Equal(got.Key) {
+		t.Fatalf("DecodeClient: %v", err)
+	}
+	if _, err := Write(t.TempDir(), good); !errors.Is(err, ErrRefused) {
+		t.Errorf("a gate takes a client certificate: %v", err)
+	}
+	other := bundle(pki.PurposeEdge)
+	other.Key = bundle(pki.PurposeEdge).Key
+	for name, b := range map[string]*Bundle{
+		"a server certificate": controlBundle(t, keys), "purpose filter": bundle(pki.PurposeFilter), "another key": other,
+	} {
+		if _, err := EncodeClient(b); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s: %v, want ErrRefused", name, err)
+		}
+	}
+	server, err := encode(controlBundle(t, keys))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string][]byte{
+		"a server certificate": server, "cut off": raw[:len(raw)-40], "nothing": nil,
+		"too long": append(slices.Clone(raw), make([]byte, maxBundle)...),
+	} {
+		if _, err := DecodeClient(content); !errors.Is(err, ErrRefused) || strings.Contains(err.Error(), "MI") {
+			t.Errorf("%s: %v, want ErrRefused without the content", name, err)
+		}
 	}
 }
 

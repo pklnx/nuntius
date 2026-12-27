@@ -199,3 +199,22 @@ func TestReadCounter(t *testing.T) {
 		}
 	}
 }
+
+// egress.json has the reader's limit (internal/gate, MaxEgressFile), which the part for
+// the filter needs; a bundle keeps its own.
+func TestPublishedSizes(t *testing.T) {
+	reserve := func(uint64) error { return nil }
+	for _, c := range []struct {
+		name string
+		size int
+		ok   bool
+	}{
+		{"egress.json", 128 << 10, true}, {"egress.json", 128<<10 + 1, false},
+		{BundleFile, maxBundle, true}, {BundleFile, maxBundle + 1, false},
+	} {
+		_, err := PublishWithFloor(agentDir(t), c.name, make([]byte, c.size), 0, 1, reserve)
+		if (err == nil) != c.ok {
+			t.Errorf("%s with %d bytes: %v", c.name, c.size, err)
+		}
+	}
+}
