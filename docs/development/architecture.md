@@ -249,9 +249,9 @@ their source and the milestone test that proves them.
 - **R-AUTH-SOCKET** (review 2, B4; review 3, N13): the edge's auth
   sockets are unix sockets of `nuntius-edge` on volumes of their own (never the
   mail volume), `mode = 0660`; never an `inet_listener`. The HTTP auth socket
-  (group 2526) is shared **only** with edge Dovecot, the SASL socket (group 2525,
-  beside the maps) **only** with Postfix, and it knows no other protocol than
-  `smtp` (pklnx/nuntius#5): Postfix never reaches Dovecot's auth. The
+  (group 2526) is shared **only** with edge Dovecot, the SASL and the policy socket
+  (group 2525, beside the maps) **only** with Postfix, and the SASL socket knows no other
+  protocol than `smtp` (pklnx/nuntius#5): Postfix never reaches Dovecot's auth. The
   client-asserted fields, `rip` for bans included, are then as trustworthy as
   those two containers. **Test (0.2.0):** no other
   container can connect (measured as enforceable, review 3, probe 1).
@@ -636,6 +636,10 @@ the settings.
   name is still current at each recipient, before the text and at the end of the text; if
   not, the answer is `421` ([edge service](edge-service.md#smtp-logins)). It works as
   soon as the edge has the new data, as for IMAP.
+- **A mailbox can send to 200 recipients in an hour and 1,000 in a day**, the whole edge to
+  2,000 in an hour (pklnx/nuntius#136). `nuntius-edge` counts them before the text of each mail;
+  above a limit the mail gets `450` ([edge service](edge-service.md#sending-limits)). One
+  mailbox gets at most half of the edge's hour.
 - **Sessions per user.** Dovecot's limit counts a session only after it has let it in:
   of 60 logins at the same moment 29 passed a limit of 20 (measured).
   `nuntius-edge` therefore gives each user 20 places for IMAP and 5 for POP3, before
@@ -2123,6 +2127,10 @@ what it is stands behind the links and in the budget above. For a larger server 
 | `nuntius-edge`: login requests at once | 32 | `maxAuthRequests`, same file | `503`, a temporary error for the login |
 | `nuntius-edge`: SMTP login connections | 64 | `maxSASLConnections`, `internal/edge/sasl.go` | Further ones wait. Postfix needs at most 30, one for each connection on 465 and 587 |
 | `nuntius-edge`: SMTP password checks | 4 | `maxSASLVerify`, same file | A further one waits up to 4 s, then the login fails for now. They are part of the 10 password places above |
+| `nuntius-edge`: policy connections | 64 | `maxPolicyConnections`, `internal/edge/policy.go` | Further ones wait. Postfix needs at most 30, as for logins |
+| Recipients of one mailbox in an hour | 200 | `mailbox_hour`, `internal/store/migrations/00010_sending.sql`; `sending-limit set`, `mailbox set` | `450`, or `550` for one mail with more. The mail program keeps the mail ([edge service](edge-service.md#sending-limits)). Never more than half of the edge's limit |
+| Recipients of one mailbox in a day | 1000 | `mailbox_day`, as above | As above |
+| Recipients of one edge in an hour | 2000 | `edge_hour`, same file; `sending-limit set` | `450` for every mailbox of this edge |
 | Logins of one user in 30 s: IMAP | 20 | `imapPlaces`, `internal/edge/places.go` | The login fails for now. A place comes back after 30 s ([edge service](edge-service.md)) |
 | Logins of one user in 30 s: POP3 | 5 | `pop3Places`, same file | As for IMAP |
 | `nuntius-edge`: map connections | 128 | `maxMapConnections`, `internal/edge/socketmap.go` | Further ones wait |
@@ -2131,10 +2139,13 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Edge Dovecot: deliveries | 12 | `lmtp`, same file | No greeting for a further one. The agent and the health check need a place each, so Postfix stays at 8 (below) |
 | Port 25: connections | 40 | `smtp`, `deploy/edge/postfix/master.cf` | Further ones wait without a greeting. Connections that start then have much shorter time limits (section 3, "Receiving mail") |
 | Port 25: connections of one client | 10 | `smtpd_client_connection_count_limit`, `docker-compose.yml` | `421`, the other server tries again. For IPv6 a client is a /64 |
+| Port 25: new connections of one client in a minute | 60 | `smtpd_client_connection_rate_limit`, `deploy/edge/postfix/master.cf` | `421`, the other server tries again |
 | Port 25: slowest sender | 5000 | `smtpd_min_data_rate` in bytes per second, `deploy/edge/postfix/master.cf` | `421` after 300 s in arrears; the other server tries again |
 | Postfix: deliveries to edge Dovecot | 8 | `lmtp`, same file; `lmtp_destination_concurrency_limit`, `docker-compose.yml` | Mail waits in the queue. The two must be the same (`TestReceivingNumbers`) |
 | Port 465: connections | 15 | `submissions`, `deploy/edge/postfix/master.cf` | Further ones wait without a greeting. One client gets 10, as on port 25 |
 | Port 587: connections | 15 | `submission`, same file | As for 465 |
+| Port 465: new connections of one client in a minute | 60 | `smtpd_client_connection_rate_limit`, same file | `421` |
+| Port 587: new connections of one client in a minute | 60 | As above | As for 465, counted separately |
 | Port 465: logins of one client in a minute | 30 | `smtpd_client_auth_rate_limit`, same file | `450`, a temporary error for the login |
 | Port 587: logins of one client in a minute | 30 | As above | As for 465, counted separately |
 | Free disk that new mail needs | 8589934592 | `queue_minfree` in bytes, `docker-compose.yml` | 8 GiB. Below it new mail is put off (`452`) |

@@ -79,13 +79,15 @@ func TestReceivingSettings(t *testing.T) {
 	submissions := regexp.MustCompile(`(?m)^submissions +inet .*\n(?:  -o .*\n)+`).FindString(master)
 	submission := regexp.MustCompile(`(?m)^submission +inet .*\n(?:  -o .*\n)+`).FindString(master)
 	const session = "check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session"
+	const limits = "check_policy_service,unix:/run/nuntius-edge-maps/policy.sock"
 	for _, c := range []struct{ in, text, line string }{
 		// The last two words at DATA are the second lock behind the refusal at RCPT,
-		// which TestSubmission shows. TestSessions shows what session does.
+		// which TestSubmission shows. TestSessions shows what session does, and
+		// TestSending what limits does.
 		{"submissions inet", submissions, "  -o smtpd_sender_restrictions=" + session + ",reject_sender_login_mismatch"},
 		{"submission inet", submission, "  -o smtpd_sender_restrictions=" + session + ",reject_sender_login_mismatch"},
-		{"submissions inet", submissions, "  -o smtpd_data_restrictions=" + session + ",permit_sasl_authenticated,reject"},
-		{"submission inet", submission, "  -o smtpd_data_restrictions=" + session + ",permit_sasl_authenticated,reject"},
+		{"submissions inet", submissions, "  -o smtpd_data_restrictions=" + session + "," + limits + ",permit_sasl_authenticated,reject"},
+		{"submission inet", submission, "  -o smtpd_data_restrictions=" + session + "," + limits + ",permit_sasl_authenticated,reject"},
 		{"submissions inet", submissions, "  -o smtpd_end_of_data_restrictions=" + session},
 		{"submission inet", submission, "  -o smtpd_end_of_data_restrictions=" + session},
 		// The smtpd_tls_mandatory_* settings below count only with these.
@@ -94,6 +96,10 @@ func TestReceivingSettings(t *testing.T) {
 		// No reload, because a new smtpd for each connection reads all files.
 		{"edge-postfix", postfix, `      NUNTIUS_RELOAD_COMMAND: "true"`},
 		{"smtp inet", smtp, "  -o max_use=1"},
+		// TestReceiving runs without this line.
+		{"smtp inet", smtp, connectionRate},
+		{"submissions inet", submissions, connectionRate},
+		{"submission inet", submission, connectionRate},
 		// Works only together with smtpd_per_request_deadline below.
 		{"smtp inet", smtp, "  -o smtpd_min_data_rate=5000"},
 		// An idle connection would hold one of edge Dovecot's places.

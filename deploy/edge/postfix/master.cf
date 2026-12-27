@@ -22,6 +22,10 @@
 # refusing its mail for good (554). It also reads the configuration and the
 # certificate again, so Postfix needs no reload (docker-compose.yml).
 #
+# smtpd_client_connection_rate_limit: 60 new connections in a minute from one
+# client. It slows down one address that connects again and again. Another mail
+# server that needs more gets 421 and tries again.
+#
 # No DSN: a stranger could otherwise order delivery reports to any address.
 # No ETRN: nobody outside needs to start a delivery.
 #
@@ -29,13 +33,15 @@
 smtp       inet        n       -       n      -      40      smtpd
   -o max_use=1
   -o smtpd_min_data_rate=5000
+  -o smtpd_client_connection_rate_limit=60
   -o smtpd_discard_ehlo_keywords=dsn,etrn
 
 # Ports 465 and 587, for the mail programs of our users: nothing without TLS and
 # a login. nuntius-edge checks the password (main.cf, smtpd_sasl_path), and the
 # sender must be an address of the mailbox (smtpd_sender_login_maps). Mail to
 # another server is put off at RCPT (default_transport), so a mail program keeps
-# it. 30 logins a minute from one client; more get 450.
+# it. 30 logins a minute from one client; more get 450. 60 connections a minute;
+# more get 421.
 # smtpd_min_data_rate stays at Postfix's 500 here: a mail program can have a slow
 # uplink, and without a login nobody gets as far as sending a mail:
 # smtpd_relay_restrictions refuses every recipient that Postfix asks it about.
@@ -51,6 +57,11 @@ smtp       inet        n       -       n      -      40      smtpd
 # own address for good (553). Not with proxy: because proxymap serves only
 # tables that main.cf names.
 #
+# policy.sock: nuntius-edge counts the recipients of each mail before its text,
+# for the mailbox and for the whole edge. Above a limit the mail gets 450, and 550
+# if it alone has more recipients than the mailbox may ever send to at once.
+# Without an answer it is 451.
+#
 # smtpd_tls_security_level: 465 has TLS from the first byte anyway; with encrypt
 # the settings smtpd_tls_mandatory_* count for it as they do for 587.
 #
@@ -63,10 +74,11 @@ submissions inet       n       -       n      -      15      smtpd
   -o smtpd_tls_wrappermode=yes
   -o smtpd_tls_security_level=encrypt
   -o smtpd_sasl_auth_enable=yes
+  -o smtpd_client_connection_rate_limit=60
   -o smtpd_client_auth_rate_limit=30
   -o smtpd_sender_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,reject_sender_login_mismatch
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
-  -o smtpd_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,permit_sasl_authenticated,reject
+  -o smtpd_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,permit_sasl_authenticated,reject
   -o smtpd_end_of_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session
 submission inet        n       -       n      -      15      smtpd
   -o syslog_name=postfix/submission
@@ -74,10 +86,11 @@ submission inet        n       -       n      -      15      smtpd
   -o smtpd_discard_ehlo_keywords=dsn,etrn
   -o smtpd_tls_security_level=encrypt
   -o smtpd_sasl_auth_enable=yes
+  -o smtpd_client_connection_rate_limit=60
   -o smtpd_client_auth_rate_limit=30
   -o smtpd_sender_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,reject_sender_login_mismatch
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
-  -o smtpd_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,permit_sasl_authenticated,reject
+  -o smtpd_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,permit_sasl_authenticated,reject
   -o smtpd_end_of_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session
 
 # The only way out: LMTP to edge Dovecot. At most 8 at once, because edge
