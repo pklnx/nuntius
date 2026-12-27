@@ -1028,8 +1028,8 @@ responder: closed without a challenge and after its deadline, the CA's
 handshake answered and every other one refused (test 23,
 [`scripts/compose-acme-test.sh`](../../scripts/compose-acme-test.sh)); and the ways
 out of control, the edge and the filter: who is on them, that nobody else reaches the host, that nothing is asked
-before an operator switches ACME on, that both firewall files name the template's
-bridges, and that at the end of the run the resolvers of the edge and the filter have asked nobody (test 26,
+before an operator switches ACME on, that the three firewall files name the template's
+bridges and addresses, and that at the end of the run the resolvers of the edge and the filter have asked nobody (test 26,
 [`scripts/compose-egress-test.sh`](../../scripts/compose-egress-test.sh)). At its end it stops the
 running `edge-postfix`, which must exit 0 and not be OOM-killed (test
 14b); the other services keep running for test 7. It runs every test and
@@ -1119,8 +1119,8 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   (`scripts/acme-test.sh`, pklnx/nuntius#98: the verified Nuntius image against
   Pebble on an internal network, with a recording of every host and name it
   contacts; [public TLS](public-tls.md#the-acme-worker)), the resolvers of the edge and the
-  filter (`scripts/resolver-test.sh`, pklnx/nuntius#158) and the firewall files for
-  control's way out and for the edge (`scripts/egress-firewall-test.sh`, pklnx/nuntius#102,
+  filter (`scripts/resolver-test.sh`, pklnx/nuntius#158) and the firewall files of
+  control, the edge and the filter (`scripts/egress-firewall-test.sh`, pklnx/nuntius#102, pklnx/nuntius#158,
   in a network namespace of its own; [public TLS](public-tls.md#the-way-out),
   [mail](../operations/mail.md#load-the-firewall-file)). Then
   `scripts/compose-test.sh` (tests 6 and 8–14), `./nuntius migrate` and `./nuntius

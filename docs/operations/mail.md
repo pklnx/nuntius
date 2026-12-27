@@ -64,10 +64,11 @@ stores can be late too. If its server is just off, they hardly notice.
 `deploy/edge/egress.nft` is a set of firewall rules for a server with the role edge. It
 does two things that Docker cannot do:
 
-- **The containers that face the Internet may only answer.** Somebody who takes over
-  Postfix, edge Dovecot or the ACME responder cannot open a connection from there: not to
-  this host, not to your local network, not to the metadata service of a cloud provider,
-  which can hold credentials, and not to the Internet.
+- **Only two containers get out, each on one port:** Postfix to port 25 of other mail
+  servers, and the resolver `edge-unbound` to port 53 of name servers. Edge Dovecot and the
+  ACME responder may only answer. So somebody who takes over one of these containers does not
+  reach this host, your local network or the metadata service of a cloud provider, which can
+  hold credentials.
 - **One address gets only a part of the connections:** 250 on port 993, 60 on 995 and 12 on
   each of 25, 465 and 587. For IPv6 one /64 counts as one address. A further connection is
   refused at once. 250 is enough for an office of 50 people behind one address, with 4
@@ -78,13 +79,101 @@ It is recommended, not required, and Nuntius cannot check whether it is loaded.
 can keep everybody else from reading mail, as long as it goes on, and a taken-over
 container reaches everything above.
 
-You need `nft` (package `nftables`), also when Docker itself uses iptables. If the server
-also has the role control, load [its file](tls.md#limit-controls-way-out) too: they are
-two files, and each works alone.
+You need `nft` (package `nftables`), also when Docker itself uses iptables. Control and the
+filter have files of their own, and each works alone. With the role control load
+[control's file](tls.md#limit-controls-way-out) too, with the role filter
+[the filter's](#the-firewall-file-of-the-filter).
 
-**If Nuntius already ran here before the update that brought this file**, run
-`docker compose down` before the next `docker compose up -d --no-build`. An `up` alone
-removes the old network, fails, and leaves mail down; `down` and `up` repair that too.
+**Does your provider block port 25 or 53?** Many block port 25 on the way out, and open it
+only when you ask. Then no mail to other servers gets out, which Nuntius sends from 0.3.0 on.
+Some allow port 53 only to their own name server. Then Nuntius cannot look up other servers,
+because it asks their name servers itself, and there is no setting for another way. The
+[check](#check-the-firewall-file) below shows both. No file on this server can change it: ask
+your provider before you move your mail here.
+
+- **New installation:** do [the check of the networks](#check-the-networks-first), then
+  [set the source check](#set-the-source-check) and [install the file](#install-the-firewall-file).
+- **The server runs 0.2.0:** [update it](#update-from-020).
+
+### Check the networks first
+
+Before the first start of a new installation, and before the update of a server **with the role
+filter** from 0.2.0, which brings network 10. An update without the role filter needs no
+check.
+
+Docker says nothing if one of these networks is already in use on this server, for example
+by a VPN. It takes the addresses over, and the server can lose that network, **perhaps with
+your own access to it**. In the folder with your `.env`:
+
+```sh
+new="1 2 3 4 5 6 7 8 9 10"     # for the update from 0.2.0: new="10"
+net4=$(sed -n 's/^NUNTIUS_SUBNET4=//p' .env); net6=$(sed -n 's/^NUNTIUS_SUBNET6=//p' .env)
+ip route show default; ip -6 route show default
+for n in $new; do
+  ip route get "${net4:-172.29}.$n.53"
+  ip -6 route get "${net6:-fd7c:3b9e:5a21}:$n::53"
+done
+ip -br link show type bridge
+```
+
+- **Each address must go the way of your default route:** the same `via` and the same `dev`
+  as in the first lines. Some servers have no `via` there; then only `dev` counts. For IPv6
+  `Network is unreachable` is good too: this server has no IPv6.
+
+  **Anything else: stop here, and do not run `docker compose up`.** The network belongs to
+  something on this server. In a new installation choose another `NUNTIUS_SUBNET4` or
+  `NUNTIUS_SUBNET6` in `.env` and check again. A server that has joined must keep its
+  `NUNTIUS_SUBNET4` ([agent](agent.md)): there, free the network first.
+- **The last command must not show the name of a new bridge:** `nuntius-edge`,
+  `nuntius-egress` and `nuntius-filter` for a new installation, only `nuntius-filter` for the
+  update.
+
+  **If it does: stop here too.** Another installation on this server has that name, and
+  `docker compose up` would end with `networks have same bridge name`. Give this one a name of
+  its own in its `.env`, at most 15 characters: `NUNTIUS_EDGE_BRIDGE`, `NUNTIUS_EGRESS_BRIDGE`
+  or `NUNTIUS_FILTER_BRIDGE`. An `.env` from 0.2.0 has no line `NUNTIUS_FILTER_BRIDGE`; add
+  it, for example `NUNTIUS_FILTER_BRIDGE=nuntius-filter2`.
+
+### Set the source check
+
+The firewall file sees only the network that faces the Internet. Edge Dovecot is also on a
+private one. If the kernel does not check where packets come from (`rp_filter` 0, for example on
+Debian 12), somebody who takes over Dovecot can reach UDP services of this host through it, such
+as a name server.
+
+```sh
+sudo sysctl net.ipv4.conf.default.rp_filter
+```
+
+`1` or `2` is good, change nothing. With `0`, before Docker creates the networks:
+
+```sh
+echo 'net.ipv4.conf.default.rp_filter=2' | sudo tee /etc/sysctl.d/90-nuntius.conf
+sudo sysctl -p /etc/sysctl.d/90-nuntius.conf
+```
+
+It stays after a restart of the server, but holds only for networks that are made later.
+**On a server where Nuntius already runs**, look at the private networks that exist:
+
+```sh
+for n in $(docker network ls -q --filter label=com.docker.compose.project=nuntius); do
+  [ ! -e /proc/sys/net/ipv4/conf/br-$n ] || sudo sysctl net.ipv4.conf.br-$n.rp_filter
+done
+```
+
+It must print a line for each private network, with `1` or `2`. No line at all: your project has another name than
+`nuntius` (`docker compose ls`). For lines with `0`, run this. It changes only these networks, so
+your own access and the connections of mail programs go on, and nothing has to restart:
+
+```sh
+for n in $(docker network ls -q --filter label=com.docker.compose.project=nuntius); do
+  [ ! -e /proc/sys/net/ipv4/conf/br-$n ] || sudo sysctl -w net.ipv4.conf.br-$n.rp_filter=2
+done
+```
+
+Do not set `net.ipv4.conf.all.rp_filter`: it changes every network of the server.
+
+### Install the firewall file
 
 1. Copy the file, because an upgrade replaces the one in `deploy/`:
 
@@ -92,9 +181,19 @@ removes the old network, fails, and leaves mail down; `down` and `up` repair tha
    sudo install -m 0644 deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft
    ```
 
-2. If you have changed `NUNTIUS_EDGE_BRIDGE` in your `.env`, change `edge_bridge` in the
-   copy too. With another name the file does **nothing**.
-3. Load it at every start of the host, before Docker. Write
+2. Compare the `define` lines of the copy with your `.env`:
+
+   ```sh
+   grep '^define' /etc/nuntius-edge-firewall.nft
+   grep -E '^NUNTIUS_(EDGE_BRIDGE|SUBNET4|SUBNET6)=' .env
+   ```
+
+   If you have changed one of the three in `.env`, change it in the copy too. With another name
+   of the bridge the file does **nothing**; with other addresses **no mail to other servers and
+   no question to a name server gets out**. Leave the two `_mac` lines as they are.
+3. If your local network has public addresses, add them to `blocked4` or `blocked6` in the
+   copy. The private ranges are in it already.
+4. Load it at every start of the host, before Docker. Write
    `/etc/systemd/system/nuntius-edge-firewall.service`:
 
    ```ini
@@ -123,14 +222,74 @@ removes the old network, fails, and leaves mail down; `down` and `up` repair tha
 
    The status must say "active". If the unit fails, **Docker starts all the same and nothing
    is limited**. So look at it after every edit.
+5. With the role filter, install [the filter's file](#the-firewall-file-of-the-filter) too.
+6. When the containers run, [check it](#check-the-firewall-file).
 
 The containers can go on running, and no mail program loses its connection. Connections
 from before are not counted, so an address can have that many more until they end. The
 same is true each time you load the file again.
 
-**Check that it works**, now and after every change of `.env` or of the file, with the
-containers running. Apply a change of `.env` first: `docker compose down`, then
-`docker compose up -d --no-build`.
+### Update from 0.2.0
+
+The file of 0.2.0 lets nothing out. With it the server goes on receiving mail, but could
+not send any to other servers. With 0.3.0 the filter gets a way out too, and only its own
+file limits it. So put both files in place **before** `docker compose up`:
+
+1. **With the role filter:** [check network 10 and the name of its bridge](#check-the-networks-first).
+2. **Before you unpack the new release**, look for your own changes in the old copy:
+
+   ```sh
+   diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft
+   ```
+
+   No output: there are none. Otherwise write them down. `No such file`: you never loaded
+   it, so in step 4 [install it](#install-the-firewall-file) as on a new server.
+
+   Already unpacked? Then the output also shows everything that is new. Take the old file out
+   of the bundle of 0.2.0 and compare with that one:
+
+   ```sh
+   tar -xzOf ../nuntius-0.2.0.tar.gz nuntius/deploy/edge/egress.nft |
+     diff - /etc/nuntius-edge-firewall.nft
+   ```
+3. Make your backup, unpack the new release and run `docker compose pull`, as its `README.txt`
+   says.
+4. Copy the new file over the old one and put your own changes in again:
+
+   ```sh
+   sudo install -m 0644 deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft
+   grep '^define' /etc/nuntius-edge-firewall.nft
+   grep -E '^NUNTIUS_(EDGE_BRIDGE|SUBNET4|SUBNET6)=' .env
+   ```
+
+   The addresses in the `define` lines are new. If you have changed `NUNTIUS_SUBNET4` or
+   `NUNTIUS_SUBNET6` in `.env`, change them here too.
+5. Test the file and load it. The first command must print nothing:
+
+   ```sh
+   sudo nft -c -f /etc/nuntius-edge-firewall.nft
+   sudo systemctl restart nuntius-edge-firewall
+   systemctl status nuntius-edge-firewall
+   ```
+
+   No mail program loses its connection.
+6. [Set the source check](#set-the-source-check), and with the role filter install
+   [the filter's file](#the-firewall-file-of-the-filter).
+7. `./nuntius migrate`, then `docker compose up -d --no-build`. **No `docker compose down`:** the
+   networks of 0.2.0 stay as they are.
+8. [Check both files](#check-the-firewall-file).
+
+**Back to 0.2.0:** you can keep the new files. The edge's lets nothing out there, as the old one.
+
+**From a version before 0.2.0** run `docker compose down` before step 7. An `up` alone removes
+the old network, fails, and leaves mail down; `down` and `up` repair that too.
+
+### Check the firewall file
+
+Now, and after every change of `.env` or of the file, with the containers running. Apply a
+change of `.env` first: `docker compose down`, then `docker compose up -d --no-build`.
+
+**1. Is the rest closed?**
 
 ```sh
 sudo systemctl restart nuntius-edge-firewall
@@ -144,7 +303,34 @@ and no other message, and the last one shows more than 0 packets. Take anything 
 **not protected**, also "Connection refused". Most likely the name of the bridge in the
 file is not the one in `.env`.
 
-Afterwards this shows how many connections were refused, and who has connections now:
+**2. Do names work?** With the name of any other domain:
+
+```sh
+docker compose exec edge-postfix getent ahostsv4 example.org
+```
+
+It must print addresses. If it prints nothing, look at these in turn:
+
+- the old file is still loaded, or its addresses are not those of `.env`:
+  `sudo nft list chain inet nuntius_edge out` shows what is loaded, and more than 0 packets
+  behind `dport 53` if the addresses fit;
+- the clock of the server is wrong (`timedatectl`): then no signature of a domain is valid;
+- your provider blocks port 53.
+
+**3. Is port 25 open?** Put the name of a mail server of another provider in the place of
+`MAILSERVER`, for example the one of an address that you have elsewhere:
+
+```sh
+docker compose exec edge-postfix timeout 10 bash -c '</dev/tcp/MAILSERVER/25'; echo "result $?"
+```
+
+`result 0` is good. `result 124` after 10 seconds, when the second check was good: your
+provider blocks port 25, or the other server does not answer. Try one more server, then ask
+your provider.
+
+### Later
+
+This shows how many connections were refused, and who has connections now:
 
 ```sh
 sudo nft list table inet nuntius_edge
@@ -155,19 +341,19 @@ sudo nft list table inet nuntius_edge
   comments in the file say how many connections the services take in all.
 - **Never use `nft flush ruleset`** while Docker runs, and after you start, restart or reload
   the service `nftables` run `sudo systemctl restart nuntius-edge-firewall docker`: see
-  [control's file](tls.md#limit-controls-way-out), which has the same rule. On a server with
-  both, name `nuntius-egress` in that command too.
-- **Two installations on one host** need two files. In the second one's `.env` choose
-  another `NUNTIUS_EDGE_BRIDGE`. Give its copy a file name of its own, in it the same name for
-  `edge_bridge` and another one for the table, everywhere `nuntius_edge` stands. Then write a
-  second unit with a name of its own and the new file name in `ExecStart` and `ExecReload`, and
-  use these names in the commands on this page. With the same table name, loading one file
-  removes the rules of the other.
-- **0.3.0 needs another file.** It sends mail to other servers, for which this one has to
-  open port 25 and the name server's port 53. With the old copy, outgoing mail would wait.
+  [control's file](tls.md#limit-controls-way-out), which has the same rule. If you have loaded
+  them, name `nuntius-egress` and `nuntius-filter-firewall` in that command too.
+- **Two installations on one host** need two files. The second one's `.env` has another
+  `NUNTIUS_EDGE_BRIDGE`, `NUNTIUS_SUBNET4` and `NUNTIUS_SUBNET6`. Give its copy a file name of its
+  own, in it the same values in the `define` lines and another name for the table, everywhere
+  `nuntius_edge` stands. Then write a second unit with a name of its own and the new file name in
+  `ExecStart` and `ExecReload`, and use these names in the commands on this page. With the same
+  table name, loading one file removes the rules of the other. The filter's file needs the same.
 
 What it does not cover:
 
+- **Any public address on the two open ports.** A taken-over Postfix can send mail to
+  anybody, and can put data into questions to name servers.
 - **Several addresses together.** Four can still fill port 993, fewer while many people are
   connected. Somebody with a large IPv6 network has many /64. Bans come with 0.3.0.
 - **Forged addresses.** Somebody who can send packets with the address of one of your
@@ -180,13 +366,61 @@ What it does not cover:
   sudo systemctl restart nuntius-edge-firewall
   ```
 
-  Then one address can take all connections again, but the containers still may only answer. Do
-  not delete the table: that would allow them everything. To switch the limit on again, run the
-  same with `s/^#//`. Very many forged addresses switch the limit off for new clients.
+  Then one address can take all connections again, but the way out stays closed as before. Do
+  not delete the table: that would open everything to the containers. To switch the limit on
+  again, run the same with `s/^#//`. Very many forged addresses switch the limit off for new clients.
 - A provider's load balancer or proxy that puts its own address in place of the
   client's: then everybody shares the numbers of one address. Raise them, or do not use it.
 - Rootless Docker and Docker Desktop: there the bridge is not in the host's network, and
   the file does nothing.
+
+## The firewall file of the filter
+
+For a server with the role filter. From 0.3.0 on its resolver `filter-unbound` asks the name
+servers of other domains, and so has a way out. `deploy/filter/egress.nft` limits it to port 53
+of public addresses. Without the file somebody who takes over the resolver also reaches this
+host, your local network and the metadata service of a cloud provider. The file already holds
+a rule for port 443 for the program that will fetch the virus signatures; until that comes,
+nobody can use it.
+
+Install it before the first `docker compose up` with 0.3.0:
+
+1. Copy it, and compare the `define` lines with your `.env`:
+
+   ```sh
+   sudo install -m 0644 deploy/filter/egress.nft /etc/nuntius-filter-firewall.nft
+   grep '^define' /etc/nuntius-filter-firewall.nft
+   grep -E '^NUNTIUS_(FILTER_BRIDGE|SUBNET4|SUBNET6)=' .env
+   ```
+
+   If you have changed one of the three in `.env`, change it in the copy too. With another name
+   of the bridge the file does **nothing**; with other addresses the filter cannot look up
+   names. An `.env` from 0.2.0 has no `NUNTIUS_FILTER_BRIDGE`; then the name is
+   `nuntius-filter`, as in the file. Your own public networks go into `blocked4` and `blocked6`,
+   as with the edge's file.
+2. Make its unit from the edge's:
+
+   ```sh
+   sed "s/nuntius-edge-firewall/nuntius-filter-firewall/; s/edge role/filter role/" \
+     /etc/systemd/system/nuntius-edge-firewall.service |
+     sudo tee /etc/systemd/system/nuntius-filter-firewall.service
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now nuntius-filter-firewall.service
+   systemctl status nuntius-filter-firewall.service
+   ```
+
+   On a server without the role edge write that file by hand, with the text from
+   [Install the firewall file](#install-the-firewall-file) and `nuntius-filter-firewall.nft` in
+   `ExecStart` and `ExecReload`. The status must say "active".
+3. When the containers run, check it. As with the edge's file, the third command must print
+   `result 124` after 3 seconds, and the last one more than 0 packets:
+
+   ```sh
+   sudo systemctl restart nuntius-filter-firewall
+   net=$(sed -n 's/^NUNTIUS_SUBNET4=//p' .env)
+   docker compose exec filter-unbound timeout 3 bash -c "</dev/tcp/${net:-172.29}.10.1/22"; echo "result $?"
+   sudo nft list table inet nuntius_filter | grep 'jump host'
+   ```
 
 ## Mail programs
 
@@ -213,8 +447,10 @@ What it does not cover:
    `ss -ltnp | grep -E ':(465|587|993|995) '`.
 2. **Get the certificate** ([certificate](tls.md)). Until the server has one, nobody can
    log in: 465, 993 and 995 close the connection, and 587 refuses STARTTLS.
-3. **[Load the firewall file](#load-the-firewall-file)** on the server. Without it one
-   address can take all connections on 993 and 995.
+3. **[Load the firewall file](#load-the-firewall-file)** on the server, and with the role filter
+   also [the filter's](#the-firewall-file-of-the-filter). Without the first one address can
+   take all connections on 993 and 995; without either, a taken-over container reaches your
+   local network.
 4. **Open the ports in the firewall** of your provider: 25, 465, 587, 993, 995, and
    443 if Nuntius gets the certificate from Let's Encrypt.
 

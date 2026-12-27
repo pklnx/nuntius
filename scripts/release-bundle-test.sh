@@ -145,6 +145,14 @@ grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/tls.md$'
 grep -q '^  install -m 600 \.env\.example \.env ' "$b/README.txt" && grep -q '^  chmod 600 \.env ' "$b/README.txt" && pass || fail "README" ".env is not made readable for its owner only"
 # An update that renames a network needs it.
 grep -q '^  docker compose down ' "$b/README.txt" && pass || fail "README" "no docker compose down before the update's up"
+# Before the update's up stand, in this order: the check of the new network, the
+# look for own changes, the new files, the pull, and both firewall files.
+upgrade=$(sed -n '/^Upgrade: /,$p' "$b/README.txt" | tr '\n' ' ')
+case $upgrade in
+*"network 10"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"docker compose up -d --no-build"*) pass ;;
+*) fail "README" "the upgrade does not name the network and both firewall files in order: $upgrade" ;;
+esac
+grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/mail.md#update-from-020$' "$b/README.txt" && pass || fail "README" "no link to the update of the firewall files"
 grep -q 'for trying out' "$b/README.txt" && fail "README" "99.0.0 is not 0.x" || pass
 # GitHub links a bare #N in release texts to an unrelated issue.
 grep -Eq '(^|[^&[:alnum:]_/])#[0-9]' "$b/README.txt" && fail "README" "has a bare issue number: $(grep -En '(^|[^&[:alnum:]_/])#[0-9]' "$b/README.txt")" || pass

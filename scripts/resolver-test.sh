@@ -15,9 +15,10 @@
 # Shown for each resolver:
 #   - who may not ask gets REFUSED, for the health zone too. On the edge that is
 #     everybody but Postfix, on the filter everybody. Up to here the resolver has
-#     sent nothing but these answers, and unbound-control dump_infra is empty;
-#     after a question both name the name server. So the empty answer in test 26
-#     (scripts/compose-egress-test.sh) means something;
+#     sent nothing but these answers, unbound-control dump_infra is empty and
+#     total.num.queries is 0; after a question all three show it. So the same
+#     two signs in test 26 (scripts/compose-egress-test.sh) mean something;
+#   - the list of who may ask, as Unbound has read it, is exactly this one;
 #   - a signed name has its address, a broken signature gives SERVFAIL;
 #   - private and metadata addresses are taken out of the answers, and a name
 #     server at such an address is not asked;
@@ -100,6 +101,15 @@ sent() {
 }
 # upstream: the servers that the resolver has turned to.
 upstream() { docker exec "$p-resolver" unbound-control dump_infra; }
+# asked: how many questions of somebody in its list the resolver has had.
+asked() { docker exec "$p-resolver" unbound-control stats_noreset | sed -n 's/^total\.num\.queries=//p'; }
+# may_ask <line>...: the whole list of who may ask, next to the resolver itself.
+may_ask() {
+	local got want
+	got=$(docker exec "$p-resolver" unbound-control get_option access-control | sort)
+	want=$(printf '%s\n' '127.0.0.0/8 allow' "$@" | sort)
+	[ "$got" = "$want" ] || fail "$run: may ask: [$(xargs <<<"$got")], want [$(xargs <<<"$want")]"
+}
 # answers <want> <asker> <name> [-6]
 answers() {
 	local want=$1 from=$2 out
@@ -172,6 +182,7 @@ refused() {
 		for name in "$good" front.example.net health.nuntius.invalid; do answers REFUSED "$from" "$name"; done
 	done
 	out=$(upstream) && [ -z "$out" ] || fail "$run: the resolver has asked before the first question: $out"
+	[ "$(asked)" = 0 ] || fail "$run: total.num.queries is '$(asked)' after refusals only"
 	record_stop
 	sent
 	grep -q '^OUT dns-answer ' <<<"$record" || fail "$run: the recording does not hold the refusals: $record"
@@ -181,6 +192,7 @@ refused() {
 resolves() {
 	answers 'NOERROR 203.0.113.10' 10 "$good"
 	grep -q "^$authority " <<<"$(upstream)" || fail "$run: dump_infra does not name the name server after a question: $(upstream)"
+	[ "$(asked)" -gt 0 ] || fail "$run: total.num.queries is '$(asked)' after a question"
 }
 # filtered: the addresses that must never be an answer.
 filtered() {
@@ -205,6 +217,7 @@ good=good.$issuer
 role edge-unbound edge-private
 prepare 'as shipped'
 start
+may_ask "${address%.*}.10/32 allow"
 refused 11
 resolves
 answers SERVFAIL 10 "forged.$issuer"
@@ -240,6 +253,7 @@ echo "PASS counter-proof: $run: the forged address comes, Dovecot gets answers, 
 role filter-unbound filter-private
 prepare 'as shipped'
 start
+may_ask
 refused 10 11
 record_stop
 echo "PASS $run: nobody gets an answer, and nobody is asked"

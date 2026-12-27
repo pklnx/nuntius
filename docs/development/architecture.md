@@ -271,8 +271,12 @@ their source and the milestone test that proves them.
   towards the outside: a taken-over login process could send the key out, reach the
   host, its local network and a cloud's metadata service, and send mail from the addresses
   that SPF names. `deploy/edge/egress.nft` closes all of this, if the operator
-  [loads it](../operations/mail.md#load-the-firewall-file): containers on this network then
-  only answer. The key can still leave over a connection that a client opened.
+  [loads it](../operations/mail.md#load-the-firewall-file): edge Dovecot then
+  only answers. The file leaves open port 25 of public addresses for Postfix and port 53 for
+  `edge-unbound`, by IP **and** MAC address: over IPv6 a program without capabilities can send
+  with the address of another container, but not change its MAC address (measured,
+  pklnx/nuntius#158). Dovecot gets no names either: `edge-unbound` refuses it, so the key cannot
+  leave inside questions. It can still leave over a connection that a client opened.
 - **R-TRUST-ANCHORS** (review 3, B6, measured on 2.4.5: a CA check
   admits every clientAuth or no-EKU certificate that CA issued; an
   intermediate under a shared root does not narrow it): one dedicated
@@ -1258,11 +1262,12 @@ internal hop"), as revised by the plan in Revision 4 to one gate per role.
   - at most one `<role>-egress` per role, **never shared between roles**. On
     the edge it is `edge-public`, which carries the published internet ports
     and, from 0.3.0, the questions of `edge-unbound` and outbound mail (#93);
-    `deploy/edge/egress.nft` lets its containers only answer. On the
+    `deploy/edge/egress.nft` leaves only these two open. On the
     filter and control it carries outbound
     internet (rspamd maps and DNSBL, freshclam, ACME) and the role's
     `unbound`. The filter's is `filter-egress` (network 10), so far only for
-    `filter-unbound` (pklnx/nuntius#158). Store and groupware have none. Control's is there since 0.2.0
+    `filter-unbound` (pklnx/nuntius#158); `deploy/filter/egress.nft` limits it to port 53,
+    and to port 443 for the later freshclam. Store and groupware have none. Control's is there since 0.2.0
     (`control-egress`: only `nuntius` and `control-unbound`, for the ACME issuer;
     [Public mail TLS](public-tls.md#the-way-out));
   - the inter-role network (`mesh`): gates only. On several servers each gate

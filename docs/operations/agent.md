@@ -75,6 +75,12 @@ if the address of the edge gate changes: put the old `NUNTIUS_SUBNET4` back.
 
 ### A store on another server
 
+**Before the second server joins, [load the firewall file of the edge](mail.md#load-the-firewall-file)**
+on every server with the role edge. Edge Dovecot holds the key that opens the stores. With one
+server nobody outside can use it; with a second one the stores listen in your private
+network. Without the file somebody who takes over edge Dovecot can send the key out and use it
+there.
+
 The template alone does not support this yet. It builds the addresses of the mesh
 and of control's gate from the server's own `NUNTIUS_SUBNET4`, so a separate store
 server needs a private network to the first server that the template does not set up,
