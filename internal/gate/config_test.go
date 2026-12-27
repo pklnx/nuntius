@@ -4,6 +4,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 func storeArgs(extra ...string) []string {
@@ -58,6 +60,10 @@ func TestParseFlags(t *testing.T) {
 		t.Fatalf("edge: %v %+v", err, c)
 	}
 
+	if c, err := ParseFlags(replace(storeArgs(), "--role", "filter")); err != nil || c.MaxConns != 128 {
+		t.Fatalf("filter: %v %+v", err, c)
+	}
+
 	refused := map[string][]string{
 		"0.0.0.0":          replace(storeArgs(), "--mesh", "0.0.0.0"),
 		"::":               replace(storeArgs(), "--private", "::"),
@@ -77,7 +83,7 @@ func TestParseFlags(t *testing.T) {
 		"a wildcard net":   replace(storeArgs(), "--mesh-net", "0.0.0.0/0"),
 		"a bad cap":        storeArgs("--max-conns", "0"),
 		"a huge cap":       storeArgs("--max-conns", "100000"),
-		"an unknown role":  replace(storeArgs(), "--role", "filter"),
+		"an unknown role":  replace(storeArgs(), "--role", "groupware"),
 		"edge with mesh": {"--role", "edge", "--mesh", "10.20.8.20", "--private", "10.20.2.20", "--control", "10.20.8.10",
 			"--mesh-net", "10.20.8.0/24", "--dir", "/d"},
 		"control with control": {"--role", "control", "--mesh", "10.20.8.10", "--private", "10.20.1.20",
@@ -116,6 +122,8 @@ func TestRoleTable(t *testing.T) {
 		RoleStore: {{"imap", 7143, "store-client", 143, false}, {"pop3", 7110, "store-client", 110, false},
 			{"lmtp", 7024, "store-client", 24, false}, {"egress-agent-api", 7400, "", 7400, false}, {"egress-join", 7401, "", 7401, false}},
 		RoleEdge: {{"egress-agent-api", 7400, "", 7400, false}, {"egress-join", 7401, "", 7401, false}},
+		RoleFilter: {{"milter", 7332, "service", 11332, false},
+			{"egress-agent-api", 7400, "", 7400, false}, {"egress-join", 7401, "", 7401, false}},
 	}
 	for role, rows := range want {
 		got := Specs(role)
@@ -126,6 +134,9 @@ func TestRoleTable(t *testing.T) {
 			s := got[i]
 			if s.Name != r.name || s.Port != r.port || string(s.Anchor) != r.anchor || s.TargetPort != r.target || s.Proxy != r.proxy {
 				t.Errorf("%s %d: %+v, want %+v", role, i, s, r)
+			}
+			if s.Milter != (r.port == PortFilter) || s.Milter && (len(s.Purposes) != 1 || s.Purposes[0] != pki.PurposeEdge) {
+				t.Errorf("%s: %+v", s.Name, s)
 			}
 			if s.Mode == Egress && (s.Anchor != "" || s.Purposes != nil) {
 				t.Errorf("%s: egress with an anchor", s.Name)

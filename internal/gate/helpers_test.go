@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/testwait"
 )
@@ -365,7 +366,7 @@ func (f *fixture) newGateLeaf(role Role, at time.Time) {
 		l = pki.ControlGateLeaf()
 	} else {
 		var err error
-		if l, err = pki.GateLeaf(pki.RoleStore, "s1", 1); err != nil {
+		if l, err = pki.GateLeaf(string(role), "s1", 1); err != nil {
 			f.t.Fatal(err)
 		}
 	}
@@ -578,6 +579,7 @@ func newHarness(t testing.TB, role Role, opts ...harnessOpt) *harness {
 		Log: lg, Clock: fc,
 		ReadGeneration: readGeneration,
 		LoadBundle:     h.load,
+		DecodeClient:   decodeClient,
 		HealthAddr:     netip.AddrPortFrom(h.mesh, 0).String(),
 		Dial:           h.dial,
 	})
@@ -586,6 +588,14 @@ func newHarness(t testing.TB, role Role, opts ...harnessOpt) *harness {
 	}
 	h.g = g
 	return h
+}
+
+func decodeClient(raw []byte) (*Bundle, error) {
+	b, err := gatebundle.DecodeClient(raw)
+	if err != nil {
+		return nil, err
+	}
+	return &Bundle{Chain: b.Chain, Key: b.Key, Anchors: b.Anchors, Lists: b.Lists}, nil
 }
 
 func (h *harness) load(dir string) (*Bundle, error) {
@@ -627,6 +637,11 @@ func (h *harness) dial(ctx context.Context, network, addr string) (net.Conn, err
 	if hook != nil {
 		return hook(ctx, addr)
 	}
+	return h.dialTarget(ctx, network, addr)
+}
+
+// dialTarget goes to the stand-in at addr.
+func (h *harness) dialTarget(ctx context.Context, network, addr string) (net.Conn, error) {
 	ap, err := netip.ParseAddrPort(addr)
 	if err != nil {
 		return nil, err

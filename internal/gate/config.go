@@ -20,9 +20,9 @@ type Config struct {
 	// on its role's private network: at most one IPv4 and one IPv6 each.
 	Mesh    []netip.Addr
 	Private []netip.Addr
-	// Target is the role's application (control and store).
+	// Target is the role's application (control, store and filter).
 	Target netip.Addr
-	// Control is the control gate's mesh address (store and edge).
+	// Control is the control gate's mesh address (every other role).
 	Control netip.Addr
 	// MeshNet are the mesh subnets: the egress remotes and the gate's own
 	// mesh addresses must lie in them.
@@ -44,8 +44,9 @@ type Config struct {
 // deploy/store/dovecot/dovecot.conf) and 16 more. IMAP and POP3 together get
 // all but deliveryReserve of the store's and the edge's cap. The edge's 512
 // covers every store's proxied sessions. Raising one goes with mem_limit,
-// which also has the socket buffers of every connection (buffers.go).
-var DefaultMaxConns = map[Role]int{RoleControl: 128, RoleStore: 256, RoleEdge: 512}
+// which also has the socket buffers of every connection (buffers.go). The edge's
+// connections for the filter count apart (filterConns).
+var DefaultMaxConns = map[Role]int{RoleControl: 128, RoleStore: 256, RoleEdge: 512, RoleFilter: 128}
 
 // maxConnsLimit bounds --max-conns.
 const maxConnsLimit = 4096
@@ -58,16 +59,16 @@ const maxConnsLimit = 4096
 func ParseFlags(args []string) (Config, error) {
 	fs := flag.NewFlagSet("gate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	role := fs.String("role", "", "the gate's role: control, store or edge")
+	role := fs.String("role", "", "the gate's role: control, store, edge or filter")
 	mesh := fs.String("mesh", "", "the gate's mesh addresses: an IPv4 and/or an IPv6 literal, comma-separated")
 	private := fs.String("private", "", "the gate's private-network addresses, the same form")
-	target := fs.String("target", "", "the role application's IP address (control, store)")
-	control := fs.String("control", "", "the control gate's mesh IP address (store, edge)")
+	target := fs.String("target", "", "the role application's IP address (control, store, filter)")
+	control := fs.String("control", "", "the control gate's mesh IP address (store, edge, filter)")
 	meshNet := fs.String("mesh-net", "", "the mesh subnets, comma-separated CIDR prefixes")
 	dir := fs.String("dir", "", "the material directory")
 	statusDir := fs.String("status-dir", "/var/lib/nuntius/gate-status", "the private status socket directory")
-	maxConns := fs.String("max-conns", "", fmt.Sprintf("the cap of open connections (default: control %d, store %d, edge %d)",
-		DefaultMaxConns[RoleControl], DefaultMaxConns[RoleStore], DefaultMaxConns[RoleEdge]))
+	maxConns := fs.String("max-conns", "", fmt.Sprintf("the cap of open connections (default: control %d, store %d, edge %d, filter %d)",
+		DefaultMaxConns[RoleControl], DefaultMaxConns[RoleStore], DefaultMaxConns[RoleEdge], DefaultMaxConns[RoleFilter]))
 	if err := fs.Parse(args); err != nil {
 		return Config{}, fmt.Errorf("gate flags: %w", err)
 	}
@@ -80,7 +81,7 @@ func ParseFlags(args []string) (Config, error) {
 	var c Config
 	c.Role = Role(*role)
 	if !slices.Contains(Roles, c.Role) {
-		return Config{}, fmt.Errorf("gate flags: --role must be control, store or edge")
+		return Config{}, fmt.Errorf("gate flags: --role must be control, store, edge or filter")
 	}
 	var err error
 	if c.Mesh, err = parseAddrs("mesh", *mesh); err != nil {
@@ -162,14 +163,14 @@ func (c Config) Check() error {
 	case !needMesh && len(c.Mesh) != 0:
 		return fmt.Errorf("gate: --mesh is not used by the role %s", c.Role)
 	}
-	needTarget := c.Role == RoleControl || c.Role == RoleStore
+	needTarget := c.Role != RoleEdge
 	switch {
 	case needTarget && !c.Target.IsValid():
 		return fmt.Errorf("gate: --target is required for the role %s", c.Role)
 	case !needTarget && c.Target.IsValid():
 		return fmt.Errorf("gate: --target is not used by the role %s", c.Role)
 	}
-	needControl := c.Role == RoleStore || c.Role == RoleEdge
+	needControl := c.Role != RoleControl
 	switch {
 	case needControl && !c.Control.IsValid():
 		return fmt.Errorf("gate: --control is required for the role %s", c.Role)

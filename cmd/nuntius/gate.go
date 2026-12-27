@@ -13,7 +13,7 @@ import (
 
 func newGateCmd(o options) *cobra.Command {
 	return &cobra.Command{
-		Use:   "gate --role <control|store|edge> --private <IPs> --dir <directory> [flags]",
+		Use:   "gate --role <control|store|edge|filter> --private <IPs> --dir <directory> [flags]",
 		Short: "Run a role's mesh gate",
 		Long:  "Run the fixed listener table for a role. Flags: --role, --mesh, --private, --target, --control, --mesh-net, --dir, --status-dir, --max-conns. Addresses are IP literals; address and subnet lists are comma-separated.",
 		// Keep validation in the same parser as the gate core. Cobra must
@@ -31,6 +31,7 @@ func newGateCmd(o options) *cobra.Command {
 			opt.Log = newLogger(cmd.OutOrStdout(), slog.LevelInfo)
 			opt.ReadGeneration = gatebundle.ReadGeneration
 			opt.LoadBundle = loadGateBundle
+			opt.DecodeClient = decodeGateClient
 			g, err := gate.New(cfg, opt)
 			if err != nil {
 				return err
@@ -41,7 +42,14 @@ func newGateCmd(o options) *cobra.Command {
 }
 
 func loadGateBundle(dir string) (*gate.Bundle, error) {
-	b, err := gatebundle.Read(dir)
+	return gateBundle(gatebundle.Read(dir))
+}
+
+func decodeGateClient(pem []byte) (*gate.Bundle, error) {
+	return gateBundle(gatebundle.DecodeClient(pem))
+}
+
+func gateBundle(b *gatebundle.Bundle, err error) (*gate.Bundle, error) {
 	if err != nil {
 		return nil, err
 	}

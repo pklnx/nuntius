@@ -24,6 +24,10 @@ type Status struct {
 	RoutesSHA256      string        `json:"routes_sha256"`
 	Trust             []StatusTrust `json:"trust"`
 	RefusalCode       string        `json:"refusal_code"`
+	// Mail is the way of mail to the filter: MailReady, or why mail waits. The
+	// filter gate has it always; the edge gate when it has a filter. There it does
+	// not change Ready: logins and the way to control do not need the filter.
+	Mail string `json:"mail,omitempty"`
 }
 
 // StatusTrust fingerprints one active anchor and its actually held list.
@@ -98,11 +102,23 @@ func (g *Gate) observeLocked() {
 		} else {
 			s.RoutesSHA256 = RouteDigest(m.routes)
 		}
+		if m.filter != nil && g.filter.lns == nil {
+			s.Mail = "the listener for the filter is not open"
+		}
 		for _, grp := range g.allGroups() {
+			if grp == g.filter {
+				continue
+			}
 			if len(grp.lns) != len(grp.addrs) {
 				s.Ready = false
 				s.RefusalCode = "not_listening"
 			}
+		}
+	}
+	if g.cfg.Role == RoleFilter {
+		s.Mail = MailReady
+		if !g.passed {
+			s.Mail = "the filter has not refused the test virus"
 		}
 	}
 	if g.refused {
@@ -128,6 +144,11 @@ func (g *Gate) Status() Status {
 	if s.AppliedGeneration != nil {
 		n := *s.AppliedGeneration
 		s.AppliedGeneration = &n
+	}
+	if m := o.material; m != nil && m.filter != nil {
+		if why := m.filter.state(g.clock.Now()); why != MailReady || s.Mail == "" {
+			s.Mail = why
+		}
 	}
 	if m := o.material; m != nil && hasBundle(g.cfg.Role) {
 		now := g.clock.Now()
