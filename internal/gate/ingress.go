@@ -318,7 +318,7 @@ func (g *Gate) serveIngress(grp *group, raw net.Conn, free func()) {
 	var client net.Conn = tc
 	if grp.spec.Milter {
 		m := &meteredConn{Conn: tc, g: g, p: p}
-		defer m.free()
+		defer m.release()
 		client = m
 	}
 	in, out := pipe(p, client, target)
