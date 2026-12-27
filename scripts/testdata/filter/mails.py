@@ -7,6 +7,7 @@ import io
 import os
 import quopri
 import random
+import struct
 import zipfile
 
 EICAR = ("X5O!P%@AP[4\\PZX54(P^)7CC)7}$EIC" + "AR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*").encode()
@@ -80,10 +81,57 @@ def forward(mail, encoding=b"7bit"):
                  boundary=b"O%d" % len(mail))
 
 
-def external(before):
-    # clamd does not look into message/external-body, so the rule asks for the parts.
-    return mixed(*[b"Content-Type: text/plain\r\n\r\nx%d" % i for i in range(before)],
-                 b"Content-Type: message/external-body\r\n\r\n" + EICAR)
+def texts(number, extra=b"", *more):
+    return mixed(*[b"Content-Type: text/plain\r\n\r\nx%d" % i for i in range(number)], *more, extra=extra)
+
+
+def with_password(document):
+    # The library is in the olefy image. The password is made here and forgotten.
+    from msoffcrypto.format.ooxml import OOXMLFile
+    out = io.BytesIO()
+    OOXMLFile(io.BytesIO(document)).encrypt(os.urandom(8).hex(), out)
+    return out.getvalue()
+
+
+def damaged_macros():
+    """An old Office file whose macros cannot be unpacked."""
+    none, end, own = 0xffffffff, 0xfffffffe, 0xfffffffd
+    streams = [b'ID="{0}"\r\nModule=M1\r\nName="P"\r\n', b"\x01not packed", b"\xcc\x61\xff\xff\0\0"]
+    # Sector 0 is the table of sectors, 1 and 2 are the directory, then 8 for each stream.
+    table = [own, 2, end]
+    for i in range(3):
+        table += [3 + 8 * i + n for n in range(1, 8)] + [end]
+    table += [none] * (128 - len(table))
+
+    def entry(name, kind, left, right, child, start, size):
+        name = name.encode("utf-16le") + b"\0\0"
+        return (name.ljust(64, b"\0") + struct.pack("<HBBIII", len(name), kind, 1, left, right, child) + bytes(36)
+                + struct.pack("<IQ", start, size))
+
+    directory = [entry("Root Entry", 5, none, none, 2, end, 0), entry("PROJECT", 2, none, none, none, 3, 4096),
+                 entry("VBA", 1, none, 1, 3, 0, 0), entry("dir", 2, none, 4, none, 11, 4096),
+                 entry("_VBA_PROJECT", 2, none, none, none, 19, 4096)]
+    directory += [bytes(68) + struct.pack("<III", none, none, none) + bytes(48)] * 3
+    head = (bytes.fromhex("d0cf11e0a1b11ae1") + bytes(16) + struct.pack("<HHHHH", 0x3e, 3, 0xfffe, 9, 6) + bytes(6)
+            + struct.pack("<10I", 0, 1, 1, 0, 4096, end, 0, end, 0, 0) + struct.pack("<I", none) * 108)
+    return (head + struct.pack("<128I", *table) + b"".join(directory)
+            + b"".join(s.ljust(4096, b"\0") for s in streams))
+
+
+def photos(number, *more):
+    # What a camera's picture is to a scanner: a short head and then noise.
+    picture = b"\xff\xd8\xff\xe0\0\x10JFIF\0\1\1\0\0\1\0\1\0\0"
+    return mixed(HELLO, *[part(f"{i}.jpg", picture + os.urandom(200_000) + b"\xff\xd9", kind=b"image/jpeg")
+                          for i in range(number)], *more)
+
+
+def newsletter(number):
+    # Text and HTML, and the pictures that the HTML shows.
+    html = b"<html><body>" + b"".join(b'<p>news %d <img src="cid:%d"></p>\r\n' % (i, i) for i in range(number)) + b"</body></html>"
+    both = mixed(HELLO, b"Content-Type: text/html\r\n\r\n" + html, boundary=b"AA").partition(HEAD)[2]
+    return mixed(both.replace(b"multipart/mixed", b"multipart/alternative"),
+                 *[part(f"{i}.png", b"\x89PNG\r\n\x1a\n" + os.urandom(20_000), kind=b"image/png") for i in range(number)]
+                 ).replace(b"multipart/mixed", b"multipart/related", 1)
 
 
 def slow_office(size=9_000_000):
@@ -122,9 +170,24 @@ def largest(more=0, size=104_857_600):
     return head + (line * (body // len(line) + 1))[:body - 2] + b"\r\n"
 
 
-def fake(name, body=b"hello\r\n"):
-    return lambda: text(body, extra=b"X-Fake: " + name.encode() + b"\r\n")
+def fake(name):
+    # In the text too, so that clamd.py knows a question about the part.
+    line = b"X-Fake: " + name.encode() + b"\r\n"
+    return lambda: text(line, extra=line)
 
+
+def fake_office(name):
+    # Two files, to see whether the second one is asked about (olefy.py).
+    return lambda: mixed(*[part(f"{i}.doc", f"X-Fake: {name}\r\n".encode()) for i in range(2)])
+
+
+def second_type(kind):
+    zipped = part("e.zip", pack(("eicar.com", EICAR)), kind=b"application/zip")
+    return zipped.replace(b"\r\n", b"\r\nContent-Type: " + kind + b"\r\n", 1)
+
+
+# max_clean_parts of rspamd.conf.
+CLEAN_PARTS = 1000
 
 MAILS = {
     "text": text,
@@ -155,9 +218,21 @@ MAILS = {
     "docx-many": lambda: mixed(*[part(f"{i}.docx", docx()) for i in range(21)]),
     "slow-office": lambda: attach("t.xls", slow_office()),
     "slow-office-three": lambda: mixed(*[part(f"{i}.xls", slow_office()) for i in range(3)]),
-    # The limit of parts that are asked about singly.
-    "parts-20": lambda: external(19),
-    "parts-21": lambda: external(20),
+    "docx-password": lambda: attach("a.docx", with_password(docx())),
+    "docx-password-other-name": lambda: attach("a.bin", with_password(docx())),
+    "docx-password-virus": lambda: attach("a.docx", with_password(docx(("word/e.com", EICAR)))),
+    "doc-damaged-macros": lambda: attach("a.doc", damaged_macros()),
+    # Many parts. clamd.py calls the whole mail suspicious in the first two.
+    "suspicious-20": lambda: texts(20, extra=b"X-Fake: phishing\r\n"),
+    "suspicious-21": lambda: texts(21, extra=b"X-Fake: phishing\r\n"),
+    "photos-60": lambda: photos(60),
+    "photos-60-virus": lambda: photos(60, second_type(b"message/news")),
+    "newsletter-60": lambda: newsletter(60),
+    "clean-most": lambda: texts(CLEAN_PARTS),
+    "clean-most-virus": lambda: texts(CLEAN_PARTS - 1, b"", second_type(b"message/news")),
+    "clean-too-many": lambda: texts(CLEAN_PARTS + 1),
+    # Every question about it takes 3 s (clamd.py).
+    "slow-parts": lambda: mixed(*[b"Content-Type: text/plain\r\n\r\nX-Fake: late"] * 6),
     # Sizes.
     "largest": lambda: largest(more=-4096),
     "above-largest": lambda: largest(more=1),
@@ -185,7 +260,35 @@ def forms():
     nested = whole
     for i in range(30):
         nested = b"Content-Type: multipart/mixed; boundary=N%d\r\n\r\n--N%d\r\n%s\r\n--N%d--\r\n" % (i, i, nested, i)
-    return {
+    # The same mail as a part of another one.
+    inner = mixed(HELLO, part("e.zip", zipped), boundary=b"CC")[len(HEAD):]
+    # The same mail with a second line for its type, in each of the places.
+    seconds = {}
+    for other in (b"message/external-body", b"message/partial", b"message/news", b"message/rfc822", b"text/plain",
+                  b"image/png", b"multipart/mixed; boundary=Q", b"application/pgp-encrypted", b"application/ms-tnef"):
+        name = other.decode().partition(";")[0]
+        line = b"\r\nContent-Type: " + other
+        seconds |= {
+            f"two types, {name}, the whole mail": HEAD + whole.replace(b"\r\n", line + b"\r\n", 1),
+            f"two types, {name}, several parts": put(kind, kind + line),
+            f"two types, {name}, a part": mixed(HELLO, second_type(other)),
+            f"two types, {name}, parts in a part": mixed(HELLO, inner.replace(b"\r\n", line + b"\r\n", 1)),
+            f"two types, {name}, forwarded": forward(put(kind, kind + line)),
+        }
+    signed = inner.replace(b"multipart/mixed", b"multipart/signed")
+    return seconds | {
+        "multipart/signed": put(b"multipart/mixed", b"multipart/signed"),
+        "multipart/signed, third part": mixed(HELLO, HELLO, part("e.zip", zipped)).replace(
+            b"multipart/mixed", b"multipart/signed"),
+        "multipart/signed in a part": mixed(HELLO, signed),
+        "multipart/parallel": put(b"multipart/mixed", b"multipart/parallel"),
+        "base64 with a sign in the middle": attach("e.zip", zipped, body=plain[:8] + b"=" + plain[8:]),
+        "base64 with a sign in the middle, plain": attach(
+            "e.com", EICAR, body=base64.b64encode(EICAR)[:8] + b"=" + base64.b64encode(EICAR)[8:]),
+        "base64 in two texts": attach(
+            "e.zip", zipped, body=base64.b64encode(zipped[:31]) + b"\r\n" + base64.b64encode(zipped[31:])),
+        "base64 in two texts, one line": attach(
+            "e.com", EICAR, body=base64.b64encode(EICAR[:1]) + base64.b64encode(EICAR[1:])),
         "in the text": text(EICAR + b"\r\n"),
         "in HTML": text(EICAR + b"\r\n", kind=b"text/html"),
         "attached": attach("e.com", EICAR),

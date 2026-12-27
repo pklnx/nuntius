@@ -8,13 +8,14 @@
 #            in the middle, in a late answer and at the end
 #   clamd    every answer of clamd, from a test server; the real one stopped and paused
 #   olefy    Office files; olefy stopped and paused; a slow file and others beside it
-#   mails    the mark, and about 60 ways to send the test virus
+#   mails    the mark, and about 110 ways to send the test virus
 #   other    another rule wants another result
 #   size     the largest mail, one byte more, and rspamd's memory
 #   load     ten costly mails and a small one beside them, with the real signatures
 #   names    nobody is asked over DNS
 #
-# rule, clamd, olefy, mails and other run twice: without and with Valkey configured.
+# Without Valkey: nothing in rspamd.conf uses it. pklnx/nuntius#165 loads modules that
+# do, and then this script must run with it too.
 #
 # It starts the filter of docker-compose.yml (its images, addresses, limits, health
 # checks and clamd's configuration) with scripts/testdata/filter/compose.yml on top, and
@@ -50,9 +51,8 @@ export FILTER_TEST_DIR=$tmp
 
 template() { docker compose --env-file /dev/null --project-directory . -f docker-compose.yml config --format json; }
 config=$(template)
-FILTER_TEST_VALKEY=$(COMPOSE_PROFILES=control template | jq -r .services.valkey.image)
 FILTER_TEST_RSPAMD=$(jq -r '.services["filter-rspamd"].image' <<<"$config")
-export FILTER_TEST_VALKEY FILTER_TEST_RSPAMD
+export FILTER_TEST_RSPAMD
 
 compose() { docker compose --env-file /dev/null --project-directory . -p "$project" -f docker-compose.yml -f "$data/compose.yml" "$@"; }
 start() { compose up -d --no-build --pull never --quiet-pull --no-deps "$@" >"$tmp/up.log" 2>&1 || { cat "$tmp/up.log" >&2; exit 1; }; }
@@ -83,12 +83,10 @@ ask() { docker exec "$client" python3 /test/ask.py "$@" || failed=$((failed + 1)
 
 # ---- the files that the test changes, written in place: a container sees them ----
 
-valkey=""
 rule() { cat "${1:-deploy/filter/rspamd/scan.lua}" >"$tmp/scan.lua"; }
 # rspamd's configuration with a change: a sed command.
 settings() {
 	sed "${1:-}" deploy/filter/rspamd/rspamd.conf >"$tmp/rspamd.conf"
-	[ -z "$valkey" ] || printf '\nredis { servers = "%s:6379"; }\n' "$net.44" >>"$tmp/rspamd.conf"
 }
 signatures() {
 	jq -r '.configs["filter-clamd"].content' <<<"$config" | sed "s|^DatabaseDirectory .*|DatabaseDirectory $1|" >"$tmp/clamd.conf"
@@ -166,6 +164,15 @@ part_rule() {
 	ask postfix text=250 eicar=554
 }
 
+# A question is asked a second time after an error, never after silence.
+second_try() { # <test server> <text before and after the name of the answer>
+	local log n
+	log=$(docker logs "$(id "$1")" 2>&1)
+	n="$(grep -c "^asked $2unknown$3" <<<"$log" || true) $(grep -c "^asked $2silent$3" <<<"$log" || true)"
+	[ "$n" = "$4" ] && pass "$1: a second question after an error, none after silence" ||
+		fail "$1: asked $n times for the answers unknown and silent, want $4"
+}
+
 part_clamd() {
 	echo "---- every answer of clamd (a test server; 5 s in place of 60 s for a question)"
 	settings "s|{= env.CLAMD =}|$net.41:3310|; s/clamd_timeout = 60s/clamd_timeout = 5s/"
@@ -180,8 +187,15 @@ part_clamd() {
 	# After a time limit the parts are not asked about, after another limit they are.
 	local asked
 	asked=$(docker logs "$(id test-clamd)" 2>&1 | sed -nE 's/^asked [^ ]* (whole|part) (time|time-error|limit) .*/\1 \2/p' | sort -u | paste -sd , -)
-	[ "$asked" = "whole limit,whole time,whole time-error" ] && pass "after a time limit clamd is not asked again" ||
+	[ "$asked" = "part limit,whole limit,whole time,whole time-error" ] && pass "after a time limit clamd is not asked again" ||
 		fail "clamd was asked: $asked"
+	second_try test-clamd "[^ ]* whole " " " "2 1"
+	echo "---- many parts: up to 20 are asked about if clamd did not call the mail clean"
+	ask postfix suspicious-20=250 "suspicious-21=mark:too many parts"
+	echo "---- no further question after last_question (7 s in place of 60 s)"
+	settings "s|{= env.CLAMD =}|$net.41:3310|; s/last_question = 60s/last_question = 7s/"
+	rspamd
+	ask postfix "slow-parts=mark:time limit"
 	settings
 	rspamd
 
@@ -205,7 +219,26 @@ part_olefy() {
 	local office="Office file with an error"
 	ask postfix docx=250 docx-three=250 docx-other-name=250 docx-empty=250 rtf-as-doc=250 \
 		"docx-large=mark:above a limit" "docx-many=mark:too many parts" "docx-tiny=250" \
-		"docx-damaged=mark:$office" "ole-damaged=mark:$office" "doc-dot=mark:$office"
+		"docx-damaged=mark:$office" "ole-damaged=mark:$office" "doc-dot=mark:$office" "doc-damaged-macros=mark:$office" \
+		"docx-password=mark:encrypted file" "docx-password-other-name=mark:encrypted file" \
+		"docx-password-virus=mark:encrypted file"
+	echo "---- every answer of olefy (a test server; 5 s in place of 120 s for a question)"
+	settings "s|{= env.OLEFY =}|$net.44:10050|; s/olefy_timeout = 120s/olefy_timeout = 5s/"
+	rspamd
+	ask postfix olefy:read=250 olefy:warning=250 "olefy:error=mark:$office" "olefy:ended=mark:$office" \
+		"olefy:error-read=mark:$office" "olefy:read-error=mark:$office" "olefy:password=mark:encrypted file" \
+		"olefy:time=mark:time limit" "olefy:too-long=mark:above a limit" \
+		olefy:unknown=451 olefy:read-unknown=451 olefy:not-read=451 olefy:head=451 olefy:empty-list=451 \
+		olefy:object=451 olefy:word=451 olefy:garbage=451 olefy:nothing=451 olefy:half=451 olefy:half-list=451 \
+		olefy:no-end=451 olefy:closed=451 olefy:silent=451
+	second_try test-olefy "" "\$" "2 1"
+	local log
+	log=$(docker logs "$(id test-olefy)" 2>&1)
+	[ "$(grep -c '^asked time$' <<<"$log") $(grep -c '^asked read$' <<<"$log")" = "1 2" ] &&
+		pass "after a time limit olefy is not asked about the next file; otherwise it is" ||
+		fail "olefy was asked: $(sort <<<"$log" | uniq -c | xargs)"
+	settings
+	rspamd
 	echo "---- olefy stopped, then silent: only mail with an Office file waits"
 	# With 5 s in place of 120 s for a question.
 	settings "s/olefy_timeout = 120s/olefy_timeout = 5s/"
@@ -221,9 +254,8 @@ part_olefy() {
 	settings
 	rspamd
 	ask postfix docx=250
-	[ -z "$valkey" ] || return 0
 	echo "---- a file that olevba needs very long for"
-	ask beside slow-office-three 3 docx=250 docx-three=250 text=250
+	ask beside slow-office-three 3 45 30 docx=250 docx-three=250 text=250
 	ask postfix docx=250
 	[ "$(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' "$(id filter-olefy)")" = "false 0" ] &&
 		pass "olefy was not ended or restarted" || fail "olefy was ended or restarted"
@@ -234,8 +266,9 @@ part_mails() {
 	ask postfix text=250 forged-mark=250 "forged-mark-encrypted=mark:encrypted file" spam-test=250 links=250 \
 		"encrypted=mark:encrypted file" "unpacks-above=mark:above a limit" "zip-above=mark:above a limit" \
 		"zip-sum-above=mark:above a limit" zip-below=250
-	echo "---- parts: 20 are asked about, and with one more the mail has the mark"
-	ask milter parts-20=554 "parts-21=mark:too many parts"
+	echo "---- mails with many parts have no mark, and each part is asked about up to max_clean_parts"
+	ask postfix photos-60=250 newsletter-60=250 clean-most=250 "clean-too-many=mark:too many parts"
+	ask milter photos-60-virus=554 clean-most-virus=554
 	echo "---- ways to send the test virus"
 	ask forms
 	broken "s/^  end, 'Received: from nuntius.*\$/  end)/"
@@ -244,6 +277,12 @@ part_mails() {
 	missed=$(docker exec "$client" python3 /test/ask.py forms | grep -c '^FAIL' || true)
 	[ "$missed" -ge 1 ] && pass "counter-proof: without the line in front of the mail $missed of them pass" ||
 		fail "counter-proof: without the line in front of the mail all of them are refused too"
+	echo "---- and without the questions about the parts after a clean answer"
+	broken "s/^    if answer == 'clean' then\$/    if false then/"
+	rspamd
+	missed=$(docker exec "$client" python3 /test/ask.py forms | grep -c '^FAIL' || true)
+	[ "$missed" -ge 1 ] && pass "counter-proof: without these questions $missed of them pass" ||
+		fail "counter-proof: without these questions all of them are refused too"
 	rule
 	rspamd
 	echo "---- the login name without the edge's prefix, in rspamd's log"
@@ -292,7 +331,7 @@ part_load() {
 	docker restart -t 2 "$(id filter-clamd)" >/dev/null
 	healthy filter-clamd
 	ask postfix eicar=554 text=250
-	ask beside costly 10 text=250 small=250 docx=250
+	ask beside costly 10 35 28 text=250 small=250 docx=250 photos-60=250
 	signatures /signatures
 	docker restart -t 2 "$(id filter-clamd)" >/dev/null
 	healthy filter-clamd
@@ -330,24 +369,17 @@ mkdir "$tmp/signatures"
 printf 'Test.Eicar-1:0:0:%s\n' "$(printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EIC' 'AR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' | od -An -tx1 | tr -d ' \n')" >"$tmp/signatures/test.ndb"
 signatures /signatures
 chmod -R a+rX "$tmp"
-start test-dns test-sink test-clamd test-client test-postfix test-valkey filter-olefy filter-clamd filter-rspamd
+start test-dns test-sink test-clamd test-client test-postfix test-olefy filter-olefy filter-clamd filter-rspamd
 client=$(id test-client)
 for s in filter-olefy filter-clamd filter-rspamd test-postfix; do healthy "$s"; done
 docker exec "$client" python3 /test/ask.py ready "$net.10"
 
-for valkey in "" yes; do
-	settings
-	rspamd
-	for part in $parts; do
-		case "$part" in
-		size | load | names) [ -z "$valkey" ] || continue ;;
-		esac
-		[ "$part" != names ] || continue
-		SECONDS=0
-		echo "==== $part${valkey:+, with Valkey configured}"
-		"part_$part"
-		echo "     ($part: $SECONDS s)"
-	done
+for part in $parts; do
+	[ "$part" != names ] || continue
+	SECONDS=0
+	echo "==== $part"
+	"part_$part"
+	echo "     ($part: $SECONDS s)"
 done
 ask nothing-refused-arrived
 case " $parts " in *" names "*) echo "==== names"; part_names ;; esac

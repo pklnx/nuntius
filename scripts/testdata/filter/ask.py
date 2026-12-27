@@ -5,11 +5,12 @@
   ask.py milter <mail>=<want>...   directly to rspamd
   ask.py forms                     every way to send the test virus is refused
   ask.py other                     another rule wants another result (other-rule.lua)
-  ask.py beside <mail> <n> <mail>=<want>...
-                                   the others while n of the first are being checked
+  ask.py beside <mail> <n> <s> <s> <mail>=<want>...
+                                   the others while n of the first are being checked;
+                                   the most seconds for one of the first and the others
   ask.py nothing-refused-arrived   none of the mails that were not accepted came
 
-<mail> is a name of mails.py or fake:<answer of clamd.py>. <want> is 250 (no mark),
+<mail> is a name of mails.py, fake:<answer of clamd.py> or olefy:<answer of olefy.py>. <want> is 250 (no mark),
 mark:<reason>, 554, 451 (our rule), down (no milter) or 552.
 """
 import concurrent.futures
@@ -46,7 +47,8 @@ def report(ok, text):
 
 
 def build(name):
-    return mails.fake(name[5:])() if name.startswith("fake:") else mails.MAILS[name]()
+    kind, _, answer = name.partition(":")
+    return {"fake": mails.fake, "olefy": mails.fake_office}[kind](answer)() if answer else mails.MAILS[name]()
 
 
 def arrived(what, wait=True):
@@ -71,7 +73,7 @@ def through_postfix(mail, accepted):
     return "250", [line for line in copies[0]["head"] if line.lower().startswith("x-nuntius-scan")]
 
 
-def compare(way, name, want, note="", mail=None):
+def compare(way, name, want, note="", mail=None, most=None):
     mail = mail or build(name)
     start = time.monotonic()
     try:
@@ -90,8 +92,9 @@ def compare(way, name, want, note="", mail=None):
     else:
         ok = got.startswith(WANT[want])
     detail = "" if ok else f": got {got!r} with marks {marks}, want {want}"
+    if most and took > most:
+        ok, detail = False, detail + f": want it after at most {most} s"
     report(ok, f"{note}{name}: {want} after {took:.1f} s{detail}")
-    return took
 
 
 def pairs(arguments):
@@ -151,16 +154,16 @@ def other():
              + [(one, want, results, True) for want, results in past])
 
 
-def beside(name, number, others):
+def beside(name, number, most, most_others, others):
     built = [mails.costly(i) if name == "costly" else build(name) for i in range(number)]
     small = [(n, w, build(n)) for n, w in others]
     reason = "mark:time limit"
-    threads = [threading.Thread(target=compare, args=("milter", name, reason, "", mail)) for mail in built]
+    threads = [threading.Thread(target=compare, args=("milter", name, reason, "", mail, most)) for mail in built]
     for thread in threads:
         thread.start()
     # A moment for the scanners to take them; whether they did shows in the times.
     time.sleep(3)
-    late = [threading.Thread(target=compare, args=("milter", n, w, f"beside {number} x {name}: ", mail))
+    late = [threading.Thread(target=compare, args=("milter", n, w, f"beside {number} x {name}: ", mail, most_others))
             for n, w, mail in small]
     for thread in late:
         thread.start()
@@ -178,7 +181,7 @@ elif command == "forms":
 elif command == "other":
     other()
 elif command == "beside":
-    beside(arguments[0], int(arguments[1]), pairs(arguments[2:]))
+    beside(arguments[0], *map(int, arguments[1:4]), pairs(arguments[4:]))
 elif command == "login":
     print(milter.ask(RSPAMD, mails.text(), login=arguments[0])[0])
 elif command == "nothing-refused-arrived":

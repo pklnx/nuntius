@@ -68,10 +68,10 @@ services:
     networks:
       filter-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.43
-  test-valkey:
-    image: ${FILTER_TEST_VALKEY:-unset}
-    command: ["valkey-server", "--save", "", "--protected-mode", "no"]
-    stop_grace_period: 1s
+  # A test server in place of olefy.
+  test-olefy:
+    <<: *python
+    entrypoint: ["python3", "/test/olefy.py"]
     networks:
       filter-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.44
