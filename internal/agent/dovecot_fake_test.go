@@ -499,6 +499,11 @@ func (l *logBuffer) count(s string) int {
 	defer l.mu.Unlock()
 	return strings.Count(l.b.String(), s)
 }
+func (l *logBuffer) text() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
 
 // applyFixture runs dovecotStep against a real volume and journal with the
 // fake Dovecot. reopen is an agent restart: memory is lost, disk stays.

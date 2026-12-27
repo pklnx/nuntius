@@ -83,6 +83,7 @@ func newRootCmd(o options) *cobra.Command {
 		newDKIMCmd(o),
 		newSendingLimitCmd(o),
 		newTrustedSenderCmd(o),
+		newBanCmd(o),
 		newSRSCmd(o),
 		newServerCmd(o),
 		newSecretsCmd(o),

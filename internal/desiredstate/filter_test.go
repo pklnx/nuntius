@@ -115,6 +115,10 @@ func newSendingFixture(t *testing.T) *sendingFixture {
 	for domain, network := range map[string]string{"example.org": "192.0.2.0/24", "example.net": "::192.0.2.0/120"} {
 		filterMust(t, st.AddTrustedSender(ctx, store.TrustedSender{Domain: domain, Network: netip.MustParsePrefix(network)}))
 	}
+	for _, network := range []string{"203.0.113.0/24", "::192.0.2.0/120"} {
+		_, err = st.AllowNetwork(ctx, netip.MustParsePrefix(network), f.now)
+		filterMust(t, err)
+	}
 	_, err = st.SetMailName(ctx, "mail.example.org")
 	filterMust(t, err)
 	_, err = st.SetSendingLimits(ctx, store.SendingLimits{EdgeHour: hour})
@@ -276,7 +280,7 @@ func TestSendingDataReachesFilterAndEdge(t *testing.T) {
 	if want := []edgereplica.Filter{{ServerID: f.ids["mail-one"], GateName: "mail-one.filter.nuntius.internal", GateIPv4: &ip4, GateIPv6: &ip6}}; !reflect.DeepEqual(e.Filters, want) {
 		t.Errorf("filters %+v, want %+v", e.Filters, want)
 	}
-	if e.SendingLimits != (edgereplica.SendingLimits{MailboxHour: 200, MailboxDay: 1000, EdgeHour: 7}) || e.MailName != "mail.example.org" || len(e.BanExempt) != 0 {
+	if e.SendingLimits != (edgereplica.SendingLimits{MailboxHour: 200, MailboxDay: 1000, EdgeHour: 7}) || e.MailName != "mail.example.org" || !slices.Equal(e.BanExempt, []string{"203.0.113.0/24", "::c000:200/120"}) {
 		t.Errorf("limits %+v, mail name %q, never banned %v", e.SendingLimits, e.MailName, e.BanExempt)
 	}
 	if !e.Domains[0].Sending || e.Domains[1].Sending || !e.AliasDomains[0].Sending {
@@ -660,5 +664,23 @@ func TestFilterFormIsClosed(t *testing.T) {
 	}
 	if decode(append(full, ' ')) == nil {
 		t.Error("accepted: more than 8 MiB")
+	}
+}
+
+// A publication that control stored before it knew the networks that are never
+// banned counts as one without any.
+func TestStoredSourceWithoutBanAllowed(t *testing.T) {
+	f := newSendingFixture(t)
+	f.publish()
+	f.exec("UPDATE desired_state_publication SET source = convert_to((convert_from(source, 'UTF8')::jsonb - 'ban_allowed')::text, 'UTF8')")
+	raw, err := f.st.DesiredPublication(context.Background())
+	filterMust(t, err)
+	if bytes.Contains(raw.Source, []byte("ban_allowed")) {
+		t.Fatal("the source still has the field")
+	}
+	pub, err := FromStored(raw, f.p.Keyring, f.now)
+	filterMust(t, err)
+	if e := f.edge(pub, "mail-two"); e.BanExempt == nil || len(e.BanExempt) != 0 {
+		t.Errorf("never banned: %#v, want an empty list", e.BanExempt)
 	}
 }

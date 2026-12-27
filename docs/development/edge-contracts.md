@@ -145,7 +145,7 @@ reads them. All are mandatory.
 | `external_targets` | `alias_id`, `address`: where aliases lead outside. Sorted by both, at most 100 targets of both kinds for one alias, none for a catch-all | #163, #166, #167 |
 | `mail_name` | the name of the mail server, domain of the SRS addresses; `""` while control does not know it | #166 |
 | `role.srs_keys` | 32 bytes each. The first one signs, all of them count | #166 |
-| `ban_exempt` | at most 1000 networks that are never banned ([edge service](edge-service.md#bans)); control leaves it empty until the second part of #161 | #161 |
+| `ban_exempt` | at most 1000 networks that are never banned ([edge service](edge-service.md#bans)); `nuntius ban allow` fills it | #161 |
 | `filters` | at most 8: `server_id`, `gate_name`, `gate_ipv4`, `gate_ipv6` (addresses or null, null is "not configured"). The joined servers with the role filter; the edge checks the gate's certificate against `gate_name` | #160 |
 
 - **The names `id`, `h` and `d` are short on purpose.** 20,000 mailboxes with limits of
@@ -162,7 +162,8 @@ reads them. All are mandatory.
 - **Until #166 an alias with an outside target answers `temporary`,** also for its local
   targets: a half delivery would be worse.
 - **Bans have no place here.** Each change of this file makes a new generation, with four
-  signed lists and every file written again. #161 brings them on a path of their own.
+  signed lists and every file written again. They have a path of their own
+  ([edge service](edge-service.md#bans-of-every-edge)).
 
 `Loader.SendingLimits(address)` and `Loader.Sending(domain)` are the lookups for the
 sending limits and the switch. `testdata/recipient-spellings.json` lists spellings of

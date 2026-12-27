@@ -54,6 +54,7 @@ codes and never quote a decoder error, CSR, token, database URL or supplied text
 | 8081 | POST `/agent/v1/status` | `{version,generation,role_digest,components,healthy,error_code}`; bounded observation only. |
 | 8081 | GET `/agent/v1/tls` | Edges only. The envelope of [public TLS](public-tls.md) with one of its four states, at most 128 KiB. ETag is `"<tls_sequence>-<content_id>"`; it never bypasses authorization. State that does not verify gives 503, never `none`. |
 | 8081 | POST `/agent/v1/tls-status` | Edges only. `{version,tls_sequence,content_id,state,conflict,challenge,challenge_epoch,challenge_id,postfix_version,dovecot_version}`; observation only. Response `{version}`. |
+| 8081 | POST `/agent/v1/bans` | Edges only. `{version,reports}` with 0 to 100 bans of this edge. Response `{version,taken,bans}` with the bans of all edges ([Bans](#bans)). |
 
 The envelope's `dropped_sequence` is the T of the drop with `dropped`, else 0.
 The two public TLS routes are independent of G: they answer while the core
@@ -116,6 +117,43 @@ last known generations, counter and digest; omission cannot reset that history.
 What each row is evidence of is in
 [agent](agent.md#reports-pklnxnuntius41); `configuration_incomplete` stays in the
 schema, but the agent no longer reports it.
+
+## Bans
+
+An edge reports the bans that it made itself and gets those of all edges
+(`internal/agentapi/bans.go`, `internal/store/bans.go`, pklnx/nuntius#161). The limits are in
+`internal/banlist`.
+
+- A report is `{id,network,protocol,guesses,age_seconds}`: a random id of 32 hexadecimal
+  digits, a /32 or an IPv6 /64, `imap`, `pop3` or `smtp`, 10 to 100 guesses, and the age in
+  seconds, at most 3600, rounded up. One report with a wrong form refuses the request (400).
+- `taken` has the ids that control took. `bans` has `{network,seconds_left}` for every ban that
+  is not over, rounded down.
+
+What control does with a report, in this order:
+
+| Case | Taken | Effect |
+|---|---|---|
+| This edge reported the id before | yes | none, also after `ban remove`. So a lost answer changes nothing |
+| The network is private or allowed | no | none |
+| The network is banned already | yes | none: the ban keeps its length |
+| The operator removed the last ban of this network after this one began | yes | none |
+| The ban is over by its age | yes | none |
+| 2,000 bans are active, or 1,000 from this edge | no | a WARN, at most once an hour. The edge goes on with its ban and offers it again, behind newer ones |
+| Else | yes | a new ban, counted from its start at the edge |
+
+**The length** is an hour. It is 4 hours if the last ban of the network ended less than 24 hours
+before this one began, and 24 hours if that last one was longer than an hour. After
+`ban remove` it is an hour again. A report that is older than two minutes keeps its hour,
+whatever was before: the edge had no control for a time, and an outage makes no ban longer.
+
+The whole exchange is one transaction. It holds the server's row and then the lock 16100
+(`LockClassBans`), so two edges that report one address at once make one ban, and the limits
+hold. The order of the locks is fixed: 9801, server row, 16100. A ban and `ban remove` do not
+change the desired state; `ban allow` does, because the networks are in the edge's file.
+
+Rows stay for 30 days after their end, and at most about 100,000 that are over, so a broken
+edge cannot fill the disk. The table has the address, never a user name or a password.
 
 ## Releases that work together
 

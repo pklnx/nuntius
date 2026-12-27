@@ -55,6 +55,9 @@ type Options struct {
 	Log   *slog.Logger // nil: slog.Default()
 	Clock edgereplica.Clock
 	Ready func(net.Addr)
+	// AnyGroup is for tests alone: they run without the groups of the sockets,
+	// so these get no group and theirs is not checked.
+	AnyGroup bool
 }
 
 // socketPolicy is the owner-checked parent and socket mode of one listener.
@@ -152,7 +155,14 @@ func newService(clock edgereplica.Clock, gateIP string) *service {
 // complete replica load.
 func Run(ctx context.Context, cfg Config, opt Options) error {
 	ensureMemoryLimit()
-	return run(ctx, cfg, opt, privateListener)
+	bind := privateListener
+	if opt.AnyGroup {
+		bind = func(path string, p socketPolicy) (net.Listener, error) {
+			p.gid = -1
+			return privateListener(path, p)
+		}
+	}
+	return run(ctx, cfg, opt, bind)
 }
 
 func run(ctx context.Context, cfg Config, opt Options, bind func(string, socketPolicy) (net.Listener, error)) error {

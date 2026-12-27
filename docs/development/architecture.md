@@ -1583,8 +1583,12 @@ second counter-proof in every run.
   IMAP, POP3 and SMTP, with a temporary error. **Rejected:** Dovecot's auth
   policy and a Postfix `check_client_access` map, because SMTP logins do not
   pass Dovecot and one place is enough. Port 25 has no bans.
-- **Each edge bans alone.** The second part of pklnx/nuntius#161 lets the agents
-  carry bans between the edges through control. **Rejected:** counters in
+- **Each edge bans alone, and the bans count everywhere.** The agents carry
+  them between the edges through control
+  ([Agent API](agent-api.md#bans)), which keeps them in the table `bans` and
+  makes repeated ones longer (1, 4, 24 hours). They are no part of the desired
+  state: a ban makes no new generation. Without control each edge goes on with
+  what it knows. **Rejected:** counters in
   Valkey, because the edges would then need a new way to control for them.
 - **Rejected: host firewall bans** (fail2ban, mailcow's netfilter
   container), because they need `NET_ADMIN` on the host network and log
@@ -2169,7 +2173,10 @@ what it is stands behind the links and in the budget above. For a larger server 
 | The same after a good login | 30 | `banGuessesKnown`, same file | As above, if the address had a good login in the last 24 hours |
 | Wrong logins remembered of one address | 32 | `maxWrongLogins`, same file | The one used longest ago is forgotten; repeated, it costs a check and counts again |
 | Addresses with remembered logins | 5000 | `maxGuessers`, same file | The oldest 500 are forgotten, first those without a good login |
-| Bans of one edge at once | 1000 | `maxBans`, same file | The one that ends first is lifted, WARN once an hour |
+| Bans of one edge at once | 1000 | `MaxOwn`, `internal/banlist/banlist.go` | At the edge the one that ends first is lifted, WARN once an hour. Control takes no more from this edge: a new one counts only there |
+| Bans of all edges at once | 2000 | `MaxActive`, same file | Control takes no more, WARN once an hour: a new one counts only at the edge that made it, for an hour |
+| Bans in one report of an edge | 100 | `MaxReports`, same file | The others come with the next passes |
+| Networks that are never banned | 1000 | `MaxAllowed`, same file | `ban allow` refuses |
 | Memory of one Argon2id check | 64 MiB | `argonMemory`, `internal/password/password.go` | Fixed, with 3 passes and 1 lane (section 4) |
 | Edge Dovecot: auth workers | 16 | `auth-worker`, `deploy/edge/dovecot/dovecot.conf` | Password checks and LMTP lookups wait in Dovecot. Must stay above the 10 of the two rows above, and at 16 or more ([reload](dovecot-reload.md)) |
 | `nuntius-edge`: login connections | 64 | `maxAuthConnections`, `internal/edge/admission.go` | Further ones wait |

@@ -114,6 +114,23 @@ type AuditLog struct {
 	Details []byte
 }
 
+type Ban struct {
+	ID        int64
+	ServerID  int64
+	ReportID  string
+	Network   netip.Prefix
+	Protocol  string
+	Guesses   int32
+	StartedAt pgtype.Timestamptz
+	EndsAt    pgtype.Timestamptz
+	LiftedAt  pgtype.Timestamptz
+}
+
+type BanAllowedNetwork struct {
+	Network   netip.Prefix
+	CreatedAt pgtype.Timestamptz
+}
+
 type Certificate struct {
 	Serial           []byte
 	Anchor           string

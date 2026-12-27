@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/pklnx/nuntius/internal/banlist"
 	"github.com/pklnx/nuntius/internal/store"
 )
 
@@ -29,7 +30,7 @@ const (
 	MaxCRLEntries  = store.MaxCRLEntries
 	MaxLimit       = store.MaxSendingLimit
 	MaxFilters     = store.MaxFilterServers
-	MaxBanExempt   = 1000
+	MaxBanExempt   = banlist.MaxAllowed
 	MaxSRSKeys     = 2
 )
 

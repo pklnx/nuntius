@@ -397,8 +397,10 @@ func TestExportFromBeforeTheUpdate(t *testing.T) {
 	// The state of 0.2.0 is the one before migration 00010.
 	_, err = st.Migrate(ctx)
 	tlsMust(t, err)
-	_, err = st.MigrateDown(ctx)
-	tlsMust(t, err)
+	for down := ""; !strings.HasPrefix(down, "00010_"); {
+		down, err = st.MigrateDown(ctx)
+		tlsMust(t, err)
+	}
 	c := testConfig(t)
 	bootstrap(t, st, c)
 	var export bytes.Buffer
@@ -406,8 +408,8 @@ func TestExportFromBeforeTheUpdate(t *testing.T) {
 
 	applied, err := st.Migrate(ctx)
 	tlsMust(t, err)
-	if len(applied) != 1 || !strings.HasPrefix(applied[0], "00010_") {
-		t.Fatalf("applied %v, want only 00010", applied)
+	if len(applied) == 0 || !strings.HasPrefix(applied[0], "00010_") {
+		t.Fatalf("applied %v, want 00010 and the later ones", applied)
 	}
 	addDomains(t, st)
 	k, err := AddDKIMKey(ctx, st, c, "example.org", "one")
