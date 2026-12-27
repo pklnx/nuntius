@@ -142,7 +142,7 @@ Debian 12), somebody who takes over Dovecot can reach UDP services of this host 
 as a name server.
 
 ```sh
-sysctl net.ipv4.conf.default.rp_filter
+sudo sysctl net.ipv4.conf.default.rp_filter
 ```
 
 `1` or `2` is good, change nothing. With `0`, before Docker creates the networks:
@@ -157,7 +157,7 @@ It stays after a restart of the server, but holds only for networks that are mad
 
 ```sh
 for n in $(docker network ls -q --filter label=com.docker.compose.project=nuntius); do
-  [ ! -e /proc/sys/net/ipv4/conf/br-$n ] || sysctl net.ipv4.conf.br-$n.rp_filter
+  [ ! -e /proc/sys/net/ipv4/conf/br-$n ] || sudo sysctl net.ipv4.conf.br-$n.rp_filter
 done
 ```
 
@@ -249,7 +249,7 @@ file limits it. So put both files in place **before** `docker compose up`:
    of the bundle of 0.2.0 and compare with that one:
 
    ```sh
-   tar -xzOf nuntius-0.2.0.tar.gz nuntius/deploy/edge/egress.nft |
+   tar -xzOf ../nuntius-0.2.0.tar.gz nuntius/deploy/edge/egress.nft |
      diff - /etc/nuntius-edge-firewall.nft
    ```
 3. Make your backup, unpack the new release and run `docker compose pull`, as its `README.txt`
