@@ -34,13 +34,15 @@ const (
 	// Again is how long after its end a ban makes the next one longer.
 	Again = 24 * time.Hour
 
-	// MinGuesses and MaxGuesses are the bounds of what a report counts.
+	// MinGuesses is the least number of guesses of a report.
 	MinGuesses = 10
+	// MaxGuesses is the highest.
 	MaxGuesses = 100
 
-	// MaxReportBytes and MaxListBytes bound the two messages on the socket.
+	// MaxReportBytes bounds the edge's answer to GET /bans.
 	MaxReportBytes = 16 << 10
-	MaxListBytes   = 256 << 10
+	// MaxListBytes bounds the body of PUT /bans.
+	MaxListBytes = 256 << 10
 )
 
 // ErrInvalid deliberately includes no input.
