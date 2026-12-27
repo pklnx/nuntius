@@ -54,7 +54,8 @@ import (
 //     LockClassDesiredState in `ban allow`, and after the servers row in an
 //     edge's exchange of bans, which never takes LockClassDesiredState. So the
 //     order is 9801, servers row, 16100. After it only rows of the two ban
-//     tables follow; the foreign key of a new ban asks for the servers row that
+//     tables follow, and in the commands the audit row and, for `ban allow`,
+//     the head row, which an exchange never touches; the foreign key of a new ban asks for the servers row that
 //     the exchange already holds.
 const (
 	// LockClassDesiredState serializes source writers and publication.

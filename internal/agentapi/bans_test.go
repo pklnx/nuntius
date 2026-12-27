@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -85,6 +86,31 @@ func TestBansOfTwoEdges(t *testing.T) {
 	after := f.counts(t)
 	if after[0] != before[0] || after[1] != before[1] || after[2] != before[2]+1 {
 		t.Errorf("revision, generation, audit rows %v, before %v: want one audit row more", after, before)
+	}
+}
+
+// What the edges would refuse, and with it the whole list: no time left, and
+// more than the longest ban, after control's clock was set back.
+func TestSecondsLeftOfBans(t *testing.T) {
+	f := newFixture(t)
+	start := f.now()
+	for network, left := range map[string]time.Duration{
+		"198.51.100.1/32": time.Second - time.Millisecond,
+		"198.51.100.2/32": time.Second,
+		"198.51.100.3/32": banlist.Longest,
+	} {
+		_, err := f.sql.Exec(context.Background(), `INSERT INTO bans (server_id, report_id, network, protocol, guesses, started_at, ends_at)
+			VALUES ($1, md5($2), $2::text::cidr, 'imap', 10, $3::timestamptz, $3::timestamptz + make_interval(secs => $4))`, f.sid, network, start, left.Seconds())
+		must(t, err)
+	}
+	c := f.dial(t, true, f.leaf)
+	const longest = int(banlist.Longest / time.Second)
+	if _, left := c.bans(); !maps.Equal(left, map[string]int{"198.51.100.2/32": 1, "198.51.100.3/32": longest}) {
+		t.Errorf("seconds left: %v", left)
+	}
+	f.clock.Add(-10)
+	if _, left := c.bans(); !maps.Equal(left, map[string]int{"198.51.100.1/32": 10, "198.51.100.2/32": 11, "198.51.100.3/32": longest}) {
+		t.Errorf("seconds left after the clock was set back: %v", left)
 	}
 }
 

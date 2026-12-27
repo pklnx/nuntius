@@ -241,6 +241,30 @@ func TestBansOfControlAreBounded(t *testing.T) {
 	b.takes(b.f.srv2, b.report("198.51.100.9/32", 0), time.Hour)
 }
 
+// The bound of all holds inside one request too: what is taken is in the list.
+// A taken ban that is not there would be gone at its own edge.
+func TestBansBoundedInOneRequest(t *testing.T) {
+	b := newBanFixture(t)
+	const room = 50
+	b.fill(b.f.srv2, 1, banlist.MaxOwn)
+	b.fill(b.f.srv4, 2, banlist.MaxOwn-room)
+	var reports []store.BanReport
+	var ids []string
+	for i := range banlist.MaxReports {
+		reports = append(reports, b.report(fmt.Sprintf("198.51.100.%d/32", i), 0))
+		ids = append(ids, reports[i].ID)
+	}
+	x := b.exchange(b.f.srv1, reports...)
+	if !slices.Equal(x.Taken, ids[:room]) || !x.Full || len(x.Active) != banlist.MaxActive {
+		t.Errorf("%d taken, full %v, %d active, want %d, true, %d", len(x.Taken), x.Full, len(x.Active), room, banlist.MaxActive)
+	}
+	for _, r := range reports[:len(x.Taken)] {
+		if !slices.ContainsFunc(x.Active, func(a store.ActiveBan) bool { return a.Network == r.Network }) {
+			t.Fatalf("%s is taken and not in the list", r.Network)
+		}
+	}
+}
+
 func TestBansArePurged(t *testing.T) {
 	b := newBanFixture(t)
 	b.takes(b.f.srv2, b.report(bannedNetwork, 0), time.Hour)
@@ -254,14 +278,17 @@ func TestBansArePurged(t *testing.T) {
 	if n := b.rows(); n != 0 {
 		t.Errorf("%d rows after 30 days", n)
 	}
-	// Never more than a hundred thousand that are over.
-	b.takes(b.f.srv2, b.report(bannedNetwork, 0), time.Hour)
+	// Never more than a hundred thousand that are over. The first of the two
+	// rows below that bound still runs, so it stays.
 	b.now = b.now.Add(time.Hour)
 	b.fill(b.f.srv2, 1, 1)
-	exec(t, b.conn, "SELECT setval(pg_get_serial_sequence('bans', 'id'), 100001)")
+	b.now = b.now.Add(-time.Hour)
+	b.takes(b.f.srv2, b.report(bannedNetwork, 0), time.Hour)
+	b.now = b.now.Add(time.Hour)
+	exec(t, b.conn, "SELECT setval(pg_get_serial_sequence('bans', 'id'), (SELECT max(id) FROM bans) + 99999)")
 	b.takes(b.f.srv2, b.report(bannedIPv6, 0), time.Hour)
-	if n := b.rows(); n != 2 {
-		t.Errorf("%d rows, want the two active ones", n)
+	if n := len(b.exchange(b.f.srv2).Active); n != 2 || b.rows() != 2 {
+		t.Errorf("%d active of %d rows, want the two active ones alone", n, b.rows())
 	}
 }
 

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,6 +46,42 @@ func (f *banFixture) isFree(from string) {
 	f.wants(from, "smtp", "one@example.test", rightPassword, verdictOK)
 	if f.checks.Load() == before {
 		f.t.Fatalf("no check for %s", from)
+	}
+}
+
+// The agent asks while logins run (for the race detector). The logins go on
+// until the last exchange is done, and that waits for bans of theirs, so the
+// two always meet.
+func TestExchangeBesideLogins(t *testing.T) {
+	b := newBans()
+	const now = time.Second
+	var done atomic.Bool
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Go(func() {
+			for i := 0; !done.Load(); i++ {
+				from := address(g<<16 + i/banGuesses%(1<<16))
+				b.banned(from, now)
+				b.wrong(from, "imap", uint64(i), now)
+			}
+		})
+	}
+	offered, limit := 0, time.Now().Add(testwait.Limit(t))
+	for round := 0; round < 200 || offered < 100 && time.Now().Before(limit); round++ {
+		var taken []string
+		for _, r := range b.reports(now).Bans {
+			taken = append(taken, r.ID)
+		}
+		offered += len(taken)
+		if err := b.replace(banlist.List{Version: banlist.Version, Taken: append([]string{}, taken...), Bans: []banlist.Ban{{Network: otherNetwork, Left: 60}}}, now); err != nil {
+			t.Error(err)
+			break
+		}
+	}
+	done.Store(true)
+	wg.Wait()
+	if offered < 100 {
+		t.Errorf("%d bans in the reports: the logins did not run beside them", offered)
 	}
 }
 

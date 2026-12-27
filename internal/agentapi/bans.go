@@ -52,6 +52,9 @@ func (s *Service) bans(w http.ResponseWriter, r *http.Request) {
 	for _, b := range x.Active {
 		// Rounded down, so that no edge goes on after the end here.
 		if left := int(b.Ends.Sub(now) / time.Second); left > 0 {
+			// After the clock was set back more than the longest ban can be
+			// left, and the edges would refuse the whole list.
+			left = min(left, int(banlist.Longest/time.Second))
 			resp.Bans = append(resp.Bans, banlist.Ban{Network: b.Network.String(), Left: left})
 		}
 	}
