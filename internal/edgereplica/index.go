@@ -187,6 +187,11 @@ func (l *Loader) resolveLocked(s *snapshot, input string) Result {
 	if a.ID == 0 || !a.Active {
 		return result(Absent, s.generation)
 	}
+	// The mail waits until an edge can forward (pklnx/nuntius#166): a delivery
+	// to the targets inside alone would lose the others.
+	if len(s.external(a.ID)) > 0 {
+		return result(Temporary, s.generation)
+	}
 	recipients := make([]string, 0, len(a.Targets))
 	n := 0
 	unroutable := false

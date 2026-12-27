@@ -3,11 +3,15 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/pklnx/nuntius/internal/config"
+	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/secrets"
 	"github.com/pklnx/nuntius/internal/store"
 )
 
@@ -31,6 +35,29 @@ func parseTargets(values []string) ([]store.Address, error) {
 	return out, nil
 }
 
+// parseExternal parses outside addresses, lowercased: the form that an edge
+// accepts (edgereplica.ValidExternalAddress).
+func parseExternal(values []string) ([]string, error) {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		a := lowerASCII(v)
+		if !edgereplica.ValidExternalAddress(a) {
+			return nil, usagef("invalid outside address %q: want local@domain (local part: a-z, 0-9 and . _ + - = ', at most 64 characters, no - or . at the start, no . at the end)", v)
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+// withSRSKey runs change, with a sealed SRS key at hand if there are outside
+// addresses to add: the first one of the installation needs it.
+func withSRSKey(ctx context.Context, st *store.Store, external []string, change func(store.SealSRSKey) error) error {
+	if len(external) == 0 {
+		return change(nil)
+	}
+	return secrets.WithSRSKey(ctx, st, secrets.Config{KEKFile: config.Load(os.Getenv).KEKFile}, change)
+}
+
 // checkTargetDomains refuses a target on an alias domain, with the
 // mailbox address to give instead: a target is a mailbox, which lives on
 // the domain itself.
@@ -49,18 +76,25 @@ func checkTargetDomains(ctx context.Context, st *store.Store, targets []store.Ad
 }
 
 func newAliasAddCmd(o options) *cobra.Command {
-	var targets []string
+	var targets, external []string
 	cmd := &cobra.Command{
 		Use:   "add <local@domain | @domain>",
 		Short: "Add an alias, or with @domain the domain's catch-all, delivering to mailboxes of its group",
-		Args:  cobra.ExactArgs(1),
+		Long: "Adds an alias, or with @domain the domain's catch-all, that delivers to mailboxes of its group.\n" +
+			"With --add-external an alias also leads to addresses outside this installation. That needs sending to be on for its\n" +
+			"domain (nuntius domain sending), and a catch-all cannot do it.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			addr, err := parseAddress(args[0], true)
 			if err != nil {
 				return err
 			}
-			if len(targets) == 0 {
-				return usagef("alias add needs at least one --target")
+			if len(targets) == 0 && len(external) == 0 {
+				return usagef("alias add needs at least one --target or --add-external")
+			}
+			outside, err := parseExternal(external)
+			if err != nil {
+				return err
 			}
 			ts, err := parseTargets(targets)
 			if err != nil {
@@ -70,15 +104,20 @@ func newAliasAddCmd(o options) *cobra.Command {
 				if err := checkTargetDomains(cmd.Context(), st, ts); err != nil {
 					return err
 				}
-				if _, err := st.CreateAlias(cmd.Context(), addr, ts); err != nil {
+				err := withSRSKey(cmd.Context(), st, outside, func(seal store.SealSRSKey) error {
+					_, err := st.AddAlias(cmd.Context(), store.NewAlias{Address: addr, Targets: ts, External: outside, SealSRS: seal})
+					return err
+				})
+				if err != nil {
 					return err
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "alias %s added (%d targets)\n", addr, len(ts))
+				fmt.Fprintf(cmd.OutOrStdout(), "alias %s added (%d targets)\n", addr, len(ts)+len(outside))
 				return nil
 			})
 		},
 	}
-	cmd.Flags().StringArrayVar(&targets, "target", nil, "a mailbox address to deliver to (repeatable, at least one)")
+	cmd.Flags().StringArrayVar(&targets, "target", nil, "a mailbox address to deliver to (repeatable)")
+	cmd.Flags().StringArrayVar(&external, "add-external", nil, "an address outside this installation to forward to (repeatable)")
 	return cmd
 }
 
@@ -109,6 +148,7 @@ func newAliasListCmd(o options) *cobra.Command {
 						ts = append(ts, t.String())
 					}
 					slices.Sort(ts)
+					ts = append(ts, a.External...)
 					rows = append(rows, []string{a.Address.String(), strings.Join(ts, ","), yesNo(a.Active)})
 				}
 				return printTable(cmd, []string{"ALIAS", "TARGETS", "ACTIVE"}, rows)
@@ -121,7 +161,7 @@ func newAliasListCmd(o options) *cobra.Command {
 }
 
 func newAliasSetCmd(o options) *cobra.Command {
-	var add, remove []string
+	var add, remove, addExternal, removeExternal []string
 	var active bool
 	cmd := &cobra.Command{
 		Use:   "set <local@domain | @domain>",
@@ -132,7 +172,7 @@ func newAliasSetCmd(o options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := needChange(cmd, "add-target", "remove-target", "active"); err != nil {
+			if err := needChange(cmd, "add-target", "remove-target", "add-external", "remove-external", "active"); err != nil {
 				return err
 			}
 			var c store.AliasChange
@@ -142,6 +182,12 @@ func newAliasSetCmd(o options) *cobra.Command {
 			if c.Remove, err = parseTargets(remove); err != nil {
 				return err
 			}
+			if c.AddExternal, err = parseExternal(addExternal); err != nil {
+				return err
+			}
+			if c.RemoveExternal, err = parseExternal(removeExternal); err != nil {
+				return err
+			}
 			if cmd.Flags().Changed("active") {
 				c.Active = &active
 			}
@@ -149,7 +195,11 @@ func newAliasSetCmd(o options) *cobra.Command {
 				if err := checkTargetDomains(cmd.Context(), st, c.Add); err != nil {
 					return err
 				}
-				if err := st.UpdateAlias(cmd.Context(), addr, c); err != nil {
+				err := withSRSKey(cmd.Context(), st, c.AddExternal, func(seal store.SealSRSKey) error {
+					c.SealSRS = seal
+					return st.UpdateAlias(cmd.Context(), addr, c)
+				})
+				if err != nil {
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "alias %s updated\n", addr)
@@ -159,6 +209,8 @@ func newAliasSetCmd(o options) *cobra.Command {
 	}
 	cmd.Flags().StringArrayVar(&add, "add-target", nil, "a mailbox address to add as a target (repeatable)")
 	cmd.Flags().StringArrayVar(&remove, "remove-target", nil, "a target to remove (repeatable; the last one cannot be removed)")
+	cmd.Flags().StringArrayVar(&addExternal, "add-external", nil, "an address outside this installation to forward to (repeatable)")
+	cmd.Flags().StringArrayVar(&removeExternal, "remove-external", nil, "an outside address to remove (repeatable)")
 	cmd.Flags().BoolVar(&active, "active", true, "whether the alias takes mail (--active=false switches it off)")
 	return cmd
 }

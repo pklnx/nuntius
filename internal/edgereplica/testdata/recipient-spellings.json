@@ -1,0 +1,50 @@
+{
+  "about": "Every spelling of a recipient that leads to an alias. The edge (internal/edgereplica) and the filter (pklnx/nuntius#165, #166) must agree: both run this file. Each alias here leads outside. alias is the alias that the recipient names, or empty for none.",
+  "domains": [
+    {"id": 1, "name": "example.test", "active": true},
+    {"id": 2, "name": "off.test", "active": false}
+  ],
+  "alias_domains": [
+    {"name": "alias.test", "domain_id": 1, "active": true},
+    {"name": "alias-off.test", "domain_id": 1, "active": false},
+    {"name": "alias-of-off.test", "domain_id": 2, "active": true}
+  ],
+  "mailboxes": ["one@example.test"],
+  "aliases": [
+    {"address": "team@example.test", "active": true},
+    {"address": "a.b-c_d@example.test", "active": true},
+    {"address": "paused@example.test", "active": false},
+    {"address": "team@off.test", "active": true}
+  ],
+  "cases": [
+    {"recipient": "team@example.test", "alias": "team@example.test"},
+    {"recipient": "TEAM@Example.TEST", "alias": "team@example.test"},
+    {"recipient": "team+word@example.test", "alias": "team@example.test"},
+    {"recipient": "Team+Word@Example.test", "alias": "team@example.test"},
+    {"recipient": "team+@example.test", "alias": "team@example.test"},
+    {"recipient": "team+one+two@example.test", "alias": "team@example.test"},
+    {"recipient": "team+a.b@example.test", "alias": "team@example.test"},
+    {"recipient": "team+a=b/c@example.test", "alias": "team@example.test"},
+    {"recipient": "team@alias.test", "alias": "team@example.test"},
+    {"recipient": "TEAM+word@ALIAS.test", "alias": "team@example.test"},
+    {"recipient": "a.b-c_d@example.test", "alias": "a.b-c_d@example.test"},
+    {"recipient": "A.B-C_D+x@alias.test", "alias": "a.b-c_d@example.test"},
+    {"recipient": "team-word@example.test", "alias": ""},
+    {"recipient": "teams@example.test", "alias": ""},
+    {"recipient": "+team@example.test", "alias": ""},
+    {"recipient": "te.am@example.test", "alias": ""},
+    {"recipient": "team+a..b@example.test", "alias": ""},
+    {"recipient": "team+a.@example.test", "alias": ""},
+    {"recipient": "team+a b@example.test", "alias": ""},
+    {"recipient": "team+a\"b@example.test", "alias": ""},
+    {"recipient": "\"team\"@example.test", "alias": ""},
+    {"recipient": "team@example.test.", "alias": ""},
+    {"recipient": "team@sub.example.test", "alias": ""},
+    {"recipient": "tеam@example.test", "alias": ""},
+    {"recipient": "paused@example.test", "alias": ""},
+    {"recipient": "one+team@example.test", "alias": ""},
+    {"recipient": "team@off.test", "alias": ""},
+    {"recipient": "team@alias-off.test", "alias": ""},
+    {"recipient": "team@alias-of-off.test", "alias": ""}
+  ]
+}

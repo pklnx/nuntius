@@ -26,18 +26,20 @@ const (
 	ReleaseHeader             = "Nuntius-Agent-Release"
 	SchemaHeader              = "Nuntius-Agent-Schema"
 	DevelopmentRelease        = "dev"
-	FirstRelease              = "0.2.0"
+	UnknownRelease            = "unknown"
 )
 
 // ErrInvalid deliberately includes no input excerpts.
 var ErrInvalid = errors.New("invalid agent message")
 
-// Compatible returns an explicit current/previous table. Version0.1 contained
-// no agent API and therefore has no previous decoder. Development is a fixed
-// fixture identity, not a wildcard for arbitrary builds or releases.
+// Compatible is the table of releases that work together: which agents a control
+// of this release serves. A release without a line here does not start, neither
+// as control nor as an agent. 0.3.0 works only with itself: an edge of 0.2.0
+// knows neither the switches for sending nor version 2 of its file. Development
+// is a fixed fixture identity, not a wildcard for arbitrary builds or releases.
 func Compatible(release string) []string {
 	switch release {
-	case DevelopmentRelease, FirstRelease:
+	case DevelopmentRelease, "0.3.0":
 		return []string{release}
 	default:
 		return nil
@@ -48,6 +50,27 @@ func Compatible(release string) []string {
 func Supports(server, client, schema string) bool {
 	return schema == "1" && slices.Contains(Compatible(server), client)
 }
+
+// maxRelease is the longest release name that is recorded.
+const maxRelease = 32
+
+// CleanRelease is what is recorded and shown of a request's release headers: the
+// one value if it has only a-z, 0-9, '.' and '-', else UnknownRelease.
+func CleanRelease(values []string) string {
+	if len(values) != 1 || values[0] == "" || len(values[0]) > maxRelease {
+		return UnknownRelease
+	}
+	for _, c := range []byte(values[0]) {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '.' && c != '-' {
+			return UnknownRelease
+		}
+	}
+	return values[0]
+}
+
+// KindFilter is the bundle of a server with the role filter. It has the private
+// DKIM keys, so only such a server gets it.
+const KindFilter = "filter"
 
 // Bundle describes complete bytes from one immutable generation.
 type Bundle struct {
@@ -295,6 +318,9 @@ func Kinds(roles []string) []string {
 	}
 	if slices.Contains(roles, "store") {
 		out = append(out, "store")
+	}
+	if slices.Contains(roles, "filter") {
+		out = append(out, KindFilter)
 	}
 	return out
 }

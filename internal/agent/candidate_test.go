@@ -89,7 +89,7 @@ func TestAgentCandidateValidationBeforePublication(t *testing.T) {
 			case "truncated":
 				raw = raw[:len(raw)-1]
 			case "schema":
-				raw = bytes.Replace(raw, []byte(`"version":1`), []byte(`"version":99`), 1)
+				raw = bytes.Replace(raw, []byte(`{"version":2`), []byte(`{"version":99`), 1)
 			case "duplicate":
 				raw = append([]byte(`{"version":1,`), raw[1:]...)
 			case "identity":

@@ -2,6 +2,7 @@ package edgereplica
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -38,16 +39,39 @@ func newFixture(t testing.TB) fixture {
 	digest := sha256.Sum256([]byte("legacy-fixturesalt"))
 	hash := "{SSHA256}" + base64.StdEncoding.EncodeToString(append(digest[:], []byte("salt")...))
 	p := Payload{
-		Groups: []Group{{1, "group-one"}}, Domains: []Domain{{1, 1, "example.test", true}}, AliasDomains: []AliasDomain{{1, "alias.test", 1, true}},
+		Groups: []Group{{1, "group-one"}}, Domains: []Domain{{1, 1, "example.test", true, false}}, AliasDomains: []AliasDomain{{1, "alias.test", 1, true, false}},
 		Stores:    []Store{{1, 1, false, "store-one", ptr("10.1.0.1"), ptr("fd00::1"), ptr(20000), "active"}},
 		Mailboxes: []Mailbox{{1, 1, "one", 1, hash, true, true, true, "active"}, {2, 1, "disabled", 1, hash, true, true, true, "disabled"}},
 		Aliases:   []Alias{{1, 1, ptr("list"), true, []int64{1}}, {2, 1, ptr("inactive"), false, []int64{2}}, {3, 1, ptr("empty"), true, []int64{2}}, {4, 1, nil, true, []int64{1}}},
 		SendAs:    []SendAs{{1, 1, 1, ptr("send"), true}},
-		Role:      Role{"172.30.1.2", "nuntius-master", base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)), Material{}},
-	}
+		Role:      Role{"172.30.1.2", "nuntius-master", base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)), Material{}, nil},
+	}.WithoutSending()
 	f := fixture{id, p, a}
 	f.renew(t, 1, 1, fixtureTime)
 	return f
+}
+
+// sendingFixture has a row in every list of version 2.
+func sendingFixture(t testing.TB) fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.p.Domains[0].Sending, f.p.AliasDomains[0].Sending = true, true
+	f.p.MailboxLimits = []MailboxLimit{{1, ptr(10), nil}, {2, ptr(20), ptr(500)}}
+	f.p.ExternalTargets = []ExternalTarget{{1, "b@outside.test"}, {1, "name+word@outside.test"}, {2, "c@outside.test"}}
+	f.p.SendingLimits = SendingLimits{300, 1500, 2500}
+	f.p.MailName, f.p.BanExempt = "mail.example.test", []string{"192.0.2.0/24", "2001:db8::/32"}
+	f.p.Filters = []Filter{{1, "mail-one.filter.nuntius.internal", ptr("10.1.0.9"), ptr("fd00::9")}, {4, "mail-two.filter.nuntius.internal", nil, nil}}
+	f.p.Role.SRSKeys = []string{testKey(t), testKey(t)}
+	return f
+}
+
+func testKey(t testing.TB) string {
+	t.Helper()
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 func (f *fixture) renew(t testing.TB, g uint64, n int64, now time.Time) {
 	t.Helper()
@@ -140,12 +164,12 @@ func TestReplicaEntityInvariants(t *testing.T) {
 		"alias-duplicate-target": func(f *fixture) { f.p.Aliases[0].Targets = []int64{1, 1} },
 		"alias-cross-group": func(f *fixture) {
 			f.p.Groups = append(f.p.Groups, Group{2, "other"})
-			f.p.Domains = append(f.p.Domains, Domain{2, 2, "other.test", true})
+			f.p.Domains = append(f.p.Domains, Domain{2, 2, "other.test", true, false})
 			f.p.Aliases[0].DomainID = 2
 		},
 		"send-as-cross-group": func(f *fixture) {
 			f.p.Groups = append(f.p.Groups, Group{2, "other"})
-			f.p.Domains = append(f.p.Domains, Domain{2, 2, "other.test", true})
+			f.p.Domains = append(f.p.Domains, Domain{2, 2, "other.test", true, false})
 			f.p.SendAs[0].DomainID = 2
 		},
 		"send-as-missing-mailbox": func(f *fixture) { f.p.SendAs[0].MailboxID = 3 },
@@ -188,7 +212,7 @@ func TestReplicaEnvelopeInvariants(t *testing.T) {
 	f := newFixture(t)
 	good := f.wire(t)
 	cases := map[string]func(*Envelope){
-		"version": func(e *Envelope) { e.Version = 2 }, "deployment": func(e *Envelope) { e.DeploymentID = strings.Repeat("cd", 16) },
+		"version": func(e *Envelope) { e.Version = 3 }, "deployment": func(e *Envelope) { e.DeploymentID = strings.Repeat("cd", 16) },
 		"edge": func(e *Envelope) { e.EdgeServerID = 2 }, "generation": func(e *Envelope) { e.Generation = 0 },
 		"length": func(e *Envelope) { e.PayloadBytes++ }, "checksum": func(e *Envelope) { e.PayloadSHA256 = strings.Repeat("0", 64) },
 		"count": func(e *Envelope) { e.Counts.Targets++ }, "signed-generation": func(e *Envelope) { e.Generation = 2 },
@@ -213,7 +237,7 @@ func TestReplicaEnvelopeInvariants(t *testing.T) {
 // and counts, and omit/duplicate each field. This detects accidental optionality
 // when the schema grows instead of testing only selected top-level members.
 func TestReplicaMandatoryAndDuplicateFields(t *testing.T) {
-	f := newFixture(t)
+	f := sendingFixture(t)
 	var envelope map[string]json.RawMessage
 	if json.Unmarshal(f.wire(t), &envelope) != nil {
 		t.Fatal("fixture")

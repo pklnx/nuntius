@@ -248,11 +248,85 @@ func TestBrokenMailKeyDoesNotLock(t *testing.T) {
 	if err := Export(ctx, st, c, testPass, &bytes.Buffer{}); !errors.Is(err, ErrTampered) || !strings.Contains(err.Error(), name) {
 		t.Errorf("export with a broken DKIM key: %v, want ErrTampered and %s", err, name)
 	}
-	// A purpose that nobody knows still locks it.
-	_, err = db.Exec(ctx, "INSERT INTO control_secrets (name, version, kek_id, sealed) SELECT 'srs2', 1, kek_id, sealed FROM control_secrets WHERE name = $1", name)
+	// Names beside the known ones still lock it: the list of names is closed.
+	for _, unknown := range []string{"srs2", "srs/1", "dkim", "dkimx", "dkim-1"} {
+		_, err = db.Exec(ctx, "INSERT INTO control_secrets (name, version, kek_id, sealed) SELECT $2, 1, kek_id, sealed FROM control_secrets WHERE name = $1", name, unknown)
+		tlsMust(t, err)
+		if _, err := Bootstrap(ctx, st, c); err == nil {
+			t.Errorf("control starts with the unknown secret %s", unknown)
+		}
+		_, err = db.Exec(ctx, "DELETE FROM control_secrets WHERE name = $1", unknown)
+		tlsMust(t, err)
+	}
+	if _, err := Bootstrap(ctx, st, c); err != nil {
+		t.Errorf("control without the unknown secrets: %v", err)
+	}
+}
+
+// Restore refuses a broken key in the database, and names its row for dkim show.
+func TestRestoreNamesABrokenMailKey(t *testing.T) {
+	ctx := context.Background()
+	st, c, db := mailFixture(t)
+	k, err := AddDKIMKey(ctx, st, c, "example.org", "one")
 	tlsMust(t, err)
-	if _, err := Bootstrap(ctx, st, c); err == nil {
-		t.Error("control starts with an unknown secret")
+	var export bytes.Buffer
+	tlsMust(t, Export(ctx, st, c, testPass, &export))
+	name := store.DKIMSecretName(k.ID)
+	_, err = db.Exec(ctx, "UPDATE control_secrets SET sealed = set_byte(sealed, 40, get_byte(sealed, 40) # 1) WHERE name = $1", name)
+	tlsMust(t, err)
+	tlsMust(t, os.Remove(c.KEKFile))
+	if _, err := Restore(ctx, st, c, testPass, export.Bytes()); err == nil || !strings.Contains(err.Error(), name) {
+		t.Errorf("restore with a broken DKIM key: %v, want an error with %s", err, name)
+	}
+}
+
+// Control opens a stored mail key and nothing else, and WithSRSKey seals a key that
+// opens.
+func TestOpenMailKey(t *testing.T) {
+	ctx := context.Background()
+	st, c, db := mailFixture(t)
+	k, err := AddDKIMKey(ctx, st, c, "example.org", "one")
+	tlsMust(t, err)
+	kr, err := Read(ctx, st, c)
+	tlsMust(t, err)
+	der, err := kr.OpenMailKey(mailSecret(t, db, store.DKIMSecretName(k.ID)))
+	tlsMust(t, err)
+	if _, err := x509.ParsePKCS8PrivateKey(der); err != nil {
+		t.Errorf("the DKIM key: %v", err)
+	}
+	var keys [][]byte
+	for range 2 {
+		tlsMust(t, WithSRSKey(ctx, st, c, func(seal store.SealSRSKey) error {
+			r := seal()
+			key, err := kr.OpenMailKey(r)
+			if err != nil || r.Name != "srs" || r.Version != 1 || len(key) != srsKeySize {
+				t.Errorf("the sealed SRS key %s %d: %d bytes, %v", r.Name, r.Version, len(key), err)
+			}
+			keys = append(keys, key)
+			return nil
+		}))
+	}
+	if bytes.Equal(keys[0], keys[1]) || bytes.Equal(keys[0], make([]byte, srsKeySize)) {
+		t.Error("the SRS key is not random")
+	}
+
+	rows, err := db.Query(ctx, "SELECT name, version, public, kek_id, sealed FROM control_secrets WHERE name NOT LIKE 'dkim/%'")
+	tlsMust(t, err)
+	others, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (s store.SecretRow, err error) {
+		return s, r.Scan(&s.Name, &s.Version, &s.Public, &s.KEKID, &s.Sealed)
+	})
+	tlsMust(t, err)
+	if len(others) == 0 {
+		t.Fatal("no other secrets")
+	}
+	for _, r := range others {
+		if _, err := kr.OpenMailKey(r); err == nil {
+			t.Errorf("%s opens as a mail key", r.Name)
+		}
+	}
+	// A secret with the form of an SRS key under another name.
+	if _, err := kr.OpenMailKey(kr.sealer.mailRow("other", 1, nil, keys[0])); err == nil {
+		t.Error("a secret named other opens as a mail key")
 	}
 }
 

@@ -455,6 +455,34 @@ After a long control outage, public-list recovery can restore strict agent TLS.
 It does not refresh an already-published consumer replica: the edge continues to
 enforce its original signed deadline independently of agent/control health.
 
+## Update of several servers
+
+Version 0.3.0 works only with itself. **Update all servers on the same day,** control
+first:
+
+1. **Make an export and a backup.** Run `./nuntius secrets export` and back up the
+   database on control. **You can go back to 0.2.0 only with this backup:** 0.2.0 does not start with the
+   keys that 0.3.0 stores.
+2. **Update control.**
+3. **Update the other servers,** one after the other.
+4. **Check** `./nuntius server list`: no line says `(needs the update)`.
+
+A server that should get the role filter gets it between steps 2 and 3:
+`./nuntius server roles <name> --add filter`, then
+`./nuntius server configure <name> --filter-gate-ipv4 <address>`.
+
+**While a server still runs 0.2.0:**
+
+- Mail and logins go on there for at least 5 days. Then mail waits and nobody can log in.
+- **No change reaches it.** A locked mailbox can still log in there, an old password still
+  works, and a server that you removed is still let in. New certificates wait too.
+- `server list` shows `0.2.0 (needs the update)`, and control's log names the server once.
+- `mailbox set` and `server remove` store the change and then warn: `mail-two still runs
+  0.2.0 and does not get this change: update it now`.
+
+If you update another server before control, it also goes on with its old data until control
+has the update.
+
 ## Store addresses
 
 `server configure` on control sets the address at which every edge reaches a

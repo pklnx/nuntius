@@ -191,3 +191,46 @@ func (t *AgentTx) Observe(ctx context.Context, r AgentObservation) error {
 	}
 	return nil
 }
+
+// AgentRelease is the release that a server's agent last named. A server with a
+// release that control does not support gets no change until its update.
+type AgentRelease struct {
+	Release    string
+	Compatible bool
+	SeenAt     time.Time
+}
+
+// RecordRelease stores the release of a server that the caller has authorized
+// in this transaction. It is no source data, so nothing is published.
+func (t *AgentTx) RecordRelease(ctx context.Context, serverID int64, r AgentRelease) error {
+	return t.PKI.q.RecordAgentRelease(ctx, db.RecordAgentReleaseParams{ServerID: serverID, Release: r.Release, Compatible: r.Compatible, SeenAt: tstz(r.SeenAt)})
+}
+
+// AgentReleases are the known releases by server id.
+func (s *Store) AgentReleases(ctx context.Context) (map[int64]AgentRelease, error) {
+	rows, err := db.New(s.pool).ListAgentReleases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]AgentRelease, len(rows))
+	for _, r := range rows {
+		out[r.ServerID] = AgentRelease{Release: r.Release, Compatible: r.Compatible, SeenAt: r.SeenAt.Time}
+	}
+	return out, nil
+}
+
+// OutdatedServer is a joined server whose release control does not support.
+type OutdatedServer struct{ Name, Release string }
+
+// OutdatedServers lists them by name.
+func (s *Store) OutdatedServers(ctx context.Context) ([]OutdatedServer, error) {
+	rows, err := db.New(s.pool).OutdatedServers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]OutdatedServer, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, OutdatedServer{Name: r.Name, Release: r.Release})
+	}
+	return out, nil
+}

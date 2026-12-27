@@ -70,6 +70,33 @@ func RotateSRSKey(ctx context.Context, st *store.Store, c Config, force bool, no
 	})
 }
 
+// WithSRSKey calls change with a function that seals a fresh SRS key as version
+// 1. store.AddAlias and store.UpdateAlias use it if their first outside
+// target needs the key, in their own transaction. The bootstrap lock is held
+// until change returns.
+func WithSRSKey(ctx context.Context, st *store.Store, c Config, change func(seal store.SealSRSKey) error) error {
+	key := make([]byte, srsKeySize)
+	if _, err := rand.Read(key); err != nil {
+		return err
+	}
+	ss, sl, err := tlsSession(ctx, st, c)
+	if err != nil {
+		return err
+	}
+	defer ss.Close(ctx)
+	return change(func() store.SecretRow { return sl.mailRow(store.SRSSecretName, 1, nil, key) })
+}
+
+// OpenMailKey opens the sealed DKIM or SRS key r of a publication: PKCS#8 in DER
+// or 32 bytes. The key leaves control only in the answer to a server that needs
+// it. An error names the row, never its content.
+func (k *Keyring) OpenMailKey(r store.SecretRow) ([]byte, error) {
+	if !dkimName(r.Name) && r.Name != store.SRSSecretName {
+		return nil, fmt.Errorf("%w: %s is no DKIM or SRS key", ErrSecretsIncomplete, r.Name)
+	}
+	return openMailKey(k.sealer, r)
+}
+
 func (s *sealer) mailRow(name string, version int, public, private []byte) store.SecretRow {
 	return store.SecretRow{Name: name, Version: version, Public: public, KEKID: s.id[:], Sealed: s.seal(name, version, public, private)}
 }

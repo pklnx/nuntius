@@ -11,6 +11,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countExternalTargets = `-- name: CountExternalTargets :one
+SELECT count(*) FROM alias_external_targets
+`
+
+func (q *Queries) CountExternalTargets(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countExternalTargets)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteAliasTarget = `-- name: DeleteAliasTarget :execrows
 DELETE FROM alias_targets t
 USING mailboxes m, domains d
@@ -26,6 +37,23 @@ type DeleteAliasTargetParams struct {
 
 func (q *Queries) DeleteAliasTarget(ctx context.Context, arg DeleteAliasTargetParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteAliasTarget, arg.AliasID, arg.DomainName, arg.LocalPart)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExternalTarget = `-- name: DeleteExternalTarget :execrows
+DELETE FROM alias_external_targets WHERE alias_id = $1 AND address = $2
+`
+
+type DeleteExternalTargetParams struct {
+	AliasID int64
+	Address string
+}
+
+func (q *Queries) DeleteExternalTarget(ctx context.Context, arg DeleteExternalTargetParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExternalTarget, arg.AliasID, arg.Address)
 	if err != nil {
 		return 0, err
 	}
@@ -76,6 +104,21 @@ func (q *Queries) InsertAliasTarget(ctx context.Context, arg InsertAliasTargetPa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const insertExternalTarget = `-- name: InsertExternalTarget :exec
+INSERT INTO alias_external_targets (alias_id, address) VALUES ($1, $2)
+`
+
+type InsertExternalTargetParams struct {
+	AliasID int64
+	Address string
+}
+
+// An address outside this installation; a duplicate is refused by the key.
+func (q *Queries) InsertExternalTarget(ctx context.Context, arg InsertExternalTargetParams) error {
+	_, err := q.db.Exec(ctx, insertExternalTarget, arg.AliasID, arg.Address)
+	return err
 }
 
 const listAliasTargets = `-- name: ListAliasTargets :many
@@ -154,6 +197,37 @@ func (q *Queries) ListAliases(ctx context.Context, arg ListAliasesParams) ([]Lis
 			&i.Active,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listExternalTargets = `-- name: ListExternalTargets :many
+SELECT alias_id, address FROM alias_external_targets
+WHERE alias_id = ANY ($1::bigint[])
+ORDER BY alias_id, address COLLATE "C"
+`
+
+type ListExternalTargetsRow struct {
+	AliasID int64
+	Address string
+}
+
+func (q *Queries) ListExternalTargets(ctx context.Context, aliasIds []int64) ([]ListExternalTargetsRow, error) {
+	rows, err := q.db.Query(ctx, listExternalTargets, aliasIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListExternalTargetsRow
+	for rows.Next() {
+		var i ListExternalTargetsRow
+		if err := rows.Scan(&i.AliasID, &i.Address); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

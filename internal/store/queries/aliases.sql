@@ -44,3 +44,18 @@ JOIN mailboxes m ON m.id = t.mailbox_id
 JOIN domains d ON d.id = m.domain_id
 WHERE t.alias_id = ANY (sqlc.arg(alias_ids)::bigint[])
 ORDER BY t.alias_id, d.name COLLATE "C", m.local_part COLLATE "C";
+
+-- An address outside this installation; a duplicate is refused by the key.
+-- name: InsertExternalTarget :exec
+INSERT INTO alias_external_targets (alias_id, address) VALUES (sqlc.arg(alias_id), sqlc.arg(address));
+
+-- name: DeleteExternalTarget :execrows
+DELETE FROM alias_external_targets WHERE alias_id = sqlc.arg(alias_id) AND address = sqlc.arg(address);
+
+-- name: CountExternalTargets :one
+SELECT count(*) FROM alias_external_targets;
+
+-- name: ListExternalTargets :many
+SELECT alias_id, address FROM alias_external_targets
+WHERE alias_id = ANY (sqlc.arg(alias_ids)::bigint[])
+ORDER BY alias_id, address COLLATE "C";

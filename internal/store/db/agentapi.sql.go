@@ -92,6 +92,91 @@ func (q *Queries) DeleteAgentStatus(ctx context.Context, serverID int64) error {
 	return err
 }
 
+const listAgentReleases = `-- name: ListAgentReleases :many
+SELECT server_id, release, compatible, seen_at FROM agent_release
+`
+
+func (q *Queries) ListAgentReleases(ctx context.Context) ([]AgentRelease, error) {
+	rows, err := q.db.Query(ctx, listAgentReleases)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AgentRelease
+	for rows.Next() {
+		var i AgentRelease
+		if err := rows.Scan(
+			&i.ServerID,
+			&i.Release,
+			&i.Compatible,
+			&i.SeenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const outdatedServers = `-- name: OutdatedServers :many
+SELECT s.name, r.release FROM servers s JOIN agent_release r ON r.server_id = s.id
+WHERE NOT r.compatible AND s.joined_at IS NOT NULL AND s.removed_at IS NULL
+ORDER BY s.name COLLATE "C"
+`
+
+type OutdatedServersRow struct {
+	Name    string
+	Release string
+}
+
+// The joined servers that get no change before their update.
+func (q *Queries) OutdatedServers(ctx context.Context) ([]OutdatedServersRow, error) {
+	rows, err := q.db.Query(ctx, outdatedServers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OutdatedServersRow
+	for rows.Next() {
+		var i OutdatedServersRow
+		if err := rows.Scan(&i.Name, &i.Release); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const recordAgentRelease = `-- name: RecordAgentRelease :exec
+INSERT INTO agent_release (server_id, release, compatible, seen_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (server_id) DO UPDATE SET release = excluded.release, compatible = excluded.compatible, seen_at = excluded.seen_at
+`
+
+type RecordAgentReleaseParams struct {
+	ServerID   int64
+	Release    string
+	Compatible bool
+	SeenAt     pgtype.Timestamptz
+}
+
+// What a server's agent runs: an observation, never source data.
+func (q *Queries) RecordAgentRelease(ctx context.Context, arg RecordAgentReleaseParams) error {
+	_, err := q.db.Exec(ctx, recordAgentRelease,
+		arg.ServerID,
+		arg.Release,
+		arg.Compatible,
+		arg.SeenAt,
+	)
+	return err
+}
+
 const serverStoreJoining = `-- name: ServerStoreJoining :one
 SELECT EXISTS (SELECT 1 FROM stores WHERE server_id = $1 AND state = 'joining')
 `

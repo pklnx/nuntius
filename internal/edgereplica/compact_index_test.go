@@ -9,8 +9,8 @@ import (
 func compactFixture(t testing.TB) fixture {
 	f := newFixture(t)
 	f.p.Groups = []Group{{1, "one"}, {2, "two"}}
-	f.p.Domains = []Domain{{7, 1, "example.test", true}, {30, 1, "other.test", true}, {101, 2, "foreign.test", true}}
-	f.p.AliasDomains = []AliasDomain{{8, "alias.test", 7, true}}
+	f.p.Domains = []Domain{{7, 1, "example.test", true, false}, {30, 1, "other.test", true, false}, {101, 2, "foreign.test", true, false}}
+	f.p.AliasDomains = []AliasDomain{{8, "alias.test", 7, true, false}}
 	m := f.p.Mailboxes[0]
 	f.p.Mailboxes = nil
 	for _, row := range []struct {

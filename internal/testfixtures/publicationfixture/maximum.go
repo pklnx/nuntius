@@ -110,7 +110,8 @@ func maximum(tb testing.TB, edges int, longNames bool, databaseURL string, issue
 	if now.IsZero() {
 		now = time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
 	}
-	keys, err := secrets.Bootstrap(ctx, st, secrets.Config{KEKFile: filepath.Join(tb.TempDir(), "kek"), Now: func() time.Time { return now }})
+	cfg := secrets.Config{KEKFile: filepath.Join(tb.TempDir(), "kek"), Now: func() time.Time { return now }}
+	keys, err := secrets.Bootstrap(ctx, st, cfg)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -124,7 +125,11 @@ func maximum(tb testing.TB, edges int, longNames bool, databaseURL string, issue
 		} else {
 			c.EdgeIPv4 = netip.MustParseAddr(fmt.Sprintf("172.20.0.%d", i))
 		}
-		sv, err := st.CreateServer(ctx, name, []string{role})
+		roles := []string{role}
+		if i == 0 {
+			roles = append(roles, "filter")
+		}
+		sv, err := st.CreateServer(ctx, name, roles)
 		if err != nil {
 			tb.Fatal(err)
 		}
@@ -166,13 +171,32 @@ func maximum(tb testing.TB, edges int, longNames bool, databaseURL string, issue
 		tb.Fatal(err)
 	}
 	tb.Cleanup(func() { _ = conn.Close(ctx) })
+	if _, err := secrets.AddDKIMKey(ctx, st, cfg, p.Domain, "one"); err != nil {
+		tb.Fatal(err)
+	}
+	if _, err := st.ActivateDKIMKey(ctx, p.Domain, "one", now); err != nil {
+		tb.Fatal(err)
+	}
+	if _, err := st.SetSending(ctx, p.Domain, true); err != nil {
+		tb.Fatal(err)
+	}
+	if err := secrets.WithSRSKey(ctx, st, cfg, func(seal store.SealSRSKey) error {
+		r := seal()
+		_, err := conn.Exec(ctx, `INSERT INTO control_secrets(name,version,kek_id,sealed) VALUES($1,$2,$3,$4)`, r.Name, r.Version, r.KEKID, r.Sealed)
+		return err
+	}); err != nil {
+		tb.Fatal(err)
+	}
 	mailboxes, aliases := Mailboxes(tb)
+	// Up to half of the aliases, and at most as many as control allows, have an
+	// outside target in place of their third mailbox. So the number of rows stays.
+	outside := min(aliases/2, store.MaxExternalTargets)
 	hash := "{SSHA256}" + base64.StdEncoding.EncodeToString(make([]byte, 36))
 	// Direct SQL seeds only this disposable fixture, before its first G.
 	// Schema triggers take per-address advisory locks. Bound fixture-only
 	// seed transactions rather than changing PostgreSQL's shared limits.
 	for first := 1; first <= mailboxes; first += 250 {
-		if _, err := conn.Exec(ctx, `INSERT INTO mailboxes(domain_id,local_part,password_hash,quota_bytes,store_id) SELECT d.id,CASE WHEN $4::boolean THEN 'u'||repeat('x',55)||lpad(n::text,5,'0') ELSE 'user'||n END,$1,1024,s.id FROM domains d CROSS JOIN stores s CROSS JOIN generate_series($2::integer,$3::integer) n`, hash, first, min(first+249, mailboxes), longNames); err != nil {
+		if _, err := conn.Exec(ctx, `INSERT INTO mailboxes(domain_id,local_part,password_hash,quota_bytes,limit_hour,limit_day,store_id) SELECT d.id,CASE WHEN $4::boolean THEN 'u'||repeat('x',55)||lpad(n::text,5,'0') ELSE 'user'||n END,$1,1024,100,1000,s.id FROM domains d CROSS JOIN stores s CROSS JOIN generate_series($2::integer,$3::integer) n`, hash, first, min(first+249, mailboxes), longNames); err != nil {
 			tb.Fatal(err)
 		}
 	}
@@ -186,7 +210,10 @@ func maximum(tb testing.TB, edges int, longNames bool, databaseURL string, issue
 			if _, err := tx.Exec(ctx, `INSERT INTO aliases(domain_id,local_part) SELECT d.id,CASE WHEN $3::boolean THEN 'a'||repeat('x',55)||lpad(n::text,5,'0') ELSE 'alias'||n END FROM domains d CROSS JOIN generate_series($1::integer,$2::integer) n`, first, min(first+249, aliases), longNames); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO alias_targets(alias_id,mailbox_id) SELECT a.id,m.id FROM aliases a CROSS JOIN (SELECT id FROM mailboxes ORDER BY id LIMIT 3) m WHERE a.id BETWEEN $1 AND $2`, first, min(first+249, aliases)); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO alias_targets(alias_id,mailbox_id) SELECT a.id,m.id FROM aliases a CROSS JOIN (SELECT id,row_number() OVER (ORDER BY id) AS n FROM mailboxes ORDER BY id LIMIT 3) m WHERE a.id BETWEEN $1 AND $2 AND (m.n<3 OR a.id>$3)`, first, min(first+249, aliases), outside); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO alias_external_targets(alias_id,address) SELECT id,'outside'||id||'@'||CASE WHEN $3::boolean THEN repeat('d',59)||'.' ELSE '' END||'outside.test' FROM aliases WHERE id BETWEEN $1 AND $2`, first, min(first+249, outside), longNames); err != nil {
 				return err
 			}
 			return tx.Commit(ctx)

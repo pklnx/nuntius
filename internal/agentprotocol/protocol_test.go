@@ -32,11 +32,11 @@ func TestClosedRequestAndCompatibility(t *testing.T) {
 			t.Errorf("accepted malformed request %d", i)
 		}
 	}
-	for _, release := range []string{"dev", "0.2.0"} {
+	for _, release := range []string{"dev", "0.3.0"} {
 		if !Supports(release, release, "1") {
 			t.Fatal("current fixture rejected")
 		}
-		for _, old := range []string{"", "0.1.0", "0.3.0", "anything"} {
+		for _, old := range []string{"", "0.1.0", "0.2.0", "0.3.0-rc1", "anything"} {
 			if Supports(release, old, "1") {
 				t.Fatalf("unsupported release %q", old)
 			}
@@ -45,8 +45,38 @@ func TestClosedRequestAndCompatibility(t *testing.T) {
 			t.Fatal("noncanonical schema")
 		}
 	}
-	if len(Compatible("random-development")) != 0 {
-		t.Fatal("wildcard development release")
+	for _, release := range []string{"random-development", "0.2.0", "0.4.0"} {
+		if len(Compatible(release)) != 0 {
+			t.Fatalf("a program of release %s starts", release)
+		}
+	}
+}
+
+// What a server names as its release is shown on a terminal and stored: only a
+// plain name passes.
+func TestCleanRelease(t *testing.T) {
+	for _, tc := range []struct {
+		values []string
+		want   string
+	}{
+		{[]string{"0.2.0"}, "0.2.0"}, {[]string{"0.3.0-rc1"}, "0.3.0-rc1"}, {[]string{strings.Repeat("a", 32)}, strings.Repeat("a", 32)},
+		{nil, "unknown"}, {[]string{""}, "unknown"}, {[]string{strings.Repeat("a", 33)}, "unknown"}, {[]string{"0.2.0", "0.2.0"}, "unknown"},
+		{[]string{"0.2.0\x1b[2J"}, "unknown"}, {[]string{"0.2.0\n"}, "unknown"}, {[]string{"0.2.0 "}, "unknown"}, {[]string{"Dev"}, "unknown"}, {[]string{"0,2"}, "unknown"}, {[]string{"\u00e4"}, "unknown"},
+	} {
+		if got := CleanRelease(tc.values); got != tc.want {
+			t.Errorf("%q: %q, want %q", tc.values, got, tc.want)
+		}
+	}
+}
+
+// Only a server with the role filter has the bundle with the DKIM keys.
+func TestFilterKind(t *testing.T) {
+	for roles, want := range map[string]string{
+		"control,edge,store,filter": "agent,edge,edge-dovecot,store,filter", "filter": "agent,filter", "control,edge,store": "agent,edge,edge-dovecot,store", "store": "agent,store",
+	} {
+		if got := strings.Join(Kinds(strings.Split(roles, ",")), ","); got != want {
+			t.Errorf("%s: bundles %s, want %s", roles, got, want)
+		}
 	}
 }
 func TestCanonicalLimits(t *testing.T) {

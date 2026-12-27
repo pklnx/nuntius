@@ -282,7 +282,7 @@ func (n *native) settle() {
 		Domains:      []edgereplica.Domain{{ID: 1, GroupID: 1, Name: "example.test", Active: true}, {ID: 2, GroupID: 1, Name: "off.test", Active: true}},
 		AliasDomains: []edgereplica.AliasDomain{}, Aliases: []edgereplica.Alias{}, SendAs: []edgereplica.SendAs{},
 		Stores: []edgereplica.Store{{ID: 1, ServerID: 1, GateName: "s1.store.nuntius.internal", GateIPv4: &gate, EgressPort: &port[0], State: "active"},
-			{ID: 2, ServerID: 2, GateName: "s2.store.nuntius.internal", GateIPv4: &gate, EgressPort: &port[1], State: "active"}}}
+			{ID: 2, ServerID: 2, GateName: "s2.store.nuntius.internal", GateIPv4: &gate, EgressPort: &port[1], State: "active"}}}.WithoutSending()
 	for i, local := range []string{"a", "delete", "domain", "flag", "neighbour", "rename", "route", "status"} {
 		m := edgereplica.Mailbox{ID: int64(i + 1), DomainID: 1, LocalPart: local, StoreID: 1, PasswordHash: hash, IMAP: true, POP3: true, SMTP: true, State: "active"}
 		domain := "example.test"
@@ -377,7 +377,7 @@ func (n *native) publish(change func(*edgereplica.Payload)) int64 {
 	der, err := pki.CreateCRL(&pki.Anchor{Name: pki.AnchorStoreClient, Cert: anchor.cert, Signer: anchor.key}, g, nil, now)
 	must(n.t, err)
 	id := n.replicaID()
-	rows.Role = edgereplica.Role{EdgeGateIPv4: id.EdgeGateIP, MasterUser: "nuntius-master", MasterPassword: n.replicaMaster(),
+	rows.Role = edgereplica.Role{EdgeGateIPv4: id.EdgeGateIP, MasterUser: "nuntius-master", MasterPassword: n.replicaMaster(), SRSKeys: []string{},
 		StoreClientMaterial: edgereplica.Material{Generation: uint64(g), AnchorDER: base64.StdEncoding.EncodeToString(anchor.cert.Raw), CRLDER: base64.StdEncoding.EncodeToString(der)}} // #nosec G115 -- a test's small G.
 	raw, err := edgereplica.Encode(id, uint64(g), rows, now) // #nosec G115 -- a test's small G.
 	must(n.t, err)
