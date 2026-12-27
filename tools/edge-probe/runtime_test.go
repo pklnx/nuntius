@@ -33,6 +33,8 @@ type edgeDovecot struct {
 	ip       string // the address on network, also the listen address (default 127.0.0.1)
 	memory   string
 	pids     string
+	// outside is an optional second network, with the addresses for 993 and 995.
+	outside, outside4, outside6 string
 }
 
 // productionFile is one file of deploy/edge/dovecot.
@@ -137,12 +139,16 @@ func startEdgeDovecot(t *testing.T, d edgeDovecot) *dovecotProbe {
 	vmail := newVolume(t, "vmail")
 	probe := build(t, ".")
 	p := &dovecotProbe{t: t, name: fixtureName("dovecot")}
-	args := []string{"run", "-d", "--pull", "never", "--name", p.name, "--network", d.network}
+	public := d.ip + " ::1"
+	if d.outside != "" {
+		public = d.outside4 + " " + d.outside6
+	}
+	args := []string{"create", "--pull", "never", "--name", p.name, "--network", d.network}
 	if d.network != "none" {
 		args = append(args, "--ip", d.ip)
 	}
 	args = append(args, edgeRuntime...)
-	args = append(args, "--memory", d.memory, "--memory-swap", d.memory, "--pids-limit", d.pids, "-e", "NUNTIUS_DOVECOT_LISTEN="+d.ip, "-e", "NUNTIUS_DOVECOT_PUBLIC="+d.ip+" ::1",
+	args = append(args, "--memory", d.memory, "--memory-swap", d.memory, "--pids-limit", d.pids, "-e", "NUNTIUS_DOVECOT_LISTEN="+d.ip, "-e", "NUNTIUS_DOVECOT_PUBLIC="+public,
 		"-v", vmail+":/srv/vmail:ro", "-v", d.authVol+":/run/nuntius-edge-auth:ro", "-v", probe+":/probe:ro",
 		"-v", apiVolume(t)+":/run/nuntius/dovecot-api:nocopy", "-v", newVolume(t, "lmtp-temp")+":/var/lib/nuntius-lmtp-temp",
 		"-v", filepath.Join(etc, "dovecot.conf")+":/etc/dovecot/dovecot.conf:ro", "-v", filepath.Join(etc, "nuntius.lua")+":/etc/dovecot/nuntius.lua:ro")
@@ -157,6 +163,10 @@ func startEdgeDovecot(t *testing.T, d edgeDovecot) *dovecotProbe {
 		}
 		_, _ = docker(t, "rm", "-f", "-v", p.name)
 	})
+	if d.outside != "" {
+		must(t, "network", "connect", "--ip", d.outside4, "--ip6", d.outside6, d.outside, p.name)
+	}
+	must(t, "start", p.name)
 	waitLog(t, p.name, "starting up")
 	return p
 }

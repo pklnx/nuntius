@@ -10,7 +10,8 @@
 # kick and forged-CONNECT checks, TestEdgeDovecotListeners; pklnx/nuntius#49),
 # the ports 993 and 995 with and without a public certificate
 # (TestEdgeDovecotClientPorts, pklnx/nuntius#5), the client's address that
-# nuntius-edge is told (TestEdgeDovecotClientAddress)
+# nuntius-edge is told (TestEdgeDovecotClientAddress), the ban of an address that
+# guesses passwords (TestEdgeDovecotBans, pklnx/nuntius#161)
 # and the short soak (NUNTIUS_EDGE_SOAK rounds, default 5; 0 skips it).
 # Both images are used by their verified IDs; nothing is pulled.
 set -eu
@@ -36,7 +37,7 @@ out=$(mktemp)
 trap 'rm -f "$out"' EXIT
 GOMAXPROCS=2 go test -count=1 -v -timeout=20m -run '^Test(Edge)?Dovecot' ./tools/edge-probe | tee "$out"
 # Every test ran; none skipped for a missing image.
-for name in TestDovecotAdapter TestDovecotAdapterWithoutService TestDovecotService TestDovecotConfiguration TestDovecotIdleCloseOrder TestDovecotLoginFlood TestDovecotWorkload TestEdgeDovecotClientAddress TestEdgeDovecotClientPorts TestEdgeDovecotListeners TestEdgeDovecotPrivileges; do
+for name in TestDovecotAdapter TestDovecotAdapterWithoutService TestDovecotService TestDovecotConfiguration TestDovecotIdleCloseOrder TestDovecotLoginFlood TestDovecotWorkload TestEdgeDovecotBans TestEdgeDovecotClientAddress TestEdgeDovecotClientPorts TestEdgeDovecotListeners TestEdgeDovecotPrivileges; do
   grep -q "^--- PASS: $name " "$out" || { echo "$name did not pass" >&2; exit 1; }
 done
 if [ -n "${NUNTIUS_EDGE_SOAK+x}" ]; then
