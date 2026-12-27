@@ -298,24 +298,26 @@ part_load() {
 	healthy filter-clamd
 }
 
+# The names that somebody asked for. The whole log is read before it is searched: with
+# pipefail, `docker logs | grep -q` fails when grep ends first.
+questions() {
+	local log
+	log=$(docker logs "$(id test-dns)" 2>&1)
+	sed -n 's/^question //p' <<<"$log" | sort -u | paste -sd ' ' -
+}
+
 part_names() {
-	local dns
-	dns=$(id test-dns)
-	if docker logs "$dns" 2>&1 | grep -q '^question'; then
-		fail "somebody asked for a name: $(docker logs "$dns" 2>&1 | grep '^question' | sort | uniq -c | sort -rn | head -5 | xargs)"
-	else
-		pass "no question for any name in the whole run"
-	fi
-	# rspamd's own first questions come when it starts.
+	local asked n
+	asked=$(questions)
+	[ -z "$asked" ] && pass "no question for any name in the whole run" || fail "somebody asked for ${asked:0:300}"
 	start test-stock
-	local n
 	for n in $(seq 120); do
-		! docker logs "$dns" 2>&1 | grep -q '^question .*rspamd\.com' || break
+		asked=$(questions)
+		[[ $asked != *rspamd.com* ]] || break
 		sleep 0.5
 	done
-	docker logs "$dns" 2>&1 | grep -q '^question .*rspamd\.com' &&
-		pass "counter-proof: with the image's own configuration rspamd asks ($(docker logs "$dns" 2>&1 | grep '^question' | sort -u | head -3 | cut -d' ' -f2 | xargs) ...)" ||
-		fail "counter-proof: the image's own configuration asked nobody either"
+	[[ $asked == *rspamd.com* ]] && pass "counter-proof: with the image's own configuration rspamd asks (${asked:0:80} ...)" ||
+		fail "counter-proof: the image's own configuration asked for [$asked]"
 	docker rm -fv "$(id test-stock)" >/dev/null
 }
 
