@@ -22,11 +22,15 @@ const joinConns = 16
 // has one at a time; the others are for connections that are just ending.
 const serverConns = 4
 
-// filterConns is the most connections for the filter: the edge gate has as many
-// places of their own, so that mail and logins never take each other's, and the
-// filter gate gives one server no more. Postfix takes 70 mails at once: 40 on port
-// 25 and 30 of its users (deploy/edge/postfix/master.cf).
+// filterConns is the most connections of the edge gate for the filter. They have
+// places of their own, so that mail and logins never take each other's. Postfix takes
+// 70 mails at once: 40 on port 25 and 30 of its users (deploy/edge/postfix/master.cf).
 const filterConns = 72
+
+// filterServerConns is the most connections of one edge at the filter gate. It is
+// above filterConns, because the filter gate sees the end of a connection later than
+// the edge gate, which has given the place to the next one by then.
+const filterServerConns = 80
 
 // controlLifetime ends a connection of the agent and join ports. An agent opens
 // one for each request and gives it up after 20 s (internal/agent/transport.go).
@@ -58,7 +62,7 @@ func serverMax(k class) int {
 	case classAgent:
 		return serverConns
 	case classMilter:
-		return filterConns
+		return filterServerConns
 	}
 	return 0
 }

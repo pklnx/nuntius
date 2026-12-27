@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -338,6 +339,63 @@ func TestEncryptFindsAnotherFilterGate(t *testing.T) {
 	case <-entered:
 		t.Fatalf("a filter gate was tried after %s", filterSearch)
 	default:
+	}
+}
+
+// A filter gate that leaves the list, here with another address, loses its open
+// connections.
+func TestFilterGateLeavesTheList(t *testing.T) {
+	w := newEncryptWorld(t)
+	w.publish(w.material(1))
+	c := w.postfix()
+	w.publish(w.elsewhere(2))
+	closed(t, c)
+}
+
+// elsewhere is material with the same filter gate at another address.
+func (w *encryptWorld) elsewhere(n int64) filterJSON {
+	m := w.material(n)
+	m.Gates[0] = gateEntry(w.p.f.gateName, testIP(w.t))
+	return m
+}
+
+// The material changes while a connection to a filter gate is made: the new one counts.
+func TestFilterGateGoesDuringTheHandshake(t *testing.T) {
+	for name, next := range map[string]func(w *encryptWorld) filterJSON{
+		"revoked":          func(w *encryptWorld) filterJSON { return w.material(2, w.p.f.gate.cert) },
+		"no longer listed": func(w *encryptWorld) filterJSON { return w.elsewhere(2) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newEncryptWorld(t)
+			w.publish(w.material(1))
+			dialled, goOn := make(chan struct{}, 9), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(goOn) })
+			t.Cleanup(unblock)
+			w.mu.Lock()
+			w.dialHook = func(ctx context.Context, addr string) (net.Conn, error) {
+				dialled <- struct{}{}
+				<-goOn
+				return dialer.DialContext(ctx, "tcp", addr)
+			}
+			w.mu.Unlock()
+			c, err := net.Dial("tcp", w.port())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = c.Close() })
+			_ = c.SetDeadline(time.Now().Add(testwait.Limit(t)))
+			select {
+			case <-dialled:
+			case <-time.After(testwait.Limit(t)):
+				t.Fatal("no connection to the filter gate")
+			}
+			w.publish(next(w))
+			unblock()
+			if err := greet(c); err == nil {
+				t.Fatal("the connection reached the filter")
+			}
+			w.log.waitLine(t, "refused by the current material", "listener=filter")
+		})
 	}
 }
 

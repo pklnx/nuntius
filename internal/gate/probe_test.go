@@ -328,12 +328,69 @@ func TestFilterPurposes(t *testing.T) {
 func TestFilterConnectionsOfOneServer(t *testing.T) {
 	p := newProof(t, virusAnswer)
 	p.wait()
-	for range filterConns {
+	for range filterServerConns {
 		p.edge(1)
 	}
 	c, err := p.dialTLS(p.port(), p.clientConfig(issue(t, p.f.service, clientLeaf(t, pki.PurposeEdge, 1), p.fc.Now()).tlsCert()))
 	if err == nil && greet(c) == nil {
-		t.Fatalf("server 1 has more than %d connections", filterConns)
+		t.Fatalf("server 1 has more than %d connections", filterServerConns)
 	}
 	p.edge(2)
+}
+
+// The port opens only with the proof, whatever opens it: here a new generation while
+// the filter lets the virus pass.
+func TestNewGenerationNeedsTheProof(t *testing.T) {
+	p := newProof(t, "c")
+	p.wait()
+	p.provide(2, p.f.bundle(RoleFilter, p.f.lists(RoleFilter, 2, p.fc.Now())))
+	p.log.waitFor(t, `msg="applied generation 2"`, 1)
+	dialRefused(t, p.port())
+}
+
+// A connection that was accepted before the port closed, and whose handshake ends
+// after it, does not reach rspamd.
+func TestHandshakeAcrossTheClosing(t *testing.T) {
+	p := newProof(t, virusAnswer)
+	inVerify, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	p.wait()
+	p.g.mu.Lock()
+	p.g.hooks.verified = func(string, error) {
+		close(inVerify)
+		<-release
+	}
+	p.g.mu.Unlock()
+	c, err := p.dialTLS(p.port(), p.clientConfig(issue(t, p.f.service, clientLeaf(t, pki.PurposeEdge, 1), p.fc.Now()).tlsCert()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-inVerify:
+	case <-time.After(testwait.Limit(t)):
+		t.Fatal("no handshake")
+	}
+	p.m.answer("c")
+	p.fc.Advance(probeOpen)
+	p.wait()
+	dialRefused(t, p.port())
+	unblock()
+	if err := greet(c); err == nil {
+		t.Fatal("a connection for mail after the port has closed")
+	}
+}
+
+// The filter gate's own certificate and its clients' are checked against the same list.
+// When that runs out, the port closes, and the health check says so.
+func TestFilterGateNeedsTheServiceList(t *testing.T) {
+	p := newProof(t, virusAnswer)
+	p.wait()
+	p.edge(1)
+	p.fc.Advance(pki.CRLLifetime + time.Second)
+	p.log.waitFor(t, `msg="stopped listening" listener=milter`, 1)
+	dialRefused(t, p.port())
+	if code, body := p.g.Health(); code != 503 {
+		t.Fatalf("health %d %q without a valid list", code, body)
+	}
 }
