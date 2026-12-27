@@ -47,6 +47,7 @@ func newEncryptWorld(t testing.TB) *encryptWorld {
 // stand-ins.
 func newEdge(t testing.TB, p *proof) *encryptWorld {
 	w := &encryptWorld{harness: newHarness(t, RoleEdge), p: p}
+	w.g.hooks.released = w.log.sig.Notify
 	w.dialHook = func(ctx context.Context, addr string) (net.Conn, error) {
 		if !strings.HasSuffix(addr, ":7332") {
 			return w.dialTarget(ctx, "tcp", addr)

@@ -128,6 +128,7 @@ func newProof(t testing.TB, say string) *proof {
 	h := newHarness(t, RoleFilter)
 	p := &proof{harness: h, m: newMilter(t, h, say), next: make(chan time.Duration, 100)}
 	h.g.hooks.probed = func(d time.Duration) { p.next <- d }
+	h.g.hooks.released = h.log.sig.Notify
 	h.startWith()
 	return p
 }
