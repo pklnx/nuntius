@@ -88,7 +88,7 @@ func (f *banFixture) isBanned(from string) {
 	}
 }
 
-// banLines is how often the log has this message.
+// lines is how often the log has this message.
 func (f *banFixture) lines(message string) int {
 	return strings.Count(f.log.String(), `msg="`+message+`"`)
 }
