@@ -1,0 +1,6 @@
+# scripts/filter-test.sh: scan.lua is not mounted.
+services:
+  filter-rspamd:
+    configs: !override
+      - source: filter-rspamd
+        target: /etc/nuntius/rspamd.conf

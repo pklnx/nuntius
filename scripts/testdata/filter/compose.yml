@@ -1,0 +1,134 @@
+# scripts/filter-test.sh: the filter of docker-compose.yml with these changes.
+# The test's folder (FILTER_TEST_DIR) has rspamd.conf, scan.lua and clamd.conf, so
+# that the script can change them, and the signatures. No container has a way out:
+# instead of filter-unbound a name server of the test answers, which writes down
+# every question. Paths count from the root of the repository. The Python programs run in the olefy image, which has Python.
+name: nuntius-filter-test
+
+x-python: &python
+  image: ${NUNTIUS_OLEFY_IMAGE:-unset}
+  user: "65534:65534"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  stop_grace_period: 1s
+  environment:
+    PYTHONDONTWRITEBYTECODE: "1"
+    PYTHONUNBUFFERED: "1"
+    FILTER_NET: ${NUNTIUS_SUBNET4:-172.29}.5
+  volumes:
+    - ./scripts/testdata/filter:/test:ro
+  tmpfs: [/tmp]
+
+services:
+  filter-rspamd:
+    cpus: 2
+    restart: "no"
+  filter-clamd:
+    cpus: 2
+    restart: "no"
+    volumes:
+      - ${FILTER_TEST_DIR:-.}/signatures:/signatures:ro
+  filter-olefy:
+    cpus: 1
+
+  test-postfix:
+    image: ${NUNTIUS_POSTFIX_IMAGE:-unset}
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    mem_limit: 512m
+    stop_grace_period: 1s
+    configs:
+      - source: test-postfix-main
+        target: /etc/postfix/main.cf
+      - source: test-postfix-master
+        target: /etc/postfix/master.cf
+    networks:
+      filter-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.40
+  # A test server in place of clamd.
+  test-clamd:
+    <<: *python
+    entrypoint: ["python3", "/test/clamd.py"]
+    networks:
+      filter-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.41
+  # Where Postfix delivers.
+  test-sink:
+    <<: *python
+    entrypoint: ["python3", "/test/sink.py"]
+    networks:
+      filter-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.42
+  # Sends the mails (ask.py).
+  test-client:
+    <<: *python
+    entrypoint: ["sleep", "infinity"]
+    networks:
+      filter-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.43
+  test-valkey:
+    image: ${FILTER_TEST_VALKEY:-unset}
+    command: ["valkey-server", "--save", "", "--protected-mode", "no"]
+    stop_grace_period: 1s
+    networks:
+      filter-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.44
+  # Counter-proof for the names: rspamd with the image's own configuration.
+  test-stock:
+    image: ${FILTER_TEST_RSPAMD:-unset}
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.5.53"]
+    stop_grace_period: 1s
+    networks:
+      filter-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.45
+  test-dns:
+    <<: *python
+    # Port 53.
+    user: "0:0"
+    cap_add: [NET_BIND_SERVICE]
+    entrypoint: ["python3", "/test/dns.py"]
+    networks:
+      filter-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.53
+
+configs:
+  filter-rspamd:
+    file: ${FILTER_TEST_DIR:-.}/rspamd.conf
+  filter-rspamd-scan:
+    file: ${FILTER_TEST_DIR:-.}/scan.lua
+  filter-clamd: !override
+    file: ${FILTER_TEST_DIR:-.}/clamd.conf
+  test-postfix-main:
+    content: |
+      compatibility_level = 3.10
+      myhostname = mail.example.test
+      maillog_file = /dev/stdout
+      inet_interfaces = all
+      inet_protocols = ipv4
+      mydestination =
+      mynetworks =
+      smtpd_relay_restrictions = reject_unauth_destination
+      smtpd_peername_lookup = no
+      smtp_dns_support_level = disabled
+      lmtp_host_lookup = native
+      alias_maps =
+      alias_database =
+      local_recipient_maps =
+      virtual_mailbox_domains = inline:{example.test=1}
+      virtual_mailbox_maps = inline:{b@example.test=1}
+      virtual_transport = lmtp:inet:[${NUNTIUS_SUBNET4:-172.29}.5.42]:24
+      message_size_limit = 104857600
+      # The test opens more connections than one client may.
+      smtpd_client_connection_count_limit = 0
+      smtpd_client_event_limit_exceptions = static:all
+      smtpd_milters = inet:${NUNTIUS_SUBNET4:-172.29}.5.10:11332
+      non_smtpd_milters =
+      milter_default_action = tempfail
+      milter_protocol = 6
+      milter_connect_timeout = 30s
+      milter_command_timeout = 30s
+      milter_content_timeout = 300s
+  test-postfix-master:
+    file: ./deploy/edge/postfix/master.cf
