@@ -12,6 +12,9 @@
   ask.py series <n> <m> <s>        through both gates: n of the costliest mails of
                                    100 MiB, one after another, and all the time m of
                                    7.9 MiB and s of 0.9 MiB beside them
+  ask.py envelope                  through both gates: three open sessions with ten times
+                                   1000 recipients and RSET, and beside them mails of
+                                   2 and 9 MiB, and one with a header of 100 KiB
   ask.py nothing-refused-arrived   none of the mails that were not accepted came
 
 <mail> is a name of mails.py, fake:<answer of clamd.py> or olefy:<answer of olefy.py>. <want> is 250 (no mark),
@@ -176,6 +179,29 @@ def beside(name, number, most, most_others, others):
         thread.join()
 
 
+def envelope():
+    # The steps before a mail are no mail: they must not take the places for large ones.
+    sessions = []
+    for _ in range(3):
+        smtp = smtplib.SMTP(POSTFIX["gates"], 25, timeout=400)
+        smtp.ehlo()
+        for _ in range(10):
+            codes = {smtp.mail("a@example.test")[0]}
+            for _ in range(10):
+                smtp.send(b"RCPT TO:<b@example.test>\r\n" * 100)
+                codes |= {smtp.getreply()[0] for _ in range(100)}
+            codes.add(smtp.rset()[0])
+            if codes != {250}:
+                return report(False, f"the recipients: {codes}")
+        sessions.append(smtp)
+    for size in (2, 9):
+        compare("gates", f"{size} MiB", "250", "beside 30,000 recipients without a mail: ", mails.text(b"a line of text\r\n" * (size << 16)), 30)
+    long = b"X-Long: " + b"\r\n ".join([b"x" * 900] * 110) + b"\r\n" + mails.text()
+    compare("gates", "header of 100 KiB", "250", "", long)
+    for smtp in sessions:
+        smtp.quit()
+
+
 def series(large, medium, small):
     # One after another each, so that these are the numbers at the same time.
     done = threading.Event()
@@ -220,6 +246,8 @@ elif command == "other":
     other()
 elif command == "beside":
     beside(arguments[0], *map(int, arguments[1:4]), pairs(arguments[4:]))
+elif command == "envelope":
+    envelope()
 elif command == "series":
     series(*map(int, arguments))
 elif command == "login":

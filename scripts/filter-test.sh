@@ -394,6 +394,8 @@ part_gates() {
 	for s in filter-gate edge-gate test-gates; do healthy "$s"; done
 	ask gates text=250 eicar=554 docx=250 "encrypted=mark:encrypted file" largest=250
 
+	ask envelope
+
 	echo "---- the rule becomes empty while the gate is open"
 	: >"$tmp/scan.lua"
 	gate_mark

@@ -101,7 +101,9 @@ var sources = map[string]struct{ file, expr string }{
 	"Store gate: connections":                              {gate, `DefaultMaxConns = .*RoleStore: (\d+)`},
 	"Control gate: connections":                            {gate, `DefaultMaxConns = .*RoleControl: (\d+)`},
 	"Filter gate: connections":                             {gate, `DefaultMaxConns = .*RoleFilter: (\d+)`},
-	"Filter: connections of one edge":                      {gateLimits, `(?m)^const filterConns = (\d+)$`},
+	"Filter gate: connections of one edge":                 {gateLimits, `(?m)^const filterServerConns = (\d+)$`},
+	"Filter gate: seconds that a mail keeps its place":     {largeMails, `(?m)^\s*placeHold\s*= (\d+) \* time\.Second$`},
+	"Edge gate: connections for the filter":                {gateLimits, `(?m)^const filterConns = (\d+)$`},
 	"Filter gate: size of a medium mail":                   {largeMails, `(?m)^\s*mediumMail\s*= (\d+) << 20$`},
 	"Filter gate: size of a large mail":                    {largeMails, `(?m)^\s*largeMail\s*= (\d+) << 20$`},
 	"Filter gate: medium mails at once":                    {largeMails, constant("mediumPlaces")},
@@ -277,6 +279,7 @@ func TestFilterLimits(t *testing.T) {
 		{"ClamAV's own limit and the question", number(compose, `(?m)^\s*MaxScanTime (\d+)$`) / 1000, clamd},
 		{"olevba's limit and the question", number("images/olefy/nuntius-olevba", constant("SECONDS")), olefy},
 		{"the last question and the mail", last + max(clamd, olefy), task},
+		{"the mail and its place in the filter gate", task, number(largeMails, `(?m)^\s*placeHold\s*= (\d+) \* time\.Second$`)},
 		{"the mail and the worker", task, number(filterConf, `(?m)^  timeout = (\d+)s;$`)},
 		{"Postfix's largest mail and rspamd", number(compose, constant("message_size_limit")), number(filterConf, constant("max_message"))},
 		{"Postfix's largest mail and ClamAV", number(compose, constant("message_size_limit")), number(compose, `(?m)^\s*StreamMaxLength (\d+)M$`) << 20},
@@ -292,6 +295,12 @@ func TestFilterLimits(t *testing.T) {
 	}
 	if got := number(gateLimits, `(?m)^const filterConns = (\d+)$`); got < places {
 		t.Errorf("the filter gets %d connections, Postfix has %d places for mail", got, places)
+	}
+	// One edge gate with all its connections still has some to spare at the filter gate,
+	// and does not take all of its places.
+	edge, server := number(gateLimits, `(?m)^const filterConns = (\d+)$`), number(gateLimits, `(?m)^const filterServerConns = (\d+)$`)
+	if all := number(gate, `DefaultMaxConns = .*RoleFilter: (\d+)`); server <= edge || server >= all {
+		t.Errorf("the filter gate gives one edge %d connections, want more than %d and fewer than %d", server, edge, all)
 	}
 	// The test's mails go up to the limit and one above.
 	if got, want := number("scripts/testdata/filter/mails.py", constant("CLEAN_PARTS")), number(filterConf, constant("max_clean_parts")); got != want {

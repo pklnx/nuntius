@@ -1643,7 +1643,9 @@ with its certificates and Postfix's switch.
   another matter: see [large mails](#large-mails).
 - **A taken-over rspamd** could let mail pass and ask the filter's resolver. The proof
   does not find that: it can answer the test virus as it should. It has no
-  certificate, and no way to the stores, to control's data or to the edge's keys.
+  certificate, and no way to the stores, to control's data or to the edge's keys. Like
+  everything on filter-private it reaches control's agent and join port through
+  `filter-gate` (7400, 7401), and those want a certificate or a join token.
 - **Its log has names from mails**: the message ID, sender, recipients, login name and
   the name of a virus.
 
@@ -1657,7 +1659,8 @@ mail takes. The listener for mail is open only after the right answer, which is 
 rule's own text.
 
 - **How often:** every 30 s while the port is open, every 5 s while it is closed. So a
-  rule that breaks while rspamd runs on can let mail pass for about 30 s.
+  rule that breaks while rspamd runs on can let mail pass for about 30 s, and the time
+  of the test virus itself.
 - **An answer that is not the right one closes the port at once**, with all its
   connections: also a refused connection, another refusal, or a connection that ends
   without an answer.
@@ -1685,18 +1688,25 @@ and the service list as every caller does (section 5a).
   not answer comes last for 30 s. If none answers within 20 s, the mail waits.
 - **Places of their own:** 72 connections, two more than Postfix has places for mail (40
   on port 25, 15 on each login port). They do not count in the 512 of the edge gate, so
-  logins and mail do not take each other's.
+  logins and mail do not take each other's. The filter gate gives one edge 80 of its 128:
+  it sees the end of a connection a moment later than the edge gate.
 
 ### Large mails
 
 One mail of 100 MiB needs up to 930 MiB in rspamd (HTML with very many links; an ordinary
 large mail needs far less), and rspamd has no limit for all mails together. So
-`filter-gate` counts what a mail has sent and holds it back before rspamd has it:
+`filter-gate` follows the milter packets, counts the headers and the body of a mail, and
+holds it back before rspamd has it. Recipients and other steps count nothing, so nobody
+takes a place without a mail:
 
 - above 8 MiB **one at a time**, above 1 MiB **two at a time**, smaller ones freely. A mail keeps its
-  place until rspamd has answered.
+  place until rspamd has answered or the mail is given up, at most 600 s: 240 s for
+  rspamd (`task_timeout`) and 360 s to send 100 MiB, which is 2.4 Mbit/s between two
+  servers. Then the connection ends.
 - A mail waits for its place at most 240 s, because Postfix gives up after 300 s. Then
   its sender tries again.
+- What is not the milter protocol, or a packet above 256 KiB, ends the connection, and
+  the mail waits. Postfix's largest packet is a header of 100 KiB.
 - **rspamd gets 1536 MiB.** It keeps 250 to 340 MiB after such a mail, so with 1024 MiB a
   series of nine reached the limit. Measured on arm64, always one large mail at a time: a series
   alone needs up to 1095 MiB and then grows no more; with six mails of 7.9 MiB and twenty
@@ -2278,12 +2288,14 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Certificates that a server gets in 10 days | 4 | `MaxNewCertificates`, `internal/pki/issuer.go` | For each purpose. None is issued (`429`), and control logs it ([agent](../operations/agent.md#too-many-certificates)). So one server has at most 16 valid ones |
 | Edge and store gate: connections kept for mail | 36 | `deliveryReserve`, `internal/gate/limit.go` | IMAP and POP3 cannot take them, so logins never keep mail out |
 | Filter gate: connections | 128 | `DefaultMaxConns`, `internal/gate/config.go` | Closed at once: the mail waits (`451`) |
-| Filter: connections of one edge | 72 | `filterConns`, `internal/gate/limit.go` | As above, at the edge gate and at the filter gate. Postfix has 70 places for mail |
+| Edge gate: connections for the filter | 72 | `filterConns`, `internal/gate/limit.go` | As above. Postfix has 70 places for mail |
+| Filter gate: connections of one edge | 80 | `filterServerConns`, same file | As above. More than the edge gate has, which gives a place on earlier |
 | Filter gate: size of a medium mail | 1 MiB | `mediumMail`, `internal/gate/large.go` | [Large mails](#large-mails) |
 | Filter gate: size of a large mail | 8 MiB | `largeMail`, same file | As above |
 | Filter gate: medium mails at once | 2 | `mediumPlaces`, same file | Further ones wait for a place |
 | Filter gate: large mails at once | 1 | `largePlaces`, same file | As above |
 | Filter gate: seconds that a mail waits for its place | 240 | `placeWait`, same file | The connection ends, and the mail waits at its sender |
+| Filter gate: seconds that a mail keeps its place | 600 | `placeHold`, same file | As above. Longer than `task_timeout` |
 | Filter gate: seconds between two test viruses | 30 | `probeOpen`, `internal/gate/probe.go` | The longest time that a broken rule stays unseen; 5 while the port is closed |
 | Filter gate: seconds of a test virus | 120 | `probeLimit`, same file | No result; three in a row close the port |
 | Gates: receive buffer, each side | 32 KiB | `recvBuffer`, `internal/gate/buffers.go` | Linux doubles it. The sender waits until the reader goes on |
