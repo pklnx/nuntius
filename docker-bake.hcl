@@ -137,7 +137,9 @@ target "sogo" {
 }
 
 # Coherent source image (#156): edge and store Dovecot and edge-addresses
-# run it (pklnx/nuntius#38). Their own licences apply to Dovecot, to rxi/json.lua and to the build
+# run it (pklnx/nuntius#38), with Pigeonhole's Sieve for the store
+# (pklnx/nuntius#162). Their own licences apply to Dovecot, to Pigeonhole
+# (LGPL-2.1-only), to rxi/json.lua and to the build
 # patches in dovecot/patches/ (they modify Dovecot's files);
 # LicenseRef-PolyForm-Strict-1.0.0 to Nuntius's own files (nuntius-health,
 # loader.conf, json-adapter.lua and the recipe files).
@@ -148,7 +150,7 @@ target "dovecot" {
   tags       = ["${REGISTRY}/nuntius-dovecot:${VERSION}"]
   labels = {
     "org.opencontainers.image.title"       = "Nuntius Dovecot"
-    "org.opencontainers.image.description" = "Dovecot built from source for the Nuntius edge and store roles"
+    "org.opencontainers.image.description" = "Dovecot and Pigeonhole (Sieve) built from source for the Nuntius edge and store roles"
     "org.opencontainers.image.licenses"    = "LicenseRef-PolyForm-Strict-1.0.0 AND MIT AND LGPL-2.1-only AND BSD-3-Clause AND Unicode-3.0 AND LicenseRef-Public-Domain"
   }
 }

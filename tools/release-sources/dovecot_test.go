@@ -7,10 +7,12 @@ import (
 
 func TestDovecotSourceForms(t *testing.T) {
 	const core = "https://api.github.com/repos/dovecot/core/tarball/0cbb641e3e88d1616c2e8c1ff109c67c0985ddc6"
+	const pigeonhole = "https://api.github.com/repos/dovecot/pigeonhole/tarball/742bb8923b5aab398f8d962e827fcde7ad4a3f73"
 	const json = "https://api.github.com/repos/rxi/json.lua/tarball/d1e3b0f5d0f3d3493c7dadd0bb54135507fcebd7"
 	const aux = "https://dovecot.org/releases/2.4/dovecot-2.4.5.tar.gz"
 	for _, tc := range []struct{ url, name, version string }{
 		{core, "dovecot/core", "0cbb641e3e88d1616c2e8c1ff109c67c0985ddc6"},
+		{pigeonhole, "dovecot/pigeonhole", "742bb8923b5aab398f8d962e827fcde7ad4a3f73"},
 		{json, "rxi/json.lua", "d1e3b0f5d0f3d3493c7dadd0bb54135507fcebd7"},
 		{aux, "dovecot/auxiliary", "2.4.5"},
 	} {
@@ -40,7 +42,7 @@ func TestDovecotRequiresAllSourceComponents(t *testing.T) {
 	in.target = "dovecot"
 	in.tested = mustJSON(t, map[string]any{"dovecot": map[string]string{"containerimage.config.digest": cfgA}})
 	_, _, findings := buildRow(in)
-	for _, component := range []string{"dovecot/core", "dovecot/auxiliary", "rxi/json.lua"} {
+	for _, component := range []string{"dovecot/core", "dovecot/auxiliary", "dovecot/pigeonhole", "rxi/json.lua"} {
 		if !strings.Contains(strings.Join(findings, "\n"), "lacks its component download:"+component) {
 			t.Errorf("missing %s was not rejected: %v", component, findings)
 		}

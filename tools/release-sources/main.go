@@ -112,7 +112,7 @@ var (
 	aptPkgRE = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*$`)
 	checksum = regexp.MustCompile(`^--checksum=sha256:([0-9a-f]{64})$`)
 	addForms = []addForm{
-		{"github-api-commit", regexp.MustCompile(`^https://api\.github\.com/repos/(dovecot/core|rxi/json\.lua)/tarball/([0-9a-f]{40})$`)},
+		{"github-api-commit", regexp.MustCompile(`^https://api\.github\.com/repos/(dovecot/core|dovecot/pigeonhole|rxi/json\.lua)/tarball/([0-9a-f]{40})$`)},
 		{"dovecot-auxiliary", regexp.MustCompile(`^https://dovecot\.org/releases/2\.4/dovecot-(2\.4\.5)\.tar\.gz$`)},
 		{"github-tag", regexp.MustCompile(`^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/archive/refs/tags/([A-Za-z0-9_.-]+)\.tar\.gz$`)},
 		{"github-commit", regexp.MustCompile(`^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/archive/([0-9a-f]{40})\.tar\.gz$`)},
@@ -166,6 +166,7 @@ type addForm struct {
 var addLicences = map[string]string{
 	"dovecot/core":          "MIT AND LGPL-2.1-only AND BSD-3-Clause AND Unicode-3.0 AND LicenseRef-Public-Domain",
 	"dovecot/auxiliary":     "MIT AND LGPL-2.1-only AND BSD-3-Clause AND Unicode-3.0 AND LicenseRef-Public-Domain",
+	"dovecot/pigeonhole":    "LGPL-2.1-only",
 	"rxi/json.lua":          "MIT",
 	"Alinto/sope":           "LGPL-2.0-or-later",
 	"Alinto/sogo":           "GPL-2.0-or-later",
@@ -177,7 +178,7 @@ var addLicences = map[string]string{
 // requiredComponents are the components each image must list besides its
 // Debian packages (the coverage argument, revision 2 E).
 var requiredComponents = map[string][]string{
-	"dovecot": {"download:dovecot/core", "download:dovecot/auxiliary", "download:rxi/json.lua"},
+	"dovecot": {"download:dovecot/core", "download:dovecot/auxiliary", "download:dovecot/pigeonhole", "download:rxi/json.lua"},
 	"nuntius": {"go-toolchain:go", "go-module:*"},
 	"olefy":   {"download:HeinleinSupport/olefy", "download:oletools", "download:pcodedmp"},
 	"sogo":    {"download:Alinto/sope", "download:Alinto/sogo"},
