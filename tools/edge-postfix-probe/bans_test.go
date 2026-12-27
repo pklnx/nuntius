@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Postfix's addresses on the network that TestBans adds. It has no way out, so
@@ -20,10 +21,19 @@ const (
 // both: 454 also for the right password. Another address still logs in, port 25
 // stays open, and a private address is never banned (pklnx/nuntius#161).
 func TestBans(t *testing.T) {
+	// First, so that it goes last, when no container uses it any more.
+	outside := fmt.Sprintf("nuntius-outside-%d-%d", os.Getpid(), time.Now().UnixNano())
+	t.Cleanup(func() {
+		if t.Skipped() {
+			return
+		}
+		if out, code := docker(t, "network", "rm", outside); code != 0 {
+			t.Error(out)
+		}
+	})
 	r := newReceiving(t)
-	r.outside = r.prefix + "-outside"
-	r.must("network", "create", "--internal", "--ipv6", "--subnet", "203.0.113.0/28", "--subnet", "2001:db8:162::/64", r.outside)
-	t.Cleanup(func() { _, _ = docker(t, "network", "rm", r.outside) })
+	r.must("network", "create", "--internal", "--ipv6", "--subnet", "203.0.113.0/28", "--subnet", "2001:db8:162::/64", outside)
+	r.outside = outside
 	main, err := os.ReadFile(r.mainCF)
 	if err != nil {
 		t.Fatal(err)
