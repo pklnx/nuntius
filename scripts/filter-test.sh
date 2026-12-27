@@ -271,18 +271,20 @@ part_mails() {
 	ask milter photos-60-virus=554 clean-most-virus=554
 	echo "---- ways to send the test virus"
 	ask forms
-	broken "s/^  end, 'Received: from nuntius.*\$/  end)/"
-	rspamd
-	local missed
-	missed=$(docker exec "$client" python3 /test/ask.py forms | grep -c '^FAIL' || true)
-	[ "$missed" -ge 1 ] && pass "counter-proof: without the line in front of the mail $missed of them pass" ||
-		fail "counter-proof: without the line in front of the mail all of them are refused too"
-	echo "---- and without the questions about the parts after a clean answer"
+	local without_parts without_both
+	missed() { docker exec "$client" python3 /test/ask.py forms | grep -c '^FAIL' || true; }
 	broken "s/^    if answer == 'clean' then\$/    if false then/"
 	rspamd
-	missed=$(docker exec "$client" python3 /test/ask.py forms | grep -c '^FAIL' || true)
-	[ "$missed" -ge 1 ] && pass "counter-proof: without these questions $missed of them pass" ||
-		fail "counter-proof: without these questions all of them are refused too"
+	without_parts=$(missed)
+	[ "$without_parts" -ge 1 ] && pass "counter-proof: without the questions about the parts after a clean answer $without_parts of them pass" ||
+		fail "counter-proof: without the questions about the parts after a clean answer all of them are refused too"
+	# The line in front of the mail is a second safety: alone, its absence shows nowhere.
+	sed "s/^  end, 'Received: from nuntius.*\$/  end)/" "$tmp/scan.lua" >"$tmp/changed.lua"
+	rule "$tmp/changed.lua"
+	rspamd
+	without_both=$(missed)
+	[ "$without_both" -gt "$without_parts" ] && pass "counter-proof: and without the line in front of the mail $without_both" ||
+		fail "counter-proof: and without the line in front of the mail $without_both pass, not more than before"
 	rule
 	rspamd
 	echo "---- the login name without the edge's prefix, in rspamd's log"
