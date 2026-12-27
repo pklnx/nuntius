@@ -164,6 +164,9 @@ junk_matrix() {
 	junk_case 'a script with redirect' one "$junk_mark" "$ok" "$in" 'local policy prohibits the use of a redirect action'
 	junk_root "p=\$(printf '%0800d' 0 | tr 0 a); { echo 'require \"fileinto\";'; yes \"if header :contains \\\"X-Long\\\" \\\"\${p}b\\\" { fileinto \\\"Junk\\\"; }\" | head -n 1000; } >$junk_dir/junk.sieve"
 	junk_long=600000
+	# Without the setting the default of 30 s ends the script too, only later.
+	got=$(docker exec "$junk_c" doveconf -h sieve_max_cpu_time)
+	[ "$got" = '5s' ] || fail "a script may run for [$got], want [5s]"
 	junk_case 'a script that takes too long' one "$junk_mark" "$ok" "$in" 'execution exceeded CPU time limit'
 	junk_long=0
 	junk_root "cp -p /tmp/junk.sieve $junk_dir/; rm $junk_dir/junk.svbin"

@@ -179,12 +179,13 @@ if deliver marked-1 erin; then
 	lies "a mail with the mark of the filter" marked-1 "mail-one erin"
 	in_folder "a mail with the mark of the filter" marked-1 Junk
 fi
+# Each of these goes to Junk when Postfix does not remove it.
 forged=0
-for header in 'X-Nuntius-Junk: yes' 'x-nuntius-JUNK : yes' $'X-Nuntius-Junk:\r\n yes'; do
+for header in 'X-Nuntius-Junk: yes' 'x-nuntius-JUNK : yes' $'X-NUNTIUS-JUNK\t:\tYES'; do
 	accept "forged-$((forged += 1))" erin@example.test || continue
 	sent "a mail with a forged mark" "$id" erin
 	lies "a mail with a forged mark" "forged-$forged" "mail-one erin"
-	in_folder "a mail with a forged mark, ${header//$'\r\n'/, }" "forged-$forged" INBOX
+	in_folder "a mail with a forged mark, ${header//$'\t'/ }" "forged-$forged" INBOX
 done
 header=
 
