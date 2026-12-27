@@ -20,18 +20,24 @@ import (
 	"github.com/pklnx/nuntius/internal/testwait"
 )
 
-// saslSocket serves the SASL socket of s beside a map socket, as run does.
+// saslSocket serves the SASL socket of s.
 func saslSocket(t *testing.T, s *service) string {
+	t.Helper()
+	return siblingSocket(t, saslSocketName, s.serveSASL)
+}
+
+// siblingSocket serves a socket beside a map socket, as run does.
+func siblingSocket(t *testing.T, name string, serve func(context.Context, net.Listener) error) string {
 	t.Helper()
 	path := filepath.Join(shortDir(t), "maps.sock")
 	must(t, os.Chmod(filepath.Dir(path), 0o750))
 	maps, err := privateListener(path, testMapPolicy())
 	must(t, err)
-	l, err := siblingListener(maps, saslSocketName)
+	l, err := siblingListener(maps, name)
 	must(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- s.serveSASL(ctx, l) }()
+	go func() { done <- serve(ctx, l) }()
 	t.Cleanup(func() {
 		cancel()
 		_ = maps.Close()
@@ -39,7 +45,7 @@ func saslSocket(t *testing.T, s *service) string {
 			t.Error(err)
 		}
 	})
-	return filepath.Join(filepath.Dir(path), saslSocketName)
+	return filepath.Join(filepath.Dir(path), name)
 }
 
 func must(t *testing.T, err error) {

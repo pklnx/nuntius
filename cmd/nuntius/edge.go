@@ -1,6 +1,8 @@
 package main
 
 import (
+	"log/slog"
+
 	"github.com/spf13/cobra"
 
 	"github.com/pklnx/nuntius/internal/edge"
@@ -9,7 +11,11 @@ import (
 func newEdgeCmd(o options) *cobra.Command {
 	cfg := edge.Config{}
 	cmd := &cobra.Command{Use: "edge", Short: "Serve the private edge authentication, mail maps and status", Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return edge.Run(cmd.Context(), cfg, o.edgeOptions) },
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			opt := o.edgeOptions
+			opt.Log = newLogger(cmd.OutOrStdout(), slog.LevelInfo)
+			return edge.Run(cmd.Context(), cfg, opt)
+		},
 	}
 	cmd.Flags().StringVar(&cfg.ReplicaDir, "replica-dir", "/var/lib/nuntius-edge", "Private agent-written replica directory")
 	cmd.Flags().StringVar(&cfg.IdentityFile, "identity-file", "/var/lib/nuntius-edge/identity.json", "Agent-pinned edge identity")
