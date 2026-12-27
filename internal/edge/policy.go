@@ -115,7 +115,7 @@ func (s *service) policyAnswer(login string, recipients int) string {
 	if most := min(hour, limits.Day); recipients > most {
 		return fmt.Sprintf("550 5.5.3 This mail has more recipients than this mailbox may send to at once (%d)", most)
 	}
-	reached, warn := s.sending.take(s.clock.Now().Sub(s.started), mailbox, recipients, hour, limits.Day, limits.Edge)
+	reached, warn := s.sending.take(s.elapsed(), mailbox, recipients, hour, limits.Day, limits.Edge)
 	answer, limit := policyGoOn, 0
 	switch reached {
 	case limitHour:
