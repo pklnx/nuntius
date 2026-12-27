@@ -19,9 +19,9 @@ type Limit struct {
 // New allows each source most places at once.
 func New(most int) *Limit { return &Limit{most: most, held: map[netip.Prefix]int{}} }
 
-// source is the zero prefix for the zero address: clients whose address is not
-// known are one source together.
-func source(a netip.Addr) netip.Prefix {
+// Source is the source of an address. It is the zero prefix for the zero address:
+// clients whose address is not known are one source together.
+func Source(a netip.Addr) netip.Prefix {
 	a = a.Unmap().WithZone("")
 	bits := a.BitLen()
 	if a.Is6() {
@@ -34,7 +34,7 @@ func source(a netip.Addr) netip.Prefix {
 // Take takes a place for a's source. ok is false if the source has all of its
 // own; otherwise release gives the place back and must run exactly once.
 func (l *Limit) Take(a netip.Addr) (release func(), ok bool) {
-	s := source(a)
+	s := Source(a)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.held[s] >= l.most {

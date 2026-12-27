@@ -25,6 +25,7 @@ type snapshot struct {
 	mailboxes    map[int64]int
 	addresses    map[addressKey]int64
 	aliases      map[addressKey]int
+	neverBanned  []netip.Prefix // payload.BanExempt
 }
 
 // Validated domain IDs uniquely name canonical domains. Locals share the owned
@@ -415,6 +416,7 @@ func (s *snapshot) validateSending() error {
 			return errInvalid
 		}
 		networks[n] = true
+		s.neverBanned = append(s.neverBanned, n)
 	}
 	last = 0
 	names := map[string]bool{}
