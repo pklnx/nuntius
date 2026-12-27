@@ -276,6 +276,11 @@ part_mails() {
 	answers=$(docker exec "$client" python3 /test/ask.py postfix "empty-multipart=mark:damaged file" || true)
 	[[ $answers == *"got '250' with marks []"* ]] && pass "counter-proof: without the check for a multipart without parts there is no mark" ||
 		fail "counter-proof: without the check for a multipart without parts: $answers"
+	broken 's/^    if i > #texts then$/    if i > #texts or i > 50 then/'
+	rspamd
+	answers=$(docker exec "$client" python3 /test/ask.py milter photos-60-virus=554 clean-most-virus=554 || true)
+	[ "$(grep -c "got '250'" <<<"$answers")" = 2 ] && pass "counter-proof: with questions about 50 parts only, both viruses in a later part pass" ||
+		fail "counter-proof: with questions about 50 parts only: $answers"
 	rule
 	rspamd
 	echo "---- ways to send the test virus"

@@ -186,6 +186,11 @@ def second_type(kind):
     return zipped.replace(b"\r\n", b"\r\nContent-Type: " + kind + b"\r\n", 1)
 
 
+def signed(mail):
+    # Then only the question about the part itself finds the file.
+    return mail.replace(b"multipart/mixed", b"multipart/signed", 1)
+
+
 # max_clean_parts of rspamd.conf.
 CLEAN_PARTS = 1000
 
@@ -226,10 +231,10 @@ MAILS = {
     "suspicious-20": lambda: texts(20, extra=b"X-Fake: phishing\r\n"),
     "suspicious-21": lambda: texts(21, extra=b"X-Fake: phishing\r\n"),
     "photos-60": lambda: photos(60),
-    "photos-60-virus": lambda: photos(60, second_type(b"message/news")),
+    "photos-60-virus": lambda: signed(photos(60, part("e.zip", pack(("eicar.com", EICAR))))),
     "newsletter-60": lambda: newsletter(60),
     "clean-most": lambda: texts(CLEAN_PARTS),
-    "clean-most-virus": lambda: texts(CLEAN_PARTS - 1, b"", second_type(b"message/news")),
+    "clean-most-virus": lambda: signed(texts(CLEAN_PARTS - 1, b"", part("e.zip", pack(("eicar.com", EICAR))))),
     "clean-too-many": lambda: texts(CLEAN_PARTS + 1),
     # A part that says it has parts, and has none.
     "empty-multipart": lambda: mixed(HELLO, b'Content-Type: multipart/mixed; boundary="CC"\r\n\r\nno parts'),
