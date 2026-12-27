@@ -356,7 +356,7 @@ What it does not cover:
 - **Any public address on the two open ports.** A taken-over Postfix can send mail to
   anybody, and can put data into questions to name servers.
 - **Several addresses together.** Four can still fill port 993, fewer while many people are
-  connected. Somebody with a large IPv6 network has many /64. Bans come with 0.3.0.
+  connected. Somebody with a large IPv6 network has many /64.
 - **Forged addresses.** Somebody who can send packets with the address of one of your
   offices, or of another mail server, can use up its places without any answer: 12
   packets a minute keep it out of port 25, 465 or 587, and 250 out of 993. Open connections go
@@ -488,7 +488,7 @@ database: the keys are stored there, sealed. The export has the key that opens t
 | The mail program says | Meaning |
 |---|---|
 | Wrong password (`535`, `AUTHENTICATIONFAILED`) | The password, the address or the protocol is really not allowed. The answer comes after 2 seconds |
-| Temporary error (`454`, `450`, `421`, `UNAVAILABLE`, `SYS/TEMP`), or the connection closes | A part of the server is away, or a limit is reached. The password is not the reason; the program tries again |
+| Temporary error (`454`, `450`, `421`, `UNAVAILABLE`, `SYS/TEMP`), or the connection closes | A part of the server is away, a limit is reached, or the address is banned for an hour ([below](#when-an-address-is-banned)). The password is not the reason; the program tries again |
 
 The log of `edge-postfix` (`authentication failed`) and of `edge-dovecot` names the address
 and the account of a failed login. `not-an-address` means that the user name was no plain
@@ -500,7 +500,40 @@ find these, and for `sasl_username=name@example.org` to find refused logins. The
 characters change with the password and when `nuntius-edge` starts again. They say
 nothing about the password.
 
-One address may try 30 SMTP logins and open 60 connections a minute on each of the ports 465 and 587. One address (for IPv6 one /64) also gets at most 6 of the 10 places for password checks, so when all mail programs of an office behind one address connect at once, for example after an outage, they may need several tries, which takes up to a few minutes. The programs get a temporary error meanwhile, not "wrong password". The number of connections from one address is limited only if you [load the firewall file](#load-the-firewall-file): without it, somebody who opens very many to 993 or 995 can keep all others from logging in while it lasts. There are no bans yet; they come with 0.3.0.
+One address may try 30 SMTP logins and open 60 connections a minute on each of the ports 465 and 587. One address (for IPv6 one /64) also gets at most 6 of the 10 places for password checks, so when all mail programs of an office behind one address connect at once, for example after an outage, they may need several tries, which takes up to a few minutes. The programs get a temporary error meanwhile, not "wrong password". The number of connections from one address is limited only if you [load the firewall file](#load-the-firewall-file): without it, somebody who opens very many to 993 or 995 can keep all others from logging in while it lasts.
+
+### When an address is banned
+
+An address that tries 10 different wrong logins in 10 minutes gets a temporary error for one
+hour, on IMAP, POP3 and SMTP, also with the right password. The log of `nuntius-edge` says
+`address banned` with the address. For IPv6 the whole /64 is banned.
+
+- **The same wrong password again counts once.** One phone with an old password does not
+  ban its office, however often it tries.
+- **30 instead of 10** are allowed if somebody at that address logged in within the last 24
+  hours. After a weekend, or with a new address from the provider, an office starts with 10
+  until the first good login. Programs that have the right password saved usually log in first.
+- Open connections go on, and mail from other servers still arrives.
+- **Private networks are never banned.** If the log says `many wrong logins from an address
+  that is never banned` and names the gateway of a Docker network, Docker hides the
+  addresses of your users, and nobody can be banned.
+
+**The ban ends by itself after an hour.** To lift it at once, restart `nuntius-edge` on that
+edge:
+
+```sh
+docker compose restart nuntius-edge
+```
+
+This lifts all bans of this edge. Mail programs that are sending just then have to connect
+again. With several edges each one bans alone.
+
+**Tell your users: do not change the password.** Thunderbird shows for sending (`454`) the same
+window as for a wrong password. Choose "try again" later there, or cancel; the saved
+password stays. For reading mail it only shows the server's reason.
+
+Slow guessing, and guessing from very many addresses, does not lead to a ban. Long passwords
+help against both.
 
 ### How much one mailbox can send
 

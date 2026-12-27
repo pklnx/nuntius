@@ -178,7 +178,6 @@ flowchart LR
   rspamd --> olefy
   kedge -->|"webmail, DAV (front key)"| egate
   egate --> ggate --> gweb --> sogo
-  egate -->|"Valkey (service key)"| cgate
   fgate -->|"Valkey, quarantine"| cgate
   ggate -->|"Postgres"| cgate
   cgate --> valkey
@@ -252,7 +251,7 @@ their source and the milestone test that proves them.
   (group 2526) is shared **only** with edge Dovecot, the SASL and the policy socket
   (group 2525, beside the maps) **only** with Postfix, and the SASL socket knows no other
   protocol than `smtp` (pklnx/nuntius#5): Postfix never reaches Dovecot's auth. The
-  client-asserted fields, `rip` for bans included, are then as trustworthy as
+  client-asserted fields, `rip` for bans (section 6) included, are then as trustworthy as
   those two containers. **Test (0.2.0):** no other
   container can connect (measured as enforceable, review 3, probe 1).
   Inside edge Dovecot only the auth workers have the HTTP auth socket's
@@ -469,7 +468,7 @@ sequenceDiagram
 
   Note over S,T: IMAP, POP3 or ManageSieve login
   S->>D: LOGIN user password
-  D->>K: auth policy (ban check), then Lua verify
+  D->>K: Lua verify (nuntius-edge asks for a ban first)
   K-->>D: OK with proxy fields and master credential
   D->>T: login as user with master credential over mTLS
   T-->>D: OK
@@ -490,8 +489,8 @@ plane (coordinator decision T1).
   Postfix defers.
 - Dovecot uses **`passdb lua`** with the `dovecot.http` client calling
   `nuntius-edge` (upstream: Dovecot 2.4.2 documentation, `lua.md` and
-  `lib_lua.md`), plus `auth_policy_server_url` pointing at `nuntius-edge` for
-  bans (section 6).
+  `lib_lua.md`). `nuntius-edge` asks for a ban before it verifies (section 6);
+  Dovecot's auth policy is not used.
 
 **Lua facts** (measured on 2.4.5, review 1, N3 and review 2):
 
@@ -1319,7 +1318,7 @@ their own role's gate:
   `edge-dovecot` key, agent → control with its agent key) the egress listener
   is **layer-4 passthrough without keys**: the mTLS session runs end to end
   between the caller and the remote gate;
-- for the other callers (`rspamd`, `nuntius-edge` to Valkey, SOGo to Postgres,
+- for the other callers (`rspamd`, SOGo to Postgres,
   quarantine intake, internal submission) the egress listener terminates
   locally and originates mTLS with the role's **service** key, which the gate
   holds. `nuntius-edge` presents its front key natively to the groupware gate
@@ -1369,7 +1368,7 @@ refused.
 | control | agent API | agent | `agent` (certificate bound to a server id) | 0.2.0 |
 | control | join endpoint and its lists endpoint | none (join handler only) | none | 0.2.0 |
 | control | Postgres | service | `groupware` only | 0.5.0 |
-| control | Valkey | service | `edge`, `filter` | 0.3.0 |
+| control | Valkey | service | `filter` | 0.3.0 |
 | control | quarantine intake | service | `filter` | 0.3.0 |
 | filter | rspamd workers for `rspamd-proxy` | service | `edge` | 0.3.0 |
 | edge | internal submission | service | `store`, `control` | 0.4.0 |
@@ -1562,7 +1561,7 @@ second counter-proof in every run.
   `nuntius` (control) and SOGo (own database and role) connect to it; edges,
   stores and filters never do.
 - **Valkey** on the control role holds rspamd state (Bayes, greylisting, rate
-  limits per domain, fuzzy) and ban counters. Filters and edges reach it only
+  limits per domain, fuzzy), but no bans (below). Filters reach it only
   through the control gate (section 5a), with an ACL user per role (rspamd
   reaching it through its own role's egress gate is **predicted**; 0.3.0
   verifies).
@@ -1574,12 +1573,19 @@ second counter-proof in every run.
 ### Bans
 
 - `nuntius-edge` sees every authentication result itself (it verifies,
-  section 4), so it counts failures per client IP in Valkey without log
-  parsing. This answers #3 F6's open point: the
+  section 4), so it counts wrong logins per client address in its own memory,
+  without log parsing. This answers #3 F6's open point: the
   `proxy_dest_auth_failed` log line is not used.
-- Enforcement is in the applications on every edge: Dovecot's auth policy
-  (`command=allow` before passdb: reject or tarpit; upstream `policy.md`) and
-  a Postfix `check_client_access` socketmap.
+- **10 different wrong logins in 10 minutes ban an address for an hour** (an
+  IPv6 /64; 30 after a good login), and a repeated one counts once
+  ([Edge service](edge-service.md#bans), pklnx/nuntius#161).
+- Enforcement is at one place in `nuntius-edge`, before the password check of
+  IMAP, POP3 and SMTP, with a temporary error. **Rejected:** Dovecot's auth
+  policy and a Postfix `check_client_access` map, because SMTP logins do not
+  pass Dovecot and one place is enough. Port 25 has no bans.
+- **Each edge bans alone.** The second part of pklnx/nuntius#161 lets the agents
+  carry bans between the edges through control. **Rejected:** counters in
+  Valkey, because the edges would then need a new way to control for them.
 - **Rejected: host firewall bans** (fail2ban, mailcow's netfilter
   container), because they need `NET_ADMIN` on the host network and log
   parsing. The fixed limits of `deploy/edge/egress.nft` need neither: the
@@ -1591,18 +1597,15 @@ second counter-proof in every run.
   deferring inbound mail instead of accepting it unscanned (property 3,
   section 13) needs explicit configuration and a test that stops Valkey
   (predicted; 0.3.0 tests).
-- **Bans on Valkey loss** (M2, 6816994463): bans fail open with a
-  per-edge in-memory counter. Bans keep working per edge, logins are
-  otherwise allowed, and the outage is logged. Dovecot's default
-  `auth_policy_reject_on_fail = no` is fail-open (upstream). **Rejected:**
-  fail closed (`auth_policy_reject_on_fail = yes`), because no login on any
-  edge works while Valkey is down.
+- **Bans do not depend on Valkey or control.** M2 (6816994463) asked for bans
+  that keep working per edge, with logins otherwise allowed, while Valkey is
+  down: the counter in each edge's memory gives that always (pklnx/nuntius#161).
 - **Consequence: control is in the mail path.** With Valkey on the control
   role and inbound mail deferred on Valkey loss, a control-server outage
   defers all inbound mail. This qualifies sections 3 and 5a: edges keep
   routing and authenticating without the control plane, but filtered inbound
   delivery waits for Valkey. **Rejected for 1.0:** Valkey on the filter role,
-  because bans and rate limits must be shared by all edges and filters, and
+  because rate limits must be shared by all filters, and
   1.0 runs on one server anyway. Valkey placement and replication are 1.2.0
   work (section 11).
 
@@ -2082,8 +2085,10 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   `nuntius-edge` pays it once per password login, and the CLI once per new
   password), and decrypt on the store (about 15–20 MB/s per session for
   decrypt, lz4 and IMAP together, measured on one host, not a benchmark,
-  #4 F6). 0.2.0 has no bans (0.3.0) and no auth cache, so every
-  password login costs one Argon2id, wrong passwords included. Measured
+  #4 F6). There is no auth cache, so every
+  password login costs one Argon2id, wrong passwords included; only a wrong one
+  that the same address repeats costs nothing, and a banned address gets no
+  check ([Bans](edge-service.md#bans)). Measured
   (#34, [Edge service](edge-service.md), "Throughput tuning"): with two
   workers in nuntius-edge's 2-CPU, 384 MiB budget 13.85 logins per second
   on GitHub's amd64 runner and 11.42 on its arm64 runner (17–18 on a
@@ -2093,7 +2098,7 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 3840 MiB, groupware
   One source (an IPv4 address or an IPv6 /64) gets at most 6 of the 10 places
   of the two workers and the queue of eight. A wrong-password flood from two or
   more sources can fill them; other users' logins then wait up to 5 s or fail
-  temporarily until it stops (bans come with 0.3.0). The number of connections of
+  temporarily until those sources are banned, after 10 different guesses each. The number of connections of
   one source to 993 and 995 is limited only by the firewall file of the edge; where the
   operator does not load it, one alone can still keep others from logging in there
   ([Every limit](#every-limit)). Maps, health and, because edge Dovecot
@@ -2121,6 +2126,11 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Password checks at once | 2 | `cryptoWorkers`, `internal/edge/admission.go` | The next logins wait, up to 5 s, then they fail for now ([edge service](edge-service.md#admission-and-resource-limits)) |
 | Password checks that wait | 8 | `maxQueuedPasswords`, same file | A further login fails at once with a temporary error and counts as `queue_full` |
 | Password checks of one client | 6 | `maxSourcePasswords`, same file | As above. Over IMAP, POP3 and SMTP together. For IPv6 a client is a /64 |
+| Different wrong logins of one address before a ban | 10 | `banGuesses`, `internal/edge/bans.go` | Within 10 minutes. Then every login from there fails for now for one hour, before the password check. Repeats count once ([bans](edge-service.md#bans)) |
+| The same after a good login | 30 | `banGuessesKnown`, same file | As above, if the address had a good login in the last 24 hours |
+| Wrong logins remembered of one address | 32 | `maxWrongLogins`, same file | The one used longest ago is forgotten; repeated, it costs a check and counts again |
+| Addresses with remembered logins | 5000 | `maxGuessers`, same file | The oldest 500 are forgotten, first those without a good login |
+| Bans of one edge at once | 1000 | `maxBans`, same file | The one that ends first is lifted, WARN once an hour |
 | Memory of one Argon2id check | 64 MiB | `argonMemory`, `internal/password/password.go` | Fixed, with 3 passes and 1 lane (section 4) |
 | Edge Dovecot: auth workers | 16 | `auth-worker`, `deploy/edge/dovecot/dovecot.conf` | Password checks and LMTP lookups wait in Dovecot. Must stay above the 10 of the two rows above, and at 16 or more ([reload](dovecot-reload.md)) |
 | `nuntius-edge`: login connections | 64 | `maxAuthConnections`, `internal/edge/admission.go` | Further ones wait |
@@ -2296,7 +2306,7 @@ out of scope for 1.0. Nothing in this design blocks them.
 | Autodiscover and autoconfig | edge HTTPS front | 0.4.0 |
 | Outbound TLS policy | edge socketmap `smtp_tls_policy_maps`, DANE through `unbound` | 0.4.0 |
 | Admin login with TOTP and passkeys | control | 0.4.0 |
-| Brute-force bans | edge (auth policy, socketmap) and Valkey | 0.3.0 |
+| Brute-force bans | edge (`nuntius-edge`, in memory); the agents carry them between edges through control | 0.3.0 |
 | Mail stored encrypted at rest | store (mail_crypt), control (key-encryption key) | 0.2.0 |
 | Mailbox deletion with a grace period | control (state) → the store's agent deletes after `delete_after` | 0.6.0 |
 | Logs kept at most 30 days | journald driver and host retention; `audit_log` purge | 0.6.0 |
@@ -2340,7 +2350,7 @@ reviews. The bold parts are the refinement.
 5. Deletion and retention affect only the intended data.
 
 M2 also decided the ban behaviour on Valkey loss: fail open with the
-per-edge counter (section 6).
+per-edge counter. Since pklnx/nuntius#161 that counter is the only one (section 6).
 
 Local public mail TLS state is described in [Public mail TLS state](public-tls.md).
 Optional account/challenge/mail keys are sealed separately from the six-name
