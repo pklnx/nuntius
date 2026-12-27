@@ -140,6 +140,10 @@ func TestBanIsTakenOnce(t *testing.T) {
 	r.Age, other.Age = 3*time.Minute, 2*time.Minute
 	b.takes(b.f.srv2, r, 0)
 	b.takes(b.f.srv4, other, 0)
+	// The id alone decides, not the age: a server that was paused counts too little.
+	r.Age = 0
+	b.takes(b.f.srv2, r, 0)
+	r.Age = 3 * time.Minute
 	// A ban that began after the removal counts.
 	b.takes(b.f.srv4, b.report(bannedNetwork, 59*time.Second), time.Hour-59*time.Second)
 	// The same id from another edge is another ban.
