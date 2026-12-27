@@ -103,6 +103,7 @@ type producerFixture struct {
 	logs    chan struct{}
 	calls   atomic.Int64
 	storeID int64
+	control netip.Addr // of the control gate
 	// dc are the fake Dovecots (pklnx/nuntius#40); not started, they are
 	// unreachable and every set stays pending.
 	dc map[Volume]*fakeDovecot
@@ -169,6 +170,7 @@ func newRoleFixture(t testing.TB, roles []string, streams ...*nativeStreams) *pr
 	must(t, e)
 	service.Now = f.clock.Now
 	target, control, local := loopback(t), loopback(t), loopback(t)
+	f.control = control
 	for _, api := range []bool{true, false} {
 		port := uint16(8082)
 		if api {
