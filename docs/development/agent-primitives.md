@@ -31,13 +31,14 @@ Schema 1 has exactly these fields:
 | Field | Meaning |
 | --- | --- |
 | `schema` | Integer 1 |
-| `role` | `control`, `store`, or `edge` |
+| `role` | `control`, `store`, `edge`, or `filter` |
 | `ready` | All required applied listeners/material are ready now |
 | `applied_generation` | Local uint64 counter, or null before first apply |
 | `material_sha256` | Lowercase public-material digest; empty for edge |
-| `routes_sha256` | Lowercase route digest; empty for control/store |
+| `routes_sha256` | Lowercase route digest; empty for the other roles |
 | `trust` | Sorted array of active anchor/list receipts; empty for edge |
 | `refusal_code` | Empty, `waiting`, `target_refused`, `not_listening`, `expired`, or `stopped` |
+| `mail` | Way of mail to the filter: `ready`, or in words why mail waits. Empty for control and store, and for an edge without a filter. For edge it does not change `ready`. New in 0.3.0: an agent and a gate of different releases refuse each other's status, in both directions, until both containers are replaced |
 
 Each trust receipt has exactly `anchor`, `anchor_sha256`, `list_sha256`,
 `number`. Fingerprints are SHA-256 of the certificate DER and signed CRL DER.

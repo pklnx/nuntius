@@ -245,17 +245,19 @@ func (l fixtureGateLog) Write(p []byte) (int, error) {
 	}
 	return l.signalLog.Write(p)
 }
+func gateBundle(b *gatebundle.Bundle, e error) (*gate.Bundle, error) {
+	if e != nil {
+		return nil, e
+	}
+	return &gate.Bundle{Chain: b.Chain, Key: b.Key, Anchors: b.Anchors, Lists: b.Lists}, nil
+}
 func (f *producerFixture) startGate(v Volume, c gate.Config) {
 	t := f.t
 	started := &atomic.Uint32{}
 	f.started[v] = started
 	g, e := gate.New(c, gate.Options{Clock: f.clock, Log: slog.New(slog.NewTextHandler(fixtureGateLog{signalLog{f.logs}, started}, nil)), HealthAddr: "127.0.0.1:0", ReadGeneration: gatebundle.ReadGeneration, LoadBundle: func(dir string) (*gate.Bundle, error) {
-		b, e := gatebundle.Read(dir)
-		if e != nil {
-			return nil, e
-		}
-		return &gate.Bundle{Chain: b.Chain, Key: b.Key, Anchors: b.Anchors, Lists: b.Lists}, nil
-	}})
+		return gateBundle(gatebundle.Read(dir))
+	}, DecodeClient: func(pem []byte) (*gate.Bundle, error) { return gateBundle(gatebundle.DecodeClient(pem)) }})
 	must(t, e)
 	f.gates[v] = g
 	done := make(chan error, 1)

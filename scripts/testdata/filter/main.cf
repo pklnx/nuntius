@@ -1,0 +1,29 @@
+# Postfix in scripts/filter-test.sh, which puts in @NET@ and @MILTER@.
+compatibility_level = 3.10
+myhostname = mail.example.test
+maillog_file = /dev/stdout
+inet_interfaces = all
+inet_protocols = ipv4
+mydestination =
+mynetworks =
+smtpd_relay_restrictions = reject_unauth_destination
+smtpd_peername_lookup = no
+smtp_dns_support_level = disabled
+lmtp_host_lookup = native
+alias_maps =
+alias_database =
+local_recipient_maps =
+virtual_mailbox_domains = inline:{example.test=1}
+virtual_mailbox_maps = inline:{b@example.test=1}
+virtual_transport = lmtp:inet:[@NET@.5.42]:24
+message_size_limit = 104857600
+# The test opens more connections than one client may.
+smtpd_client_connection_count_limit = 0
+smtpd_client_event_limit_exceptions = static:all
+smtpd_milters = inet:@MILTER@
+non_smtpd_milters =
+milter_default_action = tempfail
+milter_protocol = 6
+milter_connect_timeout = 30s
+milter_command_timeout = 30s
+milter_content_timeout = 300s

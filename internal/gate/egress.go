@@ -15,7 +15,7 @@ func (g *Gate) serveEgress(grp *group, c net.Conn) {
 	defer g.release(grp)
 	start := g.clock.Now()
 	peer := c.RemoteAddr().String()
-	p := &proxied{grp: grp, raw: c}
+	p := newProxied(grp, c)
 	remote, store, err := g.registerEgress(p)
 	if err != nil {
 		_ = c.Close()

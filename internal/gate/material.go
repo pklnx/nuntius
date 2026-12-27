@@ -46,6 +46,8 @@ type material struct {
 	hints map[pki.AnchorName]*x509.CertPool
 	// routes are the edge gate's store routes (G8).
 	routes []Route
+	// filter is the edge gate's way to the filter; nil when there is none.
+	filter *filterPart
 }
 
 // leafValid tells whether the gate's own leaf may be served at now. At its
@@ -86,6 +88,9 @@ func (m *material) nextExpiry(now time.Time) time.Time {
 			consider(l.ValidUntil())
 		}
 	}
+	if m.filter != nil {
+		consider(m.filter.nextChange(now))
+	}
 	return next
 }
 
@@ -100,7 +105,7 @@ func (m *material) unhealthy(r Role, now time.Time) string {
 	}
 	var expired []string
 	for _, a := range requiredAnchors(r) {
-		if a == pki.AnchorService {
+		if !needsList(r, a) {
 			continue
 		}
 		if !m.listValid(a, now) {
@@ -167,7 +172,7 @@ func buildTLS(r Role, b *Bundle, held *material, now time.Time) (*material, erro
 		if b.Anchors[a] == nil {
 			return nil, fmt.Errorf("the bundle has no %s anchor", a)
 		}
-		if _, ok := b.Lists[a]; !ok && a != pki.AnchorService {
+		if _, ok := b.Lists[a]; !ok && needsList(r, a) {
 			return nil, fmt.Errorf("the bundle has no list of %s", a)
 		}
 	}

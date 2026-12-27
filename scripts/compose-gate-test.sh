@@ -114,7 +114,7 @@ gate_status() {
 }
 # gate_limit <service>: they follow from the socket buffers and the connections
 # of each gate (docs/development/architecture.md, section 9).
-gate_limit() { case $1 in edge-gate) echo 201326592 ;; store-gate) echo 134217728 ;; *) echo 33554432 ;; esac; }
+gate_limit() { case $1 in edge-gate) echo 234881024 ;; store-gate) echo 134217728 ;; filter-gate) echo 100663296 ;; *) echo 33554432 ;; esac; }
 # gate_settled <cgroup directory>: waits until the gate's memory stops growing,
 # so that connections whose reader stopped are full.
 gate_settled() {
@@ -130,7 +130,7 @@ gate_settled() {
 gate_mounts() {
  local s c expected got v mounted_by other modes trusted limit
  echo '---- test 18: gates and read-only mounts'
- for s in control-gate store-gate edge-gate; do
+ for s in control-gate store-gate edge-gate filter-gate; do
   c=$(container "$s")
   got=$(docker inspect "$c" | jq -r '.[0] | [.Config.User,.HostConfig.ReadonlyRootfs,.HostConfig.Memory,.HostConfig.PidsLimit,((.HostConfig.CapAdd // [])|length),(.Config.Env|index("GOMAXPROCS=2")!=null),(.Config.Env|index("GOMEMLIMIT=24MiB")!=null)] | @tsv')
   limit=$(gate_limit "$s")
@@ -140,8 +140,10 @@ gate_mounts() {
   for other in "${expected_services[@]}" "${oneshot_services[@]}"; do
    if docker inspect "$(container "$other")" | jq -e --arg v "$v" '.[0].Mounts[]|select(.Name==$v)' >/dev/null; then mounted_by+="$other "; fi
   done
-  # Only the agent writes the edge's and the store's (test 24: read-write).
-  expected="$s agent ";[ "$s" != control-gate ] || expected='nuntius control-gate '
+  # Only the agent writes the edge's and the store's (test 24: read-write); nobody
+  # writes the filter's yet (pklnx/nuntius#160).
+  expected="$s agent "
+  case $s in control-gate) expected='nuntius control-gate ' ;; filter-gate) expected='filter-gate ' ;; esac
   [ "$mounted_by" = "$expected" ] || fail "test 18: $v mounted by [$mounted_by], want [$expected]"
   got=$(docker inspect "$c" | jq -r --arg v "$v" '.[0].Mounts[]|select(.Name==$v)|"\(.Destination) \(.RW)"')
   expected='/var/lib/nuntius/gate false';[ "$s" != control-gate ] || expected='/var/lib/nuntius/control-gate false'
@@ -152,7 +154,8 @@ gate_mounts() {
   for other in "${expected_services[@]}" "${oneshot_services[@]}"; do
    if docker inspect "$(container "$other")" | jq -e --arg v "$v" '.[0].Mounts[]|select(.Name==$v)' >/dev/null; then mounted_by+="$other "; fi
   done
-  expected="$s agent ";[ "$s" != control-gate ] || expected='control-gate '
+  expected="$s agent "
+  case $s in control-gate | filter-gate) expected="$s " ;; esac
   [ "$mounted_by" = "$expected" ] || fail "test 18: status $v mounted by [$mounted_by], want [$expected]"
   got=$(docker inspect "$c" | jq -r --arg v "$v" '.[0].Mounts[]|select(.Name==$v)|"\(.Destination) \(.RW)"')
   [ "$got" = '/var/lib/nuntius/gate-status true' ] || fail "test 18: status mount [$got]"

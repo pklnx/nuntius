@@ -262,6 +262,29 @@ func TestVerifyClientValidity(t *testing.T) {
 
 // P4. A revoked certificate is refused, and so is any certificate without
 // a current list of its anchor.
+func TestCheckClientChain(t *testing.T) {
+	service := newAnchor(t, pki.AnchorService, now)
+	purposes := []pki.Purpose{pki.PurposeEdge}
+	check := func(c *x509.Certificate, at time.Time) error {
+		return pki.CheckClientChain([]*x509.Certificate{c}, service.Cert, purposes, at)
+	}
+	edge := issue(t, service, clientLeaf(t, pki.PurposeEdge, 3))
+	if err := check(edge, now); err != nil {
+		t.Fatal(err)
+	}
+	other := newAnchor(t, pki.AnchorService, now)
+	for name, err := range map[string]error{
+		"another purpose":      check(issue(t, service, clientLeaf(t, pki.PurposeFilter, 3)), now),
+		"another anchor":       check(issue(t, other, clientLeaf(t, pki.PurposeEdge, 3)), now),
+		"a server certificate": check(issue(t, service, pki.ControlGateLeaf()), now),
+		"expired":              check(edge, edge.NotAfter.Add(time.Second)),
+	} {
+		if !errors.Is(err, pki.ErrPeer) {
+			t.Errorf("%s: %v, want ErrPeer", name, err)
+		}
+	}
+}
+
 func TestVerifyClientRevoked(t *testing.T) {
 	store := newAnchor(t, pki.AnchorStoreClient, now)
 	other := newAnchor(t, pki.AnchorStoreClient, now)

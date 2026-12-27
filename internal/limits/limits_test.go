@@ -27,6 +27,9 @@ const (
 	firewall        = "deploy/edge/egress.nft"
 	sendingDefaults = "internal/store/migrations/00010_sending.sql"
 	filterConf      = "deploy/filter/rspamd/rspamd.conf"
+	gateLimits      = "internal/gate/limit.go"
+	largeMails      = "internal/gate/large.go"
+	filterProof     = "internal/gate/probe.go"
 )
 
 // constant is a Go constant or a setting at the start of a line.
@@ -70,86 +73,97 @@ func clientBuffer(key string) string { return `(?m)^  net\.ipv4\.` + key + `: \d
 // sources says where each row's value is. The expression must match exactly
 // once. The rows of the containers come from docker-compose.yml itself.
 var sources = map[string]struct{ file, expr string }{
-	"Mailboxes in one installation":                       {counts, constant("MaxMailboxes")},
-	"Aliases in one installation":                         {counts, constant("MaxAliases")},
-	"Targets of one alias":                                {counts, constant("MaxTargets")},
-	"Records in one installation":                         {counts, constant("MaxRecords")},
-	"Active stores":                                       {replica, constant("MaxStores")},
-	"Password checks at once":                             {admission, constant("cryptoWorkers")},
-	"Password checks that wait":                           {admission, constant("maxQueuedPasswords")},
-	"Password checks of one client":                       {admission, constant("maxSourcePasswords")},
-	"Different wrong logins of one address before a ban":  {"internal/edge/bans.go", constant("banGuesses")},
-	"The same after a good login":                         {"internal/edge/bans.go", constant("banGuessesKnown")},
-	"Wrong logins remembered of one address":              {"internal/edge/bans.go", constant("maxWrongLogins")},
-	"Addresses with remembered logins":                    {"internal/edge/bans.go", constant("maxGuessers")},
-	"Bans of one edge at once":                            {"internal/banlist/banlist.go", constant("MaxOwn")},
-	"Bans of all edges at once":                           {"internal/banlist/banlist.go", constant("MaxActive")},
-	"Bans in one report of an edge":                       {"internal/banlist/banlist.go", constant("MaxReports")},
-	"Networks that are never banned":                      {"internal/banlist/banlist.go", constant("MaxAllowed")},
-	"Memory of one Argon2id check":                        {"internal/password/password.go", `(?m)^\s*argonMemory\s*=\s*(\d+) \* 1024 `},
-	"Edge Dovecot: auth workers":                          {edgeConf, processes("auth-worker")},
-	"`nuntius-edge`: login connections":                   {admission, constant("maxAuthConnections")},
-	"`nuntius-edge`: login requests at once":              {admission, constant("maxAuthRequests")},
-	"`nuntius-edge`: map connections":                     {"internal/edge/socketmap.go", constant("maxMapConnections")},
-	"Edge Dovecot: IMAP login processes":                  {edgeConf, login("imap-login")},
-	"Edge Dovecot: POP3 login processes":                  {edgeConf, login("pop3-login")},
-	"Edge Dovecot: deliveries":                            {edgeConf, processes("lmtp")},
-	"Edge gate: connections":                              {gate, `DefaultMaxConns = .*RoleEdge: (\d+)`},
-	"Store gate: connections":                             {gate, `DefaultMaxConns = .*RoleStore: (\d+)`},
-	"Control gate: connections":                           {gate, `DefaultMaxConns = .*RoleControl: (\d+)`},
-	"Gates: receive buffer, each side":                    {gateBuffers, `recvBuffer = (\d+) << 10`},
-	"Gates: send buffer, each side":                       {gateBuffers, `sendBuffer = (\d+) << 10`},
-	"Control: agent connections":                          {"internal/agentapi/service.go", `agentSlots: make\(chan struct\{\}, (\d+)\)`},
-	"ACME responder: connections":                         {"internal/acmeresponder/responder.go", constant("maxConns")},
-	"ACME responder: connections of one client":           {"internal/acmeresponder/responder.go", constant("maxSource")},
-	"Firewall file: IMAP connections of one client":       {firewall, oneClient("993")},
-	"Firewall file: POP3 connections of one client":       {firewall, oneClient("995")},
-	"Firewall file: one client on 25, 465 and 587":        {firewall, oneClient("{ 25, 465, 587 }")},
-	"Store: IMAP sessions":                                {storeConf, processes("imap")},
-	"Store: POP3 sessions":                                {storeConf, processes("pop3")},
-	"Store: deliveries":                                   {storeConf, processes("lmtp")},
-	"Store: IMAP sessions of one user":                    {storeConf, `(?m)^mail_max_userip_connections = (\d+)$`},
-	"Store: POP3 sessions of one user":                    {storeConf, `(?m)^protocol pop3 \{\n  mail_max_userip_connections = (\d+)$`},
-	"Port 25: connections":                                {postfixServices, `(?m)^smtp +inet .* (\d+) +smtpd$`},
-	"Port 25: connections of one client":                  {compose, constant("smtpd_client_connection_count_limit")},
-	"Port 25: slowest sender":                             {postfixServices, `(?m)^  -o smtpd_min_data_rate=(\d+)$`},
-	"Postfix: deliveries to edge Dovecot":                 {postfixServices, `(?m)^lmtp +unix .* (\d+) +lmtp$`},
-	"Port 465: connections":                               {postfixServices, `(?m)^submissions +inet .* (\d+) +smtpd$`},
-	"Port 587: connections":                               {postfixServices, `(?m)^submission +inet .* (\d+) +smtpd$`},
-	"Port 465: logins of one client in a minute":          {postfixServices, `(?m)^submissions .*(?:\n  -o .*)*\n  -o smtpd_client_auth_rate_limit=(\d+)$`},
-	"Port 587: logins of one client in a minute":          {postfixServices, `(?m)^submission .*(?:\n  -o .*)*\n  -o smtpd_client_auth_rate_limit=(\d+)$`},
-	"`nuntius-edge`: SMTP login connections":              {"internal/edge/sasl.go", constant("maxSASLConnections")},
-	"`nuntius-edge`: policy connections":                  {"internal/edge/policy.go", constant("maxPolicyConnections")},
-	"Recipients of one mailbox in an hour":                {sendingDefaults, sendingDefault("mailbox_hour")},
-	"Recipients of one mailbox in a day":                  {sendingDefaults, sendingDefault("mailbox_day")},
-	"Recipients of one edge in an hour":                   {sendingDefaults, sendingDefault("edge_hour")},
-	"Port 25: new connections of one client in a minute":  {postfixServices, connectionRate("smtp")},
-	"Port 465: new connections of one client in a minute": {postfixServices, connectionRate("submissions")},
-	"Port 587: new connections of one client in a minute": {postfixServices, connectionRate("submission")},
-	"`nuntius-edge`: SMTP password checks":                {"internal/edge/sasl.go", constant("maxSASLVerify")},
-	"Logins of one user in 30 s: IMAP":                    {"internal/edge/places.go", constant("imapPlaces")},
-	"Logins of one user in 30 s: POP3":                    {"internal/edge/places.go", constant("pop3Places")},
-	"Control gate: join connections":                      {"internal/gate/limit.go", `(?m)^const joinConns = (\d+)$`},
-	"Control gate: connections of one server":             {"internal/gate/limit.go", `(?m)^const serverConns = (\d+)$`},
-	"Control gate: seconds of a connection":               {"internal/gate/limit.go", `(?m)^const controlLifetime = (\d+) \* time\.Second$`},
-	"Certificates that a server gets in 10 days":          {"internal/pki/issuer.go", `(?m)^const MaxNewCertificates = (\d+)$`},
-	"Edge and store gate: connections kept for mail":      {"internal/gate/limit.go", `(?m)^const deliveryReserve = (\d+)$`},
-	"Free disk that new mail needs":                       {compose, constant("queue_minfree")},
-	"Days that mail waits in the queue":                   {compose, `(?m)^\s*maximal_queue_lifetime = (\d+)d$`},
-	"Edge Dovecot and Postfix: receive buffer":            {compose, clientBuffer("tcp_rmem")},
-	"Edge Dovecot and Postfix: send buffer":               {compose, clientBuffer("tcp_wmem")},
-	"Mail size":                                           {compose, constant("message_size_limit")},
-	"Filter: largest file that ClamAV reads":              {compose, `(?m)^\s*MaxFileSize (\d+)M$`},
-	"Filter: all that ClamAV reads of one mail":           {compose, `(?m)^\s*MaxScanSize (\d+)M$`},
-	"Filter: milliseconds of ClamAV for one mail":         {compose, `(?m)^\s*MaxScanTime (\d+)$`},
-	"Filter: largest Office file for olefy":               {filterConf, constant("max_office_file")},
-	"Filter: seconds of olevba for one file":              {"images/olefy/nuntius-olevba", constant("SECONDS")},
-	"Filter: parts and Office files asked about singly":   {filterConf, constant("max_parts")},
-	"Filter: parts of a clean mail asked about singly":    {filterConf, constant("max_clean_parts")},
-	"Filter: seconds until the last question of a mail":   {filterConf, seconds("last_question")},
-	"Filter: seconds of a question to ClamAV":             {filterConf, seconds("clamd_timeout")},
-	"Filter: seconds of a question to olefy":              {filterConf, seconds("olefy_timeout")},
-	"Filter: seconds of a mail in rspamd":                 {filterConf, seconds("task_timeout")},
+	"Mailboxes in one installation":                        {counts, constant("MaxMailboxes")},
+	"Aliases in one installation":                          {counts, constant("MaxAliases")},
+	"Targets of one alias":                                 {counts, constant("MaxTargets")},
+	"Records in one installation":                          {counts, constant("MaxRecords")},
+	"Active stores":                                        {replica, constant("MaxStores")},
+	"Password checks at once":                              {admission, constant("cryptoWorkers")},
+	"Password checks that wait":                            {admission, constant("maxQueuedPasswords")},
+	"Password checks of one client":                        {admission, constant("maxSourcePasswords")},
+	"Different wrong logins of one address before a ban":   {"internal/edge/bans.go", constant("banGuesses")},
+	"The same after a good login":                          {"internal/edge/bans.go", constant("banGuessesKnown")},
+	"Wrong logins remembered of one address":               {"internal/edge/bans.go", constant("maxWrongLogins")},
+	"Addresses with remembered logins":                     {"internal/edge/bans.go", constant("maxGuessers")},
+	"Bans of one edge at once":                             {"internal/banlist/banlist.go", constant("MaxOwn")},
+	"Bans of all edges at once":                            {"internal/banlist/banlist.go", constant("MaxActive")},
+	"Bans in one report of an edge":                        {"internal/banlist/banlist.go", constant("MaxReports")},
+	"Networks that are never banned":                       {"internal/banlist/banlist.go", constant("MaxAllowed")},
+	"Memory of one Argon2id check":                         {"internal/password/password.go", `(?m)^\s*argonMemory\s*=\s*(\d+) \* 1024 `},
+	"Edge Dovecot: auth workers":                           {edgeConf, processes("auth-worker")},
+	"`nuntius-edge`: login connections":                    {admission, constant("maxAuthConnections")},
+	"`nuntius-edge`: login requests at once":               {admission, constant("maxAuthRequests")},
+	"`nuntius-edge`: map connections":                      {"internal/edge/socketmap.go", constant("maxMapConnections")},
+	"Edge Dovecot: IMAP login processes":                   {edgeConf, login("imap-login")},
+	"Edge Dovecot: POP3 login processes":                   {edgeConf, login("pop3-login")},
+	"Edge Dovecot: deliveries":                             {edgeConf, processes("lmtp")},
+	"Edge gate: connections":                               {gate, `DefaultMaxConns = .*RoleEdge: (\d+)`},
+	"Store gate: connections":                              {gate, `DefaultMaxConns = .*RoleStore: (\d+)`},
+	"Control gate: connections":                            {gate, `DefaultMaxConns = .*RoleControl: (\d+)`},
+	"Filter gate: connections":                             {gate, `DefaultMaxConns = .*RoleFilter: (\d+)`},
+	"Filter gate: connections of one edge":                 {gateLimits, `(?m)^const filterServerConns = (\d+)$`},
+	"Filter gate: seconds that a mail keeps its place":     {largeMails, `(?m)^\s*placeHold\s*= (\d+) \* time\.Second$`},
+	"Edge gate: connections for the filter":                {gateLimits, `(?m)^const filterConns = (\d+)$`},
+	"Filter gate: size of a medium mail":                   {largeMails, `(?m)^\s*mediumMail\s*= (\d+) << 20$`},
+	"Filter gate: size of a large mail":                    {largeMails, `(?m)^\s*largeMail\s*= (\d+) << 20$`},
+	"Filter gate: medium mails at once":                    {largeMails, constant("mediumPlaces")},
+	"Filter gate: large mails at once":                     {largeMails, constant("largePlaces")},
+	"Filter gate: seconds that a mail waits for its place": {largeMails, `(?m)^\s*placeWait\s*= (\d+) \* time\.Second$`},
+	"Filter gate: seconds between two test viruses":        {filterProof, `(?m)^\s*probeOpen\s*= (\d+) \* time\.Second$`},
+	"Filter gate: seconds of a test virus":                 {filterProof, `(?m)^\s*probeLimit\s*= (\d+) \* time\.Second$`},
+	"Gates: receive buffer, each side":                     {gateBuffers, `recvBuffer = (\d+) << 10`},
+	"Gates: send buffer, each side":                        {gateBuffers, `sendBuffer = (\d+) << 10`},
+	"Control: agent connections":                           {"internal/agentapi/service.go", `agentSlots: make\(chan struct\{\}, (\d+)\)`},
+	"ACME responder: connections":                          {"internal/acmeresponder/responder.go", constant("maxConns")},
+	"ACME responder: connections of one client":            {"internal/acmeresponder/responder.go", constant("maxSource")},
+	"Firewall file: IMAP connections of one client":        {firewall, oneClient("993")},
+	"Firewall file: POP3 connections of one client":        {firewall, oneClient("995")},
+	"Firewall file: one client on 25, 465 and 587":         {firewall, oneClient("{ 25, 465, 587 }")},
+	"Store: IMAP sessions":                                 {storeConf, processes("imap")},
+	"Store: POP3 sessions":                                 {storeConf, processes("pop3")},
+	"Store: deliveries":                                    {storeConf, processes("lmtp")},
+	"Store: IMAP sessions of one user":                     {storeConf, `(?m)^mail_max_userip_connections = (\d+)$`},
+	"Store: POP3 sessions of one user":                     {storeConf, `(?m)^protocol pop3 \{\n  mail_max_userip_connections = (\d+)$`},
+	"Port 25: connections":                                 {postfixServices, `(?m)^smtp +inet .* (\d+) +smtpd$`},
+	"Port 25: connections of one client":                   {compose, constant("smtpd_client_connection_count_limit")},
+	"Port 25: slowest sender":                              {postfixServices, `(?m)^  -o smtpd_min_data_rate=(\d+)$`},
+	"Postfix: deliveries to edge Dovecot":                  {postfixServices, `(?m)^lmtp +unix .* (\d+) +lmtp$`},
+	"Port 465: connections":                                {postfixServices, `(?m)^submissions +inet .* (\d+) +smtpd$`},
+	"Port 587: connections":                                {postfixServices, `(?m)^submission +inet .* (\d+) +smtpd$`},
+	"Port 465: logins of one client in a minute":           {postfixServices, `(?m)^submissions .*(?:\n  -o .*)*\n  -o smtpd_client_auth_rate_limit=(\d+)$`},
+	"Port 587: logins of one client in a minute":           {postfixServices, `(?m)^submission .*(?:\n  -o .*)*\n  -o smtpd_client_auth_rate_limit=(\d+)$`},
+	"`nuntius-edge`: SMTP login connections":               {"internal/edge/sasl.go", constant("maxSASLConnections")},
+	"`nuntius-edge`: policy connections":                   {"internal/edge/policy.go", constant("maxPolicyConnections")},
+	"Recipients of one mailbox in an hour":                 {sendingDefaults, sendingDefault("mailbox_hour")},
+	"Recipients of one mailbox in a day":                   {sendingDefaults, sendingDefault("mailbox_day")},
+	"Recipients of one edge in an hour":                    {sendingDefaults, sendingDefault("edge_hour")},
+	"Port 25: new connections of one client in a minute":   {postfixServices, connectionRate("smtp")},
+	"Port 465: new connections of one client in a minute":  {postfixServices, connectionRate("submissions")},
+	"Port 587: new connections of one client in a minute":  {postfixServices, connectionRate("submission")},
+	"`nuntius-edge`: SMTP password checks":                 {"internal/edge/sasl.go", constant("maxSASLVerify")},
+	"Logins of one user in 30 s: IMAP":                     {"internal/edge/places.go", constant("imapPlaces")},
+	"Logins of one user in 30 s: POP3":                     {"internal/edge/places.go", constant("pop3Places")},
+	"Control gate: join connections":                       {"internal/gate/limit.go", `(?m)^const joinConns = (\d+)$`},
+	"Control gate: connections of one server":              {"internal/gate/limit.go", `(?m)^const serverConns = (\d+)$`},
+	"Control gate: seconds of a connection":                {"internal/gate/limit.go", `(?m)^const controlLifetime = (\d+) \* time\.Second$`},
+	"Certificates that a server gets in 10 days":           {"internal/pki/issuer.go", `(?m)^const MaxNewCertificates = (\d+)$`},
+	"Edge and store gate: connections kept for mail":       {"internal/gate/limit.go", `(?m)^const deliveryReserve = (\d+)$`},
+	"Free disk that new mail needs":                        {compose, constant("queue_minfree")},
+	"Days that mail waits in the queue":                    {compose, `(?m)^\s*maximal_queue_lifetime = (\d+)d$`},
+	"Edge Dovecot and Postfix: receive buffer":             {compose, clientBuffer("tcp_rmem")},
+	"Edge Dovecot and Postfix: send buffer":                {compose, clientBuffer("tcp_wmem")},
+	"Mail size":                                            {compose, constant("message_size_limit")},
+	"Filter: largest file that ClamAV reads":               {compose, `(?m)^\s*MaxFileSize (\d+)M$`},
+	"Filter: all that ClamAV reads of one mail":            {compose, `(?m)^\s*MaxScanSize (\d+)M$`},
+	"Filter: milliseconds of ClamAV for one mail":          {compose, `(?m)^\s*MaxScanTime (\d+)$`},
+	"Filter: largest Office file for olefy":                {filterConf, constant("max_office_file")},
+	"Filter: seconds of olevba for one file":               {"images/olefy/nuntius-olevba", constant("SECONDS")},
+	"Filter: parts and Office files asked about singly":    {filterConf, constant("max_parts")},
+	"Filter: parts of a clean mail asked about singly":     {filterConf, constant("max_clean_parts")},
+	"Filter: seconds until the last question of a mail":    {filterConf, seconds("last_question")},
+	"Filter: seconds of a question to ClamAV":              {filterConf, seconds("clamd_timeout")},
+	"Filter: seconds of a question to olefy":               {filterConf, seconds("olefy_timeout")},
+	"Filter: seconds of a mail in rspamd":                  {filterConf, seconds("task_timeout")},
 }
 
 func read(t *testing.T, name string) string {
@@ -176,6 +190,8 @@ func TestTableOfLimits(t *testing.T) {
 	want["Gates: send buffer, each side"] += " KiB"
 	want["Filter: largest file that ClamAV reads"] += " MiB"
 	want["Filter: all that ClamAV reads of one mail"] += " MiB"
+	want["Filter gate: size of a medium mail"] += " MiB"
+	want["Filter gate: size of a large mail"] += " MiB"
 
 	var template struct {
 		Services map[string]struct {
@@ -263,6 +279,7 @@ func TestFilterLimits(t *testing.T) {
 		{"ClamAV's own limit and the question", number(compose, `(?m)^\s*MaxScanTime (\d+)$`) / 1000, clamd},
 		{"olevba's limit and the question", number("images/olefy/nuntius-olevba", constant("SECONDS")), olefy},
 		{"the last question and the mail", last + max(clamd, olefy), task},
+		{"the mail and its place in the filter gate", task, number(largeMails, `(?m)^\s*placeHold\s*= (\d+) \* time\.Second$`)},
 		{"the mail and the worker", task, number(filterConf, `(?m)^  timeout = (\d+)s;$`)},
 		{"Postfix's largest mail and rspamd", number(compose, constant("message_size_limit")), number(filterConf, constant("max_message"))},
 		{"Postfix's largest mail and ClamAV", number(compose, constant("message_size_limit")), number(compose, `(?m)^\s*StreamMaxLength (\d+)M$`) << 20},
@@ -270,6 +287,20 @@ func TestFilterLimits(t *testing.T) {
 		if order.inner >= order.outer {
 			t.Errorf("%s: %d is not below %d", order.what, order.inner, order.outer)
 		}
+	}
+	// Every place of Postfix for mail has a connection to the filter.
+	places := 0
+	for _, port := range []string{"smtp", "submission", "submissions"} {
+		places += number(postfixServices, `(?m)^`+port+` +inet .* (\d+) +smtpd$`)
+	}
+	if got := number(gateLimits, `(?m)^const filterConns = (\d+)$`); got < places {
+		t.Errorf("the filter gets %d connections, Postfix has %d places for mail", got, places)
+	}
+	// One edge gate with all its connections still has some to spare at the filter gate,
+	// and does not take all of its places.
+	edge, server := number(gateLimits, `(?m)^const filterConns = (\d+)$`), number(gateLimits, `(?m)^const filterServerConns = (\d+)$`)
+	if all := number(gate, `DefaultMaxConns = .*RoleFilter: (\d+)`); server <= edge || server >= all {
+		t.Errorf("the filter gate gives one edge %d connections, want more than %d and fewer than %d", server, edge, all)
 	}
 	// The test's mails go up to the limit and one above.
 	if got, want := number("scripts/testdata/filter/mails.py", constant("CLEAN_PARTS")), number(filterConf, constant("max_clean_parts")); got != want {
@@ -338,14 +369,16 @@ func TestGateMemory(t *testing.T) {
 			t.Errorf("larger-server.md has %d KiB for each further connection, want %d", n, perConnection)
 		}
 	}
-	for service, role := range map[string]string{"edge-gate": "RoleEdge", "store-gate": "RoleStore"} {
+	// The edge gate's connections for the filter come on top of its own.
+	forFilter := map[string]int{"edge-gate": number(read(t, gateLimits), `(?m)^const filterConns = (\d+)$`)}
+	for service, role := range map[string]string{"edge-gate": "RoleEdge", "store-gate": "RoleStore", "filter-gate": "RoleFilter"} {
 		_, block, ok := strings.Cut(read(t, compose), "\n  "+service+":\n")
 		if !ok {
 			t.Fatalf("docker-compose.yml has no %s", service)
 		}
 		limit := number(block, `(?m)^    mem_limit: (\d+)m$`)
 		goLimit := number(block, `(?m)^      GOMEMLIMIT: (\d+)MiB$`)
-		sockets := number(read(t, gate), `DefaultMaxConns = .*`+role+`: (\d+)`) * perConnection / 1024
+		sockets := (number(read(t, gate), `DefaultMaxConns = .*`+role+`: (\d+)`) + forFilter[service]) * perConnection / 1024
 		if sockets+goLimit > limit {
 			t.Errorf("%s: %d MiB for the connections and %d MiB for Go do not fit into %d MiB", service, sockets, goLimit, limit)
 		}

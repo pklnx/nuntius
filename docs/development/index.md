@@ -430,16 +430,16 @@ mounts it, read-write; the control gate (#97 part 2) mounts it read-only.
 ## Gates
 
 `nuntius gate` runs the role's compiled listener table. It takes
-`--role control|store|edge`, `--private` (comma-separated fixed IP literals),
-`--dir` (absolute material directory), and optional `--max-conns`. Control
-and store also require `--mesh` and `--target`. Store and edge require
+`--role control|store|edge|filter`, `--private` (comma-separated fixed IP literals),
+`--dir` (absolute material directory), and optional `--max-conns`. Control,
+store and filter also require `--mesh` and `--target`. Store, edge and filter require
 `--control` and `--mesh-net`; edge refuses `--mesh` and `--target`, and
 control refuses `--control`. Host names and wildcard addresses are refused.
 The Compose file supplies these flags; gates never resolve DNS.
 
-The three gates run as 65532 with no capabilities, a read-only root,
-32 MiB memory (the edge gate 192 MiB, the store gate 128 MiB), 64 pids, `GOMEMLIMIT=24MiB` and `GOMAXPROCS=2`. Connection caps
-are control 128, store 256 and edge 512. On the control gate the join port gets 16 of
+The four gates run as 65532 with no capabilities, a read-only root,
+32 MiB memory (the edge gate 224 MiB, the store gate 128 MiB, the filter gate 96 MiB), 64 pids, `GOMEMLIMIT=24MiB` and `GOMAXPROCS=2`. Connection caps
+are control 128, store 256, edge 512 and filter 128. The edge gate has 72 more for the filter. On the control gate the join port gets 16 of
 them and leaves the others to the agents; the agent port leaves those 16 free. One server
 gets four connections on the agent port. Because several servers can share one address,
 an address is bounded only while it has shown no certificate: half of the join port's
@@ -873,7 +873,7 @@ make image-scripts-test           # check-source, source-listing.sh, nuntius-sog
 profile each (architecture section 7), and `edge-acme` a profile of its own,
 `acme`, for a server that gets its certificates from Let's Encrypt; with
 `COMPOSE_PROFILES=control,edge,acme,store,filter,groupware` it is the template
-"all roles on one server": 19 containers, plus the one-shot
+"all roles on one server": 21 containers, plus the one-shot
 `edge-addresses`, which exits once it has checked the edge addresses. It
 needs Docker Engine 28 or later (the gateway mode `isolated`): Engine 27
 refuses to create the networks, and 26 or older creates them without the
@@ -1087,7 +1087,8 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
     bundle and the protection fixtures (about 16 minutes).
   - `two-stores`: one edge and two mail stores (test 29, about 7 minutes).
   - `tls`: public TLS on the whole template against Pebble (about 5 minutes).
-  - `filter`: the filter's rule with the real programs behind Postfix (`scripts/filter-test.sh`).
+  - `filter`: the filter's rule with the real programs behind Postfix, and the same through
+    the edge gate and the filter gate (`scripts/filter-test.sh`).
 
   A new test goes into the shortest job, unless it needs the state of
   another step; `TestComposeJobs` (`tools/check-image-pins`) lists which test

@@ -6,7 +6,10 @@
 //     with pki.VerifyClient against one anchor and its current list, and
 //     forward the plaintext to the role's application;
 //   - egress listeners pass bytes through to a fixed mesh address without
-//     any key (the edge gate's store routes come from egress.json).
+//     any key (the edge gate's store routes come from egress.json);
+//   - the edge gate's listener for the filter takes Postfix's plaintext and
+//     sends it over mTLS to a filter gate (encrypt.go). The filter gate lets mail
+//     in only while the filter refuses the test virus (probe.go).
 //
 // The material (the gate's leaf and key, the anchors and their lists, the
 // edge's routes) comes from a read-only directory and is swapped as a
@@ -20,6 +23,7 @@ package gate
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -31,6 +35,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/pklnx/nuntius/internal/pki"
 )
 
 const (
@@ -60,6 +66,9 @@ type Options struct {
 	// LoadBundle reads the directory's TLS material (control and store;
 	// gatebundle.Read in part 2). The edge gate never calls it.
 	LoadBundle func(dir string) (*Bundle, error)
+	// DecodeClient reads the edge gate's certificate for the filter from the
+	// text in egress.json (gatebundle.DecodeClient).
+	DecodeClient func(pem []byte) (*Bundle, error)
 	// HealthAddr is the /healthz address (DefaultHealthAddr).
 	HealthAddr string
 	// Dial dials a target or remote (a net.Dialer by default).
@@ -89,10 +98,23 @@ type Gate struct {
 	static  []*group
 	routes  map[uint16]*group
 	expiry  Timer
+	// filter is the edge gate's listener for the filter.
+	filter *group
+	// filterList is the newest list accepted for the filter and its anchor; only
+	// load uses them.
+	filterList   *pki.CRL
+	filterAnchor *x509.Certificate
+	// passed tells whether the filter refused the last test virus (probe.go).
+	passed bool
 	// refused tells whether the last attempt was refused.
 	refused bool
 	// healthAddr is the bound /healthz address.
 	healthAddr net.Addr
+
+	// large and medium are the places for large mails (large.go).
+	large, medium chan struct{}
+	// tried are the filter gates that did not answer, and when (encrypt.go).
+	tried failures
 
 	wg sync.WaitGroup
 
@@ -114,6 +136,10 @@ type Gate struct {
 		// waitHandled runs after the watcher handled the hourly waiting
 		// timer.
 		waitHandled func()
+		// largeWaits runs when a connection waits for a place.
+		largeWaits func()
+		// probed runs after each test virus, with the time until the next.
+		probed func(next time.Duration)
 	}
 }
 
@@ -147,6 +173,12 @@ func (grp *group) class() class {
 	if i := int(port % 4); port >= RouteBase && port <= RouteLast && i < len(routeRemotePort) {
 		port = routeRemotePort[i]
 	}
+	switch {
+	case port == PortFilter && grp.spec.Mode == Encrypt:
+		return classFilter
+	case port == PortFilter:
+		return classMilter
+	}
 	switch port {
 	case PortIMAP, PortPOP3:
 		return classClient
@@ -169,6 +201,9 @@ func New(cfg Config, opt Options) (*Gate, error) {
 	if hasBundle(cfg.Role) && opt.LoadBundle == nil {
 		return nil, errors.New("gate: no LoadBundle")
 	}
+	if cfg.Role == RoleEdge && opt.DecodeClient == nil {
+		return nil, errors.New("gate: no DecodeClient")
+	}
 	if opt.Log == nil {
 		opt.Log = slog.Default()
 	}
@@ -187,6 +222,14 @@ func New(cfg Config, opt Options) (*Gate, error) {
 		conns:  connCap{max: int64(cfg.MaxConns)},
 		routes: map[uint16]*group{},
 		ctx:    context.Background(),
+		large:  make(chan struct{}, largePlaces),
+		medium: make(chan struct{}, mediumPlaces),
+	}
+	if cfg.Role == RoleEdge {
+		g.filter = &group{spec: filterSpec, conns: map[*proxied]struct{}{}}
+		for _, a := range cfg.Private {
+			g.filter.addrs = append(g.filter.addrs, netip.AddrPortFrom(a, PortFilter))
+		}
 	}
 	for _, s := range specs[cfg.Role] {
 		grp := &group{spec: s, conns: map[*proxied]struct{}{}}
@@ -250,6 +293,10 @@ func (g *Gate) Run(ctx context.Context) error {
 	}()
 	err = g.startStatic()
 	if err == nil {
+		if g.cfg.Role == RoleFilter {
+			g.wg.Add(1)
+			go g.proveFilter(ctx)
+		}
 		err = g.watch(ctx)
 	}
 	// In-flight handshakes and dials end with ctx; every listener and
@@ -349,6 +396,9 @@ func (g *Gate) allGroups() []*group {
 	for _, grp := range g.routes {
 		out = append(out, grp)
 	}
+	if g.filter != nil {
+		out = append(out, g.filter)
+	}
 	return out
 }
 
@@ -393,7 +443,7 @@ func (g *Gate) reload(fromEvent bool) (retry, missing bool) {
 	if hasBundle(g.cfg.Role) {
 		args = append(args, "serial", m.leaf.SerialNumber.Text(16), "leaf valid until", m.leaf.NotAfter.UTC().Format(time.RFC3339), "lists", m.describeLists())
 	} else {
-		args = append(args, "routes", len(m.routes))
+		args = append(args, "routes", len(m.routes), "filter", m.filter.state(g.clock.Now()))
 	}
 	g.log.Info(fmt.Sprintf("applied generation %d", gen), args...)
 	return false, false
@@ -420,11 +470,14 @@ func (g *Gate) load(gen uint64) (*material, error) {
 			return nil, err
 		}
 	} else {
-		routes, err := readEgressFile(g.cfg.Dir, g.cfg.MeshNet)
+		routes, filter, err := readEgressFile(g.cfg.Dir, g.cfg.MeshNet)
 		if err != nil {
 			return nil, err
 		}
 		m = &material{routes: routes}
+		if filter != nil {
+			m.filter = g.loadFilter(filter, now)
+		}
 	}
 	m.gen = gen
 	return m, nil
@@ -449,7 +502,7 @@ func (g *Gate) apply(m *material) error {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	for _, grp := range g.ingress {
-		if grp.lns == nil && m.allows(grp.spec, now) {
+		if grp.lns == nil && g.mayListen(m, grp.spec, now) {
 			lns, err := g.bind(grp)
 			if err != nil {
 				return fail(grp.spec.Name, err)
@@ -504,10 +557,16 @@ func (g *Gate) apply(m *material) error {
 		g.routes[grp.spec.Port] = grp
 		g.open(grp, bound[grp])
 	}
+	g.applyFilter(m, now)
 	g.recheck(m, now)
 	g.armExpiry(m, now)
 	g.observeLocked()
 	return nil
+}
+
+// mayListen tells whether the ingress listener s may listen at now with m.
+func (g *Gate) mayListen(m *material, s Spec, now time.Time) bool {
+	return m.allows(s, now) && (!s.Milter || g.passed)
 }
 
 // routeGroup is the listener of a store route on the private addresses.
@@ -540,6 +599,9 @@ func (g *Gate) armExpiry(m *material, now time.Time) {
 		g.expiry = nil
 	}
 	next := m.nextExpiry(now)
+	if retry := now.Add(retryMax); g.filter != nil && g.filter.lns == nil && m.filter.usable(now) && (next.IsZero() || retry.Before(next)) {
+		next = retry // its address was not free
+	}
 	if next.IsZero() {
 		return
 	}
@@ -564,6 +626,7 @@ func (g *Gate) expired() {
 			g.shut(grp, m.stopReason(grp.spec, now))
 		}
 	}
+	g.applyFilter(m, now)
 	g.recheck(m, now)
 	g.armExpiry(m, now)
 	g.observeLocked()
@@ -575,7 +638,7 @@ func (g *Gate) expired() {
 func (g *Gate) Health() (int, string) {
 	m := g.mat.Load()
 	g.mu.Lock()
-	refused := g.refused
+	refused, passed := g.refused, g.passed
 	g.mu.Unlock()
 	if m == nil {
 		if refused {
@@ -585,6 +648,13 @@ func (g *Gate) Health() (int, string) {
 	}
 	if why := m.unhealthy(g.cfg.Role, g.clock.Now()); why != "" {
 		return http.StatusServiceUnavailable, why
+	}
+	if g.cfg.Role == RoleFilter && !passed {
+		return http.StatusServiceUnavailable, "the filter has not refused the test virus"
+	}
+	if s := m.filter.state(g.clock.Now()); m.filter != nil && s != MailReady {
+		// Everything else works, so the gate is healthy.
+		return http.StatusOK, "ready, but mail waits: " + s
 	}
 	return http.StatusOK, "ready"
 }

@@ -41,12 +41,22 @@ type proxied struct {
 	// and identity (nil for the join listener and egress).
 	chain []*x509.Certificate
 	id    pki.Identity
+	// filter is the filter gate that an Encrypt connection goes to; its verified
+	// certificates are in chain.
+	filter FilterGate
 	// notAfter closes the connection at the client leaf's NotAfter (G6).
 	notAfter Timer
+
+	// gone is closed when the connection ends.
+	gone chan struct{}
 
 	mu     sync.Mutex
 	target net.Conn
 	closed bool
+}
+
+func newProxied(grp *group, raw net.Conn) *proxied {
+	return &proxied{grp: grp, raw: raw, gone: make(chan struct{})}
 }
 
 // close ends the connection on both sides; it is safe to call more than
@@ -58,6 +68,7 @@ func (p *proxied) close() {
 		return
 	}
 	p.closed = true
+	close(p.gone)
 	t := p.target
 	p.mu.Unlock()
 	_ = p.raw.Close()
@@ -110,13 +121,17 @@ func (g *Gate) accept(grp *group, ln net.Listener) {
 		g.wg.Add(1)
 		class := grp.class()
 		control := class == classAgent || class == classJoin
-		if grp.spec.Mode == Egress {
+		switch grp.spec.Mode {
+		case Egress:
 			go func() {
 				if control {
 					defer g.endLater(c)()
 				}
 				g.serveEgress(grp, c)
 			}()
+			continue
+		case Encrypt:
+			go g.serveEncrypt(grp, c)
 			continue
 		}
 		free := func() {}
@@ -276,7 +291,8 @@ func (g *Gate) serveIngress(grp *group, raw net.Conn, free func()) {
 	if grp.class() == classAgent {
 		free()
 	}
-	p := &proxied{grp: grp, raw: raw, chain: h.chain, id: h.id}
+	p := newProxied(grp, raw)
+	p.chain, p.id = h.chain, h.id
 	if err := g.register(p, h.snap); err != nil {
 		_ = raw.Close()
 		g.rate.warn(grp.spec.Name, "connection refused", "peer", peer, "reason", err.Error())
@@ -299,7 +315,13 @@ func (g *Gate) serveIngress(grp *group, raw net.Conn, free func()) {
 			return
 		}
 	}
-	in, out := pipe(p, tc, target)
+	var client net.Conn = tc
+	if grp.spec.Milter {
+		m := &meteredConn{Conn: tc, g: g, p: p}
+		defer m.release()
+		client = m
+	}
+	in, out := pipe(p, client, target)
 	identity, serial := "none", ""
 	if h.chain != nil {
 		identity = fmt.Sprintf("%s:%d", h.id.Purpose, h.id.ServerID)
@@ -335,14 +357,14 @@ func (g *Gate) register(p *proxied, snap *material) error {
 	if g.stopped || p.grp.lns == nil {
 		return errors.New("the listener has stopped")
 	}
-	if p.grp.class() == classAgent {
+	if most := serverMax(p.grp.class()); most != 0 {
 		n := 0
 		for o := range p.grp.conns {
 			if o.id.ServerID == p.id.ServerID && !o.isClosed() {
 				n++
 			}
 		}
-		if n >= serverConns {
+		if n >= most {
 			return fmt.Errorf("server %d has %d connections already", p.id.ServerID, n)
 		}
 	}
@@ -404,6 +426,7 @@ func (g *Gate) recheck(m *material, now time.Time) {
 			}
 		}
 	}
+	g.recheckFilter(m, now)
 }
 
 // dial dials a target or remote within dialTimeout of the gate's clock.

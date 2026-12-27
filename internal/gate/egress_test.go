@@ -159,7 +159,7 @@ var mesh8 = []netip.Prefix{netip.MustParsePrefix("10.20.8.0/24"), netip.MustPars
 // U17, V6: egress.json's checks; no refusal quotes the file.
 func TestEgressFileRefuses(t *testing.T) {
 	ok := egressEntry{Port: 20000, Remote: "10.20.8.40:7143", Store: "s1.store.nuntius.internal"}
-	if routes, err := parseEgress(egressJSON(t, ok,
+	if routes, _, err := parseEgress(egressJSON(t, ok,
 		egressEntry{Port: 20001, Remote: "10.20.8.40:7110", Store: "s1.store.nuntius.internal"},
 		egressEntry{Port: 20006, Remote: "[fd00:20:8::40]:7024", Store: "s2.store.nuntius.internal"},
 	), mesh8); err != nil || len(routes) != 3 {
@@ -178,14 +178,15 @@ func TestEgressFileRefuses(t *testing.T) {
 		}
 		many = append(many, egressEntry{Port: 20000 + i, Remote: fmt.Sprintf("10.20.8.40:%d", routeRemotePort[i%4]), Store: "s1"})
 	}
-	big := bytes.Repeat([]byte(" "), maxEgressFile)
+	big := bytes.Repeat([]byte(" "), MaxEgressFile)
 	cases := map[string][]byte{
 		"unknown field":      []byte(`{"version":1,"listeners":[],"` + m + `":1}`),
 		"unknown entry key":  []byte(`{"version":1,"listeners":[{"port":20000,"remote":"10.20.8.40:7143","store":"s1","` + m + `":1}]}`),
 		"syntax":             []byte(`{"version":1,"listeners":[` + m),
 		"wrong type":         []byte(`{"version":"` + m + `","listeners":[]}`),
 		"trailing data":      append(egressJSON(t), []byte(` {"`+m+`":1}`)...),
-		"version 2":          []byte(`{"version":2,"listeners":[]}`),
+		"version 3":          []byte(`{"version":3,"listeners":[]}`),
+		"filter in 1":        []byte(`{"version":1,"listeners":[],"filter":{}}`),
 		"port below":         with(func(e *egressEntry) { e.Port = 19996 }),
 		"port above":         with(func(e *egressEntry) { e.Port = 30000 }),
 		"duplicate":          egressJSON(t, ok, ok),
@@ -198,7 +199,7 @@ func TestEgressFileRefuses(t *testing.T) {
 		"offset 3":           with(func(e *egressEntry) { e.Port = 20003; e.Remote = "10.20.8.40:7143" }),
 		"store not a name":   with(func(e *egressEntry) { e.Store = "s1\n" + m }),
 		"257 listeners":      egressJSON(t, many...),
-		"over 64 KiB":        append(egressJSON(t), big...),
+		"over 128 KiB":       append(egressJSON(t), big...),
 		"multicast remote":   with(func(e *egressEntry) { e.Remote = "[ff02::1]:7143" }),
 		"zoned remote":       with(func(e *egressEntry) { e.Remote = "[fe80::1%eth0]:7143" }),
 		"mapped outside":     with(func(e *egressEntry) { e.Remote = "[::ffff:10.20.4.40]:7143" }),
@@ -207,7 +208,7 @@ func TestEgressFileRefuses(t *testing.T) {
 	dir := t.TempDir()
 	for name, b := range cases {
 		writeEgress(t, dir, b)
-		_, err := readEgressFile(dir, mesh8)
+		_, _, err := readEgressFile(dir, mesh8)
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 			continue
@@ -222,7 +223,7 @@ func TestEgressFileRefuses(t *testing.T) {
 // is fs.ErrNotExist.
 func TestEgressFileSafeRead(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := readEgressFile(dir, mesh8); !errors.Is(err, fs.ErrNotExist) {
+	if _, _, err := readEgressFile(dir, mesh8); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing: %v", err)
 	}
 	real := filepath.Join(t.TempDir(), "real.json")
@@ -232,7 +233,7 @@ func TestEgressFileSafeRead(t *testing.T) {
 	if err := os.Symlink(real, filepath.Join(dir, EgressFileName)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readEgressFile(dir, mesh8); err == nil || !strings.Contains(err.Error(), "symlink") {
+	if _, _, err := readEgressFile(dir, mesh8); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("symlink: %v", err)
 	}
 	fifoDir := t.TempDir()
@@ -240,7 +241,7 @@ func TestEgressFileSafeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { _, err := readEgressFile(fifoDir, mesh8); done <- err }()
+	go func() { _, _, err := readEgressFile(fifoDir, mesh8); done <- err }()
 	select {
 	case err := <-done:
 		if err == nil || !strings.Contains(err.Error(), "not a regular file") {
@@ -253,7 +254,7 @@ func TestEgressFileSafeRead(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(sub, EgressFileName), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readEgressFile(sub, mesh8); err == nil {
+	if _, _, err := readEgressFile(sub, mesh8); err == nil {
 		t.Fatal("a directory was read")
 	}
 }

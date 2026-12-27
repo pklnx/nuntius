@@ -2,12 +2,19 @@
 
   ask.py ready <address>...        waits for a milter that answers
   ask.py postfix <mail>=<want>...  through Postfix, and looks at what arrives
+  ask.py gates <mail>=<want>...    through Postfix and both gates
   ask.py milter <mail>=<want>...   directly to rspamd
   ask.py forms                     every way to send the test virus is refused
   ask.py other                     another rule wants another result (other-rule.lua)
   ask.py beside <mail> <n> <s> <s> <mail>=<want>...
                                    the others while n of the first are being checked;
                                    the most seconds for one of the first and the others
+  ask.py series <n> <m> <s>        through both gates: n of the costliest mails of
+                                   100 MiB, one after another, and all the time m of
+                                   7.9 MiB and s of 0.9 MiB beside them
+  ask.py envelope                  through both gates: three open sessions with ten times
+                                   1000 recipients and RSET, and beside them mails of
+                                   2 and 9 MiB, and one with a header of 100 KiB
   ask.py nothing-refused-arrived   none of the mails that were not accepted came
 
 <mail> is a name of mails.py, fake:<answer of clamd.py> or olefy:<answer of olefy.py>. <want> is 250 (no mark),
@@ -28,7 +35,8 @@ import mails
 import milter
 
 NET = os.environ["FILTER_NET"]
-RSPAMD, POSTFIX, SINK = NET + ".10", NET + ".40", NET + ".42"
+RSPAMD, SINK = NET + ".10", NET + ".42"
+POSTFIX = {"postfix": NET + ".40", "gates": NET + ".46"}
 WANT = {
     "554": "554 5.7.1 this mail contains a virus",
     "451": "451 4.7.1 this mail could not be checked, try again later",
@@ -57,12 +65,12 @@ def arrived(what, wait=True):
         return json.loads(connection.makefile("rb").read())
 
 
-def through_postfix(mail, accepted):
+def through_postfix(way, mail, accepted):
     """Returns the answer and the marks of the mail that arrived."""
     ident = uuid.uuid4().hex
     mail = b"X-Id: %s\r\nX-Accepted: %s\r\n" % (ident.encode(), b"yes" if accepted else b"not") + mail
     try:
-        with smtplib.SMTP(POSTFIX, 25, timeout=400) as smtp:
+        with smtplib.SMTP(POSTFIX[way], 25, timeout=400) as smtp:
             smtp.sendmail("a@example.test", ["b@example.test"], mail)
     except smtplib.SMTPResponseException as error:
         return f"{error.smtp_code} {error.smtp_error.decode()}", []
@@ -77,8 +85,8 @@ def compare(way, name, want, note="", mail=None, most=None):
     mail = mail or build(name)
     start = time.monotonic()
     try:
-        if way == "postfix":
-            got, marks = through_postfix(mail, want == "250" or want.startswith("mark:"))
+        if way in POSTFIX:
+            got, marks = through_postfix(way, mail, want == "250" or want.startswith("mark:"))
         else:
             got, marks = milter.ask(RSPAMD, mail)
     except (OSError, EOFError, smtplib.SMTPException) as error:
@@ -171,10 +179,66 @@ def beside(name, number, most, most_others, others):
         thread.join()
 
 
+def envelope():
+    # The steps before a mail are no mail: they must not take the places for large ones.
+    sessions = []
+    for _ in range(3):
+        smtp = smtplib.SMTP(POSTFIX["gates"], 25, timeout=400)
+        smtp.ehlo()
+        for _ in range(10):
+            codes = {smtp.mail("a@example.test")[0]}
+            for _ in range(10):
+                smtp.send(b"RCPT TO:<b@example.test>\r\n" * 100)
+                codes |= {smtp.getreply()[0] for _ in range(100)}
+            codes.add(smtp.rset()[0])
+            if codes != {250}:
+                return report(False, f"the recipients: {codes}")
+        sessions.append(smtp)
+    for size in (2, 9):
+        compare("gates", f"{size} MiB", "250", "beside 30,000 recipients without a mail: ", mails.text(b"a line of text\r\n" * (size << 16)), 30)
+    long = b"X-Long: " + b"\r\n ".join([b"x" * 900] * 110) + b"\r\n" + mails.text()
+    compare("gates", "header of 100 KiB", "250", "", long)
+    for smtp in sessions:
+        smtp.quit()
+
+
+def series(large, medium, small):
+    # One after another each, so that these are the numbers at the same time.
+    done = threading.Event()
+    slowest = {}
+
+    def loop(size, times):
+        mail = mails.text(mails.links(size), kind=b"text/html")
+        while times or not done.is_set():
+            start = time.monotonic()
+            try:
+                got = through_postfix("gates", mail, True)
+            except (OSError, smtplib.SMTPException) as error:
+                got = repr(error)
+            if got != ("250", []):
+                report(False, f"a mail of {size} bytes in the series: {got}")
+            slowest.setdefault(size, []).append(time.monotonic() - start)
+            times -= times > 0
+            if times == 0 and size == mails.SERIES[0]:
+                return
+
+    threads = [threading.Thread(target=loop, args=(size, 0))
+               for size, n in zip(mails.SERIES[1:], (medium, small)) for _ in range(n)]
+    first = threading.Thread(target=loop, args=(mails.SERIES[0], large))
+    for thread in [first] + threads:
+        thread.start()
+    first.join()
+    done.set()
+    for thread in threads:
+        thread.join()
+    for size, times in sorted(slowest.items()):
+        report(True, f"{len(times)} mails of {size / mails.MIB:.1f} MiB passed, the slowest after {max(times):.1f} s")
+
+
 command, arguments = sys.argv[1], sys.argv[2:]
 if command == "ready":
     ready(arguments)
-elif command in ("postfix", "milter"):
+elif command in ("postfix", "gates", "milter"):
     together([(compare, command, name, want) for name, want in pairs(arguments)])
 elif command == "forms":
     together([(compare, "milter", f"test virus {name}", "554", "", mail) for name, mail in mails.forms().items()], 4)
@@ -182,6 +246,10 @@ elif command == "other":
     other()
 elif command == "beside":
     beside(arguments[0], *map(int, arguments[1:4]), pairs(arguments[4:]))
+elif command == "envelope":
+    envelope()
+elif command == "series":
+    series(*map(int, arguments))
 elif command == "login":
     print(milter.ask(RSPAMD, mails.text(), login=arguments[0])[0])
 elif command == "nothing-refused-arrived":

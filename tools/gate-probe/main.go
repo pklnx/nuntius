@@ -21,9 +21,9 @@ type settings struct {
 
 func main() {
 	var s settings
-	flag.StringVar(&s.mode, "mode", "", "init, publish, matrix, tls, hold, load, protocol, store, peer, slow")
+	flag.StringVar(&s.mode, "mode", "", "init, publish, filter-material, matrix, tls, hold, load, protocol, store, peer, slow")
 	flag.StringVar(&s.state, "state", "/state", "synthetic fixture directory")
-	flag.StringVar(&s.store, "store", "/store", "store material directory")
+	flag.StringVar(&s.store, "store", "/store", "store (or filter) material directory")
 	flag.StringVar(&s.edge, "edge", "/edge", "edge material directory")
 	flag.StringVar(&s.control, "control", "/control", "control material directory")
 	flag.StringVar(&s.address, "address", "", "target IP literal or host:port")
@@ -51,6 +51,8 @@ func main() {
 		err = statusProbe(ctx, s)
 	case "init":
 		err = initialize(s)
+	case "filter-material":
+		err = filterMaterial(s)
 	case "publish":
 		err = publish(s)
 	case "matrix":

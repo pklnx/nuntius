@@ -67,7 +67,7 @@ Then the edge, if it now has more connections too:
    buffers of its two sockets (`x-client-sockets` in `docker-compose.yml`). If you make
    these larger, raise the memory too.
 6. **Connections of `edge-gate`** (now 512), as in step 3, for the connections to **all**
-   stores together. IMAP and POP3 get all but 36. Its `mem_limit` is 192 MiB: 320 KiB
+   stores together. IMAP and POP3 get all but 36. Its `mem_limit` is 224 MiB: 320 KiB
    more for each further connection.
 
 7. **Connections of one address** (now 250 on 993 and 60 on 995), if you load the

@@ -22,6 +22,16 @@ const joinConns = 16
 // has one at a time; the others are for connections that are just ending.
 const serverConns = 4
 
+// filterConns is the most connections of the edge gate for the filter. They have
+// places of their own, so that mail and logins never take each other's. Postfix takes
+// 70 mails at once: 40 on port 25 and 30 of its users (deploy/edge/postfix/master.cf).
+const filterConns = 72
+
+// filterServerConns is the most connections of one edge at the filter gate. It is
+// above filterConns, because the filter gate sees the end of a connection later than
+// the edge gate, which has given the place to the next one by then.
+const filterServerConns = 80
+
 // controlLifetime ends a connection of the agent and join ports. An agent opens
 // one for each request and gives it up after 20 s (internal/agent/transport.go).
 // Without it a client that keeps its own side open would hold its place after
@@ -38,7 +48,24 @@ const (
 	// classAgent and classJoin: the agent and the join port.
 	classAgent
 	classJoin
+	// classFilter: the edge gate's connections to the filter. They do not count
+	// in the gate's cap.
+	classFilter
+	// classMilter: the filter gate's.
+	classMilter
 )
+
+// serverMax is the most connections of one server on a port of class k; 0 is no
+// limit.
+func serverMax(k class) int {
+	switch k {
+	case classAgent:
+		return serverConns
+	case classMilter:
+		return filterServerConns
+	}
+	return 0
+}
 
 // connCap is the gate-wide cap of open connections (G13). A connection
 // over the cap is accepted and closed at once, so its caller tempfails
@@ -47,7 +74,7 @@ type connCap struct {
 	max  int64
 	open atomic.Int64
 	// The open connections of each class with a cap of its own.
-	clients, agents, joins atomic.Int64
+	clients, agents, joins, filter atomic.Int64
 }
 
 // clientMax is the cap of the mail programs' connections. A small --max-conns
@@ -113,6 +140,8 @@ func (c *connCap) own(k class) (*atomic.Int64, int64) {
 		return &c.agents, c.agentMax()
 	case classJoin:
 		return &c.joins, c.joinMax()
+	case classFilter:
+		return &c.filter, filterConns
 	}
 	return nil, 0
 }
@@ -131,6 +160,9 @@ func (c *connCap) acquire(k class) bool {
 		own.Add(-1)
 		return false
 	}
+	if k == classFilter {
+		return true
+	}
 	if c.open.Add(1) > c.max {
 		c.open.Add(-1)
 		if own != nil {
@@ -142,7 +174,9 @@ func (c *connCap) acquire(k class) bool {
 }
 
 func (c *connCap) release(k class) {
-	c.open.Add(-1)
+	if k != classFilter {
+		c.open.Add(-1)
+	}
 	if own, _ := c.own(k); own != nil {
 		own.Add(-1)
 	}

@@ -12,7 +12,13 @@
 #   other    another rule wants another result
 #   size     the largest mail, one byte more, and rspamd's memory
 #   load     ten costly mails and a small one beside them, with the real signatures
+#   gates    the same through the edge gate and the filter gate: a virus, the rule
+#            that becomes empty behind an open gate, no clamd, and memory with a
+#            series of the largest mails
 #   names    nobody is asked over DNS
+#
+# The parts before `gates` ask rspamd without the gates, so that a broken rule shows
+# itself and not only a closed port.
 #
 # Without Valkey: nothing in rspamd.conf uses it. pklnx/nuntius#165 loads modules that
 # do, and then this script must run with it too.
@@ -22,19 +28,19 @@
 # in front of it a real Postfix. clamd has only the test's own signature, except in
 # `load`. No container has a way out. Counter-proofs are lines that say so.
 #
-#   NUNTIUS_POSTFIX_IMAGE, NUNTIUS_OLEFY_IMAGE  verified image IDs
+#   NUNTIUS_IMAGE, NUNTIUS_POSTFIX_IMAGE, NUNTIUS_OLEFY_IMAGE  verified image IDs
 #   FILTER_TEST_PROJECT  prefix of what it creates and removes (nuntius-filter-test)
 #   FILTER_TEST_SUBNET   first two octets of its networks (10.160)
 #   FILTER_TEST_KEEP     1: leave the containers there at the end
 #
-# Needs Docker, Compose and jq. The upstream images must be there: it pulls nothing.
+# Needs Docker, Compose, Go and jq. The upstream images must be there: it pulls nothing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-for image in "${NUNTIUS_POSTFIX_IMAGE:?set the verified image ID}" "${NUNTIUS_OLEFY_IMAGE:?set the verified image ID}"; do
+for image in "${NUNTIUS_IMAGE:?set the verified image ID}" "${NUNTIUS_POSTFIX_IMAGE:?set the verified image ID}" "${NUNTIUS_OLEFY_IMAGE:?set the verified image ID}"; do
 	[[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "expected a verified image ID (sha256:<64 hex>), got $image" >&2; exit 1; }
 done
 
-all="rule clamd olefy mails other size load names"
+all="rule clamd olefy mails other size load gates names"
 parts=${*:-$all}
 for part in $parts; do
 	case " $all " in *" $part "*) ;; *) echo "no part $part; there are: $all" >&2; exit 2 ;; esac
@@ -43,7 +49,7 @@ done
 data=scripts/testdata/filter
 project=${FILTER_TEST_PROJECT:-nuntius-filter-test}
 export NUNTIUS_SUBNET4=${FILTER_TEST_SUBNET:-10.160} NUNTIUS_SUBNET6=fd7c:3b9e:5a22 NUNTIUS_LOG_DRIVER=local
-export NUNTIUS_FILTER_BRIDGE=nuntius-ftest COMPOSE_PROFILES=filter NUNTIUS_POSTGRES_PASSWORD=unused
+export NUNTIUS_FILTER_BRIDGE=nuntius-ftest COMPOSE_PROFILES=filter,edge NUNTIUS_POSTGRES_PASSWORD=unused
 net=$NUNTIUS_SUBNET4.5
 tmp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/filter-test.XXXXXX")
 chmod 755 "$tmp"
@@ -63,7 +69,7 @@ id() { compose ps -aq "$1"; }
 cleanup() {
 	local rc=$?
 	if [ "$rc" != 0 ]; then
-		for s in filter-rspamd filter-clamd filter-olefy test-postfix; do
+		for s in filter-rspamd filter-clamd filter-olefy test-postfix test-gates filter-gate edge-gate; do
 			echo "---- log of $s"
 			compose logs --no-log-prefix --tail 40 "$s" 2>&1 | cut -c1-300 || true
 		done
@@ -353,6 +359,93 @@ part_load() {
 	healthy filter-clamd
 }
 
+# gate_says <text>: waits until the filter gate has written it since the last call of
+# gate_mark, and prints the seconds since then.
+gate_mark() { marked=$(docker logs "$(id filter-gate)" 2>&1 | wc -l) since=$SECONDS; }
+gate_says() {
+	local n log
+	for n in $(seq 300); do
+		log=$(docker logs "$(id filter-gate)" 2>&1 | tail -n "+$((marked + 1))")
+		[[ $log != *"$1"* ]] || { echo $((SECONDS - since)); return; }
+		sleep 0.5
+	done
+	echo "the filter gate did not write [$1]:" >&2
+	tail -5 <<<"$log" >&2
+	return 1
+}
+# Peak memory in MiB, and whether the container was ended. The gates' image has no shell.
+peak() {
+	local bytes
+	bytes=$(docker run --rm --pull never --network none --pid "container:$1" --cgroupns host -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
+		--entrypoint sh "$NUNTIUS_POSTFIX_IMAGE" -c 'cat "/sys/fs/cgroup$(sed -n "s/^0:://p" /proc/1/cgroup)/memory.peak"')
+	echo "$((bytes >> 20)) $(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' "$1")"
+}
+
+part_gates() {
+	local took used limit s
+	CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$tmp/gate-probe" ./tools/gate-probe
+	start filter-gate edge-gate test-gates
+	gate_mark
+	# The gates run as 65532, and only they and this container see the material.
+	docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges:true --user 65532:65532 --read-only \
+		--entrypoint /gate-probe -v "$tmp/gate-probe:/gate-probe:ro" -v "${project}_filter-gate-pki:/filter" -v "${project}_edge-gate-pki:/edge" \
+		"$NUNTIUS_IMAGE" -mode filter-material -store /filter -edge /edge -address "$NUNTIUS_SUBNET4.8.50"
+	gate_says 'listener=milter' >/dev/null || fail "the filter gate does not listen"
+	for s in filter-gate edge-gate test-gates; do healthy "$s"; done
+	ask gates text=250 eicar=554 docx=250 "encrypted=mark:encrypted file" largest=250
+
+	ask envelope
+
+	echo "---- the rule becomes empty while the gate is open"
+	: >"$tmp/scan.lua"
+	gate_mark
+	docker restart -t 2 "$(id filter-rspamd)" >/dev/null
+	docker exec "$client" python3 /test/ask.py ready "$net.10"
+	took=$(gate_says 'msg="stopped listening" listener=milter') || true
+	if [ -n "$took" ] && [ "$took" -le 40 ]; then
+		pass "the port closed after $took s"
+	else
+		fail "the port closed after [$took] s, want at most 40"
+	fi
+	ask gates text=down eicar=down
+	[ "$(docker inspect -f '{{.State.Health.Status}}' "$(id edge-gate)")" = healthy ] && pass "the edge gate stays healthy" || fail "the edge gate is not healthy"
+	ask milter eicar=250 | sed 's/^ok  /&counter-proof: past the gate /'
+	[ "${PIPESTATUS[0]}" = 0 ] || failed=$((failed + 1))
+	rule
+	gate_mark
+	rspamd
+	took=$(gate_says 'msg=listening listener=milter') && pass "with the rule the port opened after $took s" || fail "the port stays closed"
+	ask gates text=250 eicar=554
+
+	echo "---- no clamd: the proof has no result, and mail waits; the port closes after three"
+	gate_mark
+	docker stop -t 1 "$(id filter-clamd)" >/dev/null
+	ask gates text=451 eicar=451
+	took=$(gate_says 'msg="stopped listening" listener=milter') || true
+	if [ -n "$took" ] && [ "$took" -ge 55 ]; then
+		pass "the port closed after $took s"
+	else
+		fail "the port closed after [$took] s, want it after the third proof"
+	fi
+	ask gates text=down
+	gate_mark
+	docker start "$(id filter-clamd)" >/dev/null
+	healthy filter-clamd
+	gate_says 'msg=listening listener=milter' >/dev/null && ask gates text=250 eicar=554 || fail "the port stays closed"
+
+	echo "---- memory: a series of the largest mails, and smaller ones beside them"
+	ask series 9 6 20
+	for s in filter-rspamd filter-gate edge-gate; do
+		used=$(peak "$(id "$s")")
+		limit=$(($(jq -r --arg s "$s" '.services[$s].mem_limit' <<<"$config") >> 20))
+		[ "${used#* }" = "false 0" ] && [ "${used%% *}" -lt "$limit" ] && pass "$s needed at most ${used%% *} of $limit MiB" ||
+			fail "$s needed ${used%% *} of $limit MiB, or was ended (${used#* })"
+	done
+	for s in filter-gate edge-gate; do
+		! docker logs "$(id "$s")" 2>&1 | grep -c "PRIVATE KEY" >/dev/null || fail "$s wrote a key into its log"
+	done
+}
+
 # The names that somebody asked for. The whole log is read before it is searched: with
 # pipefail, `docker logs | grep -q` fails when grep ends first.
 questions() {
@@ -384,6 +477,9 @@ mkdir "$tmp/signatures"
 # At the start of a file, as ClamAV's own signature: not anywhere in a mail.
 printf 'Test.Eicar-1:0:0:%s\n' "$(printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EIC' 'AR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' | od -An -tx1 | tr -d ' \n')" >"$tmp/signatures/test.ndb"
 signatures /signatures
+postfix_main() { sed "s/@NET@/$NUNTIUS_SUBNET4/; s/@MILTER@/$1/" "$data/main.cf"; }
+postfix_main "$net.10:11332" >"$tmp/main.cf"
+postfix_main "$NUNTIUS_SUBNET4.2.20:7332" >"$tmp/main-gates.cf"
 chmod -R a+rX "$tmp"
 start test-dns test-sink test-clamd test-client test-postfix test-olefy filter-olefy filter-clamd filter-rspamd
 client=$(id test-client)
