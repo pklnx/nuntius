@@ -1,0 +1,42 @@
+#!/usr/bin/python3 -I
+# nuntius-olevba: olefy runs this in place of olevba (OLEFY_OLEVBA_PATH), with
+# olevba's arguments. It gives olevba a time limit and bounds its answer
+# (pklnx/nuntius#160). olefy looks at one file at a time and waits for olevba
+# without a limit: a slow file would hold up every other mail, and rspamd could
+# not tell it from an olefy that hangs.
+#
+# In both cases it prints an error in the form of olefy's own errors.
+# deploy/filter/rspamd/scan.lua knows the texts: the mail is delivered with the mark.
+import os
+import sys
+
+if not sys.flags.isolated:
+    # olefy starts this file with python3 and without -I.
+    os.execv(sys.executable, [sys.executable, "-I", *sys.argv])
+
+import subprocess
+
+SECONDS = 10
+# The answer for a table of 5 MB with a link in each line had 16 MB.
+MAX_ANSWER = 1 << 20
+
+
+def answer(text):
+    print(f'[ {{ "error": "{text}" }} ]')
+    sys.exit(0)
+
+
+try:
+    # run() stops olevba at the limit.
+    done = subprocess.run([sys.executable, "-I", "/usr/local/bin/olevba", *sys.argv[1:]],
+                          stdout=subprocess.PIPE, timeout=SECONDS)
+except subprocess.TimeoutExpired:
+    answer("olevba: time limit")
+if done.returncode < 0:
+    # Ended by a signal, such as for the memory limit: what it wrote is not whole.
+    answer("olevba: ended early")
+if len(done.stdout) > MAX_ANSWER:
+    answer("olevba: answer too long")
+sys.stdout.buffer.write(done.stdout)
+sys.stdout.flush()
+sys.exit(done.returncode)

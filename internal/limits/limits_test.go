@@ -26,10 +26,14 @@ const (
 	postfixServices = "deploy/edge/postfix/master.cf"
 	firewall        = "deploy/edge/egress.nft"
 	sendingDefaults = "internal/store/migrations/00010_sending.sql"
+	filterConf      = "deploy/filter/rspamd/rspamd.conf"
 )
 
 // constant is a Go constant or a setting at the start of a line.
 func constant(name string) string { return `(?m)^\s*` + name + `\s*=\s*(\d+)` }
+
+// seconds is a time in rspamd's configuration.
+func seconds(name string) string { return `(?m)^\s*` + name + ` = (\d+)s;$` }
 
 // processes is a service's process_limit in a dovecot.conf. It stands before
 // the first inner block.
@@ -135,8 +139,17 @@ var sources = map[string]struct{ file, expr string }{
 	"Edge Dovecot and Postfix: receive buffer":            {compose, clientBuffer("tcp_rmem")},
 	"Edge Dovecot and Postfix: send buffer":               {compose, clientBuffer("tcp_wmem")},
 	"Mail size":                                           {compose, constant("message_size_limit")},
-	"Attachment that ClamAV scans":                        {"deploy/filter/rspamd/local.d/antivirus.conf", constant("max_size")},
-	"Attachment that olefy scans":                         {"deploy/filter/rspamd/local.d/external_services.conf", constant("max_size")},
+	"Filter: largest file that ClamAV reads":              {compose, `(?m)^\s*MaxFileSize (\d+)M$`},
+	"Filter: all that ClamAV reads of one mail":           {compose, `(?m)^\s*MaxScanSize (\d+)M$`},
+	"Filter: milliseconds of ClamAV for one mail":         {compose, `(?m)^\s*MaxScanTime (\d+)$`},
+	"Filter: largest Office file for olefy":               {filterConf, constant("max_office_file")},
+	"Filter: seconds of olevba for one file":              {"images/olefy/nuntius-olevba", constant("SECONDS")},
+	"Filter: parts and Office files asked about singly":   {filterConf, constant("max_parts")},
+	"Filter: parts of a clean mail asked about singly":    {filterConf, constant("max_clean_parts")},
+	"Filter: seconds until the last question of a mail":   {filterConf, seconds("last_question")},
+	"Filter: seconds of a question to ClamAV":             {filterConf, seconds("clamd_timeout")},
+	"Filter: seconds of a question to olefy":              {filterConf, seconds("olefy_timeout")},
+	"Filter: seconds of a mail in rspamd":                 {filterConf, seconds("task_timeout")},
 }
 
 func read(t *testing.T, name string) string {
@@ -161,6 +174,8 @@ func TestTableOfLimits(t *testing.T) {
 	want["Memory of one Argon2id check"] += " MiB"
 	want["Gates: receive buffer, each side"] += " KiB"
 	want["Gates: send buffer, each side"] += " KiB"
+	want["Filter: largest file that ClamAV reads"] += " MiB"
+	want["Filter: all that ClamAV reads of one mail"] += " MiB"
 
 	var template struct {
 		Services map[string]struct {
@@ -218,6 +233,52 @@ func TestTableOfLimits(t *testing.T) {
 	for row, value := range want {
 		if _, ok := got[row]; !ok {
 			t.Errorf("%s: %s in the files, no row in the table", row, value)
+		}
+	}
+}
+
+// The filter's limits fit together (pklnx/nuntius#160): each time limit ends before the
+// one around it, so a mail that takes too long is delivered with the mark and is not put
+// off for ever. And whatever Postfix takes fits through rspamd and ClamAV.
+func TestFilterLimits(t *testing.T) {
+	number := func(file, expr string) int {
+		t.Helper()
+		found := regexp.MustCompile(expr).FindStringSubmatch(read(t, file))
+		if found == nil {
+			t.Fatalf("no match for %s in %s", expr, file)
+		}
+		n, err := strconv.Atoi(found[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	last := number(filterConf, seconds("last_question"))
+	clamd, olefy := number(filterConf, seconds("clamd_timeout")), number(filterConf, seconds("olefy_timeout"))
+	task := number(filterConf, seconds("task_timeout"))
+	for _, order := range []struct {
+		what         string
+		inner, outer int
+	}{
+		{"ClamAV's own limit and the question", number(compose, `(?m)^\s*MaxScanTime (\d+)$`) / 1000, clamd},
+		{"olevba's limit and the question", number("images/olefy/nuntius-olevba", constant("SECONDS")), olefy},
+		{"the last question and the mail", last + max(clamd, olefy), task},
+		{"the mail and the worker", task, number(filterConf, `(?m)^  timeout = (\d+)s;$`)},
+		{"Postfix's largest mail and rspamd", number(compose, constant("message_size_limit")), number(filterConf, constant("max_message"))},
+		{"Postfix's largest mail and ClamAV", number(compose, constant("message_size_limit")), number(compose, `(?m)^\s*StreamMaxLength (\d+)M$`) << 20},
+	} {
+		if order.inner >= order.outer {
+			t.Errorf("%s: %d is not below %d", order.what, order.inner, order.outer)
+		}
+	}
+	// The test's mails go up to the limit and one above.
+	if got, want := number("scripts/testdata/filter/mails.py", constant("CLEAN_PARTS")), number(filterConf, constant("max_clean_parts")); got != want {
+		t.Errorf("mails.py tests %d parts, the limit is %d", got, want)
+	}
+	// The rule looks at the sizes in an archive with ClamAV's limits.
+	for name, setting := range map[string]string{"max_file": "MaxFileSize", "max_archive": "MaxScanSize"} {
+		if got, want := number(filterConf, constant(name)), number(compose, `(?m)^\s*`+setting+` (\d+)M$`)<<20; got != want {
+			t.Errorf("%s is %d, ClamAV's %s is %d", name, got, setting, want)
 		}
 	}
 }

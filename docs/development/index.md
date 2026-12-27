@@ -943,8 +943,7 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
 - **Names of the internet** (pklnx/nuntius#158): `edge-unbound` and `filter-unbound` ask the name
   servers themselves, check DNSSEC and take private addresses out of every answer
   ([`deploy/resolver/unbound.conf`](../../deploy/resolver/unbound.conf)).
-  `edge-unbound` answers only Postfix; `filter-unbound` answers nobody until
-  pklnx/nuntius#160 lets rspamd in. `control-unbound` knows only the ACME issuer's name.
+  `edge-unbound` answers only Postfix; `filter-unbound` only rspamd. `control-unbound` knows only the ACME issuer's name.
   Any other container gets `REFUSED` from the first two. [`scripts/resolver-test.sh`](../../scripts/resolver-test.sh)
   tests both against test zones, without the internet.
 - **Every container** drops all capabilities, runs with
@@ -1078,7 +1077,7 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   (a failed, cancelled, skipped or missing result turns them red). The call
   is skipped, and so the check red, when a `docker-build` row failed.
 - **`compose-tests-<arch> / <job>`** (`.github/workflows/compose.yml`,
-  called once per architecture): five jobs side by side, so the wall time is
+  called once per architecture): six jobs side by side, so the wall time is
   that of the longest one.
   - `reload`: the Dovecot reload measurement (about 17 minutes).
   - `edge`: the Postfix checks with its login ports, the edge Dovecot matrix, workload and
@@ -1088,6 +1087,7 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
     bundle and the protection fixtures (about 16 minutes).
   - `two-stores`: one edge and two mail stores (test 29, about 7 minutes).
   - `tls`: public TLS on the whole template against Pebble (about 5 minutes).
+  - `filter`: the filter's rule with the real programs behind Postfix (`scripts/filter-test.sh`).
 
   A new test goes into the shortest job, unless it needs the state of
   another step; `TestComposeJobs` (`tools/check-image-pins`) lists which test
@@ -1096,7 +1096,7 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
 
   Each job downloads the artifacts of the images it needs for its native
   architecture and `docker load`s them: no second build. `template`,
-  `two-stores` and `tls` also pull the upstream images by digest
+  `two-stores`, `tls` and `filter` also pull the upstream images by digest
   (`scripts/ci-pull-images.sh`). For each
   image, `-verify-built`
   with that build's `metadata.json` checks the loaded image and puts out
@@ -1160,7 +1160,7 @@ network.
 test) are byte-identical copies of pklnx/archivum's; `scripts/ci-pull-images.sh`
 is derived from pklnx/archivum's and differs from it in one comment only (the
 name of the image variable). Change them there first. `ci-pull-images.sh` is
-used by the jobs `template`, `two-stores` and `tls` of `compose.yml`.
+used by the jobs `template`, `two-stores`, `tls` and `filter` of `compose.yml`.
 
 `scripts/next-version.sh` is byte-identical with pklnx/archivum's at
 `a5f19db` (sha256 `e030c0ac6503f5fd60e55d611e273eff8452a5fadbf71e3030a870cdea3e02fe`,

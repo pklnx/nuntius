@@ -1,0 +1,194 @@
+"""Sends mails and compares the answers (scripts/filter-test.sh, container test-client).
+
+  ask.py ready <address>...        waits for a milter that answers
+  ask.py postfix <mail>=<want>...  through Postfix, and looks at what arrives
+  ask.py milter <mail>=<want>...   directly to rspamd
+  ask.py forms                     every way to send the test virus is refused
+  ask.py other                     another rule wants another result (other-rule.lua)
+  ask.py beside <mail> <n> <s> <s> <mail>=<want>...
+                                   the others while n of the first are being checked;
+                                   the most seconds for one of the first and the others
+  ask.py nothing-refused-arrived   none of the mails that were not accepted came
+
+<mail> is a name of mails.py, fake:<answer of clamd.py> or olefy:<answer of olefy.py>. <want> is 250 (no mark),
+mark:<reason>, 554, 451 (our rule), down (no milter) or 552.
+"""
+import concurrent.futures
+import hashlib
+import json
+import os
+import smtplib
+import socket
+import sys
+import threading
+import time
+import uuid
+
+import mails
+import milter
+
+NET = os.environ["FILTER_NET"]
+RSPAMD, POSTFIX, SINK = NET + ".10", NET + ".40", NET + ".42"
+WANT = {
+    "554": "554 5.7.1 this mail contains a virus",
+    "451": "451 4.7.1 this mail could not be checked, try again later",
+    "down": "451 4.7.1 Service unavailable - try again later",
+    "552": "552 5.3.4 ",
+}
+failed = False
+
+
+def report(ok, text):
+    global failed
+    failed = failed or not ok
+    # One write: several threads report.
+    sys.stdout.write(f"{'ok  ' if ok else 'FAIL'} {text}\n")
+    sys.stdout.flush()
+
+
+def build(name):
+    kind, _, answer = name.partition(":")
+    return {"fake": mails.fake, "olefy": mails.fake_office}[kind](answer)() if answer else mails.MAILS[name]()
+
+
+def arrived(what, wait=True):
+    with socket.create_connection((SINK, 25000), timeout=60) as connection:
+        connection.sendall(what.encode() + b"\n")
+        return json.loads(connection.makefile("rb").read())
+
+
+def through_postfix(mail, accepted):
+    """Returns the answer and the marks of the mail that arrived."""
+    ident = uuid.uuid4().hex
+    mail = b"X-Id: %s\r\nX-Accepted: %s\r\n" % (ident.encode(), b"yes" if accepted else b"not") + mail
+    try:
+        with smtplib.SMTP(POSTFIX, 25, timeout=400) as smtp:
+            smtp.sendmail("a@example.test", ["b@example.test"], mail)
+    except smtplib.SMTPResponseException as error:
+        return f"{error.smtp_code} {error.smtp_error.decode()}", []
+    copies = arrived(ident)
+    body = mail.partition(b"\r\n\r\n")[2]
+    if len(copies) != 1 or copies[0]["sha256"] != hashlib.sha256(body).hexdigest():
+        return "250, but not complete or not once", []
+    return "250", [line for line in copies[0]["head"] if line.lower().startswith("x-nuntius-scan")]
+
+
+def compare(way, name, want, note="", mail=None, most=None):
+    mail = mail or build(name)
+    start = time.monotonic()
+    try:
+        if way == "postfix":
+            got, marks = through_postfix(mail, want == "250" or want.startswith("mark:"))
+        else:
+            got, marks = milter.ask(RSPAMD, mail)
+    except (OSError, EOFError, smtplib.SMTPException) as error:
+        got, marks = repr(error), []
+    took = time.monotonic() - start
+    marks = [m.split(":", 1)[1].strip() for m in marks]
+    if want.startswith("mark:"):
+        ok = got == "250" and marks == [f"incomplete ({want[5:]})"]
+    elif want == "250":
+        ok = got == "250" and not marks
+    else:
+        ok = got.startswith(WANT[want])
+    detail = "" if ok else f": got {got!r} with marks {marks}, want {want}"
+    if most and took > most:
+        ok, detail = False, detail + f": want it after at most {most} s"
+    report(ok, f"{note}{name}: {want} after {took:.1f} s{detail}")
+
+
+def pairs(arguments):
+    return [a.rsplit("=", 1) for a in arguments]
+
+
+def together(jobs, workers=8):
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        for future in [pool.submit(*job) for job in jobs]:
+            future.result()
+
+
+def ready(addresses):
+    # The other side opens its port when it is ready.
+    for address in addresses:
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                with socket.create_connection((address, 11332), timeout=5) as connection:
+                    connection.settimeout(5)
+                    connection.sendall(b"\0\0\0\x0dO\0\0\0\6\0\0\x01\xff\0\x1f\xff\xff")
+                    if connection.recv(5)[4:] == b"O":
+                        break
+            except OSError:
+                pass
+            if time.monotonic() > deadline:
+                raise SystemExit(f"FAIL no milter answers at {address}")
+            time.sleep(0.1)
+
+
+def other():
+    # What another rule wants, and what comes of it for a clean mail, one that could not
+    # be checked, and a virus. Ours wins except in the last three lines: these are the
+    # ways past the rule that rspamd.conf must never use.
+    ours = ("250", "451", "554")
+    table = [(f"{when}/{what}/0", ours)
+             for when in ("prefilter", "normal", "postfilter", "idempotent")
+             for what in ("no action", "add header", "soft reject", "score", "least", "process all")]
+    table += [("normal/no action/999", ours), ("postfilter/quarantine/0", ours), ("postfilter/discard/0", ours)]
+    past = [("prefilter/no action/2000", ("250", "250", "250")), ("prefilter/skip/0", ("250", "250", "250")),
+            ("prefilter/switch off/0", ("250", "250", "250"))]
+
+    def one(want, results, counter):
+        got = []
+        for answer in ("ok", "no-memory", "virus"):
+            mail = mails.text(extra=f"X-Fake: {answer}\r\nX-Want: {want}\r\n".encode())
+            try:
+                got.append(milter.ask(RSPAMD, mail)[0])
+            except (OSError, EOFError) as error:
+                got.append(repr(error))
+        # A clean mail may be refused or put off by another rule, never the other way.
+        ok = all(g.startswith(w) for g, w in zip(got[1:], results[1:])) and (not counter or got[0] == "250")
+        report(ok, f"{'counter-proof: ' if counter else ''}another rule wants {want}: {[g[:3] for g in got]}"
+               + ("" if ok else f" {got}, want {results}"))
+
+    together([(one, want, results, False) for want, results in table]
+             + [(one, want, results, True) for want, results in past])
+
+
+def beside(name, number, most, most_others, others):
+    built = [mails.costly(i) if name == "costly" else build(name) for i in range(number)]
+    small = [(n, w, build(n)) for n, w in others]
+    reason = "mark:time limit"
+    threads = [threading.Thread(target=compare, args=("milter", name, reason, "", mail, most)) for mail in built]
+    for thread in threads:
+        thread.start()
+    # A moment for the scanners to take them; whether they did shows in the times.
+    time.sleep(3)
+    late = [threading.Thread(target=compare, args=("milter", n, w, f"beside {number} x {name}: ", mail, most_others))
+            for n, w, mail in small]
+    for thread in late:
+        thread.start()
+    for thread in threads + late:
+        thread.join()
+
+
+command, arguments = sys.argv[1], sys.argv[2:]
+if command == "ready":
+    ready(arguments)
+elif command in ("postfix", "milter"):
+    together([(compare, command, name, want) for name, want in pairs(arguments)])
+elif command == "forms":
+    together([(compare, "milter", f"test virus {name}", "554", "", mail) for name, mail in mails.forms().items()], 4)
+elif command == "other":
+    other()
+elif command == "beside":
+    beside(arguments[0], *map(int, arguments[1:4]), pairs(arguments[4:]))
+elif command == "login":
+    print(milter.ask(RSPAMD, mails.text(), login=arguments[0])[0])
+elif command == "nothing-refused-arrived":
+    # A last mail: everything that Postfix took before it has been delivered by then.
+    compare("postfix", "text", "250")
+    wrong = arrived("X-Accepted: ") and [m for m in arrived("X-Accepted: ") if "X-Accepted: not" in m["head"]]
+    report(not wrong, f"none of the mails that were not accepted arrived ({len(arrived('X-Accepted: '))} others did)")
+else:
+    raise SystemExit(__doc__)
+sys.exit(failed)

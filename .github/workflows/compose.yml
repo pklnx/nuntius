@@ -3,7 +3,7 @@
 # its small jobs `compose` and `compose (arm64)`, the required checks, fail
 # unless the whole call succeeded.
 #
-# Five jobs run side by side on native runners. Each uses the images
+# Six jobs run side by side on native runners. Each uses the images
 # docker-build built and checked, never a second build: it loads the image
 # tars it needs, verifies each loaded image against its build's metadata
 # (-verify-built) and gives its tests that image ID, so nothing between the
@@ -514,3 +514,38 @@ jobs:
           NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
           NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
         run: bash scripts/tls-acceptance-test.sh
+
+  # The filter's rule (pklnx/nuntius#160): the real rspamd, clamd and olefy behind a real
+  # Postfix, on networks without a way out.
+  filter:
+    name: filter
+    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: sh scripts/ci-docker-mirror.sh
+      - run: sh scripts/ci-pull-images.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-{postfix,olefy}-${{ inputs.arch }}
+          path: ${{ runner.temp }}/images
+      - name: Load the images
+        run: |
+          for name in postfix olefy; do
+            docker load -i "$RUNNER_TEMP/images/image-$name-${{ inputs.arch }}/image.tar"
+          done
+      # Each loaded image must be its build's output, as in the other jobs.
+      - id: postfix
+        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-postfix-${{ inputs.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
+      - id: olefy
+        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-olefy-${{ inputs.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
+      - name: A mail passes the filter only if every check finished
+        env:
+          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
+          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
+        run: bash scripts/filter-test.sh

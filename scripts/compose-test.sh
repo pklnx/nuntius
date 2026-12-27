@@ -667,7 +667,7 @@ fi
 # The host cannot reach the services without authentication on the
 # internal networks (the bridge has no address there), while a container
 # on the same network can (#61).
-for probe in filter-rspamd:filter-private:11333 filter-clamd:filter-private:3310 \
+for probe in filter-rspamd:filter-private:11332 filter-clamd:filter-private:3310 \
 	filter-olefy:filter-olefy:10050 groupware-memcached:groupware-private:11211; do
 	IFS=: read -r s n port <<<"$probe"
 	a=$(jq -r --arg s "$s" --arg n "$n" '.services[$s].networks[$n].ipv4_address' <<<"$config")

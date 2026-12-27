@@ -21,8 +21,8 @@
 #     operator configures it: there is no profile, and control-unbound has not
 #     asked any server. edge-unbound and filter-unbound run the shipped
 #     configuration (scripts/resolver-test.sh tests its answers), and at the end of
-#     the whole run neither has asked any server: rspamd tries all the time, but
-#     is not in the filter's list (resolvers_silent).
+#     the whole run neither has asked any server: rspamd may ask,
+#     but its configuration has no reason to (resolvers_silent).
 
 egress_checks() {
 	local c s n got want net bridge a port pid listener line members reached=() ok
