@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -185,7 +186,8 @@ func hold(address, ca string, n int, wait time.Duration, secure bool) error {
 // answer to the mail, so the number is never above that of Postfix. Connections
 // would not do: Postfix does not wait until the other side sees them closed.
 // /tmp/answer, when it is there, is the answer to every RCPT; while /tmp/hold is
-// there, the answer to a mail waits; with /tmp/slow it takes 100 ms.
+// there, the answer to a mail waits; with /tmp/slow it takes 100 ms. /tmp/last has
+// the first 64 KiB of the last mail, with "\n" as the line end.
 func lmtp(ctx context.Context, address string) error {
 	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
 	if err != nil {
@@ -244,11 +246,15 @@ func lmtpSession(c net.Conn, begin, end func()) {
 			}
 			begin()
 			say("354 go on")
-			n, err := io.Copy(io.Discard, r.DotReader())
-			if err != nil {
+			var last bytes.Buffer
+			body := r.DotReader()
+			_, _ = io.CopyN(&last, body, 64<<10)
+			n, err := io.Copy(io.Discard, body)
+			if err != nil || os.WriteFile("/tmp/last", last.Bytes(), 0o600) != nil { // #nosec G303 -- read by the test, in a container of its own
 				end()
 				return
 			}
+			n += int64(last.Len())
 			for {
 				if _, err := os.Stat("/tmp/hold"); err != nil {
 					break

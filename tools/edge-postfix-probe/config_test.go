@@ -77,6 +77,7 @@ func TestReceivingSettings(t *testing.T) {
 	smtp := regexp.MustCompile(`(?m)^smtp +inet .*\n(?:  -o .*\n)+`).FindString(master)
 	lmtp := regexp.MustCompile(`(?m)^lmtp +unix .*\n(?:  -o .*\n)+`).FindString(master)
 	submissions := regexp.MustCompile(`(?m)^submissions +inet .*\n(?:  -o .*\n)+`).FindString(master)
+	cleanup := regexp.MustCompile(`(?m)^cleanup +unix .*\n(?:  -o .*\n)+`).FindString(master)
 	submission := regexp.MustCompile(`(?m)^submission +inet .*\n(?:  -o .*\n)+`).FindString(master)
 	const session = "check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session"
 	const limits = "check_policy_service,unix:/run/nuntius-edge-maps/policy.sock"
@@ -104,6 +105,10 @@ func TestReceivingSettings(t *testing.T) {
 		{"smtp inet", smtp, "  -o smtpd_min_data_rate=5000"},
 		// An idle connection would hold one of edge Dovecot's places.
 		{"lmtp unix", lmtp, "  -o lmtp_connection_cache_on_demand=no"},
+		// TestMark shows what they do.
+		{"cleanup unix", cleanup, "  -o { header_checks = regexp:{{/^X-Nuntius-Junk[[:space:]]*:/ IGNORE}} }"},
+		{"cleanup unix", cleanup, "  -o nested_header_checks="},
+		{"cleanup unix", cleanup, "  -o mime_header_checks="},
 		// Other lines refuse foreign mail too, so "no relay" passes without these.
 		{"main.cf", main, "      mynetworks ="},
 		{"main.cf", main, "      smtpd_recipient_restrictions = reject_unlisted_recipient"},
