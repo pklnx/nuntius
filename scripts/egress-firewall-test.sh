@@ -422,7 +422,9 @@ start() { # <where> <ports...>
 	"${in[@]}" python3 /run/probe.py serve "$@" >"/run/$where.ready" &
 	read -r -t 30 _ <"/run/$where.ready" || fail "the server in $where did not start"
 }
-start out 22 25 53 80 443
+# Ports that no rule names, so that a further port in an accept rule shows.
+other_ports="587 853 8443 40000"
+start out 22 25 53 80 443 $other_ports
 start host 22 25 53 443 5432
 start edge 25 443 465 587 993 995 8080
 start nuntius 8080
@@ -454,7 +456,7 @@ blocked() {
 	echo "tcp $4 2001:db8::10 25"
 }
 blocked_nuntius=$(
-	blocked 443 "22 25 53 80" $n4 $n6
+	blocked 443 "22 25 53 80 $other_ports" $n4 $n6
 	echo "udp $n4 $public4 443"
 	echo "udp $n4 $public4 53"
 	echo "udp $n6 $public6 443"
@@ -462,7 +464,8 @@ blocked_nuntius=$(
 	echo "tcp 172.29.1.10 $public4 443"
 )
 blocked_unbound=$(
-	blocked 53 "22 25 80 443" $u4 $u6
+	blocked 53 "22 25 80 443 $other_ports" $u4 $u6
+	for p in 25 443 $other_ports; do echo "udp $u4 $public4 $p"; echo "udp $u6 $public6 $p"; done
 	for a in $private4; do echo "udp $u4 $a 53"; done
 	for a in ${private6% *}; do echo "udp $u6 $a 53"; done
 )
@@ -613,8 +616,8 @@ tries() {
 	local name net host bridge mac own4 own6 a p
 	IFS=: read -r name net host bridge mac < <(grep "^$1:" <<<"$containers")
 	own4=172.29.$net.$host own6=fd7c:3b9e:5a21:$net::$host
-	for p in 22 25 53 80 443; do echo "tcp $own4 $public4 $p"; echo "tcp $own6 $public6 $p"; done
-	for p in 25 53 443; do echo "udp $own4 $public4 $p"; echo "udp $own6 $public6 $p"; done
+	for p in 22 25 53 80 443 $other_ports; do echo "tcp $own4 $public4 $p"; echo "tcp $own6 $public6 $p"; done
+	for p in 25 53 443 $other_ports; do echo "udp $own4 $public4 $p"; echo "udp $own6 $public6 $p"; done
 	for p in 25 53 443; do
 		for a in $private4; do echo "tcp $own4 $a $p"; done
 		for a in ${private6% *}; do echo "tcp $own6 $a $p"; done
