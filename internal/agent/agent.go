@@ -84,6 +84,8 @@ type Agent struct {
 	postfix      postfixMemory
 	tls          tlsMemory
 	kicks        kickMemory
+	// bansWarned is the last logged cause that stops the exchange of bans.
+	bansWarned string
 	// hook is the unexported crash hook of the writers, the Dovecot apply and
 	// the report; nil in production.
 	hook func(Volume, string) error
@@ -247,6 +249,9 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 	if e := a.kickPass(ctx); e != nil {
 		return e
 	}
+	// Next to it, because an attack does not wait either. It changes nothing for
+	// the rest of the pass, whatever happens.
+	a.bansPass(ctx)
 	// Before everything that needs a publication: a challenge has a deadline,
 	// and it also ends without control.
 	if e := a.publicTLSPass(ctx); e != nil {

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -43,11 +44,22 @@ func readGateStatus(ctx context.Context, path string) (gate.Status, error) {
 	return status, e
 }
 
-// readStatus is the one bounded reader of a private status socket (a gate's or
+// readStatus reads GET /status of a private status socket.
+func readStatus(ctx context.Context, path string, limit int, status any) error {
+	if askSocket(ctx, path, "GET", "/status", nil, limit, status) != nil {
+		return ErrNotReady
+	}
+	return nil
+}
+
+// errSocketRefused is ErrNotReady for a request that the peer does not know.
+var errSocketRefused = fmt.Errorf("%w: refused", ErrNotReady)
+
+// askSocket is the one bounded client of a private status socket (a gate's or
 // nuntius-edge's): own directory and socket, two seconds, no redirect, no
 // proxy, no compression, at most limit bytes of closed JSON. Every failure is
 // ErrNotReady, never the peer's text.
-func readStatus(ctx context.Context, path string, limit int, status any) error {
+func askSocket(ctx context.Context, path, method, target string, body []byte, limit int, answer any) error {
 	d, e := privatefile.Open(path)
 	if e != nil {
 		return ErrNotReady
@@ -64,7 +76,7 @@ func readStatus(ctx context.Context, path string, limit int, status any) error {
 		return dial.DialContext(ctx, "unix", fmt.Sprintf("/proc/self/fd/%d/status.sock", d.FD()))
 	}}
 	defer tr.CloseIdleConnections()
-	req, e := http.NewRequestWithContext(ctx, "GET", "http://local/status", nil)
+	req, e := http.NewRequestWithContext(ctx, method, "http://local"+target, bytes.NewReader(body))
 	if e != nil {
 		return ErrNotReady
 	}
@@ -74,11 +86,14 @@ func readStatus(ctx context.Context, path string, limit int, status any) error {
 		return ErrNotReady
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusBadRequest {
+		return errSocketRefused
+	}
 	if resp.StatusCode != 200 || resp.Header.Get("Content-Encoding") != "" {
 		return ErrNotReady
 	}
 	b, e := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
-	if e != nil || len(b) > limit || desiredstate.DecodeJSON(b, status) != nil {
+	if e != nil || len(b) > limit || desiredstate.DecodeJSON(b, answer) != nil {
 		return ErrNotReady
 	}
 	return nil

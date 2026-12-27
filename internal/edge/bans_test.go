@@ -220,7 +220,7 @@ func TestWhatDoesNotCount(t *testing.T) {
 			for i := range 2 * banGuesses {
 				f.wants(guesserAddress, "imap", c.user, fmt.Sprint("wrong ", i), c.want)
 			}
-			if n := len(f.s.bans.guessers) + len(f.s.bans.ends); n != 0 {
+			if n := len(f.s.bans.guessers) + len(f.s.bans.own); n != 0 {
 				t.Errorf("%d entries remembered", n)
 			}
 		})
@@ -421,7 +421,7 @@ func TestNeverBanned(t *testing.T) {
 			f.p.BanExempt = []string{"203.0.113.8/29", "2001:db8:5::/48", "2001:db8:6::1/128"}
 			f.publish(t, 2, f.clock.Now())
 			// Also when a list names it: this question comes first.
-			f.s.bans.ends[sourcelimit.Source(clientAddress(from))] = 5 * time.Hour
+			f.s.bans.list[sourcelimit.Source(clientAddress(from))] = 5 * time.Hour
 			f.guess(from, 100)
 			for _, g := range f.s.bans.guessers {
 				if len(g.guesses) >= banGuessesKnown {
@@ -555,10 +555,10 @@ func TestWrongLoginsAreBounded(t *testing.T) {
 	from := address(1)
 	const used = 1000
 	now := time.Duration(0)
-	b.wrong(from, used, now)
+	b.wrong(from, "imap", used, now)
 	for i := range uint64(3 * maxWrongLogins) {
 		now += 2 * time.Minute // never enough for a ban
-		b.wrong(from, i, now)
+		b.wrong(from, "imap", i, now)
 		if n := len(b.guessers[from].wrong); n > maxWrongLogins {
 			t.Fatalf("%d wrong logins remembered", n)
 		}
@@ -584,14 +584,14 @@ func TestGuessersAreBounded(t *testing.T) {
 		if i < 100 {
 			b.good(address(i), now(i))
 		} else {
-			b.wrong(address(i), 1, now(i))
+			b.wrong(address(i), "imap", 1, now(i))
 		}
 	}
 	if len(b.guessers) != maxGuessers {
 		t.Fatalf("%d addresses at the bound, want %d", len(b.guessers), maxGuessers)
 	}
-	b.wrong(address(100), 1, now(maxGuessers)) // seen again: not the oldest any more
-	b.wrong(address(maxGuessers), 1, now(maxGuessers))
+	b.wrong(address(100), "imap", 1, now(maxGuessers)) // seen again: not the oldest any more
+	b.wrong(address(maxGuessers), "imap", 1, now(maxGuessers))
 	if want := maxGuessers - guessersDropped + 1; len(b.guessers) != want {
 		t.Errorf("%d addresses above the bound, want %d", len(b.guessers), want)
 	}
@@ -607,8 +607,8 @@ func TestGuessersAreBounded(t *testing.T) {
 		b.good(address(i), now(i))
 	}
 	for i := range uint64(banGuesses) {
-		c := b.wrong(address(maxGuessers), i, now(maxGuessers))
-		b.wrong(address(maxGuessers+1), i, now(maxGuessers))
+		c := b.wrong(address(maxGuessers), "imap", i, now(maxGuessers))
+		b.wrong(address(maxGuessers+1), "imap", i, now(maxGuessers))
 		if banned := c.guesses > 0; banned != (i == banGuesses-1) {
 			t.Errorf("guess %d of a new address: banned %v", i+1, banned)
 		}
@@ -628,7 +628,7 @@ func TestGuessersWithFewStrangers(t *testing.T) {
 	banned := 0
 	for i := range uint64(banGuesses) {
 		for s := range 3 {
-			if b.wrong(address(maxGuessers+s), i, time.Second).guesses > 0 {
+			if b.wrong(address(maxGuessers+s), "imap", i, time.Second).guesses > 0 {
 				banned++
 			}
 		}
@@ -650,14 +650,14 @@ func TestBansAreBounded(t *testing.T) {
 		f.at(time.Duration(i) * time.Millisecond)
 		ban(i)
 	}
-	if len(f.s.bans.ends) != maxBans || !has(0) || f.lines(fullLine) != 0 {
-		t.Fatalf("%d bans at the bound, the first is there: %v, %d warnings", len(f.s.bans.ends), has(0), f.lines(fullLine))
+	if len(f.s.bans.own) != maxBans || !has(0) || f.lines(fullLine) != 0 {
+		t.Fatalf("%d bans at the bound, the first is there: %v, %d warnings", len(f.s.bans.own), has(0), f.lines(fullLine))
 	}
 	f.at(2 * time.Second)
 	ban(maxBans)
 	ban(maxBans + 1)
-	if len(f.s.bans.ends) != maxBans || has(0) || has(1) || !has(2) || !has(maxBans+1) || f.lines(fullLine) != 1 {
-		t.Errorf("%d bans above the bound, %d warnings", len(f.s.bans.ends), f.lines(fullLine))
+	if len(f.s.bans.own) != maxBans || has(0) || has(1) || !has(2) || !has(maxBans+1) || f.lines(fullLine) != 1 {
+		t.Errorf("%d bans above the bound, %d warnings", len(f.s.bans.own), f.lines(fullLine))
 	}
 	// An hour later there is one more warning, but none for a ban that has ended
 	// and was not dropped yet.
@@ -666,8 +666,8 @@ func TestBansAreBounded(t *testing.T) {
 	for i := range maxBans {
 		ban(2*maxBans + i)
 	}
-	if len(f.s.bans.ends) != maxBans || f.lines(fullLine) != 1 {
-		t.Fatalf("%d bans, %d warnings", len(f.s.bans.ends), f.lines(fullLine))
+	if len(f.s.bans.own) != maxBans || f.lines(fullLine) != 1 {
+		t.Fatalf("%d bans, %d warnings", len(f.s.bans.own), f.lines(fullLine))
 	}
 	f.at(2*banLength + 500*time.Millisecond)
 	f.s.bans.clean(f.s.elapsed())
@@ -681,12 +681,16 @@ func TestBansAreBounded(t *testing.T) {
 func TestBansForget(t *testing.T) {
 	b := newBans()
 	for i := range uint64(banGuesses) {
-		b.wrong(address(1), i, 0)
+		b.wrong(address(1), "imap", i, 0)
 	}
-	b.good(address(2), time.Hour)
-	b.good(address(3), banMemory)
-	if _, ok := b.guessers[address(1)]; ok || len(b.guessers) != 2 || len(b.ends) != 0 {
-		t.Errorf("after a day: %d addresses, %d bans", len(b.guessers), len(b.ends))
+	b.good(address(2), 0)
+	b.good(address(3), banLength+banMemory-time.Second)
+	if _, ok := b.guessers[address(1)]; !ok || len(b.guessers) != 2 || len(b.own) != 0 {
+		t.Errorf("a day after a login, and not yet after a ban: %d addresses, %d bans", len(b.guessers), len(b.own))
+	}
+	b.good(address(3), banLength+banMemory+time.Minute)
+	if len(b.guessers) != 1 {
+		t.Errorf("a day after the ban: %d addresses", len(b.guessers))
 	}
 }
 
@@ -704,13 +708,13 @@ func TestBansMemory(t *testing.T) {
 	for i := range maxGuessers {
 		b.good(address(i), 0)
 		for n := range uint64(maxWrongLogins) {
-			b.wrong(address(i), n, 0)
+			b.wrong(address(i), "imap", n, 0)
 		}
 	}
 	used := heap() - before
 	t.Logf("%d addresses with %d wrong logins each: %.1f MiB", len(b.guessers), maxWrongLogins, float64(used)/(1<<20))
-	if len(b.guessers) != maxGuessers || len(b.ends) != maxBans || used > 8<<20 {
-		t.Errorf("%d addresses and %d bans hold %d bytes, want at most 8 MiB", len(b.guessers), len(b.ends), used)
+	if len(b.guessers) != maxGuessers || len(b.own) != maxBans || used > 8<<20 {
+		t.Errorf("%d addresses and %d bans hold %d bytes, want at most 8 MiB", len(b.guessers), len(b.own), used)
 	}
 	runtime.KeepAlive(&b)
 }

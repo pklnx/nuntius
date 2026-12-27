@@ -53,7 +53,7 @@ token`, `server remove`, `server list`](#servers-and-join-tokens), [`secrets exp
 `secrets restore`, `secrets status`](#export-restore-and-status),
 `healthcheck`, `--version`, and the [operator CLI](#operator-cli)
 (`group`, `domain`, `alias-domain`, `mailbox`, `alias`, `send-as`, `dkim`,
-`sending-limit`, `trusted-sender`, `srs`).
+`sending-limit`, `trusted-sender`, `srs`, `ban`).
 
 ## Tests
 
@@ -112,7 +112,8 @@ tokens (#96 part 2), with foreign keys to `servers`. `00010_sending.sql` holds
 the data for sending to the internet (pklnx/nuntius#159). Its Down refuses while
 a DKIM or SRS key, an outside target, a trusted sender or a valid certificate of
 a filter gate exists, because 0.2.0 cannot hold them: then only the backup of
-the database leads back.
+the database leads back. `00011_bans.sql` holds the bans of all edges and the networks
+that are never banned (pklnx/nuntius#161); its Down drops both.
 
 - The queries are in `internal/store/queries/`; sqlc (version pinned in the
   Makefile) generates typed Go from them into `internal/store/db/`, reading
@@ -534,6 +535,9 @@ write), and the hash never appears in an audit row, an output or an error.
 | `trusted-sender add\|remove <domain> <network>` | | `<network> may now send mail as an address of <domain>` |
 | `trusted-sender list [<domain>]` | | `DOMAIN  NETWORK` |
 | `srs rotate` | `--now` | whether the key before still counts |
+| `ban list` | `--all` | `NETWORK  STARTED  ENDS  PROTOCOL  GUESSES  EDGE` (with `--all` also `STATE`), and the networks that are never banned |
+| `ban remove <address or network>` | | `the ban of <network> is removed; each edge follows with its next exchange, usually within 15 seconds` |
+| `ban allow <network>` | `--remove` | `<network> is never banned from now on (bans ended: <n>)`, or `<network> can be banned again` |
 
 - **Values.** Names are lowercased (ASCII only) and must match the
   schema's patterns: a group is one DNS label; a domain two or more, with

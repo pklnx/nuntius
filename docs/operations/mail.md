@@ -488,7 +488,7 @@ database: the keys are stored there, sealed. The export has the key that opens t
 | The mail program says | Meaning |
 |---|---|
 | Wrong password (`535`, `AUTHENTICATIONFAILED`) | The password, the address or the protocol is really not allowed. The answer comes after 2 seconds |
-| Temporary error (`454`, `450`, `421`, `UNAVAILABLE`, `SYS/TEMP`), or the connection closes | A part of the server is away, a limit is reached, or the address is banned for an hour ([below](#when-an-address-is-banned)). The password is not the reason; the program tries again |
+| Temporary error (`454`, `450`, `421`, `UNAVAILABLE`, `SYS/TEMP`), or the connection closes | A part of the server is away, a limit is reached, or the address is banned for 1 to 24 hours ([below](#when-an-address-is-banned)). The password is not the reason; the program tries again |
 
 The log of `edge-postfix` (`authentication failed`) and of `edge-dovecot` names the address
 and the account of a failed login. `not-an-address` means that the user name was no plain
@@ -508,6 +508,11 @@ An address that tries 10 different wrong logins in 10 minutes gets a temporary e
 hour, on IMAP, POP3 and SMTP, also with the right password. The log of `nuntius-edge` says
 `address banned` with the address. For IPv6 the whole /64 is banned.
 
+- **The ban counts on every edge**, after about 15 seconds. If the servers could not reach
+  control for a time, it takes a little more than two minutes after the outage.
+- **It ends by itself after an hour.** If the same address is banned again within a day after
+  that, the ban lasts 4 hours, and the next one 24 hours. It never gets longer than that.
+  After a quiet day it is one hour again.
 - **The same wrong password again counts once.** One phone with an old password does not
   ban its office, however often it tries. The server remembers up to 32 such old logins for
   each address. If more devices than that have an old password, for example after you changed
@@ -521,15 +526,47 @@ hour, on IMAP, POP3 and SMTP, also with the right password. The log of `nuntius-
   that is never banned` and names the gateway of a Docker network, Docker hides the
   addresses of your users, and nobody can be banned.
 
-**The ban ends by itself after an hour.** To lift it at once, restart `nuntius-edge` on that
-edge:
+**Who is banned, and how to end a ban.** On the server with the role control:
+
+```sh
+./nuntius ban list
+./nuntius ban remove 198.51.100.7
+```
+
+The list has the start, the end and the edge that made the ban. With `--all` it also has the
+bans of the last 30 days that are over. `ban remove` ends the ban on every edge, usually
+within 15 seconds, and the next ban of this address lasts one hour again. For an IPv6 address
+it means the whole /64. `ban remove` of a larger network, such as 198.51.100.0/24, does not end
+the bans of single addresses inside it and says `no active ban`: name each address, or use
+`ban allow`, which ends them all.
+
+**Never ban an office.** Give its network, or its one address:
+
+```sh
+./nuntius ban allow 203.0.113.0/24
+./nuntius ban allow --remove 203.0.113.0/24
+```
+
+The first command also ends the bans inside the network. The second one takes it off the list
+again. Up to 1,000 networks are possible, IPv4 from /16 and IPv6 from /32. **Do this before you
+change many passwords at once**, or all programs with the old passwords get their office
+banned. From an allowed network somebody can guess passwords without end, so allow only
+networks that you trust.
+
+**When control does not run,** each edge goes on alone: it keeps the bans that it knows until
+they end, and bans new addresses for an hour. The commands do not work then. To lift the bans
+of one edge, restart `nuntius-edge` there:
 
 ```sh
 docker compose restart nuntius-edge
 ```
 
-This lifts all bans of this edge. Mail programs that are sending just then have to connect
-again. With several edges each one bans alone.
+Mail programs that are sending just then have to connect again. While control runs, a restart
+does not help: the edge gets the list back within seconds.
+
+If very many addresses are banned at the same time (2,000 on all edges together, or 1,000
+from one edge), control takes no more and says so in its log. A further ban then counts only on
+the edge that made it, for an hour, and `ban list` does not show it.
 
 **Tell your users: do not change the password.** Thunderbird shows for sending (`454`) the same
 window as for a wrong password. Choose "try again" later there, or cancel; the saved

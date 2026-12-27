@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pklnx/nuntius/internal/banlist"
 	"github.com/pklnx/nuntius/internal/desiredstate"
 	"github.com/pklnx/nuntius/internal/publictls"
 )
@@ -207,6 +208,29 @@ type TLSStatusRequest struct {
 // TLSStatusResponse acknowledges the observation.
 type TLSStatusResponse struct {
 	Version int `json:"version"`
+}
+
+// BansRequest has the bans that an edge made itself and control did not take
+// yet, at most banlist.MaxReports of them.
+type BansRequest struct {
+	Version int              `json:"version"`
+	Reports []banlist.Report `json:"reports"`
+}
+
+// BansResponse has the ids of the reports that control took, and the bans of
+// all edges that are not over.
+type BansResponse struct {
+	Version int           `json:"version"`
+	Taken   []string      `json:"taken"`
+	Bans    []banlist.Ban `json:"bans"`
+}
+
+// ValidateBans checks a request of an edge.
+func ValidateBans(r BansRequest) error {
+	if r.Version != Version || banlist.ValidReports(r.Reports) != nil {
+		return ErrInvalid
+	}
+	return nil
 }
 
 // ValidateTLSStatus refuses reports that cannot be true.

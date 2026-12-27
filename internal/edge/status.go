@@ -3,12 +3,15 @@ package edge
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/pklnx/nuntius/internal/banlist"
 )
 
 // Status socket bounds (gate-style admission, edge-service.md "Status socket").
@@ -100,14 +103,16 @@ func (s *service) status() Status {
 	return st
 }
 
-// statusHandler serves GET /status only, with its own two-request budget.
-// The listener supplies the raw connection cap and the absolute deadline.
+// statusHandler serves GET /status, GET /bans and PUT /bans, with its own
+// two-request budget. The listener supplies the raw connection cap and the absolute deadline.
 func (s *service) statusHandler() http.Handler {
 	active := make(chan struct{}, maxStatusRequests)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if r.Method != http.MethodGet || r.RequestURI != "/status" || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		get := r.Method == http.MethodGet && r.ContentLength == 0 && (r.RequestURI == "/status" || r.RequestURI == "/bans")
+		put := r.Method == http.MethodPut && r.RequestURI == "/bans" && r.ContentLength > 0 && r.ContentLength <= banlist.MaxListBytes
+		if (!get && !put) || len(r.TransferEncoding) != 0 {
 			http.Error(w, "request_refused", http.StatusBadRequest)
 			return
 		}
@@ -118,14 +123,43 @@ func (s *service) statusHandler() http.Handler {
 			http.Error(w, "busy", http.StatusServiceUnavailable)
 			return
 		}
-		b, err := json.Marshal(s.status())
-		if err != nil || len(b) > MaxStatusBytes {
+		if put && s.putBans(r.Body) != nil {
+			http.Error(w, "request_refused", http.StatusBadRequest)
+			return
+		}
+		var answer any = s.status()
+		limit := MaxStatusBytes
+		switch {
+		case put:
+			answer = struct {
+				Version int `json:"version"`
+			}{banlist.Version}
+		case r.RequestURI == "/bans":
+			answer, limit = s.bans.reports(s.elapsed()), banlist.MaxReportBytes
+		}
+		b, err := json.Marshal(answer)
+		if err != nil || len(b) > limit {
 			http.Error(w, "status_refused", http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(b)
 	})
+}
+
+// putBans takes the list that the agent brings from control. One that is not
+// complete or not in the right form changes nothing.
+func (s *service) putBans(body io.Reader) error {
+	dec := json.NewDecoder(body)
+	dec.DisallowUnknownFields()
+	var l banlist.List
+	if err := dec.Decode(&l); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return banlist.ErrInvalid
+	}
+	return s.bans.replace(l, s.elapsed())
 }
 
 func (s *service) statusServer() *http.Server {

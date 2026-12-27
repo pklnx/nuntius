@@ -413,6 +413,7 @@ func TestSendingDownRefuses(t *testing.T) {
 				tc.stmts = sqlKey(1, "domain_id", f.org, "a", "new")
 			}
 			must(t, inTx(d.conn, true, tc.stmts...))
+			must(t, d.st.MigrateDownTo(ctx, 10)) // the later ones always go
 			before := schemaObjects(t, d.url)
 			err := d.st.MigrateDownTo(ctx, 9)
 			if tc.want == "" {
