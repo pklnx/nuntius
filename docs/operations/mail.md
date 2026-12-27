@@ -92,7 +92,7 @@ because it asks their name servers itself, and there is no setting for another w
 your provider before you move your mail here.
 
 - **New installation:** do [the check of the networks](#check-the-networks-first), then
-  [install the file](#install-the-firewall-file).
+  [set the source check](#set-the-source-check) and [install the file](#install-the-firewall-file).
 - **The server runs 0.2.0:** [update it](#update-from-020).
 
 ### Check the networks first
@@ -133,6 +133,45 @@ ip -br link show type bridge
   its own in its `.env`, at most 15 characters: `NUNTIUS_EDGE_BRIDGE`, `NUNTIUS_EGRESS_BRIDGE`
   or `NUNTIUS_FILTER_BRIDGE`. An `.env` from 0.2.0 has no line `NUNTIUS_FILTER_BRIDGE`; add
   it, for example `NUNTIUS_FILTER_BRIDGE=nuntius-filter2`.
+
+### Set the source check
+
+The firewall file sees only the network that faces the Internet. Edge Dovecot is also on a
+private one. If the kernel does not check where packets come from (`rp_filter` 0, for example on
+Debian 12), somebody who takes over Dovecot can reach UDP services of this host through it, such
+as a name server.
+
+```sh
+sysctl net.ipv4.conf.default.rp_filter
+```
+
+`1` or `2` is good, change nothing. With `0`, before Docker creates the networks:
+
+```sh
+echo 'net.ipv4.conf.default.rp_filter=2' | sudo tee /etc/sysctl.d/90-nuntius.conf
+sudo sysctl -p /etc/sysctl.d/90-nuntius.conf
+```
+
+It stays after a restart of the server, but holds only for networks that are made later.
+**On a server where Nuntius already runs**, look at the private networks that exist:
+
+```sh
+for n in $(docker network ls -q --filter label=com.docker.compose.project=nuntius); do
+  [ ! -e /proc/sys/net/ipv4/conf/br-$n ] || sysctl net.ipv4.conf.br-$n.rp_filter
+done
+```
+
+It must print a line for each private network, with `1` or `2`. No line at all: your project has another name than
+`nuntius` (`docker compose ls`). For lines with `0`, run this. It changes only these networks, so
+your own access and the connections of mail programs go on, and nothing has to restart:
+
+```sh
+for n in $(docker network ls -q --filter label=com.docker.compose.project=nuntius); do
+  [ ! -e /proc/sys/net/ipv4/conf/br-$n ] || sudo sysctl -w net.ipv4.conf.br-$n.rp_filter=2
+done
+```
+
+Do not set `net.ipv4.conf.all.rp_filter`: it changes every network of the server.
 
 ### Install the firewall file
 
@@ -205,6 +244,14 @@ file limits it. So put both files in place **before** `docker compose up`:
 
    No output: there are none. Otherwise write them down. `No such file`: you never loaded
    it, so in step 4 [install it](#install-the-firewall-file) as on a new server.
+
+   Already unpacked? Then the output also shows everything that is new. Take the old file out
+   of the bundle of 0.2.0 and compare with that one:
+
+   ```sh
+   tar -xzOf nuntius-0.2.0.tar.gz nuntius/deploy/edge/egress.nft |
+     diff - /etc/nuntius-edge-firewall.nft
+   ```
 3. Make your backup, unpack the new release and run `docker compose pull`, as its `README.txt`
    says.
 4. Copy the new file over the old one and put your own changes in again:
@@ -226,7 +273,8 @@ file limits it. So put both files in place **before** `docker compose up`:
    ```
 
    No mail program loses its connection.
-6. With the role filter, install [the filter's file](#the-firewall-file-of-the-filter).
+6. [Set the source check](#set-the-source-check), and with the role filter install
+   [the filter's file](#the-firewall-file-of-the-filter).
 7. `./nuntius migrate`, then `docker compose up -d --no-build`. **No `docker compose down`:** the
    networks of 0.2.0 stay as they are.
 8. [Check both files](#check-the-firewall-file).
