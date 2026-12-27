@@ -102,7 +102,7 @@ Prototype files are cited by their path in this repository's `prototypes/`.
 | Role | Containers | Purpose |
 |---|---|---|
 | **control** | `nuntius` (`nuntius serve`: API, admin UI, the internal anchors (section 5a), the key-encryption key and the sealed secrets (section 5), ACME client, desired-state API for agents), `postgres`, `valkey` | The only authoritative state. |
-| **edge** | `postfix` (MX 25, submission 587/465), `dovecot` (proxy only: IMAP, POP3, ManageSieve, LMTP proxy), `nuntius-edge` (`nuntius edge`: Postfix socketmap, Dovecot auth backend, Dovecot auth-policy server, HTTPS front for autoconfig/autodiscover, MTA-STS, reverse proxy to admin UI and webmail), `edge-acme` (`nuntius acme-responder`: the ACME TLS-ALPN-01 challenge on 443, open only while there is one; pklnx/nuntius#99), `rspamd-proxy` (milter) | Internet-facing; stateless apart from the Postfix queue. |
+| **edge** | `postfix` (MX 25, submission 587/465), `dovecot` (proxy only: IMAP, POP3, ManageSieve, LMTP proxy), `nuntius-edge` (`nuntius edge`: Postfix socketmap, Dovecot auth backend, bans, HTTPS front for autoconfig/autodiscover, MTA-STS, reverse proxy to admin UI and webmail), `edge-acme` (`nuntius acme-responder`: the ACME TLS-ALPN-01 challenge on 443, open only while there is one; pklnx/nuntius#99), `rspamd-proxy` (milter) | Internet-facing; stateless apart from the Postfix queue. |
 | **store** | `dovecot` (mail storage, LMTP, Sieve/Pigeonhole, mail_crypt and mail_compress) | Holds the mailboxes placed on it. |
 | **filter** | `rspamd` (normal workers), `clamd` (with freshclam), `olefy` | Scanning, DKIM signing, Bayes, greylisting, rate limits. |
 | **groupware** | `sogo`, `memcached`, `groupware-web` (static files, in front of `sogod`) | Webmail, CalDAV/CardDAV, vacation and filters through ManageSieve. Reached only through the edge's HTTPS front, which authenticates (section 4a). |
@@ -167,7 +167,7 @@ flowchart LR
   internet -->|"443 (HTTPS front, 0.4.0)"| kedge
   internet -->|"443 (acme-tls/1)"| eacme
   postfix -->|"socketmap"| kedge
-  edovecot -->|"Lua passdb, auth policy"| kedge
+  edovecot -->|"Lua passdb"| kedge
   postfix -->|"milter"| rproxy
   postfix -->|"LMTP"| edovecot
   edovecot -->|"IMAP, POP3, Sieve, LMTP (edge-dovecot key)"| egate

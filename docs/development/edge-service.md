@@ -365,7 +365,7 @@ clients' addresses, and nobody can be banned.
 **Memory and privacy.** A wrong login is 8 bytes of an HMAC-SHA256 over the user, the stored
 hash and the password, each with its length in front, with a random key for each
 process. It is only in memory, like the address and the time of its last good login, and
-goes with the first login after 24 hours. The full tables take about 3.5 MiB
+goes with the first login after 24 hours. The full tables take about 3.3 MiB
 (`TestBansMemory`). The log has one INFO line `address banned` for each ban, with the address, the
 protocol and the number of guesses; never a user or a password. Times are counted from the
 start of the process, as for [sending limits](#sending-limits).

@@ -509,7 +509,10 @@ hour, on IMAP, POP3 and SMTP, also with the right password. The log of `nuntius-
 `address banned` with the address. For IPv6 the whole /64 is banned.
 
 - **The same wrong password again counts once.** One phone with an old password does not
-  ban its office, however often it tries.
+  ban its office, however often it tries. The server remembers up to 32 such old logins for
+  each address. If more devices than that have an old password, for example after you changed
+  very many, set the new one on the devices first, or switch them off: otherwise they can get
+  their office banned again and again.
 - **30 instead of 10** are allowed if somebody at that address logged in within the last 24
   hours. After a weekend, or with a new address from the provider, an office starts with 10
   until the first good login. Programs that have the right password saved usually log in first.
