@@ -25,7 +25,8 @@ then some senders may try STARTTLS, get `454` and come later.
   Nobody has to set it up. A login with `+word` does not work. A word with one of
   `( ) < > [ ] : ; @ \ , "`, a dot at the end or two dots in a row is refused. One with a
   space is put off (`451`).
-- One other server can have 10 connections at once, all together 40. More have to wait.
+- One other server can have 10 connections at once, all together 40. More have to wait. It
+  can open 60 in a minute; further ones get `421`, and it tries again.
 - `postmaster` without a domain means `postmaster@` your mail name, such as
   `postmaster@mail.example.org`. It arrives if your mail name is itself one of your domains
   and has that address (or a catch-all). Otherwise it is refused with `554` or `550`.
@@ -487,7 +488,7 @@ database: the keys are stored there, sealed. The export has the key that opens t
 | The mail program says | Meaning |
 |---|---|
 | Wrong password (`535`, `AUTHENTICATIONFAILED`) | The password, the address or the protocol is really not allowed. The answer comes after 2 seconds |
-| Temporary error (`454`, `450`, `UNAVAILABLE`, `SYS/TEMP`), or the connection closes | A part of the server is away, or a limit is reached. The password is not the reason; the program tries again |
+| Temporary error (`454`, `450`, `421`, `UNAVAILABLE`, `SYS/TEMP`), or the connection closes | A part of the server is away, or a limit is reached. The password is not the reason; the program tries again |
 
 The log of `edge-postfix` (`authentication failed`) and of `edge-dovecot` names the address
 and the account of a failed login. `not-an-address` means that the user name was no plain
@@ -499,7 +500,35 @@ find these, and for `sasl_username=name@example.org` to find refused logins. The
 characters change with the password and when `nuntius-edge` starts again. They say
 nothing about the password.
 
-One address may try 30 SMTP logins a minute on each of the ports 465 and 587. One address (for IPv6 one /64) also gets at most 6 of the 10 places for password checks, so when all mail programs of an office behind one address connect at once, for example after an outage, they may need several tries, which takes up to a few minutes. The programs get a temporary error meanwhile, not "wrong password". The number of connections from one address is limited only if you [load the firewall file](#load-the-firewall-file): without it, somebody who opens very many to 993 or 995 can keep all others from logging in while it lasts. There are no bans yet; they come with 0.3.0.
+One address may try 30 SMTP logins and open 60 connections a minute on each of the ports 465 and 587. One address (for IPv6 one /64) also gets at most 6 of the 10 places for password checks, so when all mail programs of an office behind one address connect at once, for example after an outage, they may need several tries, which takes up to a few minutes. The programs get a temporary error meanwhile, not "wrong password". The number of connections from one address is limited only if you [load the firewall file](#load-the-firewall-file): without it, somebody who opens very many to 993 or 995 can keep all others from logging in while it lasts. There are no bans yet; they come with 0.3.0.
+
+### How much one mailbox can send
+
+| | Recipients |
+|---|---:|
+| One mailbox in an hour | 200 |
+| One mailbox in a day | 1,000 |
+| All mailboxes of one edge in an hour | 2,000 |
+
+- **Recipients count, not mails:** a mail to 20 people counts as 20, those on this server
+  included. An alias counts as one.
+- Above a limit the mail gets `450 Too many recipients in the last hour (200)`. The mail
+  program shows the error and keeps the mail; later it can be sent. A refused mail counts
+  nothing.
+- **A mail to more people than the limit allows** gets `550` and never goes out in one
+  piece. Send a newsletter in parts of at most 200, one an hour.
+- When `nuntius-edge` starts again, the numbers start from zero.
+
+Change the limits with `./nuntius sending-limit set`, and those of one mailbox with
+`./nuntius mailbox set <address> --limit-hour <number> --limit-day <number>`;
+`./nuntius sending-limit show` shows them. **One mailbox gets at most half of the edge's hour**,
+so for more than 1,000 in an hour raise that too:
+`./nuntius sending-limit set --edge-hour <number>`.
+
+**When a limit is reached, the log of `nuntius-edge` says `sending limit reached`** with the
+mailbox, at most once an hour for each. Ask the user. If it was not the user, somebody else
+has the password: [change it](#when-you-disable-a-mailbox-or-change-a-password). That also
+ends the open connections. `limit=edge` means that all mailboxes together reached the limit.
 
 ### When you disable a mailbox or change a password
 
@@ -623,6 +652,7 @@ The limits are made for about 50 active mailboxes on one store:
 | POP3 connections of one user, one after another | 3 |
 | Logins of one user within 30 seconds | 20 IMAP, 5 POP3 |
 | SMTP connections of all mail programs | 15 on each of 465 and 587, 10 from one address |
+| New SMTP connections from one address in a minute | 60 on each of 25, 465 and 587 |
 | Connections from one address, with the [firewall file](#load-the-firewall-file) | 250 on 993, 60 on 995 |
 
 The limits of one user count over all devices and addresses. Somebody who
