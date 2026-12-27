@@ -258,6 +258,82 @@ func TestRepeatedLoginCountsOnce(t *testing.T) {
 	f.wants(otherAddress, "imap", "disabled@example.test", rightPassword, verdictOK)
 }
 
+// The phone of a mailbox that cannot log in here any more. No check stands
+// between its logins and the count.
+func TestRepeatedLoginWithoutMailbox(t *testing.T) {
+	for name, user := range map[string]string{
+		"deleted":      "missing@example.test",
+		"disabled":     "disabled@example.test",
+		"protocol off": "other@other.test",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newBanFixture(t)
+			f.p.Mailboxes[2].IMAP, f.p.Mailboxes[2].POP3, f.p.Mailboxes[2].SMTP = false, false, false
+			f.publish(t, 2, f.clock.Now())
+			for i := range 100 {
+				f.wants(guesserAddress, []string{"imap", "pop3", "smtp"}[i%3], user, "old password", verdictFailed)
+			}
+			f.wants(guesserAddress, "imap", "one@example.test", rightPassword, verdictOK)
+
+			// It counted once: the good login above allows 30.
+			f.guess(guesserAddress, banGuessesKnown-2)
+			f.wants(guesserAddress, "imap", "one@example.test", rightPassword, verdictOK)
+			f.guess(guesserAddress, 1)
+			f.isBanned(guesserAddress)
+		})
+	}
+}
+
+// A device that opens two connections at once: both logins are checked before
+// one of them is remembered, and still count once.
+func TestSameLoginTwiceAtOnce(t *testing.T) {
+	f := newBanFixture(t)
+	verify := f.s.verify
+	var both, logins sync.WaitGroup
+	both.Add(2)
+	f.s.verify = func(stored string, pw []byte) (bool, error) {
+		both.Done()
+		both.Wait()
+		return verify(stored, pw)
+	}
+	for range 2 {
+		logins.Go(func() {
+			if got := f.login(guesserAddress, "imap", "one@example.test", "old password"); got != verdictFailed {
+				t.Errorf("%s, want %s", got, verdictFailed)
+			}
+		})
+	}
+	logins.Wait()
+	f.s.verify = verify
+	if got := f.checks.Load(); got != 2 {
+		t.Fatalf("%d checks, want 2", got)
+	}
+	f.guess(guesserAddress, banGuesses-2)
+	f.wants(guesserAddress, "imap", "other@other.test", rightPassword, verdictOK)
+}
+
+// A repeated login takes no password place, so it gets its answer also when
+// none is free.
+func TestRepeatedLoginNeedsNoPlace(t *testing.T) {
+	f := newBanFixture(t)
+	f.wants(guesserAddress, "imap", "one@example.test", "old password", verdictFailed)
+	for range cap(f.s.passwords.admitted) {
+		f.s.passwords.admitted <- struct{}{}
+	}
+	f.wants(guesserAddress, "imap", "one@example.test", "new guess", verdictTempfail)
+	f.wants(guesserAddress, "imap", "one@example.test", "old password", verdictFailed)
+}
+
+// One password for many names that do not exist: only the name tells these
+// logins apart.
+func TestOnePasswordForManyNames(t *testing.T) {
+	f := newBanFixture(t)
+	for i := range banGuesses {
+		f.wants(guesserAddress, "imap", fmt.Sprintf("missing%d@example.test", i), "same password", verdictFailed)
+	}
+	f.isBanned(guesserAddress)
+}
+
 // A wrong login is remembered for a day after its last use.
 func TestRepeatedLoginIsForgotten(t *testing.T) {
 	f := newBanFixture(t)
@@ -645,7 +721,7 @@ func TestLoginInMemory(t *testing.T) {
 	a, b := newService(nil, "").bans.key, newService(nil, "").bans.key
 	one, two := &bans{key: a}, &bans{key: b}
 	names := map[uint64][3]string{}
-	for _, l := range [][3]string{{"ab", "c", "d"}, {"a", "bc", "d"}, {"ab", "", "cd"}, {"ab", "cd", ""}, {"1:a", "", ""}, {"", "1:a", ""}, {"a", "", "0:"}} {
+	for _, l := range [][3]string{{"ab", "c", "d"}, {"xy", "c", "d"}, {"a", "bc", "d"}, {"ab", "", "cd"}, {"ab", "cd", ""}, {"1:a", "", ""}, {"", "1:a", ""}, {"a", "", "0:"}} {
 		name := one.login(l[0], l[1], []byte(l[2]))
 		if other, ok := names[name]; ok {
 			t.Errorf("%q and %q have the same name", l, other)
