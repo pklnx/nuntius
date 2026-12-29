@@ -103,4 +103,3 @@ smtpd_sasl_security_options = noanonymous
 # pauses the port each time: 5 seconds, not the default 60.
 service_throttle_time = 5s
 smtpd_sender_login_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:sender_logins
-
