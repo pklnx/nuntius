@@ -146,11 +146,12 @@ grep -q '^  install -m 600 \.env\.example \.env ' "$b/README.txt" && grep -q '^ 
 # An update that renames a network needs it.
 grep -q '^  docker compose down ' "$b/README.txt" && pass || fail "README" "no docker compose down before the update's up"
 # Before the update's up stand, in this order: the check of the new network, the
-# look for own changes, the new files, the pull, and both firewall files.
+# look for own changes and at the waiting mail, the new files, the pull, and both
+# firewall files. After it: one try of all waiting mail.
 upgrade=$(sed -n '/^Upgrade: /,$p' "$b/README.txt" | tr '\n' ' ')
 case $upgrade in
-*"network 10"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"docker compose up -d --no-build"*) pass ;;
-*) fail "README" "the upgrade does not name the network and both firewall files in order: $upgrade" ;;
+*"network 10"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"postqueue -p"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"docker compose up -d --no-build"*"healthy"*"postqueue -f"*) pass ;;
+*) fail "README" "the upgrade does not name the network, both firewall files and the waiting mail in order: $upgrade" ;;
 esac
 grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/mail.md#update-from-020$' "$b/README.txt" && pass || fail "README" "no link to the update of the firewall files"
 grep -q 'for trying out' "$b/README.txt" && fail "README" "99.0.0 is not 0.x" || pass
@@ -323,6 +324,15 @@ case $(sh "$notes" 0.2.1 0.2.0 "$digests" "$lic" 2>&1) in
 *"**Nuntius 0.2.1 is for trying out."*) pass ;;
 *) fail "notes 0.2.1" "no 0.2.x text" ;;
 esac
+# The update from 0.2.x ends mail that is older than 7 days: only its notes say so.
+for v in "1.0.0 0.2.0 yes" "1.0.0 0.3.0 no" "0.2.1 0.2.0 no"; do
+	set -- $v
+	case $(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" "$1" "$2" "$digests" "$lic" 2>&1) in
+	*"now waits 7 days, not 30"*"/v$1/docs/operations/mail.md#update-from-020"*) got=yes ;;
+	*) got=no ;;
+	esac
+	if [ "$got" = "$3" ]; then pass; else fail "notes $1 from $2" "text about waiting mail: $got, want $3"; fi
+done
 for v in 0.1.1 0.3.0 0.20.0; do
 	if o=$(sh "$notes" "$v" 0.1.0 "$digests" "$lic" 2> "$tmp/log"); then
 		fail "notes $v" "accepted without a text of its own"

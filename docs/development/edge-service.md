@@ -1254,6 +1254,12 @@ new data without a change for the mailbox each goes on.
 recipients `550`, and another mailbox still sends. With only the policy socket missing a mail
 gets `451`. `TestReceiving` runs without the limit of 60, because its one client needs more.
 
+`TestOldQueue` makes a queue with the configuration of 0.2.0 (`testdata/v0.2.0`) and starts
+the current one on it. The notices to other servers are deleted, also after errors and a stop
+in the middle, and all other mail stays. Mail older than 7 days arrives when the store comes
+back after Postfix has started. If its try fails it ends: a user gets a notice, and the one to
+another server is dropped.
+
 `TestBans` bans an address over both login ports: `454` also for the right password, while
 another address and IPv6 still log in and port 25 takes mail. A private address is not
 banned, and after a restart of `nuntius-edge` the banned one logs in again.
