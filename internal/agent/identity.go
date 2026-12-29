@@ -14,6 +14,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/pklnx/nuntius/internal/agentprotocol"
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/privatefile"
 )
@@ -50,6 +51,10 @@ type identity struct {
 	state  identityState
 	failed bool
 }
+
+// keyKinds are the kinds of keys a server can have, one of each. edge-gate is the
+// edge gate's client key for the filter, filter-gate the filter gate's server key.
+var keyKinds = []string{"agent", "store-gate", "edge-dovecot", agentprotocol.KindEdgeGate, string(FilterGate)}
 
 // maxIdentity bounds identity.json.
 const maxIdentity = 256 << 10
@@ -97,12 +102,12 @@ func openIdentity(path string) (*identity, error) {
 }
 func (i *identity) validate() error {
 	s := i.state
-	if s.Keys == nil || len(s.Keys) > 3 || s.Trust == nil || len(s.Trust) > 4 || s.ServerID < 0 || s.StoreID < 0 || s.StoreID > 0 && !slices.Contains(s.Roles, "store") || (s.ServerID > 0 && !deploymentID(s.DeploymentID)) || (s.ServerID == 0 && s.DeploymentID != "") {
+	if s.Keys == nil || len(s.Keys) > len(keyKinds) || s.Trust == nil || len(s.Trust) > 4 || s.ServerID < 0 || s.StoreID < 0 || s.StoreID > 0 && !slices.Contains(s.Roles, "store") || (s.ServerID > 0 && !deploymentID(s.DeploymentID)) || (s.ServerID == 0 && s.DeploymentID != "") {
 		return ErrRecovery
 	}
 	seen := map[string]bool{}
 	for _, k := range s.Keys {
-		if !slices.Contains([]string{"agent", "store-gate", "edge-dovecot"}, k.Kind) || seen[k.Kind] {
+		if !slices.Contains(keyKinds, k.Kind) || seen[k.Kind] {
 			return ErrRecovery
 		}
 		seen[k.Kind] = true

@@ -84,6 +84,12 @@ type Agent struct {
 	postfix      postfixMemory
 	tls          tlsMemory
 	kicks        kickMemory
+	// filterOffered: the last manifest had the filter's bundle. filterWarned are
+	// the last logged causes of the filter and of the way to it, and askAgain is
+	// when a certificate for them is asked for again after a failure.
+	filterOffered bool
+	filterWarned  map[string]string
+	askAgain      map[string]time.Time
 	// bansWarned is the last logged cause that stops the exchange of bans.
 	bansWarned string
 	// hook is the unexported crash hook of the writers, the Dovecot apply and
@@ -286,6 +292,9 @@ func (a *Agent) publicationPass(ctx context.Context) error {
 		return e
 	}
 	for _, b := range manifest.Bundles {
+		if b.Kind == agentprotocol.KindFilter {
+			continue // later and apart: it holds up no other role (filterStep)
+		}
 		if e = a.transport.fetch(ctx, b, manifest.Generation, a.staging); e != nil {
 			return e
 		}
@@ -317,9 +326,15 @@ func (a *Agent) applyStaged(ctx context.Context, manifest agentprotocol.Manifest
 	// Reopen each pinned staging file, rehash, and use the producer/consumer
 	// validators. Only small certificates, trust and routes survive each pass.
 	for _, b := range manifest.Bundles {
+		if b.Kind == agentprotocol.KindFilter {
+			continue
+		}
 		if e = a.validateStaged(c, b); e != nil {
 			return e
 		}
+	}
+	if e = a.buildEgress(c); e != nil {
+		return e
 	}
 	a.notice(slog.LevelInfo, "")
 	if e = c.buildEdgeSet(a.now()); e != nil {
@@ -354,6 +369,9 @@ func (a *Agent) applyCandidate(ctx context.Context, c *candidate) error {
 	if e := a.write(ctx, c); e != nil && !errors.Is(e, ErrNotReady) {
 		return e
 	}
+	if e := a.filterStep(ctx, c); e != nil {
+		return e
+	}
 	// Again, because nuntius-edge may serve the new replica by now.
 	if e := a.kickPass(ctx); e != nil {
 		return e
@@ -369,6 +387,12 @@ func (a *Agent) write(ctx context.Context, c *candidate) error {
 	if s.HighestGeneration == manifest.Generation && s.PendingGeneration == 0 {
 		if e = a.clearStaging(); e != nil {
 			return e
+		}
+		if digests := noted(s, manifest); !slices.Equal(digests, s.Digests) {
+			s.Digests = digests
+			if e = a.journal.Update(s); e != nil {
+				return e
+			}
 		}
 		// Both gates are observed before the pass goes on, so the report
 		// has this pass's answer of each.
@@ -393,6 +417,7 @@ func (a *Agent) write(ctx context.Context, c *candidate) error {
 		}
 		return stuck
 	}
+	digests := noted(s, manifest)
 	if s.HighestGeneration != manifest.Generation {
 		for v, p := range s.Volumes {
 			p.Staged = false
@@ -403,17 +428,14 @@ func (a *Agent) write(ctx context.Context, c *candidate) error {
 	s.HighestGeneration = manifest.Generation
 	s.PendingGeneration = manifest.Generation
 	s.NonemptyHistory = s.NonemptyHistory || c.nonempty
-	s.Digests = []Receipt{}
-	for _, b := range manifest.Bundles {
-		s.Digests = append(s.Digests, Receipt{b.Kind, b.SHA256})
-	}
+	s.Digests = digests
 	trust, e := trustReceipts(c.trust)
 	if e != nil {
 		return e
 	}
 	s.Trust = trust
 	s.Certificates = []Receipt{}
-	for _, kind := range []string{"agent", "edge-dovecot", "store-gate"} {
+	for _, kind := range keyKinds {
 		if cert := c.certificates[kind]; len(cert) > 0 {
 			s.Certificates = append(s.Certificates, Receipt{Kind: kind, SHA256: sum(cert)})
 		}
@@ -477,9 +499,16 @@ func (a *Agent) ensureCertificates(ctx context.Context) error {
 		kinds = append(kinds, "store-gate")
 	}
 	if slices.Contains(a.cfg.Roles, "edge") {
-		kinds = append(kinds, "edge-dovecot")
+		// edge-gate last: without it only mail to the filter waits.
+		kinds = append(kinds, "edge-dovecot", agentprotocol.KindEdgeGate)
+	}
+	if a.filterOffered && slices.Contains(a.cfg.Roles, roleFilter) {
+		kinds = append(kinds, string(FilterGate))
 	}
 	for _, kind := range kinds {
+		if a.now().Before(a.askAgain[kind]) {
+			continue
+		}
 		k := a.id.key(kind)
 		if k != nil && len(k.Pending) == 0 && len(k.Certificate) > 0 {
 			leaf, e := x509.ParseCertificate(k.Certificate)
@@ -501,14 +530,23 @@ func (a *Agent) ensureCertificates(ctx context.Context) error {
 			return e
 		}
 		purpose, role := kind, kind
-		if kind == "store-gate" {
+		switch kind {
+		case "store-gate":
 			purpose, role = "gate", "store"
+		case agentprotocol.KindEdgeGate:
+			purpose = "edge"
+		case string(FilterGate):
+			purpose, role = "gate", roleFilter
 		}
 		raw, e := json.Marshal(agentprotocol.CertificateRequest{Version: 1, Purpose: purpose, Role: role, CSR: base64.StdEncoding.EncodeToString(k.CSR)})
 		if e != nil {
 			return ErrPublication
 		}
 		response, e := a.transport.small(ctx, false, [32]byte{}, nil, "POST", "/agent/v1/certificates", raw, agentprotocol.MaxSmallResponse)
+		if e != nil && (kind == agentprotocol.KindEdgeGate || kind == string(FilterGate)) {
+			a.laterCertificate(kind, e)
+			continue
+		}
 		if errors.Is(e, errForbidden) && kind != "agent" {
 			return a.certificateRefused(ctx, role, e)
 		}
@@ -531,6 +569,7 @@ func (a *Agent) ensureCertificates(ctx context.Context) error {
 		if e != nil || !key.PublicKey.Equal(leaf.PublicKey) || r.SPKISHA256 != sum(leaf.RawSubjectPublicKeyInfo) {
 			return ErrPublication
 		}
+		a.warnFilter(slog.LevelInfo, "certificate "+kind, "")
 		// This response is never installed. The exact matching certificate must
 		// arrive in a validated role publication before the pending key is used.
 	}
@@ -538,6 +577,9 @@ func (a *Agent) ensureCertificates(ctx context.Context) error {
 }
 func (a *Agent) preflightOutputs() error {
 	for _, v := range a.cfg.requiredVolumes() {
+		if v == FilterGate || v == FilterData {
+			continue // a fault there holds up no other role (filterStep)
+		}
 		if v == Postfix {
 			if e := a.preflightPostfix(); e != nil {
 				return e
@@ -655,6 +697,12 @@ func (a *Agent) publish(ctx context.Context, c *candidate) error {
 	if c.routes != nil {
 		if e := a.publishGate(ctx, c, EdgeGate); e != nil {
 			return e
+		}
+		// Also while no filter needs it, so that it is renewed.
+		if cert := c.certificates[agentprotocol.KindEdgeGate]; cert != nil {
+			if e := a.promoteKey(agentprotocol.KindEdgeGate, cert); e != nil {
+				return e
+			}
 		}
 		// The replica comes before the edge Dovecot step when G's service
 		// anchor is the loaded set's trust.pem (always in 0.2.0: an anchor

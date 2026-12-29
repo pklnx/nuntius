@@ -15,6 +15,7 @@ import (
 	"github.com/pklnx/nuntius/internal/agentprotocol"
 	"github.com/pklnx/nuntius/internal/dovecotset"
 	"github.com/pklnx/nuntius/internal/gatebundle"
+	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/privatefile"
 )
 
@@ -37,9 +38,12 @@ const (
 	Postfix      Volume = "postfix"
 	EdgeACME     Volume = "edge-acme"
 	Unbound      Volume = "unbound"
+	FilterGate   Volume = "filter-gate"
+	// FilterData has no counter: its file is compared, not counted.
+	FilterData Volume = "filter-data"
 )
 
-var volumes = []Volume{StoreGate, EdgeGate, EdgeReplica, EdgeDovecot, StoreDovecot, Postfix, EdgeACME, Unbound}
+var volumes = []Volume{StoreGate, EdgeGate, EdgeReplica, EdgeDovecot, StoreDovecot, Postfix, EdgeACME, Unbound, FilterGate}
 
 // Receipt contains identity/digests only, never response bodies or secret bytes.
 type Receipt struct {
@@ -407,7 +411,7 @@ func (j *Journal) Update(s State) error {
 	if s.DeploymentID != o.DeploymentID || s.ServerID != o.ServerID || s.HighestGeneration < o.HighestGeneration || (o.NonemptyHistory && !s.NonemptyHistory) {
 		return ErrRecovery
 	}
-	if s.HighestGeneration == o.HighestGeneration && !slices.Equal(s.Digests, o.Digests) {
+	if s.HighestGeneration == o.HighestGeneration && !sameDigests(o.Digests, s.Digests) {
 		return ErrRecovery
 	}
 	for v, p := range o.Volumes {
@@ -481,7 +485,7 @@ func validate(s State) error {
 	if s.Version != JournalVersion || !deploymentID(s.DeploymentID) || s.ServerID < 1 || s.HighestGeneration < 0 || s.PendingGeneration < 0 || (s.PendingGeneration != 0 && s.PendingGeneration < s.HighestGeneration) || s.Volumes == nil || len(s.Volumes) > len(volumes) || s.Trust == nil || len(s.Trust) > 4 {
 		return ErrRecovery
 	}
-	if !receipts(s.Digests, []string{"agent", "edge", "edge-dovecot", "store"}) || !receipts(s.Certificates, []string{"agent", "store-gate", "edge-dovecot"}) {
+	if !receipts(s.Digests, agentprotocol.Kinds(pki.Roles)) || !receipts(s.Certificates, keyKinds) {
 		return ErrRecovery
 	}
 	for v, p := range s.Volumes {
@@ -506,7 +510,7 @@ func validate(s State) error {
 // "<role digest kind>/<component>".
 var floorNames = []string{
 	"agent/agent", "agent/tls", "edge/edge", "edge/edge-gate", "edge/postfix", "edge/unbound",
-	"edge-dovecot/dovecot", "edge-dovecot/tls", "store/store-gate", "store/dovecot", "store/tls", "store/unbound",
+	"edge-dovecot/dovecot", "edge-dovecot/tls", "store/store-gate", "store/dovecot", "store/tls", "store/unbound", filterFloor,
 }
 
 func hexToken(s string) bool {

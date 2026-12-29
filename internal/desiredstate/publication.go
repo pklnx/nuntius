@@ -483,7 +483,7 @@ func (p *Publication) Routes(mesh []netip.Prefix) ([]byte, error) {
 	if err != nil {
 		return nil, ErrInvalid
 	}
-	if _, err = gate.ValidateEgress(raw, mesh); err != nil {
+	if _, err = gate.ValidateEgress(raw, mesh, nil); err != nil {
 		return nil, ErrInvalid
 	}
 	return raw, nil

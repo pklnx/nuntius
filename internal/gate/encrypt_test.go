@@ -458,7 +458,7 @@ func TestLargestEgressFile(t *testing.T) {
 	}
 	t.Logf("the largest egress.json has %d of %d bytes", len(raw), MaxEgressFile)
 	mesh := []netip.Prefix{netip.MustParsePrefix("fd00:1111::/32")}
-	if got, err := ValidateEgress(raw, mesh); err != nil || len(got) != maxRoutes {
+	if got, err := ValidateEgress(raw, mesh, decodeClient); err != nil || len(got) != maxRoutes {
 		t.Fatalf("%d routes, %v", len(got), err)
 	}
 	_, filter, err := parseEgress(raw, mesh)
@@ -468,7 +468,7 @@ func TestLargestEgressFile(t *testing.T) {
 	if gates, _, err := parseFilter(filter, mesh, decodeClient); err != nil || len(gates) != maxFilters {
 		t.Fatalf("%d filter gates, %v", len(gates), err)
 	}
-	if _, err := ValidateEgress(append(raw, make([]byte, MaxEgressFile)...), mesh); err == nil {
+	if _, err := ValidateEgress(append(raw, make([]byte, MaxEgressFile)...), mesh, decodeClient); err == nil {
 		t.Fatal("a larger file is accepted")
 	}
 }
