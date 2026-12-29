@@ -468,6 +468,30 @@ func TestLargestEgressFile(t *testing.T) {
 	if gates, _, err := parseFilter(filter, mesh, decodeClient); err != nil || len(gates) != maxFilters {
 		t.Fatalf("%d filter gates, %v", len(gates), err)
 	}
+	// The writer's check is strict where the gate closes only the filter's port.
+	for what, change := range map[string]func(*filterJSON){
+		"no gate": func(p *filterJSON) { p.Gates = nil },
+		"another port": func(p *filterJSON) {
+			p.Gates = []map[string]string{{"name": "a.filter", "remote": "[fd00:1111::1]:7143"}}
+		},
+		"outside the mesh": func(p *filterJSON) {
+			p.Gates = []map[string]string{{"name": "a.filter", "remote": "[fd00:2222::1]:7332"}}
+		},
+		"no certificate": func(p *filterJSON) { p.Bundle = "" },
+	} {
+		bad := part
+		change(&bad)
+		file, err := json.Marshal(map[string]any{"version": 2, "listeners": routes[:1], "filter": bad})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := parseEgress(file, mesh); err != nil {
+			t.Errorf("%s: the gate refuses the routes: %v", what, err)
+		}
+		if _, err := ValidateEgress(file, mesh, decodeClient); err == nil {
+			t.Errorf("%s: the writer's check accepts it", what)
+		}
+	}
 	if _, err := ValidateEgress(append(raw, make([]byte, MaxEgressFile)...), mesh, decodeClient); err == nil {
 		t.Fatal("a larger file is accepted")
 	}

@@ -209,11 +209,9 @@ func newFilterWorld(t *testing.T) *filterWorld {
 		}
 		b, e := gatebundle.Read(f.cfg.Volumes[FilterGate])
 		must(t, e)
-		st := gate.Status{Schema: 1, Role: gate.RoleFilter, Ready: w.passed, AppliedGeneration: &n, MaterialSHA256: materialDigest(b), Mail: "no proof"}
+		st := gate.Status{Schema: 1, Role: gate.RoleFilter, Ready: true, AppliedGeneration: &n, MaterialSHA256: materialDigest(b), Mail: "no proof"}
 		if w.passed {
 			st.Mail = gate.MailReady
-		} else {
-			st.RefusalCode = "not_listening"
 		}
 		return st, nil
 	}
@@ -391,7 +389,7 @@ func TestAgentFilterVolumeFault(t *testing.T) {
 		good := w.a.cfg.Volumes[v]
 		w.a.cfg.Volumes[v] = ownDir(t)
 		must(t, os.Chmod(w.a.cfg.Volumes[v], 0o755)) // #nosec G302 -- the refused mode.
-		w.clock.seconds.Add(31) // the next report is due
+		w.clock.seconds.Add(31)                      // the next report is due
 		w.pass("a fault in " + string(v))
 		if logs.count("the volume "+string(v)) != 1 {
 			t.Errorf("%s: no cause in the log:\n%s", v, logs.text())
