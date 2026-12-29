@@ -113,7 +113,9 @@ the data for sending to the internet (pklnx/nuntius#159). Its Down refuses while
 a DKIM or SRS key, an outside target, a trusted sender or a valid certificate of
 a filter gate exists, because 0.2.0 cannot hold them: then only the backup of
 the database leads back. `00011_bans.sql` holds the bans of all edges and the networks
-that are never banned (pklnx/nuntius#161); its Down drops both.
+that are never banned (pklnx/nuntius#161); its Down drops both. `00013_refused_mail.sql`
+holds the mail that the filter refused, sealed, and for how many days it is kept
+(pklnx/nuntius#164); its Down deletes all of it.
 
 - The queries are in `internal/store/queries/`; sqlc (version pinned in the
   Makefile) generates typed Go from them into `internal/store/db/`, reading
@@ -538,6 +540,11 @@ write), and the hash never appears in an audit row, an output or an error.
 | `ban list` | `--all` | `NETWORK  STARTED  ENDS  PROTOCOL  GUESSES  EDGE` (with `--all` also `STATE`), and the networks that are never banned |
 | `ban remove <address or network>` | | `the ban of <network> is removed; each edge follows with its next exchange, usually within 15 seconds` |
 | `ban allow <network>` | `--remove` | `<network> is never banned from now on (bans ended: <n>)`, or `<network> can be banned again` |
+| `quarantine list` | `--reason`, `--from`, `--to`, `--limit` (default 50) | `NUMBER  RECEIVED  SIZE  REASON  COPY  FROM  TO  SUBJECT`, then how much is used and how many mails have no copy |
+| `quarantine show <number>` | | the data about the mail and its header lines, never the text |
+| `quarantine export <number>` | `--with-virus` | the mail, byte for byte; never to a terminal |
+| `quarantine delete <number>...` | or `--reason`, `--before <day>` and `--yes` | `refused mail <numbers> deleted`, or `refused mails deleted: <n>`; without `--yes` it only counts |
+| `quarantine retention [<days>]` | `--yes` | `refused mail is kept for <n> days` |
 
 - **Values.** Names are lowercased (ASCII only) and must match the
   schema's patterns: a group is one DNS label; a domain two or more, with
@@ -577,6 +584,12 @@ write), and the hash never appears in an audit row, an output or an error.
     stderr names the number that counts.
   - A trusted sender is a network that may send mail as an address of the domain:
     IPv4 from /16, IPv6 from /32, or one address.
+- **Refused mail** (pklnx/nuntius#164, `internal/quarantine`). A mail is stored in pieces of
+  1 MiB, each sealed for its place in this mail. A look saves its audit row before the first
+  output, without it there is none. `export` checks all pieces, then reads and checks each again
+  while it writes, so a reader that stands still holds no transaction. What is dead in the table
+  counts in the 2 GiB until a `VACUUM`; the clean-up in `serve` runs one every hour, and
+  earlier above 256 MiB. It needs no key, so it runs while the secrets are locked.
 - **Limits.** One installation has at most 20,000 mailboxes and 20,000
   aliases, disabled ones included, an alias at most 100 targets, and all
   records together at most 95,904 (fewer if they are large,

@@ -84,6 +84,7 @@ func newRootCmd(o options) *cobra.Command {
 		newSendingLimitCmd(o),
 		newTrustedSenderCmd(o),
 		newBanCmd(o),
+		newQuarantineCmd(o),
 		newSRSCmd(o),
 		newServerCmd(o),
 		newSecretsCmd(o),

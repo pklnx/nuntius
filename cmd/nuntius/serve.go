@@ -16,6 +16,7 @@ import (
 	"github.com/pklnx/nuntius/internal/config"
 	"github.com/pklnx/nuntius/internal/controlgate"
 	"github.com/pklnx/nuntius/internal/desiredstate"
+	"github.com/pklnx/nuntius/internal/quarantine"
 	"github.com/pklnx/nuntius/internal/secrets"
 	"github.com/pklnx/nuntius/internal/server"
 	"github.com/pklnx/nuntius/internal/store"
@@ -88,6 +89,13 @@ func runServe(ctx context.Context, cfg config.Config, logw io.Writer, o options)
 	if err != nil {
 		return fmt.Errorf("control secrets: %w", err)
 	}
+
+	// Refused mails go when they are due, also while the secrets are locked.
+	stopCleaner, err := startCleaner(ctx, dbURL, log)
+	if err != nil {
+		return err
+	}
+	defer stopCleaner()
 
 	// The gate writer (#96 CD34, C11): before serve listens, the lists
 	// exist and the control gate's bundle is current; then one goroutine
@@ -198,6 +206,25 @@ func runServe(ctx context.Context, cfg config.Config, logw io.Writer, o options)
 		o.ready(ln.Addr())
 	}
 	return server.New(st, log, srvOpts...).Serve(ctx, ln)
+}
+
+// startCleaner starts the clean-up of refused mails on a connection of its own,
+// because a VACUUM can take a while. stop ends it and waits for it.
+func startCleaner(ctx context.Context, dbURL string, log *slog.Logger) (stop func(), err error) {
+	st, err := store.Open(ctx, dbURL, store.WithMaxConnections(1), store.WithAuditActor("clean-up"))
+	if err != nil {
+		return nil, err
+	}
+	c := quarantine.NewCleaner(st, log)
+	if err := c.Start(ctx); err != nil {
+		st.Close()
+		return nil, fmt.Errorf("unfinished copies of refused mails: %w", err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	ticker := time.NewTicker(quarantine.Interval)
+	done := make(chan struct{})
+	go func() { defer close(done); c.Run(ctx, ticker.C) }()
+	return func() { cancel(); <-done; ticker.Stop(); st.Close() }, nil
 }
 
 // storeMailName stores the mail name of the environment. An empty or a wrong one
