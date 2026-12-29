@@ -214,7 +214,7 @@ func TestOldQueue(t *testing.T) {
 		// Whatever fails, the command behind the step runs.
 		for name, stub := range map[string]string{"postqueue": "exit 1", "postsuper": "exit 1", "sed": "exit 1", "timeout": "kill -9 $$"} {
 			got := r.onQueue(`mkdir /tmp/bin && printf '#!/bin/sh\n%s\n' "$2" >"/tmp/bin/$1" && chmod 755 "/tmp/bin/$1" && PATH=/tmp/bin:$PATH nuntius-queue-start echo started`, name, stub)
-			if !strings.HasSuffix(got, "started") {
+			if !slices.Contains(strings.Split(got, "\n"), "started") {
 				t.Errorf("with a broken %s: %q", name, got)
 			}
 		}
