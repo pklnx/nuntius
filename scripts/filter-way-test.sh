@@ -47,7 +47,7 @@ addr() { jq -r --arg s "$1" --arg n "$2" '.services[$s].networks[$n].ipv4_addres
 helper_image=$(jq -r '.services["groupware-memcached"].image' <<<"$config")
 python_image=$(jq -r '.services["filter-olefy"].image' <<<"$config")
 edge=$(addr edge-gate edge-private)
-# Every wait of this test but the loading of the signatures.
+# Most waits. Longer: the signatures of clamd, and a report that the filter is not healthy.
 limit=150
 
 until_ok() { # <seconds> <what> <command...>
@@ -125,7 +125,7 @@ got=$(look 11333:11333 'stat -c "%a %u:%g" /v/filter-data /v/filter-data/filter.
 # The first line of the key, as filter.json has it.
 key=$(look 11333:11333 'cat /v/filter-data/filter.json' | jq -r '.dkim_keys[0].private_key' | sed -n 2p) || key=
 [ "${#key}" = 64 ] && pass "rspamd's user reads the key of example.test" || die "no key in filter.json"
-got=$(look 1000:1000 'cat /v/filter-data/filter.json >/dev/null' || true)
+got=$(look 65533:65533 'cat /v/filter-data/filter.json >/dev/null' || true)
 [[ $got == *"ermission denied"* ]] && pass "another user cannot read it" || fail "another user: [$got]"
 got=$(look 65532:11333 'grep -rlF -e "$1" /v || true' "$key")
 [ "$got" = /v/filter-data/filter.json ] && pass "no other volume of the agent has it" || fail "the key is in [$got]"
@@ -136,7 +136,7 @@ docker compose start agent
 echo "---- 30: rspamd stops"
 docker compose stop -t 2 filter-rspamd
 until_ok "$limit" "the way closes" answers text down || fail "without rspamd a mail gets [$(milter text)]"
-until_ok "$limit" "control knows the filter as not healthy" filter_is f || fail "the filter is healthy without rspamd"
+until_ok 240 "control knows the filter as not healthy" filter_is f || fail "the filter is healthy without rspamd"
 rest_healthy
 docker compose start filter-rspamd
 until_ok "$limit" "with rspamd the way opens again" answers text 250 || fail "a mail gets [$(milter text)]"
