@@ -207,40 +207,50 @@ func (a *Agent) filterStep(ctx context.Context, c *candidate) error {
 	if i < 0 || !slices.Contains(a.cfg.Roles, roleFilter) {
 		return nil
 	}
-	cause, e := a.applyFilter(ctx, c, c.manifest.Bundles[i])
-	if e != nil {
-		return e
+	e := a.applyFilter(ctx, c, c.manifest.Bundles[i])
+	var waits filterWaits
+	if errors.As(e, &waits) {
+		c.filterCause = string(waits)
+		return nil
 	}
-	c.filterCause = cause
-	return nil
+	return e
 }
 
-func (a *Agent) applyFilter(ctx context.Context, c *candidate, b agentprotocol.Bundle) (cause string, _ error) {
+// filterWaits says why the filter cannot take mail yet. Only the filter waits; any
+// other error ends the pass.
+type filterWaits string
+
+func (f filterWaits) Error() string { return string(f) }
+
+func (a *Agent) applyFilter(ctx context.Context, c *candidate, b agentprotocol.Bundle) error {
 	if a.transport.fetch(ctx, b, c.manifest.Generation, a.staging) != nil {
-		return "its bundle cannot be fetched", a.clearStaging()
+		if e := a.clearStaging(); e != nil {
+			return e
+		}
+		return filterWaits("its bundle cannot be fetched")
 	}
 	raw, e := readStage(a.staging, b.Kind)
 	if name, _ := stageName(b.Kind); a.retireStage(name) != nil {
-		return "", ErrRecovery
+		return ErrRecovery
 	}
 	if e != nil || len(raw) != b.Bytes || sum(raw) != b.SHA256 {
-		return "its bundle is refused", nil
+		return filterWaits("its bundle is refused")
 	}
 	p, e := desiredstate.DecodeFilter(raw, a.id.state.DeploymentID, a.id.state.ServerID, c.manifest.Generation, a.now())
 	if name, nameErr := pki.GateName(a.cfg.Name, roleFilter); e != nil || nameErr != nil || p.GateName != name || !c.trusts(p.Trust) {
-		return "its bundle is refused", nil
+		return filterWaits("its bundle is refused")
 	}
 	if a.writeFilterData(p) != nil {
-		return "the volume filter-data cannot be written", nil
+		return filterWaits("the volume filter-data cannot be written")
 	}
 	// The payload may also hold a client certificate, of the purpose filter.
 	certs := slices.DeleteFunc(slices.Clone(p.Certificates), func(c desiredstate.Certificate) bool { return c.Purpose != string(pki.PurposeGate) })
 	leaf, key, e := a.matchCertificate(string(FilterGate), certs)
 	if e != nil {
-		return "there is no certificate for its gate yet", nil
+		return filterWaits("there is no certificate for its gate yet")
 	}
 	if c.filter, e = makeBundle(leaf, key, p.Trust); e != nil {
-		return "the certificate for its gate is refused", nil
+		return filterWaits("the certificate for its gate is refused")
 	}
 	return a.publishFilterGate(ctx, c)
 }
@@ -283,7 +293,7 @@ func (a *Agent) writeFilterData(p desiredstate.FilterPayload) error {
 // publishFilterGate writes the gate's bundle once for each generation and looks at
 // what the gate shows. The volume may be new while the journal knows an older one:
 // the role went, and its volumes with it. The journal's counter then goes on.
-func (a *Agent) publishFilterGate(ctx context.Context, c *candidate) (cause string, _ error) {
+func (a *Agent) publishFilterGate(ctx context.Context, c *candidate) error {
 	p := a.journal.State().Volumes[FilterGate]
 	written, e := gatebundle.ReadGeneration(a.cfg.Volumes[FilterGate])
 	missing := errors.Is(e, fs.ErrNotExist)
@@ -294,22 +304,22 @@ func (a *Agent) publishFilterGate(ctx context.Context, c *candidate) (cause stri
 			return journalError
 		})
 		if journalError != nil {
-			return "", ErrRecovery
+			return ErrRecovery
 		}
 		if e != nil {
-			return "the volume filter-gate-pki cannot be written", nil
+			return filterWaits("the volume filter-gate-pki cannot be written")
 		}
 		s := a.journal.State()
 		p = Progress{Reserved: n, Staged: true, Published: true}
 		s.Volumes[FilterGate] = p
 		if a.journal.Update(s) != nil {
-			return "", ErrRecovery
+			return ErrRecovery
 		}
 	}
 	// Not only once the gate shows it: a gate that is down must not keep the agent
 	// from renewing the certificate.
 	if e := a.promoteKey(string(FilterGate), c.filter.Leaf().Raw); e != nil {
-		return "", e
+		return e
 	}
 	observe := a.opt.Observe
 	if observe == nil {
@@ -317,23 +327,23 @@ func (a *Agent) publishFilterGate(ctx context.Context, c *candidate) (cause stri
 	}
 	st, e := observe(ctx, a.cfg.Status[FilterGate])
 	if e != nil || st.Schema != 1 || st.Role != gate.RoleFilter || st.AppliedGeneration == nil || *st.AppliedGeneration != p.Reserved || st.MaterialSHA256 != materialDigest(c.filter) {
-		return "the gate does not show the written files", nil
+		return filterWaits("the gate does not show the written files")
 	}
 	if !p.Applied {
 		s := a.journal.State()
 		p.Applied = true
 		s.Volumes[FilterGate] = p
 		if a.journal.Update(s) != nil {
-			return "", ErrRecovery
+			return ErrRecovery
 		}
 	}
 	switch {
 	case st.Mail != gate.MailReady:
-		return "the filter has not refused the test virus", nil
+		return filterWaits("the filter has not refused the test virus")
 	case !st.Ready:
-		return "the gate is not ready", nil
+		return filterWaits("the gate is not ready")
 	}
-	return "", nil
+	return nil
 }
 
 // filterRow is the report of the filter gate: written and applied as for the other
