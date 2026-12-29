@@ -30,15 +30,20 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
 	// checks are bounded reads. AlignTLSContent raises only T, under 9801.
 	// ConfigureTLS/ImportTLS/RenewTLS/RaiseTLSAfterRestore and TLSWorkerSession serialize through tlsWrite's9801
 	// boundary but intentionally do not dirty G: TestPublicTLSKeepsRealBasePublication.
-	// RemoveBan changes no source data: TestBansAndTheGeneration.
+	// direct is for what no server gets: TestBansAndTheGeneration and
+	// TestRefusedMailsAndTheGeneration. The other writers of refused mails are
+	// no actions of the operator.
 	// TLS fences/rollback/cancellation have dedicated state-preservation tests.
 	want := map[string][]string{
 		"write": {"AddAlias", "AddMailbox", "ConfigureServer", "CreateAliasDomain", "CreateDomain", "CreateGroup", "CreateMailbox", "CreateSendAs", "CreateServer", "CreateStore", "PKIWrite", "PKIWriteChanged", "RenameGroup", "SetDomainActive", "SetSendAsActive", "SetServerRoles", "SetStoreRouting", "SetStoreState", "UpdateAlias", "UpdateAliasDomain", "UpdateMailbox",
 			"ActivateDKIMKey", "AddDKIMKey", "AddTrustedSender", "AllowNetwork", "DisallowNetwork", "RemoveTrustedSender", "RetireDKIMKey", "RotateSRSKey", "SetFilterRole", "SetMailName", "SetSending", "SetSendingLimits"},
-		"BeginTx":  {"AgentTransaction", "AlignTLSContent", "CreateSecrets", "PKITransaction", "PublicationTransaction", "RemoveBan", "TLSDelivery", "WalkSecrets", "WithHashLock", "tlsState", "tlsWrite", "write"},
-		"Query":    {"OptionalSecrets", "Secrets", "TLSObservations", "WalkSecrets"},
+		"BeginTx": {"AgentTransaction", "AlignTLSContent", "CreateSecrets", "PKITransaction", "PublicationTransaction", "TLSDelivery", "WalkSecrets", "WithHashLock", "tlsState", "tlsWrite", "audited",
+			"DeleteRefusedMails", "ReserveRefusedMail"},
+		"direct":   {"DeleteRefusedMailsByID", "LogRefusedMails", "RemoveBan", "SetRefusedMailDays"},
+		"audited":  {"direct", "write"},
+		"Query":    {"OptionalSecrets", "Secrets", "TLSObservations", "WalkRefusedMails", "WalkSecrets"},
 		"QueryRow": {"AlignTLSContent", "DesiredPublication", "InstallMasterHash", "Keyring", "LockTLSWorker", "MasterHash", "Ping", "Secrets", "Silent"},
-		"Exec":     {"ConfigureTLS", "CreateSecrets", "Failed", "ImportTLS", "InstallMasterHash", "Issued", "ListenCRL", "ListenDesiredState", "LockSecrets", "Ordered", "RaiseTLSAfterRestore", "RenewTLS", "Select", "SetLastExport", "exec"},
+		"Exec":     {"ConfigureTLS", "CreateSecrets", "Failed", "ImportTLS", "InstallMasterHash", "Issued", "ListenCRL", "ListenDesiredState", "LockSecrets", "Ordered", "RaiseTLSAfterRestore", "RenewTLS", "Select", "SetLastExport", "VacuumRefusedMails", "exec"},
 	}
 	got := map[string][]string{}
 	entries, err := os.ReadDir(".")
@@ -110,6 +115,7 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
         InsertExternalTarget DeleteExternalTarget
         RecordAgentRelease
         InsertBanAllowed DeleteBanAllowed InsertBan PurgeBans LiftBansOf LiftBansInside
+        InsertRefusedMail InsertRefusedMailPiece FinishRefusedMail FailUnfinishedRefusedMails SetRefusedMailDays DeleteRefusedMails DeleteRefusedMail
         DeleteAgentStatus`) // reports, no source data: part of a rejoin's source write
 	var queryGot []string
 	files, err := filepath.Glob("queries/*.sql")
