@@ -1,0 +1,106 @@
+# Nuntius, edge role (#5 plan, "Compose template").
+compatibility_level = 3.10
+myhostname = ${NUNTIUS_HOSTNAME:-mail.example.org}
+myorigin = $$myhostname
+smtpd_banner = $$myhostname ESMTP
+biff = no
+maillog_file = /dev/stdout
+# R-BIND-PRIVATE: the edge-private address and the two edge-public
+# addresses that the ports are published to, never a wildcard.
+inet_interfaces = ${NUNTIUS_SUBNET4:-172.29}.2.10, ${NUNTIUS_SUBNET4:-172.29}.3.10, [${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::10]
+inet_protocols = all
+# Nothing is local, no network is trusted, nobody may relay: mail is
+# accepted only for the domains and recipients that nuntius-edge knows.
+# Without an answer from it, every recipient gets 451, never 550.
+mydestination =
+relay_domains =
+mynetworks =
+smtpd_relay_restrictions = reject_unauth_destination
+smtpd_recipient_restrictions = reject_unlisted_recipient
+# Postfix asks none of these restrictions about two recipients, on no port:
+# `postmaster` without a domain, and its own double-bounce address. Their
+# mail would wait here for 30 days. So `postmaster` gets the domain that
+# Postfix would add later, and is a name like any other: accepted if it
+# exists. Postfix also reads `postmaster` out of quotes, comments and other
+# odd spellings; therefore only an address that Postfix cannot read in two
+# ways gets through: a source route or none, plain characters or complete
+# quoted strings, @domain. The rest is a syntax error (501). Without
+# address_verify_sender, double-bounce is unknown too; Postfix's own notices
+# do not need it.
+smtpd_command_filter = regexp:{
+  {if !/^RCPT[[:space:]]+TO:[[:space:]]*(< *(@[^][<>()";:\[:space:]]+:)?([^][<>()",;:@\[:space:]]|"([^<>()"\]|\\[^<>()"\])*")+@[^<>()",;:@\[:space:]]+ *>|[^][<>()",;:@\[:space:]]+@[^<>()",;:@\[:space:]]+)([[:blank:]]|$$$$)/}
+  {/^RCPT[[:space:]]+TO:[[:space:]]*<?postmaster>?[[:space:]]*$$$$/ RCPT TO:<postmaster@$$myhostname>}
+  {/^[[:space:]]*RCPT/ RCPT TO:<>}
+  {endif}}
+address_verify_sender =
+# The second lock: Postfix asks the same again at DATA, also about
+# `postmaster`, but only when a mail has one recipient.
+smtpd_data_restrictions = reject_unauth_destination, reject_unlisted_recipient
+virtual_mailbox_domains = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:domains
+virtual_mailbox_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:mailboxes
+virtual_alias_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:aliases
+# One mail to many names of a mailbox is one delivery. With `yes`, Postfix
+# delivers it once for each name, more than Dovecot takes for one user.
+enable_original_recipient = no
+alias_maps =
+alias_database =
+local_recipient_maps =
+disable_vrfy_command = yes
+# Delivery only over edge Dovecot, which knows the store. An address with
+# this server's IP address has no mailbox; other servers wait for 0.3.0.
+virtual_transport = lmtp:inet:[${NUNTIUS_SUBNET4:-172.29}.2.11]:24
+local_transport = error:5.1.1 no such mailbox
+default_transport = retry:4.4.1 mail to other servers is not available yet
+relay_transport = $$default_transport
+# The same 8 as in master.cf, which has the reason. The timeout must stay
+# above the 30 s that edge Dovecot waits for a store.
+lmtp_destination_concurrency_limit = 8
+lmtp_rcpt_timeout = 300s
+# No resolver: nothing here looks up a name.
+smtpd_peername_lookup = no
+smtp_dns_support_level = disabled
+smtp_host_lookup = native
+lmtp_host_lookup = native
+# Dovecot's LMTP does not offer SMTPUTF8.
+smtputf8_enable = no
+# 100 MiB, about 73 MB of attachments.
+message_size_limit = 104857600
+# Below 8 GiB free, new mail is put off (452), while the database and the
+# store still have room: the 70 connections of master.cf can each receive
+# one more mail after this check, and 8 deliveries hold a copy each.
+queue_minfree = 8589934592
+# Mail that cannot be delivered is kept 30 days until Nuntius can send
+# failure notices to other servers (0.3.0), then 7 days (architecture
+# section 13). The second line covers mail with an empty sender.
+maximal_queue_lifetime = 30d
+bounce_queue_lifetime = $$maximal_queue_lifetime
+# No reports of Postfix to a postmaster mailbox, which does not exist.
+notify_classes =
+# One client may hold 10 connections of each port. For IPv6 a client is a
+# /64, the least that a customer gets.
+smtpd_client_connection_count_limit = 10
+smtpd_client_ipv6_prefix_length = 64
+# The time limit is for a whole command, not for each byte of it. For the
+# text of a mail smtpd_min_data_rate counts (master.cf).
+smtpd_per_request_deadline = yes
+# The agent writes the certificate (pklnx/nuntius#101). Without one, port 25
+# answers 454 to STARTTLS and takes mail without TLS. Not chain_files:
+# that takes a missing file as a fatal error.
+smtpd_tls_security_level = may
+smtpd_tls_cert_file = /var/lib/nuntius/postfix/tls.pem
+smtpd_tls_key_file = $$smtpd_tls_cert_file
+smtpd_tls_protocols = >=TLSv1.2
+smtpd_tls_mandatory_protocols = >=TLSv1.2
+smtpd_tls_auth_only = yes
+smtp_tls_security_level = none
+# Logins, only on the ports 465 and 587 (master.cf). The socket is
+# nuntius-edge's; it speaks Dovecot's auth protocol (edge-service.md, "SMTP
+# logins").
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = unix:/run/nuntius-edge-maps/sasl.sock
+smtpd_sasl_security_options = noanonymous
+# Without that socket the login ports close every connection, and Postfix
+# pauses the port each time: 5 seconds, not the default 60.
+service_throttle_time = 5s
+smtpd_sender_login_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:sender_logins
+

@@ -125,6 +125,9 @@ defer      unix        -       -       n      -      0       bounce
 trace      unix        -       -       n      -      0       bounce
 error      unix        -       -       n      -      -       error
 retry      unix        -       -       n      -      -       error
+# discard: failure notices to other servers (main.cf,
+# sender_dependent_default_transport_maps).
+discard    unix        -       -       n      -      -       discard
 anvil      unix        -       -       n      -      1       anvil
 # flush: `postqueue -i` needs it, to try one mail again.
 flush      unix        n       -       n      1000?  0       flush
