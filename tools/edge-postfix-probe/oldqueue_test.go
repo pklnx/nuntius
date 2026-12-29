@@ -116,14 +116,16 @@ func (r *receiving) queueTool(script string) []string {
 	return []string{"--pull", "never", "--network", "none", "-v", r.spool + ":/var/spool/postfix", "--entrypoint", "/bin/bash", r.postfix, "-c", script, "bash"}
 }
 
-// older makes waiting mail 8 days older, in its queue file and without a new time
-// for its next try.
-const older = `for id; do
+// older makes waiting mail older, by the days in the first argument, in its queue file
+// and without a new time for its next try. now sets that time to now.
+const older = `days=$1; shift; for id; do
 	f=$(find /var/spool/postfix/deferred -name "$id") && [ -n "$f" ] || exit 1
 	touch -r "$f" /tmp/time
-	perl -e 'open(F, "+<", $ARGV[0]) or die; binmode F; local $/; $_ = <F>; s/(T.|create_time=)(\d{10})(?!\d)/$1 . ($2 - 8*86400)/ge > 1 or die; seek(F, 0, 0); print F $_ or die; close(F) or die' "$f" || exit 1
+	perl -e 'open(F, "+<", $ARGV[0]) or die; binmode F; local $/; $_ = <F>; s/(T.|create_time=)(\d{10})(?!\d)/$1 . ($2 - $ARGV[1]*86400)/ge > 1 or die; seek(F, 0, 0); print F $_ or die; close(F) or die' "$f" "$days" || exit 1
 	touch -r /tmp/time "$f"
 done`
+
+const now = `for id; do touch "$(find /var/spool/postfix/deferred -name "$id")" || exit 1; done`
 
 // TestOldQueue: what 0.2.0 leaves in the queue (pklnx/nuntius#163, #128). The queue
 // is made with the configuration of 0.2.0. The new version deletes the failure
@@ -172,22 +174,27 @@ func TestOldQueue(t *testing.T) {
 		return got
 	}
 
-	// 0.2.0, only with a short lifetime: mail that ends makes notices. Those to
+	// 0.2.0, with mail that has waited for 31 days. It ends and makes notices. Those to
 	// other servers wait, and here also the one to a user, because the store is away.
 	r.command = []string{"postfix", "start-fg"} // the command of 0.2.0
 	r.must("exec", r.dove, "sh", "-c", "echo '451 4.3.0 the store is away' >/tmp/answer")
-	r.restartWith(oldMain, oldMaster, "maximal_queue_lifetime = 30d", "maximal_queue_lifetime = 1s\nminimal_backoff_time = 1s\nmaximal_backoff_time = 1s\nqueue_run_delay = 1s", "bounce_queue_lifetime = $maximal_queue_lifetime", "bounce_queue_lifetime = 30d")
+	r.restartWith(oldMain, oldMaster)
 	for range 3 {
 		hand(outside, "outside@sender.test", "one@example.test")
 	}
 	hand(submission, "one@example.test", "other@other.test")
+	ended := ids(tried(4))
+	r.must("stop", r.post)
+	r.onQueue(older, append([]string{"31"}, ended...)...)
+	r.onQueue(now, ended...)
+	r.must("start", r.post)
+	r.until("Postfix greets", func() bool { _, code := docker(t, "exec", r.post, "nuntius-health"); return code == 0 })
 	r.until("four notices wait", func() bool {
 		got := r.waiting()
 		return len(got) == 4 && !slices.ContainsFunc(got, func(w waiting) bool { return w.Sender != "MAILER-DAEMON" })
 	})
 
-	// 0.2.0 as it was: mail that waits for the store.
-	r.restartWith(oldMain, oldMaster)
+	// Mail that waits for the store.
 	ordinary := hand(outside, "outside@sender.test", "one@example.test")
 	empty := hand(outside, "", "one@example.test")
 	late := []string{hand(outside, "outside@sender.test", "other@other.test"), hand(outside, "", "other@other.test")}
@@ -236,8 +243,8 @@ func TestOldQueue(t *testing.T) {
 
 	// The step of the next start deletes the rest, and only that.
 	r.command = nil
-	r.onQueue(older, append(slices.Clone(late), due, own)...)
-	r.onQueue(`touch "$(find /var/spool/postfix/deferred -name "$1")"`, due) // its turn has come
+	r.onQueue(older, append([]string{"8", due, own}, late...)...)
+	r.onQueue(now, due) // its turn has come
 	r.restartWith(newMain, newMaster)
 	logs := r.must("logs", r.post)
 	for _, want := range []string{"nuntius-queue-start: failure notices of 0.2.0 to other servers, deleted: 2\n", "nuntius-queue-start: mails that have waited for more than 7 days: 4;"} {
