@@ -105,9 +105,9 @@ type Keeper struct {
 }
 
 // Keep stores the data about a refused mail and, if there is room, its copy: it
-// reads body to its end, which must come after m.Size bytes. It returns the state of the copy
-// (store.CopyKept, CopyTooLarge or CopyFull; with the last two it reads
-// nothing). With store.ErrRefusedMailsFull nothing is stored.
+// reads body to its end, which must come after m.Size bytes. It returns the
+// state of the copy (store.CopyKept, CopyTooLarge or CopyFull; with the last two
+// it reads nothing). With store.ErrRefusedMailsFull nothing is stored.
 func (k *Keeper) Keep(ctx context.Context, m Mail, body io.Reader) (string, error) {
 	details, err := m.Details.encode()
 	if err != nil {
