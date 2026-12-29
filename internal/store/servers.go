@@ -88,51 +88,78 @@ func (s *Store) SetServerRoles(ctx context.Context, name string, roles []string)
 // roleFilter is the role that an existing server can get and give back.
 const roleFilter = "filter"
 
-// SetFilterRole adds the role filter to the server name or takes it away, and
-// returns the server's roles and whether its filter gate has an address. No
-// other role can change after a server has joined. Without the role, the
-// addresses of its filter gate are free again.
-func (s *Store) SetFilterRole(ctx context.Context, name string, has bool) (roles []string, configured bool, err error) {
+// AddFilterRole adds the role filter to the server name, and returns the server's
+// roles and whether its filter gate has an address. No other role can change after
+// a server has joined.
+func (s *Store) AddFilterRole(ctx context.Context, name string) (roles []string, configured bool, err error) {
 	err = s.write(ctx, "server.roles", func(ctx context.Context, q *db.Queries) (audit, error) {
-		sv, err := q.LockServerForUpdate(ctx, name)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return audit{}, notFound("server", name)
-		}
+		sv, err := lockPresentServer(ctx, q, name)
 		if err != nil {
 			return audit{}, err
-		}
-		if sv.RemovedAt.Valid {
-			return audit{}, refusef("the server %s was removed", name)
 		}
 		gate, err := q.FilterGate(ctx, sv.ID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return audit{}, err
 		}
-		roles = sv.Roles
-		configured = has && (gate.FilterGateIpv4 != nil || gate.FilterGateIpv6 != nil)
-		if slices.Contains(roles, roleFilter) == has {
+		configured = gate.FilterGateIpv4 != nil || gate.FilterGateIpv6 != nil
+		if roles = sv.Roles; slices.Contains(roles, roleFilter) {
 			return audit{}, errNoChange
 		}
-		if has {
-			if err := checkFilterServers(ctx, q); err != nil {
-				return audit{}, err
-			}
-			roles = append(slices.Clone(roles), roleFilter)
-		} else {
-			if len(roles) == 1 {
-				return audit{}, refusef("%s has only the role filter: use nuntius server remove %s", name, name)
-			}
-			roles = slices.DeleteFunc(slices.Clone(roles), func(r string) bool { return r == roleFilter })
-			if err := q.ClearFilterGate(ctx, sv.ID); err != nil {
-				return audit{}, err
-			}
+		if err := checkFilterServers(ctx, q); err != nil {
+			return audit{}, err
+		}
+		roles = append(slices.Clone(roles), roleFilter)
+		_, err = q.SetServerRoles(ctx, db.SetServerRolesParams{Name: name, Roles: roles})
+		return audit{object: name, details: map[string]any{"roles": roles}}, err
+	})
+	return roles, configured, err
+}
+
+// RemoveFilterRole takes the role filter away from the server name and returns
+// its other roles. The addresses of its filter gate are free again. revoke runs in
+// the same transaction, which holds the server row, and returns how many
+// certificates it revoked: pki.RemoveFilterRole is the only caller outside tests.
+func (s *Store) RemoveFilterRole(ctx context.Context, name string, revoke func(context.Context, *PKITx, Server) (int, error)) (roles []string, err error) {
+	err = s.write(ctx, "server.roles", func(ctx context.Context, q *db.Queries) (audit, error) {
+		sv, err := lockPresentServer(ctx, q, name)
+		if err != nil {
+			return audit{}, err
+		}
+		if roles = sv.Roles; !slices.Contains(roles, roleFilter) {
+			return audit{}, errNoChange
+		}
+		if len(roles) == 1 {
+			return audit{}, refusef("%s has only the role filter: use nuntius server remove %s", name, name)
+		}
+		roles = slices.DeleteFunc(slices.Clone(roles), func(r string) bool { return r == roleFilter })
+		if err := q.ClearFilterGate(ctx, sv.ID); err != nil {
+			return audit{}, err
 		}
 		if _, err := q.SetServerRoles(ctx, db.SetServerRolesParams{Name: name, Roles: roles}); err != nil {
 			return audit{}, err
 		}
-		return audit{object: name, details: map[string]any{"roles": roles}}, nil
+		revoked, err := revoke(ctx, &PKITx{q: q}, server(sv))
+		return audit{object: name, details: map[string]any{"roles": roles, "revoked_certificates": revoked}}, err
 	})
-	return roles, configured, err
+	return roles, err
+}
+
+// lockPresentServer locks the row of a server that was not removed.
+func lockPresentServer(ctx context.Context, q *db.Queries, name string) (db.Server, error) {
+	sv, err := q.LockServerForUpdate(ctx, name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Server{}, notFound("server", name)
+	}
+	if err == nil && sv.RemovedAt.Valid {
+		err = refusef("the server %s was removed", name)
+	}
+	return sv, err
+}
+
+// EdgeWithoutFilter tells whether an edge has joined while no server with the role
+// filter has joined and has an address for its gate.
+func (s *Store) EdgeWithoutFilter(ctx context.Context) (bool, error) {
+	return db.New(s.pool).EdgeWithoutFilter(ctx)
 }
 
 // ListServers lists every server by name.

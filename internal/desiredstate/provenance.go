@@ -67,10 +67,10 @@ func verifyProjectionTrust(kind string, encoded []byte, g int64, lists []store.C
 			return ErrInvalid
 		}
 		trust = envelope.Payload.Trust
-	case "agent", "edge-dovecot":
+	case "agent", "edge-dovecot", KindEdgeGate:
 		var envelope TLSEnvelope
 		var payload TLSPayload
-		if json.Unmarshal(encoded, &envelope) != nil || json.Unmarshal(envelope.Payload, &payload) != nil || envelope.Generation != g || len(payload.Trust) != 2 {
+		if json.Unmarshal(encoded, &envelope) != nil || json.Unmarshal(envelope.Payload, &payload) != nil || envelope.Generation != g || len(payload.Trust) != len(tlsAnchors[kind]) {
 			return ErrInvalid
 		}
 		trust = payload.Trust

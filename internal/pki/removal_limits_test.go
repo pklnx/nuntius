@@ -2,6 +2,7 @@ package pki_test
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"strings"
 	"testing"
@@ -66,6 +67,62 @@ func TestRemovalThatCannotBePublished(t *testing.T) {
 	// It ends by itself when the certificates have expired.
 	if _, unpublished, err = pki.ForceRevokeServer(ctx, e.st, e.keys, "small", dbNow.Add(pki.LeafLifetime)); err != nil || unpublished != nil {
 		t.Fatalf("after the lifetime: %v, %v", unpublished, err)
+	}
+}
+
+// The role filter taken away revokes the filter's certificates and no other, in the
+// same transaction. Lists that no server could get refuse it.
+func TestRemoveFilterRole(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.addServer(t, "all", pki.RoleEdge, pki.RoleStore, pki.RoleFilter)
+	e.addServer(t, "other", pki.RoleFilter, pki.RoleStore)
+	gate := e.issue(t, "all", pki.PurposeGate, pki.RoleFilter)
+	kept := []*x509.Certificate{
+		e.issue(t, "all", pki.PurposeGate, pki.RoleStore), e.issue(t, "all", pki.PurposeEdge, ""), e.issue(t, "all", pki.PurposeAgent, ""),
+		e.issue(t, "other", pki.PurposeGate, pki.RoleFilter),
+	}
+	if err := pki.Reissue(ctx, e.st, e.keys, dbNow); err != nil {
+		t.Fatal(err)
+	}
+	before := numbers(e.lists(t, dbNow))
+	boom := errors.New("reissue failed")
+	if _, _, err := pki.RemoveFilterRole(pki.WithHooks(ctx, pki.Hooks{FailReissue: func() error { return boom }}), e.st, e.keys, "all", dbNow); !errors.Is(err, boom) {
+		t.Fatalf("without new lists: %v", err)
+	}
+	const withRole = "SELECT count(*) FROM servers WHERE name = $1 AND 'filter' = ANY(roles)"
+	if e.scalar(t, withRole, "all") != 1 || e.scalar(t, "SELECT count(*) FROM certificates WHERE revoked_at IS NOT NULL") != 0 || !mapsEqual(numbers(e.lists(t, dbNow)), before) {
+		t.Fatal("a failed removal changed something")
+	}
+	roles, revoked, err := pki.RemoveFilterRole(ctx, e.st, e.keys, "all", dbNow)
+	if err != nil || strings.Join(roles, ",") != "edge,store" || revoked != 1 {
+		t.Fatalf("roles %v, %d revoked, %v", roles, revoked, err)
+	}
+	lists := e.lists(t, dbNow)
+	if !lists[pki.AnchorService].IsRevoked(gate.SerialNumber) {
+		t.Error("the filter gate's certificate is not on the list")
+	}
+	for _, c := range kept {
+		if lists[pki.AnchorService].IsRevoked(c.SerialNumber) || lists[pki.AnchorAgent].IsRevoked(c.SerialNumber) {
+			t.Errorf("%s is on a list", c.Subject.CommonName)
+		}
+	}
+	if _, revoked, err = pki.RemoveFilterRole(ctx, e.st, e.keys, "all", dbNow); err != nil || revoked != 0 || !mapsEqual(numbers(e.lists(t, dbNow)), numbers(lists)) {
+		t.Errorf("a second removal: %d revoked, %v", revoked, err)
+	}
+	if _, err := pki.IssueForServer(ctx, e.st, e.keys, "all", pki.PurposeGate, pki.RoleFilter, gate.PublicKey, dbNow); !errors.Is(err, pki.ErrPolicy) {
+		t.Errorf("a certificate for the filter gate without the role: %v", err)
+	}
+
+	pkitest.Fill(t, e.st, e.keys, "all", 700, dbNow)
+	if _, _, err := pki.ForceRevokeServer(ctx, e.st, e.keys, "all", dbNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := pki.RemoveFilterRole(ctx, e.st, e.keys, "other", dbNow); !errors.Is(err, pki.ErrListsTooLarge) {
+		t.Fatalf("with lists that are too large: %v", err)
+	}
+	if e.scalar(t, withRole, "other") != 1 {
+		t.Error("the refused removal took the role")
 	}
 }
 

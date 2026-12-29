@@ -37,15 +37,24 @@ VALUES (sqlc.arg(serial), sqlc.arg(anchor), sqlc.narg(server_id), sqlc.arg(purpo
 	sqlc.arg(spki_sha256), sqlc.arg(not_before), sqlc.arg(not_after), sqlc.arg(der));
 
 -- The unrevoked certificates of a server and purpose issued after since: what
--- a new one is counted against (internal/pki, IssueInTx).
+-- a new one is counted against (internal/pki, IssueInTx). The gates of two roles
+-- of one server count apart.
 -- name: CountServerCertificates :one
 SELECT count(*) FROM certificates
 WHERE server_id = sqlc.arg(server_id) AND purpose = sqlc.arg(purpose)
+	AND coalesce(dns_name, '') = sqlc.arg(dns_name)::text
 	AND revoked_at IS NULL AND not_before > sqlc.arg(since);
 
 -- name: RevokeServerCertificates :many
 UPDATE certificates SET revoked_at = sqlc.arg(revoked_at), revocation_reason = sqlc.arg(reason)::smallint
 WHERE server_id = sqlc.arg(server_id) AND revoked_at IS NULL
+RETURNING serial;
+
+-- What server roles --remove filter revokes: the filter's own certificates.
+-- name: RevokeFilterCertificates :many
+UPDATE certificates SET revoked_at = sqlc.arg(revoked_at), revocation_reason = sqlc.arg(reason)::smallint
+WHERE server_id = sqlc.arg(server_id) AND revoked_at IS NULL
+	AND (purpose = 'filter' OR purpose = 'gate' AND dns_name = sqlc.arg(gate_name)::text)
 RETURNING serial;
 
 -- The revoked certificates of an anchor that have not expired at now:

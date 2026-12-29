@@ -341,7 +341,7 @@ func (s *Service) read(w http.ResponseWriter, r *http.Request, kind string) {
 	}
 	var generation int64
 	if kind != "" {
-		if !slices.Contains([]string{"agent", "edge", "edge-dovecot", "store", agentprotocol.KindFilter}, kind) {
+		if !slices.Contains([]string{"agent", "edge", "edge-dovecot", agentprotocol.KindEdgeGate, "store", agentprotocol.KindFilter}, kind) {
 			fixed(w, 404, "not_found")
 			return
 		}
@@ -401,6 +401,14 @@ func (s *Service) render(raw store.DesiredPublication, sv store.Server, kind str
 	m := agentprotocol.Manifest{Version: 1, DeploymentID: pub.DeploymentID, ServerID: sv.ID, Generation: pub.Generation, Release: s.Release, CompatibleReleases: agentprotocol.Compatible(s.Release), Bundles: []agentprotocol.Bundle{}}
 	for _, k := range agentprotocol.Kinds(sv.Roles) {
 		b, err := pub.Bundle(k, sv.ID, s.Keyring, s.now())
+		if err != nil && k == agentprotocol.KindFilter {
+			// A manifest without the filter: the server's other roles go on, and its
+			// filter keeps its last data.
+			if s.Log != nil && s.dueWarning(sv.Name+"/bundle filter") {
+				s.Log.Error("the data for a filter cannot be built and are left out: this server's filter keeps its last data, its other roles go on", "server", sv.Name, "err", err)
+			}
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -540,8 +548,7 @@ func (s *Service) certificate(w http.ResponseWriter, r *http.Request) {
 		fixed(w, 400, "invalid_request")
 		return
 	}
-	allowed := (req.Purpose == "agent" && req.Role == "agent") || (req.Purpose == "edge-dovecot" && req.Role == "edge-dovecot") || (req.Purpose == "gate" && req.Role == "store")
-	if !allowed {
+	if !slices.Contains([]string{"agent/agent", "edge-dovecot/edge-dovecot", "edge/" + agentprotocol.KindEdgeGate, "gate/store", "gate/filter"}, req.Purpose+"/"+req.Role) {
 		fixed(w, 403, "forbidden")
 		return
 	}
@@ -602,7 +609,7 @@ func (s *Service) certificate(w http.ResponseWriter, r *http.Request) {
 	})
 	drop(s.db)
 	if errors.Is(err, pki.ErrTooManyCertificates) {
-		s.warnCertificateLimit(sv.Name, req.Purpose)
+		s.warnCertificateLimit(sv.Name, req.Purpose, req.Role)
 		fixed(w, http.StatusTooManyRequests, "certificate_limit")
 		return
 	}
@@ -632,10 +639,10 @@ func (s *Service) dueWarning(key string) bool {
 }
 
 // warnCertificateLimit tells the operator, at most once an hour for each server
-// and purpose: the server repeats its request.
-func (s *Service) warnCertificateLimit(server, purpose string) {
-	if s.dueWarning(server+"/"+purpose) && s.Log != nil {
-		s.Log.Warn("a server asks for more certificates than it may have; none is issued", "server", server, "purpose", purpose, "max_in_10_days", pki.MaxNewCertificates)
+// and role of a certificate: the server repeats its request.
+func (s *Service) warnCertificateLimit(server, purpose, role string) {
+	if s.dueWarning(server+"/"+purpose+"/"+role) && s.Log != nil {
+		s.Log.Warn("a server asks for more certificates than it may have; none is issued", "server", server, "purpose", purpose, "role", role, "max_in_10_days", pki.MaxNewCertificates)
 	}
 }
 func (s *Service) status(w http.ResponseWriter, r *http.Request) {

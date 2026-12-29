@@ -595,6 +595,10 @@ func TestPolicyAndNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	filterGate, err := pki.GateLeaf(pki.RoleFilter, "f1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
 	allowed := []struct {
 		l     pki.Leaf
 		roles []string
@@ -602,6 +606,8 @@ func TestPolicyAndNames(t *testing.T) {
 		{clientLeaf(t, pki.PurposeAgent, 1), []string{"filter"}},
 		{clientLeaf(t, pki.PurposeEdgeDovecot, 1), []string{"edge"}},
 		{storeGate, []string{"store", "edge"}},
+		{filterGate, []string{"edge", "filter"}},
+		{clientLeaf(t, pki.PurposeEdge, 1), []string{"edge"}},
 	}
 	for _, a := range allowed {
 		if err := pki.CheckPolicy(a.l, a.roles); err != nil {
@@ -616,6 +622,11 @@ func TestPolicyAndNames(t *testing.T) {
 		{clientLeaf(t, pki.PurposeNuntiusEdge, 1), []string{"edge", "groupware"}},
 		{clientLeaf(t, pki.PurposeStore, 1), []string{"store"}},
 		{storeGate, []string{"edge"}},
+		{storeGate, []string{"filter"}},
+		{filterGate, []string{"store"}},
+		{clientLeaf(t, pki.PurposeEdge, 1), []string{"store", "filter"}},
+		// Nothing uses it before pklnx/nuntius#165.
+		{clientLeaf(t, pki.PurposeFilter, 1), []string{"filter"}},
 		{edgeGate, []string{"edge"}},
 		{pki.ControlGateLeaf(), []string{"control"}},
 		// A store gate leaf that names the control gate (CD34: never

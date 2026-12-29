@@ -175,7 +175,7 @@ func TestManifestPinnedGenerationAndCurrentAuthorization(t *testing.T) {
 	status(t, r, 200, b)
 	var m agentprotocol.Manifest
 	must(t, desiredstate.DecodeJSON(b, &m))
-	if m.ServerID != f.sid || len(m.Bundles) != 4 || m.Generation != 1 {
+	if m.ServerID != f.sid || len(m.Bundles) != 5 || m.Generation != 1 {
 		t.Fatalf("manifest %+v", m)
 	}
 	for _, d := range m.Bundles {

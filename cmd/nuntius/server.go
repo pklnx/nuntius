@@ -157,8 +157,9 @@ func newServerRolesCmd(o options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "roles <name> --add filter | --remove filter",
 		Short: "Give an existing server the role filter, or take it away",
-		Long: "Gives a server that has joined the role filter, or takes it away together with the addresses of its filter gate.\n" +
-			"The server keeps its name, its id and its certificate. The other roles never change.",
+		Long: "Gives a server that has joined the role filter, or takes it away together with the addresses of its filter gate\n" +
+			"and the certificates of the filter. The server keeps its name, its id and its other certificates. The other roles\n" +
+			"never change. Set the same roles in COMPOSE_PROFILES on that server.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			adds, removes := cmd.Flags().Changed("add"), cmd.Flags().Changed("remove")
@@ -169,13 +170,16 @@ func newServerRolesCmd(o options) *cobra.Command {
 				return usagef("only the role filter can be added or removed")
 			}
 			name := lowerASCII(args[0])
+			if removes {
+				return removeFilterRole(cmd, o, name)
+			}
 			return withStore(cmd, o, func(st *store.Store) error {
-				roles, configured, err := st.SetFilterRole(cmd.Context(), name, adds)
+				roles, configured, err := st.AddFilterRole(cmd.Context(), name)
 				if err != nil {
 					return err
 				}
 				text := fmt.Sprintf("%s now has the roles %s", name, strings.Join(roles, ","))
-				if adds && !configured {
+				if !configured {
 					text += fmt.Sprintf(". Next: nuntius server configure %s --filter-gate-ipv4 <address of its filter gate>", name)
 				}
 				_, err = fmt.Fprintln(cmd.OutOrStdout(), text)
@@ -186,6 +190,32 @@ func newServerRolesCmd(o options) *cobra.Command {
 	cmd.Flags().StringVar(&add, "add", "", "the role to add: filter")
 	cmd.Flags().StringVar(&remove, "remove", "", "the role to remove: filter")
 	return cmd
+}
+
+// removeFilterRole needs the keys, unlike adding the role: it signs new lists.
+func removeFilterRole(cmd *cobra.Command, o options, name string) error {
+	ctx := cmd.Context()
+	e, err := openCLI(ctx, o)
+	if err != nil {
+		return err
+	}
+	defer e.st.Close()
+	kr, err := e.keyring(ctx, cmd.ErrOrStderr())
+	if err != nil {
+		return err
+	}
+	roles, revoked, err := pki.RemoveFilterRole(ctx, e.st, kr, name, time.Now())
+	if errors.Is(err, pki.ErrListsTooLarge) {
+		return fmt.Errorf("%s keeps the role filter: %w; %s", name, err, listsTooLargeHelp)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = fmt.Fprintf(cmd.OutOrStdout(), "%s now has the roles %s: %d certificates of the filter revoked\n", name, strings.Join(roles, ","), revoked); err != nil {
+		return err
+	}
+	warnOutdated(ctx, cmd.ErrOrStderr(), e.st)
+	return nil
 }
 
 func newServerTokenCmd(o options) *cobra.Command {
@@ -296,7 +326,7 @@ func newServerListCmd(o options) *cobra.Command {
 		Use:   "list",
 		Short: "List the servers: roles, store state, release, joined, removed, the agent certificate's expiry and the id",
 		Long: "Lists the servers. While a change has not been published to them, or the daily renewal is overdue, it warns on\n" +
-			"stderr and names an exceeded limit. RELEASE is what the server's agent last named. A server that needs the update\n" +
+			"stderr and names an exceeded limit. It also warns while there is an edge but no filter. RELEASE is what the server's agent last named. A server that needs the update\n" +
 			"gets no change: it goes on with its old data.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -313,6 +343,11 @@ func newServerListCmd(o options) *cobra.Command {
 			warnUnexported(cmd.ErrOrStderr(), kr.Exported(), e.cfg.KEKFile)
 			if err := warnUnpublished(ctx, cmd.ErrOrStderr(), e.st, time.Now()); err != nil {
 				return err
+			}
+			if waits, err := e.st.EdgeWithoutFilter(ctx); err != nil {
+				return err
+			} else if waits {
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning: no server that has joined has the role filter and an address for its filter gate, so mail waits: nuntius server roles <name> --add filter, then nuntius server configure <name> --filter-gate-ipv4 <address>")
 			}
 			servers, err := e.st.ListServers(ctx)
 			if err != nil {

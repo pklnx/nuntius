@@ -30,12 +30,14 @@ var (
 	// cannot be removed; moving mailboxes comes in 1.1.0 (CD23).
 	ErrStoreHoldsMailboxes = errors.New("the server's stores still hold mailboxes")
 	// ErrTooManyCertificates: the server has MaxNewCertificates unrevoked
-	// certificates of the purpose that are younger than RenewAfter.
+	// certificates of the purpose, and for a gate of its role, that are younger
+	// than RenewAfter.
 	ErrTooManyCertificates = errors.New("the server has too many new certificates")
 )
 
 // MaxNewCertificates bounds the unrevoked certificates that one server gets for
-// one purpose within RenewAfter (10 days). Without a bound, removing one server
+// one purpose within RenewAfter (10 days). Its store gate and its filter gate
+// count apart, so that neither uses up the other's. Without a bound, removing one server
 // could put more serials on a revocation list than a publication or a gate's
 // bundle can carry, and then no change reaches any server.
 //
@@ -49,9 +51,10 @@ var (
 const MaxNewCertificates = 4
 
 // MaxServerCertificates is what follows for the unrevoked, unexpired
-// certificates of one server and purpose, and so for what one removal or rejoin
-// adds to a list: LeafLifetime (30 days) touches at most four periods of
-// RenewAfter less LeafBackdate.
+// certificates of one server and purpose or gate: LeafLifetime (30 days) touches
+// at most four periods of RenewAfter less LeafBackdate. One removal or rejoin adds
+// at most that to the lists of agent and store-client, and three times that to the
+// list of service, which has both gates and the purpose edge.
 const MaxServerCertificates = 4 * MaxNewCertificates
 
 // Purpose names in the certificates table: a Purpose, or this one for the
@@ -108,7 +111,7 @@ func IssueInTx(ctx context.Context, tx *store.PKITx, a AnchorKeys, sv store.Serv
 	if anchor == nil {
 		return nil, fmt.Errorf("no anchor %s", anchorName)
 	}
-	n, err := tx.CountServerCertificates(ctx, sv.ID, string(l.Purpose), now.Add(-RenewAfter))
+	n, err := tx.CountServerCertificates(ctx, sv.ID, string(l.Purpose), l.DNSName, now.Add(-RenewAfter))
 	if err != nil {
 		return nil, err
 	}
@@ -239,6 +242,39 @@ func RevokeInTx(ctx context.Context, tx *store.PKITx, a AnchorKeys, serverID int
 	if err != nil {
 		return 0, err
 	}
+	return reissueRevoked(ctx, tx, a, serials, now)
+}
+
+// RemoveFilterRole is `server roles --remove filter`: the server loses the role
+// and the addresses of its filter gate, and in the same transaction the
+// certificates of its filter are revoked and all four lists reissued. Its other
+// certificates stay. Lists that cannot be published refuse it
+// (ErrListsTooLarge). Without the role nothing changes.
+func RemoveFilterRole(ctx context.Context, st *store.Store, a AnchorKeys, serverName string, now time.Time) (roles []string, revoked int, err error) {
+	roles, err = st.RemoveFilterRole(ctx, serverName, func(ctx context.Context, tx *store.PKITx, sv store.Server) (int, error) {
+		gate, err := GateName(sv.Name, RoleFilter)
+		if err != nil {
+			return 0, err
+		}
+		if err := tx.LockCRL(ctx); err != nil {
+			return 0, err
+		}
+		serials, err := tx.RevokeFilterCertificates(ctx, sv.ID, gate, now, ReasonCessationOfOperation)
+		if err != nil {
+			return 0, err
+		}
+		revoked, err = reissueRevoked(ctx, tx, a, serials, now)
+		return revoked, err
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return roles, revoked, nil
+}
+
+// reissueRevoked reissues the lists after a revocation and tells whether they can
+// be published.
+func reissueRevoked(ctx context.Context, tx *store.PKITx, a AnchorKeys, serials [][]byte, now time.Time) (int, error) {
 	if err := reissueLocked(ctx, tx, a, now, hooksFrom(ctx)); err != nil {
 		return 0, err
 	}

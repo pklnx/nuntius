@@ -72,7 +72,7 @@ func TestCleanRelease(t *testing.T) {
 // Only a server with the role filter has the bundle with the DKIM keys.
 func TestFilterKind(t *testing.T) {
 	for roles, want := range map[string]string{
-		"control,edge,store,filter": "agent,edge,edge-dovecot,store,filter", "filter": "agent,filter", "control,edge,store": "agent,edge,edge-dovecot,store", "store": "agent,store",
+		"control,edge,store,filter": "agent,edge,edge-dovecot,edge-gate,store,filter", "filter": "agent,filter", "control,edge,store": "agent,edge,edge-dovecot,edge-gate,store", "store": "agent,store",
 	} {
 		if got := strings.Join(Kinds(strings.Split(roles, ",")), ","); got != want {
 			t.Errorf("%s: bundles %s, want %s", roles, got, want)
@@ -139,6 +139,16 @@ func TestStatusComponents(t *testing.T) {
 		mutate(&r)
 		if ValidateStatus(r) == nil {
 			t.Errorf("status mutation %d accepted", i)
+		}
+	}
+	filter := StatusRequest{Version: 1, Generation: 1, RoleDigest: RoleDigest{KindFilter, sha}, Components: []Component{{Name: "filter-gate", Written: 1, Applied: &g, Counter: 1, SHA256: sha, Healthy: true}}, Healthy: true}
+	if err := ValidateStatus(filter); err != nil {
+		t.Error("the filter's report:", err)
+	}
+	for _, kind := range []string{"store", "edge", KindEdgeGate} {
+		filter.RoleDigest.Kind = kind
+		if ValidateStatus(filter) == nil {
+			t.Errorf("the filter gate is reported as %s", kind)
 		}
 	}
 	valid.RoleDigest.Kind = "agent"

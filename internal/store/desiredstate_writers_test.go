@@ -34,7 +34,7 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
 	// TLS fences/rollback/cancellation have dedicated state-preservation tests.
 	want := map[string][]string{
 		"write": {"AddAlias", "AddMailbox", "ConfigureServer", "CreateAliasDomain", "CreateDomain", "CreateGroup", "CreateMailbox", "CreateSendAs", "CreateServer", "CreateStore", "PKIWrite", "PKIWriteChanged", "RenameGroup", "SetDomainActive", "SetSendAsActive", "SetServerRoles", "SetStoreRouting", "SetStoreState", "UpdateAlias", "UpdateAliasDomain", "UpdateMailbox",
-			"ActivateDKIMKey", "AddDKIMKey", "AddTrustedSender", "AllowNetwork", "DisallowNetwork", "RemoveTrustedSender", "RetireDKIMKey", "RotateSRSKey", "SetFilterRole", "SetMailName", "SetSending", "SetSendingLimits"},
+			"ActivateDKIMKey", "AddDKIMKey", "AddFilterRole", "AddTrustedSender", "AllowNetwork", "DisallowNetwork", "RemoveFilterRole", "RemoveTrustedSender", "RetireDKIMKey", "RotateSRSKey", "SetMailName", "SetSending", "SetSendingLimits"},
 		"BeginTx":  {"AgentTransaction", "AlignTLSContent", "CreateSecrets", "PKITransaction", "PublicationTransaction", "RemoveBan", "TLSDelivery", "WalkSecrets", "WithHashLock", "tlsState", "tlsWrite", "write"},
 		"Query":    {"OptionalSecrets", "Secrets", "TLSObservations", "WalkSecrets"},
 		"QueryRow": {"AlignTLSContent", "DesiredPublication", "InstallMasterHash", "Keyring", "LockTLSWorker", "MasterHash", "Ping", "Secrets", "Silent"},
@@ -102,7 +102,7 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
 	queryWant := strings.Fields(`InsertGroup RenameGroup InsertDomain SetDomainActive InsertAliasDomain UpdateAliasDomain
         InsertServer SetServerRoles InsertStore SetStoreState SetStoreRouting InsertMailbox UpdateMailbox
         InsertAlias SetAliasActive InsertAliasTarget DeleteAliasTarget InsertSendAs SetSendAsActive
-        SetServerRemoved SetServerJoined InsertCertificate RevokeServerCertificates UpsertCRL InsertJoinToken InvalidateServerTokens MarkJoinTokenUsed
+        SetServerRemoved SetServerJoined InsertCertificate RevokeServerCertificates RevokeFilterCertificates UpsertCRL InsertJoinToken InvalidateServerTokens MarkJoinTokenUsed
         DirtyDesiredState SetDesiredServerConfig InsertAudit PurgeAudit
         RaisePublicTLS RaisePublicTLSForRemovedServer
         InsertMailSecret InsertDKIMKey ReplaceDKIMKey ActivateDKIMKey DeleteDKIMKey DeleteDKIMSecret SetDomainSending SetAliasDomainSending
@@ -301,7 +301,11 @@ func TestDesiredWriterCategoryAtomicity(t *testing.T) {
 			return d.st.RotateSRSKey(ctx, true, time.Now(), fakeSRS)
 		}},
 		{"filter-role", func(ctx context.Context, d *testDB, _ fixture) error {
-			_, _, err := d.st.SetFilterRole(ctx, "srv2", true)
+			_, _, err := d.st.AddFilterRole(ctx, "srv2")
+			return err
+		}},
+		{"filter-role-remove", func(ctx context.Context, d *testDB, _ fixture) error {
+			_, err := d.st.RemoveFilterRole(ctx, "srv4", revokeNothing)
 			return err
 		}},
 		{"filter-gate", func(ctx context.Context, d *testDB, _ fixture) error {

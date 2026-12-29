@@ -73,6 +73,10 @@ func CleanRelease(values []string) string {
 // DKIM keys, so only such a server gets it.
 const KindFilter = "filter"
 
+// KindEdgeGate is the bundle with the edge gate's certificate for the filter gates.
+// No component reports it: the edge gate's row is in the report of the kind edge.
+const KindEdgeGate = desiredstate.KindEdgeGate
+
 // Bundle describes complete bytes from one immutable generation.
 type Bundle struct {
 	Kind   string `json:"kind"`
@@ -338,7 +342,7 @@ func Digest(s string) ([]byte, error) {
 func Kinds(roles []string) []string {
 	out := []string{"agent"}
 	if slices.Contains(roles, "edge") {
-		out = append(out, "edge", "edge-dovecot")
+		out = append(out, "edge", "edge-dovecot", KindEdgeGate)
 	}
 	if slices.Contains(roles, "store") {
 		out = append(out, "store")
@@ -367,6 +371,8 @@ func ValidateStatus(r StatusRequest) error {
 		allowed = []string{"dovecot", "tls"}
 	case "store":
 		allowed = []string{"store-gate", "dovecot", "tls", "unbound"}
+	case KindFilter:
+		allowed = []string{"filter-gate"}
 	default:
 		return ErrInvalid
 	}

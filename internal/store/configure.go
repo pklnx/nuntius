@@ -18,7 +18,7 @@ import (
 type DesiredConfig struct {
 	StoreIPv4, StoreIPv6, EdgeIPv4 netip.Addr
 	// FilterIPv4 and FilterIPv6 are where the edges reach the filter gate. One
-	// that is not given stays; SetFilterRole removes both with the role.
+	// that is not given stays; RemoveFilterRole removes both with the role.
 	FilterIPv4, FilterIPv6 netip.Addr
 	Mesh, EdgePrivate      []netip.Prefix
 	// RemoveStoreIPv4 and RemoveStoreIPv6 take that address away from the

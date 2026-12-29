@@ -217,25 +217,29 @@ func TestGateBundleEncodedWriteBound(t *testing.T) {
 	}
 }
 
-// The removal of 25 servers within 30 days, each with the most certificates it
-// can have for each purpose, still fits into both gates' files and into the
-// 32 KiB of a published list.
+// The removal of 25 servers with one role within 30 days, or of 12 with the roles
+// edge, store and filter, each with the most certificates it can have, still fits
+// into both gates' files and into the 32 KiB of a published list.
 func TestListsHoldTheCertificatesOfManyServers(t *testing.T) {
-	const servers = 25
 	keys := pkitest.NewKeys(t, testNow)
-	b := controlBundle(t, keys)
-	for name := range b.Anchors {
-		const n = servers * pki.MaxServerCertificates
-		der := pkitest.List(t, keys, name, n, testNow)
-		if n > pki.MaxPublicationCRLEntries || len(der) > pki.MaxListBytes {
-			t.Fatalf("%s: %d entries are %d bytes", name, n, len(der))
+	for _, tc := range []struct{ servers, service int }{{25, 1}, {12, 3}} {
+		b := controlBundle(t, keys)
+		for name := range b.Anchors {
+			n := tc.servers * pki.MaxServerCertificates
+			if name == pki.AnchorService {
+				n *= tc.service // the store gate, the filter gate and the purpose edge
+			}
+			der := pkitest.List(t, keys, name, n, testNow)
+			if n > pki.MaxPublicationCRLEntries || len(der) > pki.MaxListBytes {
+				t.Fatalf("%s: %d entries are %d bytes", name, n, len(der))
+			}
+			b.Lists[name] = der
 		}
-		b.Lists[name] = der
-	}
-	size := len(bundlePEMForSizeTest(t, b))
-	t.Logf("%d entries on each of %d lists: a file of %d bytes", servers*pki.MaxServerCertificates, len(b.Lists), size)
-	if err := CheckPublicSize(b); err != nil {
-		t.Fatalf("%d bytes: %v", size, err)
+		size := len(bundlePEMForSizeTest(t, b))
+		t.Logf("%d servers with %d certificates of the service anchor each: a file of %d bytes", tc.servers, tc.service*pki.MaxServerCertificates, size)
+		if err := CheckPublicSize(b); err != nil {
+			t.Fatalf("%d bytes: %v", size, err)
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package agentapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -243,7 +245,7 @@ func TestFilterBundleNeedsTheRole(t *testing.T) {
 		return out, m.Generation
 	}
 	got, g := kinds()
-	if strings.Join(got, ",") != "agent,edge,edge-dovecot,store,filter" {
+	if strings.Join(got, ",") != "agent,edge,edge-dovecot,edge-gate,store,filter" {
 		t.Errorf("bundles %v, want the filter's too", got)
 	}
 	path := fmt.Sprintf("/agent/v1/bundles/filter?generation=%d", g)
@@ -256,6 +258,34 @@ func TestFilterBundleNeedsTheRole(t *testing.T) {
 	}
 	r, b = two.request("GET", path, "", "")
 	status(t, r, 403, b)
+
+	// Data that cannot be built stop only this filter: the manifest leaves it out
+	// at the same generation, the other bundles are served, and one line an hour
+	// names the server.
+	var log bytes.Buffer
+	f.s.Log = slog.New(slog.NewTextHandler(&log, nil))
+	var good []byte
+	must(t, f.sql.QueryRow(ctx, "SELECT source FROM desired_state_publication").Scan(&good))
+	broken := regexp.MustCompile(`("sealed":")[^"]{8}`).ReplaceAll(good, []byte("${1}AAAAAAAA"))
+	stored := func(source []byte) {
+		t.Helper()
+		_, err := f.sql.Exec(ctx, "UPDATE desired_state_publication SET source = $1", source)
+		must(t, err)
+	}
+	stored(broken)
+	for range 2 {
+		if got, same := kinds(); strings.Join(got, ",") != "agent,edge,edge-dovecot,edge-gate,store" || same != g {
+			t.Errorf("generation %d with a broken filter: %v, %d before", same, got, g)
+		}
+	}
+	r, b = c.request("GET", fmt.Sprintf("/agent/v1/bundles/edge?generation=%d", g), "", "")
+	status(t, r, 200, b)
+	r, b = c.request("GET", path, "", "")
+	status(t, r, 503, b)
+	if text := log.String(); strings.Count(text, "level=ERROR") != 1 || !strings.Contains(text, "server=edge-one") || strings.Contains(text, "PRIVATE") {
+		t.Errorf("log: %s", text)
+	}
+	stored(good)
 
 	// Generation g still has the role and the key; the server has lost the role.
 	must(t, f.st.SetServerRoles(ctx, "edge-one", []string{"edge", "store"}))
