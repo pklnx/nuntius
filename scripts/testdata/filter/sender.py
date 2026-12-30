@@ -94,6 +94,7 @@ GOOD = {
     "a quoted name with a comma": f'"Doe, Ann" <{A}>', "a quoted name with an address": f'"x@other.example.test" <{A}>',
     "a quoted quote": f'"Ann \\"A\\" Doe" <{A}>', "an encoded name": f"=?utf-8?Q?Doe=2C_Ann_=3Cx=40other.example.test=3E?= <{A}>",
     "a name in UTF-8": f"Jörg Müller <{A}>", "a dot in the name": f"Ann B. Doe <{A}>", "brackets in the name": f"[Shop] Ann <{A}>",
+    "brackets in a quoted name": f'"[Shop] Ann" <{A}>', "brackets behind the name": f"Ann [Shop] <{A}>",
     "a comment behind": f"{A} (Ann Doe)", "a comment in front": f"(Ann) <{A}>", "two lines": f"Ann Doe\r\n <{A}>",
     "another person of the domain": "bob@on.example.test", "a plus": "ann+shop@on.example.test", "no name": f'"" <{A}>',
 }
@@ -112,6 +113,8 @@ BAD = {
     "a space behind the at sign": "<ann@ on.example.test>", "a comment before the at sign": "ann(x)@on.example.test",
     "a comment in the domain": "ann@on(x).example.test", "spaces in the brackets": f"< {A} >",
     "an address literal": "ann@[192.0.2.1]", "a domain in UTF-8": "ann@ön.example.test", "a control character": f"Ann\x01 <{A}>",
+    "brackets and a quoted name": f'[Shop] "Ann" <{A}>', "a quoted name and brackets": f'"Ann" [Shop] <{A}>',
+    "brackets and an encoded name": f"[Shop] =?utf-8?Q?J=C3=B6rg?= <{A}>", "an encoded name and a bracket": f"=?utf-8?Q?J=C3=B6rg?= Shop] <{A}>",
     "a tab in the address": "ann@on.\texample.test", "two lines in the address": "ann@on\r\n .example.test",
 }
 

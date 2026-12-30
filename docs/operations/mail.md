@@ -114,7 +114,8 @@ Mail that comes in on 465 or 587 with a login gets two more checks:
 - **The `From` line that people see must hold exactly one address, of the same domain as the sender
   address** that the mail program gives to the server. Another name before the `@` is allowed.
   Otherwise the mail is refused with the `554` above. An address in an unusual form is refused
-  too, for example with quotes or spaces in the address itself.
+  too, for example with quotes or spaces in the address itself. Brackets such as `[Shop]` are
+  allowed only in a plain name.
   - **"Redirect" in a mail program is refused.** It sends a mail on and keeps the first author in
     `From`. "Forward" works.
   - **Some programs send a mail without a sender address**, for example a receipt that a mail was

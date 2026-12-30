@@ -97,16 +97,16 @@ end
 -- reading of addresses, which changes between versions. Whatever two programs could read in
 -- two ways gives nil: a group, a second address, also as a name without quotes, a quoted
 -- name in the address, spaces or comments inside it, and comments with a comment, a quote
--- or a backslash in them.
+-- or a backslash in them. Bare brackets are allowed only in a plain name.
 local WORD = '[^%s%c"()<>,;:@\\%[%]]+'
 local ADDRESS = '(' .. WORD .. ')@([%w.-]+)'
 local function from_domain(line)
   line = line:gsub('^[^:]*:', ''):gsub('\r?\n$', ''):gsub('\r?\n([ \t])', '%1')
   if line:find('[%z\1-\8\10-\31\127]') then return end
-  local i, name, domain = 1, false, nil
+  local i, name, domain, brackets, plain = 1, false, nil, false, true
   while true do
     i = line:match('^[ \t]*()', i)
-    if i > #line then return domain and domain:lower() end
+    if i > #line then return (plain or not brackets) and domain and domain:lower() or nil end
     local c, after = line:sub(i, i), nil
     if c == '(' then
       after = line:match('^%([^()"\\]*%)()', i)
@@ -122,11 +122,16 @@ local function from_domain(line)
         after = after + (pair and 2 or 1)
       until not pair
       if after > #line + 1 then return end
-      name = true
+      name, plain = true, false
     else
       if not name then _, domain, after = line:match('^' .. ADDRESS .. '()', i) end
-      -- Brackets are common in names, such as "[Shop] Ann".
-      if not after then after, name = line:match('^[^%s"()<>,;:@\\]+()', i), true end
+      if not after then
+        -- Brackets are common in names, such as "[Shop] Ann".
+        local word
+        word, after = line:match('^([^%s"()<>,;:@\\]+)()', i)
+        name, brackets = true, brackets or (word or ''):find('[%[%]]') ~= nil
+        plain = plain and not (word or ''):find('=?', 1, true)
+      end
     end
     if not after then return end
     i = after
