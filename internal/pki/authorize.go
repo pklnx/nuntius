@@ -10,7 +10,7 @@ import (
 	"github.com/pklnx/nuntius/internal/store"
 )
 
-// ErrForbidden is AuthorizeClient's refusal.
+// ErrForbidden is the refusal of AuthorizeClient and CheckClient.
 var ErrForbidden = errors.New("the client is not authorized")
 
 // AuthorizeClient checks, behind the control gate and against the database, the
@@ -18,18 +18,29 @@ var ErrForbidden = errors.New("the client is not authorized")
 // list, and that its server has joined and is not removed. It returns the server,
 // locked until tx ends. anchor is that of the purpose.
 func AuthorizeClient(ctx context.Context, tx *store.PKITx, leaf *x509.Certificate, anchor *Anchor, purpose Purpose, now func() time.Time) (store.Server, error) {
+	return authorizeClient(ctx, tx, tx.LockServerID, leaf, anchor, purpose, now)
+}
+
+// CheckClient is AuthorizeClient without the lock, for a caller that ends tx
+// before it acts. It writes nothing and waits for nobody. A removal that was
+// complete before the check is always seen.
+func CheckClient(ctx context.Context, tx *store.PKITx, leaf *x509.Certificate, anchor *Anchor, purpose Purpose, now func() time.Time) (store.Server, error) {
+	return authorizeClient(ctx, tx, tx.ServerByID, leaf, anchor, purpose, now)
+}
+
+func authorizeClient(ctx context.Context, tx *store.PKITx, server func(context.Context, int64) (store.Server, error), leaf *x509.Certificate, anchor *Anchor, purpose Purpose, now func() time.Time) (store.Server, error) {
 	id, err := verifyCurrent(ctx, tx, leaf, anchor, purpose, now)
 	if err != nil {
 		return store.Server{}, err
 	}
-	sv, err := tx.LockServerID(ctx, id)
+	sv, err := server(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return store.Server{}, ErrForbidden
 	}
 	if err != nil {
 		return store.Server{}, err
 	}
-	// READ COMMITTED rereads the current list after the row lock. A completed
+	// READ COMMITTED rereads the current list after the server. A completed
 	// removal or role change cannot be hidden by the first authentication read.
 	id, err = verifyCurrent(ctx, tx, leaf, anchor, purpose, now)
 	if err != nil || id != sv.ID || sv.JoinedAt == nil || sv.RemovedAt != nil {

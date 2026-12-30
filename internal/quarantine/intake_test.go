@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/pklnx/nuntius/internal/gatehttp"
 	"github.com/pklnx/nuntius/internal/join"
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/pki/pkitest"
@@ -54,10 +55,16 @@ func newIntake(t *testing.T) *intakeFixture {
 }
 
 func (f *intakeFixture) serve(peers []netip.Addr) (places chan struct{}, addr string) {
+	srv := f.intake.server(Uploads)
+	// No upload of a test ends because the machine is slow.
+	srv.ReadTime, srv.Time = 2*testwait.Limit(f.t), 2*testwait.Limit(f.t)
+	return srv.Places, f.run(srv, peers)
+}
+
+func (f *intakeFixture) run(srv *gatehttp.Server, peers []netip.Addr) (addr string) {
 	f.t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	must(f.t, err)
-	srv := f.intake.server(Uploads)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln, peers) }()
@@ -70,7 +77,7 @@ func (f *intakeFixture) serve(peers []netip.Addr) (places chan struct{}, addr st
 			f.t.Error("the intake did not stop")
 		}
 	})
-	return srv.Places, ln.Addr().String()
+	return ln.Addr().String()
 }
 
 // joined adds a server with the roles and lets it join.
@@ -335,16 +342,18 @@ func TestFifthUploadWaits(t *testing.T) {
 			}
 		}
 	}
-	writing := func() (n int) {
-		must(t, f.conn.QueryRow(context.Background(), "SELECT count(*) FROM refused_mails WHERE copy = 'writing'").Scan(&n))
+	// On a connection of its own: the uploads can hold all of the pool.
+	count := func(where string) (n int) {
+		must(t, f.conn.QueryRow(context.Background(), "SELECT count(*) FROM refused_mails WHERE "+where).Scan(&n))
 		return n
 	}
+	writing := func() int { return count("copy = 'writing'") }
 	wait("the four uploads did not begin", func() bool { return writing() == Uploads })
 	fifth := f.dial(f.addr, f.leaf)
 	_, err := io.WriteString(fifth, head+line+string(mail))
 	must(t, err)
-	if len(f.places) != Uploads || len(f.list()) != Uploads {
-		t.Errorf("%d places, %d mails", len(f.places), len(f.list()))
+	if places, mails := len(f.places), count("true"); places != Uploads || mails != Uploads {
+		t.Errorf("%d places, %d mails", places, mails)
 	}
 	must(t, fifth.SetReadDeadline(time.Now().Add(200*time.Millisecond)))
 	if _, err := fifth.Read(make([]byte, 1)); !isTimeout(err) {
@@ -360,7 +369,7 @@ func TestFifthUploadWaits(t *testing.T) {
 	}
 	// A sender that goes away leaves a row without a copy.
 	_ = slow[1].Close()
-	wait("no failed copy", func() bool { return f.states()[store.CopyFailed] == 1 })
+	wait("no failed copy", func() bool { return count("copy = 'failed'") == 1 })
 }
 
 func (f *fixture) states() map[string]int64 {
@@ -368,6 +377,90 @@ func (f *fixture) states() map[string]int64 {
 	s, err := f.st.RefusedMailStates(context.Background())
 	must(f.t, err)
 	return s
+}
+
+// The row of a new mail keeps a lock on that of its server until its commit is done,
+// on a slow disk for seconds. Another upload of the same server does not wait for it
+// (pklnx/nuntius#187).
+func TestUploadBesideAReservation(t *testing.T) {
+	f := newIntake(t)
+	tx, err := f.conn.Begin(context.Background())
+	must(t, err)
+	_, err = tx.Exec(context.Background(), "SELECT FROM servers WHERE id = $1 FOR KEY SHARE", f.server)
+	must(t, err)
+	f.want(f.leaf, upload(2), []byte("hi"), 200, "kept")
+	must(t, tx.Rollback(context.Background()))
+}
+
+// Whoever sends all of a mail first gets the answer, also when nobody wants the mail.
+func TestEarlyAnswersArrive(t *testing.T) {
+	f := newIntake(t)
+	mail := random(8 << 20) // more than the buffers of both sides
+	line := upload(len(mail))
+	f.want(f.sign(pki.PurposeEdge, f.server), line, mail, 403, "forbidden")
+	f.want(f.leaf, strings.Replace(line, "virus", "mood", 1), mail, 400, "invalid_request")
+	f.want(f.leaf, strings.Repeat(" ", maxLine)+line, mail, 400, "invalid_request")
+	body := append([]byte(line), mail...)
+	if status, b := f.send(f.leaf, strings.Replace(post(len(body)), "/mails", "/mail", 1), body); status != 404 || b != "not_found\n" {
+		t.Errorf("another path: %d %q", status, b)
+	}
+	f.keeper.Limits.Total = 1
+	f.want(f.leaf, line, mail, 200, "full")
+	closed, err := store.Open(context.Background(), f.url)
+	must(t, err)
+	closed.Close()
+	f.intake.Store = closed
+	f.want(f.leaf, line, mail, 503, "failed")
+	// A mail that ends early is never an empty 200.
+	c := f.dial(f.addr, f.leaf)
+	_, err = io.WriteString(c, post(len(line)+2)+line)
+	must(t, err)
+	must(t, c.(*net.TCPConn).CloseWrite())
+	if b, err := io.ReadAll(c); strings.Contains(string(b), " 200 ") {
+		t.Errorf("a mail without its end: %q (%v)", b, err)
+	}
+}
+
+func TestIntakeTimes(t *testing.T) {
+	f := newIntake(t)
+	if s := f.intake.server(Uploads); s.ReadTime != 30*time.Second || s.Time != 30*time.Second || LockWait >= s.Time || LockWait < 10*time.Second {
+		t.Errorf("an upload has %s to read and %s in all, and waits %s for a lock", s.ReadTime, s.Time, LockWait)
+	}
+	// What these times do: a sender that stands still loses its place.
+	srv := f.intake.server(1)
+	srv.ReadTime, srv.Time = time.Second, time.Second
+	addr := f.run(srv, loopback)
+	line := upload(2)
+	c := f.dial(addr, f.leaf)
+	_, err := io.WriteString(c, post(len(line)+2)+line+"h")
+	must(t, err)
+	if b, err := io.ReadAll(c); isTimeout(err) || strings.Contains(string(b), " 200 ") {
+		t.Errorf("a sender that stands still: %q (%v)", b, err)
+	}
+	next := f.dial(addr, f.leaf)
+	_, err = io.WriteString(next, post(len(line)+2)+line+"hi")
+	must(t, err)
+	if status, b := f.answer(next); status != 200 || b != "kept\n" {
+		t.Errorf("the next one: %d %q", status, b)
+	}
+}
+
+func TestIntakeNeedsTheCleaner(t *testing.T) {
+	f := newIntake(t)
+	f.keeper.Cleaner = nil
+	if _, err := f.intake.Start(context.Background(), loopback, loopback); err == nil || !strings.Contains(err.Error(), "clean-up") {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestKeepRefusesANegativeSize(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.keeper.Keep(context.Background(), Mail{ServerID: f.server, Reason: "virus", Size: -1}, strings.NewReader("")); !errors.Is(err, errSize) {
+		t.Errorf("%v", err)
+	}
+	if l := f.list(); len(l) != 0 {
+		t.Errorf("%d mails", len(l))
+	}
 }
 
 // While a mail comes in, nuntius holds one piece of it.
@@ -428,7 +521,7 @@ func TestDatabaseEndsDuringAnUpload(t *testing.T) {
 	if status, b := f.answer(c); status != 503 || b != "failed\n" {
 		t.Errorf("%d %q", status, b)
 	}
-	if !strings.Contains(f.log.String(), "a refused mail was not kept") {
+	if !strings.Contains(f.log.String(), "no copy of a refused mail was kept") {
 		t.Errorf("log: %s", f.log)
 	}
 	_, err = admin.Exec(context.Background(), `ALTER DATABASE "`+name+`" ALLOW_CONNECTIONS true`)

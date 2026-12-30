@@ -246,7 +246,7 @@ func startCleaner(ctx context.Context, dbURL string, interval time.Duration, log
 // connections of its own. If it fails later, it ends serve with cancel. stop ends
 // it, waits for the uploads and gives its error.
 func startIntake(ctx context.Context, cancel func(), dbURL string, kr *secrets.Keyring, cleaner *quarantine.Cleaner, bind, peers []netip.Addr, log *slog.Logger) (stop func() error, err error) {
-	st, err := store.Open(ctx, dbURL, store.WithMaxConnections(quarantine.Uploads), store.WithLockTimeout(5*time.Second), store.WithAuditActor("quarantine"))
+	st, err := store.Open(ctx, dbURL, store.WithMaxConnections(quarantine.Uploads), store.WithLockTimeout(quarantine.LockWait), store.WithAuditActor("quarantine"))
 	if err != nil {
 		return nil, err
 	}

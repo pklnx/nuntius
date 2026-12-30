@@ -26,6 +26,10 @@ const (
 	// ends a connection only after a wait for a place and this time
 	// (quarantineLifetime in internal/gate).
 	uploadTime = 30 * time.Second
+	// LockWait is how long an upload waits for a lock: for that of an agent on the
+	// row of its server, or for another upload that takes its place. It leaves some
+	// of uploadTime, so the sender still gets an answer.
+	LockWait = 20 * time.Second
 	// maxLine is the longest line with the data about a mail. The filter sends the
 	// first recipients only, and their number.
 	maxLine = 64 << 10
@@ -58,6 +62,9 @@ type Intake struct {
 // Start takes mails on every address of bind from the gate at peers until ctx
 // ends (gatehttp.Start).
 func (i *Intake) Start(ctx context.Context, bind, peers []netip.Addr) (<-chan error, error) {
+	if i.Keeper.Cleaner == nil {
+		return nil, errors.New("the intake needs the clean-up: without it broken uploads take the room of others")
+	}
 	// The gate uses one address, and the listener at the other one holds a place
 	// while it waits.
 	return gatehttp.Start(ctx, bind, peers, map[uint16]*gatehttp.Server{intakePort: i.server(Uploads + len(bind) - 1)})
@@ -70,7 +77,13 @@ func (i *Intake) server(places int) *gatehttp.Server {
 	}
 }
 
-func answer(w http.ResponseWriter, status int, word string) {
+// answer reads the rest of the request before it answers. If the connection closed
+// with bytes that nobody has read, whoever still sends would get a reset and not see
+// the answer.
+func answer(w http.ResponseWriter, r *http.Request, status int, word string) {
+	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+		status, word = http.StatusServiceUnavailable, "failed" // the mail did not come to its end
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -81,12 +94,12 @@ func answer(w http.ResponseWriter, status int, word string) {
 func (i *Intake) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !gatehttp.Plain(r):
-		answer(w, http.StatusBadRequest, "invalid_request")
+		answer(w, r, http.StatusBadRequest, "invalid_request")
 	case r.URL.Path != intakePath || r.URL.RawQuery != "":
-		answer(w, http.StatusNotFound, "not_found")
+		answer(w, r, http.StatusNotFound, "not_found")
 	case r.Method != http.MethodPost:
 		w.Header().Set("Allow", http.MethodPost)
-		answer(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		answer(w, r, http.StatusMethodNotAllowed, "method_not_allowed")
 	default:
 		i.take(w, r)
 	}
@@ -95,17 +108,17 @@ func (i *Intake) handle(w http.ResponseWriter, r *http.Request) {
 func (i *Intake) take(w http.ResponseWriter, r *http.Request) {
 	server, err := i.authorize(r)
 	if errors.Is(err, pki.ErrForbidden) {
-		answer(w, http.StatusForbidden, "forbidden")
+		answer(w, r, http.StatusForbidden, "forbidden")
 		return
 	}
 	if err != nil {
-		i.failed(w, err)
+		i.failed(w, r, err)
 		return
 	}
 	body := bufio.NewReaderSize(r.Body, maxLine)
 	m, ok := i.data(r.ContentLength, body)
 	if !ok {
-		answer(w, http.StatusBadRequest, "invalid_request")
+		answer(w, r, http.StatusBadRequest, "invalid_request")
 		return
 	}
 	m.ServerID = server
@@ -114,15 +127,12 @@ func (i *Intake) take(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrRefusedMailsFull):
 		state = store.CopyFull
 	case err != nil:
-		i.failed(w, err)
+		i.failed(w, r, err)
 		return
 	case state == store.CopyFull:
 		i.warn("there is no room for more copies of refused mail: only the data about new ones are kept; see `nuntius quarantine list`")
 	}
-	// Whoever still sends would not see the answer.
-	if _, err := io.Copy(io.Discard, body); err == nil {
-		answer(w, http.StatusOK, state)
-	}
+	answer(w, r, http.StatusOK, state)
 }
 
 // data reads the line and checks it against the length of the body.
@@ -149,7 +159,7 @@ func (i *Intake) data(length int64, body *bufio.Reader) (Mail, bool) {
 
 func (i *Intake) authorize(r *http.Request) (server int64, err error) {
 	err = i.Store.AgentTransaction(r.Context(), func(ctx context.Context, tx *store.AgentTx) error {
-		sv, err := pki.AuthorizeClient(ctx, tx.PKI, gatehttp.Peer(r), i.Keys.Anchor(pki.AnchorService), pki.PurposeFilter, i.Keeper.Now)
+		sv, err := pki.CheckClient(ctx, tx.PKI, gatehttp.Peer(r), i.Keys.Anchor(pki.AnchorService), pki.PurposeFilter, i.Keeper.Now)
 		if err == nil && !slices.Contains(sv.Roles, pki.RoleFilter) {
 			err = pki.ErrForbidden
 		}
@@ -159,9 +169,9 @@ func (i *Intake) authorize(r *http.Request) (server int64, err error) {
 	return server, err
 }
 
-func (i *Intake) failed(w http.ResponseWriter, err error) {
-	i.warn("a refused mail was not kept; it was refused as before", "err", err)
-	answer(w, http.StatusServiceUnavailable, "failed")
+func (i *Intake) failed(w http.ResponseWriter, r *http.Request, err error) {
+	i.warn("no copy of a refused mail was kept; it was refused as before", "err", err)
+	answer(w, r, http.StatusServiceUnavailable, "failed")
 }
 
 // warn logs msg at most once a minute.

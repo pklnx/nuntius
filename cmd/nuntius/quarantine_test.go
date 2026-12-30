@@ -455,3 +455,31 @@ func TestServeCleansUpWithoutTheKey(t *testing.T) {
 		t.Error("the unfinished copy is not marked as failed")
 	}
 }
+
+// The intake that serve starts wakes the clean-up. It refuses to start without one;
+// here it gets as far as the address, which is not private.
+func TestServeGivesTheIntakeTheCleaner(t *testing.T) {
+	newQuarantineCLI(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	url := os.Getenv(config.EnvDatabaseURL)
+	log := slog.New(slog.DiscardHandler)
+	cleaner, stop, err := startCleaner(ctx, url, time.Hour, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	st, err := store.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	res, err := secrets.Bootstrap(ctx, st, secrets.Config{KEKFile: os.Getenv(config.EnvKEKFile)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	here := []netip.Addr{netip.MustParseAddr("127.0.0.1")}
+	if _, err := startIntake(ctx, cancel, url, res.Keyring, cleaner, here, here, log); err == nil || !strings.Contains(err.Error(), "private IP") {
+		t.Errorf("%v", err)
+	}
+}
