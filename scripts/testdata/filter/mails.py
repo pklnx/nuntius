@@ -167,6 +167,15 @@ def links(size):
 # The sizes of ask.py's series: the largest mail, and just below the limits of the
 # filter gate's places (internal/gate/large.go).
 SERIES = (99 * MIB, int(7.9 * MIB), int(0.9 * MIB))
+# Just below the largest mail of which the quarantine takes a copy, 25 MiB.
+COPY = int(24.9 * MIB)
+
+
+def refused(size, fill=b"x", data=EICAR):
+    """A mail of that size, by default with the test virus."""
+    mail = mixed(HELLO, part("eicar.com", data), part("large.txt", b"", kind=b"text/plain", encoding=b"7bit", body=b"@"))
+    lines = (size - len(mail)) // 78
+    return mail.replace(b"\r\n\r\n@", b"\r\n\r\n" + (fill * 76 + b"\r\n") * lines)
 
 
 def costly(number):
