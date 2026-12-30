@@ -14,7 +14,8 @@
 #
 # Shown for each resolver:
 #   - who may not ask gets REFUSED, for the health zone too. On the edge that is
-#     everybody but Postfix, on the filter everybody but rspamd and freshclam. Up to here the resolver has
+#     everybody but Postfix, on the filter everybody but rspamd, and freshclam on its
+#     own network. Up to here the resolver has
 #     sent nothing but these answers, unbound-control dump_infra is empty and
 #     total.num.queries is 0; after a question all three show it. So the same
 #     two signs in test 26 (scripts/compose-egress-test.sh) mean something;
@@ -56,7 +57,7 @@ cleanup() {
 			docker logs "$p-$c" 2>&1 | tail -n 25
 		done
 	fi
-	for c in recorder resolver holder authority asker-10 asker-11 asker-12; do docker rm -f -v "$p-$c" >/dev/null 2>&1; done
+	for c in recorder resolver holder authority asker-10 asker-11 asker-12 asker-2-12 asker-2-13; do docker rm -f -v "$p-$c" >/dev/null 2>&1; done
 	for c in "${networks[@]}"; do docker network rm "$c" >/dev/null || rc=1; done
 	rm -r "$tmp" || rc=1
 	exit "$rc"
@@ -111,7 +112,8 @@ may_ask() {
 }
 # answers <want> <asker> <name> [-6]
 answers() {
-	local want=$1 from=$2 out
+	local want=$1 from=$2 out address=$address
+	[[ $from != 2-* ]] || address=$second
 	shift 2
 	out=$(docker exec "$p-asker-$from" /probe/acme-probe -mode ask -resolver "$address" -name "$@") || fail "$run: no answer for $*"
 	[ "$out" = "$want" ] || fail "$run: .$from gets for $* '$out', want '$want'"
@@ -130,16 +132,25 @@ docker run -d --name "$p-authority" "${locked[@]}" --network "$p-zones" --ip $au
 	"$image" unbound -d -p -c /z/authority.conf >/dev/null
 wait_log authority 'start of service'
 
-# role <service> <private network>: its network and the askers at .10, .11 and .12.
+# role <service> <private network> [second network]: its networks, the askers at .10, .11
+# and .12 of the first, and on the second .12 and .13 as the askers 2-12 and 2-13.
 role() {
 	local i
-	service=$1
+	service=$1 second=
 	address=$(jq -er --arg s "$1" --arg n "$2" '.services[$s].networks[$n].ipv4_address' <<<"$config")
 	private=$p-$2
 	network "$2" --subnet "${address%.*}.0/24"
 	for i in 10 11 12; do
 		docker rm -f -v "$p-asker-$i" >/dev/null 2>&1 || :
 		docker run -d --name "$p-asker-$i" "${locked[@]}" --read-only --network "$private" --ip "${address%.*}.$i" \
+			-v "$tmp/bin:/probe:ro" --entrypoint sleep "$image" infinity >/dev/null
+	done
+	[ -n "${3:-}" ] || return 0
+	second=$(jq -er --arg s "$1" --arg n "$3" '.services[$s].networks[$n].ipv4_address' <<<"$config")
+	private2=$p-$3
+	network "$3" --subnet "${second%.*}.0/24"
+	for i in 12 13; do
+		docker run -d --name "$p-asker-2-$i" "${locked[@]}" --read-only --network "$private2" --ip "${second%.*}.$i" \
 			-v "$tmp/bin:/probe:ro" --entrypoint sleep "$image" infinity >/dev/null
 	done
 }
@@ -162,9 +173,10 @@ prepare() {
 }
 # start: the resolver, recorded from before its start.
 start() {
-	local user command
+	local user command on=(--network "name=$private,ip=$address")
+	[ -z "$second" ] || on+=(--network "name=$private2,ip=$second")
 	docker rm -f -v "$p-resolver" "$p-holder" >/dev/null 2>&1 || :
-	docker run -d --name "$p-holder" "${locked[@]}" --read-only --network "name=$private,ip=$address" --network "name=$p-zones,ip=203.0.113.54" \
+	docker run -d --name "$p-holder" "${locked[@]}" --read-only "${on[@]}" --network "name=$p-zones,ip=203.0.113.54" \
 		--entrypoint sleep "$image" infinity >/dev/null
 	record_start
 	user=$(jq -er --arg s "$service" '.services[$s].user' <<<"$config")
@@ -249,13 +261,13 @@ wait_log recorder 'OUT udp 10.1.2.3 53'
 record_stop
 echo "PASS counter-proof: $run: the forged address comes, Dovecot gets answers, the name server at a private address is asked"
 
-role filter-unbound filter-private
+role filter-unbound filter-private filter-freshclam
 prepare 'as shipped'
 start
-may_ask "${address%.*}.10/32 allow" "${address%.*}.12/32 allow"
-refused 11
+may_ask "${address%.*}.10/32 allow" "${second%.*}.12/32 allow"
+refused 11 12 2-13
 resolves
-answers 'NOERROR 203.0.113.10' 12 "$good"
+answers 'NOERROR 203.0.113.10' 2-12 "$good"
 answers SERVFAIL 10 "forged.$issuer"
 filtered
 inside

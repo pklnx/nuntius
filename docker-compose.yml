@@ -34,7 +34,8 @@
 #   and is read-only (pklnx/nuntius#49).
 #
 # Networks: one internal network per role (<role>-private), plus
-# filter-olefy, an internal network for rspamd and olefy only, and the three
+# filter-olefy, an internal network for rspamd and olefy only,
+# filter-freshclam, one for freshclam and its resolver only, and the three
 # networks with a way out: edge-public, where three services publish the only
 # ports (Postfix 25, 465 and 587, edge Dovecot 993 and 995, the ACME
 # responder 443) and edge-unbound asks name servers; control-egress, where
@@ -738,7 +739,8 @@ services:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.4.10
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:4::10
 
-  # ---- filter (networks 5: filter-private, 7: filter-olefy, 10: filter-egress) ----
+  # ---- filter (networks 5: filter-private, 7: filter-olefy, 10: filter-egress,
+  # 11: filter-freshclam) ----
 
   filter-rspamd:
     <<: *service
@@ -851,11 +853,12 @@ services:
       # runs and can write. A check that failed does not count here, its reason is in
       # the log.
       test: ["CMD-SHELL", "test \"$$(stat -c %Y /var/lib/clamav/.next-check)\" -gt \"$$(date +%s)\""]
-    dns: ["${NUNTIUS_SUBNET4:-172.29}.5.53"]
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.11.53"]
     networks:
-      filter-private:
-        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.12
-        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:5::12
+      # Only the resolver is here too: freshclam needs nothing else inside.
+      filter-freshclam:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.11.12
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:11::12
       # The way to ClamAV's server.
       filter-egress:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.10.12
@@ -909,7 +912,10 @@ services:
       filter-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.53
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:5::53
-      # The way to the name servers; it answers on filter-private only.
+      filter-freshclam:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.11.53
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:11::53
+      # The way to the name servers; it does not answer here.
       filter-egress:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.10.53
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:10::53
@@ -1169,6 +1175,15 @@ networks:
       config:
         - subnet: ${NUNTIUS_SUBNET4:-172.29}.7.0/24
         - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:7::/64
+  # freshclam needs only DNS and the way out (#165).
+  filter-freshclam:
+    internal: true
+    enable_ipv6: true
+    driver_opts: *isolated
+    ipam:
+      config:
+        - subnet: ${NUNTIUS_SUBNET4:-172.29}.11.0/24
+        - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:11::/64
   mesh:
     internal: true
     enable_ipv6: true
@@ -1265,10 +1280,11 @@ configs:
       server:
         # IPv4 only, as in edge-unbound.
         interface: ${NUNTIUS_SUBNET4:-172.29}.5.53
+        interface: ${NUNTIUS_SUBNET4:-172.29}.11.53
         # rspamd, whose configuration has it ask no third party
         # (deploy/filter/rspamd/rspamd.conf), and freshclam.
         access-control: ${NUNTIUS_SUBNET4:-172.29}.5.10/32 allow
-        access-control: ${NUNTIUS_SUBNET4:-172.29}.5.12/32 allow
+        access-control: ${NUNTIUS_SUBNET4:-172.29}.11.12/32 allow
 
   # Postfix reads no environment and has no include, so main.cf is here
   # whole. It replaces the image's, whose inet_interfaces is loopback-only

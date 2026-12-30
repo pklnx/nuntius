@@ -246,7 +246,7 @@ https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#update-f
 explains:
   - look at COMPOSE_PROFILES in .env: one server must have the role filter.
     Every mail goes through it now, and without one all mail waits;
-  - with the role filter, check that network 10 and the bridge name
+  - with the role filter, check that networks 10 and 11 and the bridge name
     nuntius-filter are free on this host. If not, stop: "up" could cut off
     another network of the host;
   - find your own changes in the firewall file of the edge, before you

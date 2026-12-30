@@ -458,6 +458,11 @@ part_fetch() {
 	(while [ ! -e "$tmp/enough" ]; do ask postfix text=250 small=250 docx=250; done) >"$tmp/stream" 2>&1 &
 	pid=$!
 	due
+# inside: whether clamd, rspamd and olefy answer in freshclam's container
+inside() {
+	docker exec "$fresh" bash -c 'for a; do timeout 3 bash -c "</dev/tcp/$a" 2>/dev/null && echo yes || echo no; done' _ \
+		"$NUNTIUS_SUBNET4.5.11/3310" "$NUNTIUS_SUBNET4.5.10/11332" "$NUNTIUS_SUBNET4.7.11/10050" | xargs
+}
 	says "$clamd" "$kept" 2
 	check "clamd has the version of daily.cvd that the server has" "$(daily "$clamd")" "$(head -c 60 "$tmp/mirror/daily.cvd" | cut -d: -f3)"
 	ask postfix eicar=554
@@ -497,6 +502,15 @@ part_fetch() {
 		docker kill -s KILL "$fresh" >/dev/null
 		volume 'touch -d "-1 minute" ~/.next-check'
 		c=$(said "$fresh" "WARN this check failed")
+	echo "---- what freshclam reaches inside"
+	check "from freshclam's container clamd, rspamd and olefy do not answer" "$(inside)" "no no no"
+	docker network connect "${p}_filter-private" "$fresh"
+	docker network connect "${p}_filter-olefy" "$fresh"
+	check "counter-proof: on their networks they do" "$(inside)" "yes yes yes"
+	docker network disconnect "${p}_filter-private" "$fresh"
+	docker network disconnect "${p}_filter-olefy" "$fresh"
+	check "and no more" "$(inside)" "no no no"
+
 		docker start "$fresh" >/dev/null
 		says "$fresh" "WARN this check failed" $((c + 1))
 	done

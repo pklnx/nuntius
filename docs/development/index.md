@@ -924,7 +924,7 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
 | control | `nuntius`, `postgres`, `valkey`, `control-unbound` | `control-private`; `nuntius` and `control-unbound` also on `control-egress`, which has a way out and is not internal |
 | edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-acme` | `edge-private`; `edge-postfix`, `edge-dovecot` and `edge-unbound` also on `edge-public`, which has a way out; `edge-acme` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
 | store | `store-dovecot` | `store-private` |
-| filter | `filter-rspamd`, `filter-clamd`, `filter-freshclam`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy; `filter-unbound` and `filter-freshclam` also on `filter-egress`, which has a way out and is not internal |
+| filter | `filter-rspamd`, `filter-clamd`, `filter-freshclam`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy; `filter-freshclam` holds only freshclam and `filter-unbound`; `filter-unbound` and `filter-freshclam` also on `filter-egress`, which has a way out and is not internal |
 | groupware | `groupware-sogo`, `groupware-memcached` | `groupware-private` |
 | control, edge, store | `control-gate`, `edge-gate`, `store-gate` | the role's private network and `mesh` |
 | control, edge, store | `agent`, one for all roles of the server | `control-private`, `edge-private` and `store-private`, whatever the profiles are |

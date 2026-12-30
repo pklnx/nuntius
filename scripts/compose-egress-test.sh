@@ -121,10 +121,13 @@ signal.pause()' "$EDGE_IPV4" "$EDGE_IPV6" >"$listener/port" &
 	# The same for every service on edge-public and filter-egress, also one that
 	# comes later.
 	for n in edge-public:edge filter-egress:filter; do
-		want=$(jq -r --arg r "${n#*:}" '.services[$r + "-unbound"].networks[$r + "-private"].ipv4_address' <<<"$config")
 		line=$(jq -r --arg n "${n%:*}" '.services | to_entries[] | select(.value.networks | objects | has($n)) | .key' <<<"$config")
 		[ -n "$line" ] || fail "test 26: nobody is on ${n%:*}"
 		for s in $line; do
+			# The role's resolver, which freshclam reaches on their own network.
+			net=${n#*:}-private
+			[ "$s" != filter-freshclam ] || net=$s
+			want=$(jq -r --arg s "${n#*:}-unbound" --arg n "$net" '.services[$s].networks[$n].ipv4_address' <<<"$config")
 			got=$(docker inspect "$(container "$s")" | jq -r '.[0].HostConfig.Dns // [] | join(" ")')
 			[ "$got" = "$want" ] && pass "test 26: $s asks no resolver of the host" || fail "test 26: the resolver of $s is [$got], want $want"
 		done

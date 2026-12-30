@@ -1726,7 +1726,9 @@ server, no fuzzy storage and no block list.
 
 `filter-freshclam` fetches the signatures and `filter-clamd` loads them (pklnx/nuntius#165).
 clamd reads every mail and has no way out; freshclam has one and never sees a mail. Between
-them is only the volume `clamav-signatures`, which clamd's container cannot write.
+them is only the volume `clamav-signatures`, which clamd's container cannot write. freshclam
+needs only DNS and the way out, so it shares its internal network `filter-freshclam`
+(network 11) with `filter-unbound` alone and reaches no port of clamd, rspamd, olefy or the gate.
 
 - **12 checks a day, never more.** `deploy/filter/clamav/nuntius-freshclam` runs freshclam once
   for each check. The time of the next one stands in the volume and is set *before* the server
@@ -1891,11 +1893,11 @@ takes a place without a mail:
   ```sh
   docker version --format '{{.Server.Version}}'    # 28.0.0 or later
   docker network inspect -f '{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}} {{index .Options "com.docker.network.bridge.gateway_mode_ipv6"}}' nuntius_filter-private    # isolated isolated
-  ip -o addr show | grep -E ' (172\.29\.[1245678]\.|fd7c:3b9e:5a21:[1245678]::)'    # nothing
+  ip -o addr show | grep -E ' (172\.29\.([1245678]|11)\.|fd7c:3b9e:5a21:([1245678]|11)::)'    # nothing
   ```
 
-  The last line matches only the internal subnets: networks 1, 2, 4, 5, 6
-  7 and 8 of `docker-compose.yml` (`<prefix>.<n>.0/24`,
+  The last line matches only the internal subnets: networks 1, 2, 4, 5, 6,
+  7, 8 and 11 of `docker-compose.yml` (`<prefix>.<n>.0/24`,
   `<prefix>:<n>::/64`). **edge-public (network 3, `172.29.3.0/24`,
   `fd7c:3b9e:5a21:3::/64`), control-egress (network 9) and filter-egress
   (network 10) are the exceptions:** they are not internal and keep the gateway

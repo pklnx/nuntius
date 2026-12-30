@@ -213,7 +213,7 @@ your provider before you move your mail here.
 ### Check the networks first
 
 Before the first start of a new installation, and before the update of a server **with the role
-filter** from 0.2.0, which brings network 10. An update without the role filter needs no
+filter** from 0.2.0, which brings networks 10 and 11. An update without the role filter needs no
 check.
 
 Docker says nothing if one of these networks is already in use on this server, for example
@@ -221,7 +221,7 @@ by a VPN. It takes the addresses over, and the server can lose that network, **p
 your own access to it**. In the folder with your `.env`:
 
 ```sh
-new="1 2 3 4 5 6 7 8 9 10"     # for the update from 0.2.0: new="10"
+new="1 2 3 4 5 6 7 8 9 10 11"     # for the update from 0.2.0: new="10 11"
 net4=$(sed -n 's/^NUNTIUS_SUBNET4=//p' .env); net6=$(sed -n 's/^NUNTIUS_SUBNET6=//p' .env)
 ip route show default; ip -6 route show default
 for n in $new; do
@@ -361,7 +361,7 @@ and a second control.
 1. **Which server gets the role filter?** If you have one server, it is this one. The role needs
    about 5 GiB of memory; a server with all roles has 12 GiB. On that server
    `COMPOSE_PROFILES` in `.env` must name `filter`, as in the `.env.example` of 0.2.0; if not, add
-   it. Then [check network 10 and the name of its bridge](#check-the-networks-first) there.
+   it. Then [check networks 10 and 11 and the name of the new bridge](#check-the-networks-first) there.
 2. **Before you unpack the new release**, look for your own changes in the old copy:
 
    ```sh
