@@ -146,11 +146,12 @@ grep -q '^  install -m 600 \.env\.example \.env ' "$b/README.txt" && grep -q '^ 
 # An update that renames a network needs it.
 grep -q '^  docker compose down ' "$b/README.txt" && pass || fail "README" "no docker compose down before the update's up"
 # Before the update's up stand, in this order: the check of the new network, the
-# look for own changes, the new files, the pull, and both firewall files.
+# look for own changes, the new files, the pull, both firewall files, and the role filter
+# with its address: without that all mail waits.
 upgrade=$(sed -n '/^Upgrade: /,$p' "$b/README.txt" | tr '\n' ' ')
 case $upgrade in
-*"network 10"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"docker compose up -d --no-build"*) pass ;;
-*) fail "README" "the upgrade does not name the network and both firewall files in order: $upgrade" ;;
+*"network 10"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"server roles mail-one --add filter"*"server configure mail-one --filter-gate-ipv4"*"docker compose up -d --no-build"*) pass ;;
+*) fail "README" "the upgrade does not name the network, both firewall files and the role filter in order: $upgrade" ;;
 esac
 grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/mail.md#update-from-020$' "$b/README.txt" && pass || fail "README" "no link to the update of the firewall files"
 grep -q 'for trying out' "$b/README.txt" && fail "README" "99.0.0 is not 0.x" || pass
@@ -316,6 +317,16 @@ case $out in
 *"This is the first release"*) pass ;;
 *) fail "notes 1.0.0" "no first-release line" ;;
 esac
+
+# Only the update from 0.2.x needs the filter first.
+for v in "1.0.0 0.2.1 yes" "0.2.1 0.2.0 no" "1.0.1 1.0.0 no"; do
+	set -- $v
+	case $(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" "$1" "$2" "$digests" "$lic") in
+	*"without one all mail waits"*) got=yes ;;
+	*) got=no ;;
+	esac
+	if [ "$got" = "$3" ]; then pass; else fail "notes $1 from $2" "the filter's paragraph: $got, want $3"; fi
+done
 
 # The 0.2.x text is only for 0.2.x: a patch release has it, any other 0.x
 # version is refused before anything is printed.

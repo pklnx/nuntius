@@ -225,8 +225,8 @@ First start:
   docker compose up -d --no-build
 Then enrol the server, here with the name mail-one and all roles; until then
 its agent waits and no mail is accepted:
-  (umask 077; ./nuntius server add mail-one --roles control,edge,store > token)
-  ./nuntius server configure mail-one --store-gate-ipv4 172.29.8.40 --edge-gate-ipv4 172.29.2.20
+  (umask 077; ./nuntius server add mail-one --roles control,edge,store,filter > token)
+  ./nuntius server configure mail-one --store-gate-ipv4 172.29.8.40 --edge-gate-ipv4 172.29.2.20 --filter-gate-ipv4 172.29.8.50
   docker compose exec -T agent nuntius agent token < token && rm token
   ./nuntius server list           # STORE becomes active within some minutes
 https://github.com/pklnx/nuntius/blob/v$version/docs/operations/agent.md
@@ -241,9 +241,11 @@ Move both files away from this server, each to another place.
 Then get the certificate. Without one no mail program can log in:
 https://github.com/pklnx/nuntius/blob/v$version/docs/operations/tls.md
 
-Upgrade: back up first. From 0.2.0 also do these two, which
+Upgrade: back up first. From 0.2.0 also do these, which
 https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#update-from-020
 explains:
+  - look at COMPOSE_PROFILES in .env: one server must have the role filter.
+    Every mail goes through it now, and without one all mail waits;
   - with the role filter, check that network 10 and the bridge name
     nuntius-filter are free on this host. If not, stop: "up" could cut off
     another network of the host;
@@ -258,8 +260,15 @@ so that it replaces these files and keeps .env and the volumes:
   # with the role filter, deploy/filter/egress.nft.
   docker compose down             # only from a version before 0.2.0: "up"
                                   # alone would fail and leave mail down
-  ./nuntius migrate
+  ./nuntius migrate               # this also starts the new control
+  # From 0.2.0, before "up": give this server the role filter. Without the second
+  # command all mail waits for good.
+  ./nuntius server roles mail-one --add filter
+  ./nuntius server configure mail-one --filter-gate-ipv4 172.29.8.50
   docker compose up -d --no-build
+  # From 0.2.0: mail waits at the other servers for some minutes, until this
+  # prints a line:
+  docker compose logs filter-gate | grep 'mail may pass'
 
 Tags: X.Y.Z never changes. The bundle pins every image by digest.
 EOF

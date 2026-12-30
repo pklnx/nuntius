@@ -1079,14 +1079,15 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   (a failed, cancelled, skipped or missing result turns them red). The call
   is skipped, and so the check red, when a `docker-build` row failed.
 - **`compose-tests-<arch> / <job>`** (`.github/workflows/compose.yml`,
-  called once per architecture): six jobs side by side, so the wall time is
+  called once per architecture): seven jobs side by side, so the wall time is
   that of the longest one.
   - `reload`: the Dovecot reload measurement (about 17 minutes).
   - `edge`: the Postfix checks with its login ports, the edge Dovecot matrix, workload and
     soak, and the edge service's throughput and workload (about 17 minutes).
-  - `template`: the password interoperability, the agent and ACME tests, then
-    the Compose template and everything that needs it running, the release
-    bundle and the protection fixtures (about 16 minutes).
+  - `native`: the password interoperability, the agent and ACME tests, the resolvers, the
+    firewall files and the protection fixtures (about 12 minutes).
+  - `template`: the Compose template and everything that needs it running, then the
+    release bundle, the filter and a store server (about 20 minutes).
   - `two-stores`: one edge and two mail stores (test 29, about 7 minutes).
   - `tls`: public TLS on the whole template against Pebble (about 5 minutes).
   - `filter`: the filter's rule with the real programs behind Postfix, and the same through
@@ -1098,7 +1099,7 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   job can still end as `success`.
 
   Each job downloads the artifacts of the images it needs for its native
-  architecture and `docker load`s them: no second build. `template`,
+  architecture and `docker load`s them: no second build. `native`, `template`,
   `two-stores`, `tls` and `filter` also pull the upstream images by digest
   (`scripts/ci-pull-images.sh`). For each
   image, `-verify-built`
@@ -1163,7 +1164,7 @@ network.
 test) are byte-identical copies of pklnx/archivum's; `scripts/ci-pull-images.sh`
 is derived from pklnx/archivum's and differs from it in one comment only (the
 name of the image variable). Change them there first. `ci-pull-images.sh` is
-used by the jobs `template`, `two-stores`, `tls` and `filter` of `compose.yml`.
+used by the jobs `native`, `template`, `two-stores`, `tls` and `filter` of `compose.yml`.
 
 `scripts/next-version.sh` is byte-identical with pklnx/archivum's at
 `a5f19db` (sha256 `e030c0ac6503f5fd60e55d611e273eff8452a5fadbf71e3030a870cdea3e02fe`,
@@ -1193,8 +1194,10 @@ writes each row's SBOM and source list and the release's `sources.json`
 and `SOURCES.md`. The `template` job of `compose.yml` starts the bundle with the verified
 images in its own project and enrols it like an operator (test 15b,
 `scripts/agent-enrol-test.sh`). `scripts/filter-way-test.sh` (test 30, pklnx/nuntius#160)
-then gives it the role filter, sends mails over `edge-gate` and `filter-gate`, stops rspamd
-and takes the role away again. Next to it, `scripts/store-only-test.sh` (test 28,
+then sends mail to its ports 25, 465 and 587: good mail arrives and the test virus is refused.
+It stops each of the five parts of the way to the filter, starts them in the wrong order, and
+takes the role filter away and gives it back. Each time no port takes a mail, and what waited
+at its sender arrives once afterwards. Next to it, `scripts/store-only-test.sh` (test 28,
 pklnx/nuntius#45) starts a server with the role store alone as a second Compose project
 in the first one's mesh (`scripts/testdata/store-only`), delivers and logs in through the
 first server's edge, stops and starts control, and lets the first server rejoin with the
@@ -1203,7 +1206,7 @@ of these commands must stand there word for word.
 
 **One edge and two stores** (test 29, pklnx/nuntius#7): `scripts/two-stores-test.sh` starts
 and enrols the same two servers from nothing in a job of its own, without the profiles
-`acme`, `filter` and `groupware`. It proves where new mailboxes and their mail go, that a
+`acme` and `groupware`. It proves where new mailboxes and their mail go, that a
 store takes mail only for its own mailboxes, that the text of a mail is in no file of either
 store, that a store gate refuses the other server's real certificates, and, from every
 network of both servers, that only the planned listeners (`scripts/compose-listeners.sh`)
@@ -1244,6 +1247,15 @@ The test leaves out:
 - how long a store that hangs delays the mail for the others;
 - a wall between the stores by encryption: both hold the same `mail_crypt` key by design, so
   the check shows only that the text is not stored in the clear.
+
+**The update from 0.2.0 and the way back** (pklnx/nuntius#160): `scripts/update-test.sh` starts
+the released 0.2.0 with stored mail and runs the commands of
+[Update from 0.2.0](../operations/mail.md#update-from-020) and then those of
+[Back to 0.2.0](../operations/agent.md#back-to-020), which must stand there word for word. All the
+time another server brings a mail every 2 s and keeps what is not taken; at the end each has
+arrived once. It is a workflow of its own, "Update test" (`.github/workflows/update.yml`),
+started by hand with the number of a green CI run of the same commit, because 0.2.0 does not
+change. Run it before a release and after a change of these steps.
 
 **Public TLS on the whole template** (pklnx/nuntius#103): `scripts/tls-acceptance-test.sh`
 starts and enrols a server in a job of its own and gets its first certificate and a renewal

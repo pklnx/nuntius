@@ -17,7 +17,8 @@ then some senders may try STARTTLS, get `454` and come later.
 | A name that does not exist, or a disabled mailbox | `550`: refused for good |
 | An address of another server | `554`: refused for good, no relay |
 | A recipient without a domain, or with a name or comment around the address | `501`: refused for good. `postmaster`: see below |
-| Anything, while this server is not enrolled or a part of it is away | `451`: put off; the other server tries again |
+| Anything, while this server is not enrolled or a part of it is away, also [the filter](#the-filter) | `451`: put off; the other server tries again |
+| A mail with a virus | `554`: refused for good, nobody gets it |
 | A mail larger than 100 MiB (about 73 MB of attachments) | `552`: refused for good |
 | Anything, while less than 8 GiB of the disk is free | `452`: put off |
 
@@ -59,6 +60,65 @@ is the size in bytes. With 0.3.0 the 30 days become 7.
 
 If one store hangs (it accepts connections and does not answer), mail for the other
 stores can be late too. If its server is just off, they hardly notice.
+
+## The filter
+
+Every mail that comes in goes through the filter before a mailbox gets it: from other servers
+(port 25), and from your own users (465 and 587), also from one colleague to the next. ClamAV
+looks for viruses, and olefy opens Office files. So **one server must have the role filter, and
+while it is away, no mail arrives and nobody can send**. There is no setting that lets mail
+pass unchecked. Mail that you had accepted before is still delivered, and people can still read
+their mail.
+
+| What the filter finds | What happens |
+|---|---|
+| Nothing | The mail arrives |
+| A virus | The mail is refused: `554 5.7.1 this mail contains a virus`. The server or mail program of the sender shows that |
+| It cannot check the mail now | The mail waits at the sender: `451`, for example `451 4.7.1 this mail could not be checked, try again later` |
+| It cannot look into all of the mail | The mail arrives, with a line in its header (below) |
+
+**`X-Nuntius-Scan: incomplete (…)`** in the header of a mail means: a part of it was not
+checked. In the brackets is the reason: `encrypted file`, `damaged file`, `above a limit`,
+`time limit`, `Office file with an error` or `too many parts`. An encrypted archive or a
+document with a password is the usual case. Mail programs show this line only in the view of all headers
+or of the source.
+
+- **A mail without this line is not proven to be safe.** ClamAV finds only what it knows. In
+  archives inside archives and in very large files it does not always look to the end. Macros
+  in Office files are no reason to refuse a mail.
+- **The virus signatures are those of the release.** Nuntius does not fetch newer ones yet.
+- It does not look for spam yet.
+- A large mail with many files can take up to three minutes until the sender gets the answer.
+- **The filter reads every mail in plain text**, in memory and for the time of the check. The
+  log of `filter-rspamd` has the message ID, sender, recipients and login name of each mail,
+  and the name of a virus. It does not have the text or the subject.
+
+### When mail waits for the filter
+
+Senders see `451`, and mail programs on 465 and 587 an error (`454`) when they log in. The
+password is not the reason. Mail from outside is not lost: other servers try again, most of
+them for some days. A mail program keeps the mail that it could not send.
+
+1. On control: `./nuntius server list`. If it warns `no server that has joined has the role
+   filter …, so mail waits`, run the two commands that it names.
+2. On the server with the role filter:
+
+   ```sh
+   docker compose ps filter-gate filter-rspamd filter-clamd filter-olefy
+   docker compose logs --since 10m filter-gate
+   ```
+
+   All four must be `healthy`. `filter-gate` sends a test virus through the filter every 30
+   seconds and lets mail in only while that is refused. `the filter refused the test virus:
+   mail may pass` in its log is good. If it is not healthy and the other three are, read the
+   log of `filter-rspamd`. After a start ClamAV needs up to some minutes. If only `filter-olefy` is
+   away, only mails with Office files wait.
+3. On the edge: `docker compose logs --since 10m edge-gate`. A line `mail waits: …` names the reason
+   on this side, for example an expired certificate.
+4. After a repair nothing else is needed. The next try of the other servers brings the mail.
+
+Look at `docker compose ps` and not at control for this: **control hears about a broken filter
+only about two minutes later**.
 
 ## Load the firewall file
 
@@ -236,7 +296,14 @@ The file of 0.2.0 lets nothing out. With it the server goes on receiving mail, b
 not send any to other servers. With 0.3.0 the filter gets a way out too, and only its own
 file limits it. So put both files in place **before** `docker compose up`:
 
-1. **With the role filter:** [check network 10 and the name of its bridge](#check-the-networks-first).
+From 0.3.0 on **every mail goes through [the filter](#the-filter), and without one all mail
+waits**. So one server needs the role filter, and control must know it: that is step 8. If you
+have several servers, begin with [their order](agent.md#update-of-several-servers).
+
+1. **Which server gets the role filter?** If you have one server, it is this one. The role needs
+   about 5 GiB of memory; a server with all roles has 12 GiB. On that server
+   `COMPOSE_PROFILES` in `.env` must name `filter`, as in the `.env.example` of 0.2.0; if not, add
+   it. Then [check network 10 and the name of its bridge](#check-the-networks-first) there.
 2. **Before you unpack the new release**, look for your own changes in the old copy:
 
    ```sh
@@ -276,11 +343,36 @@ file limits it. So put both files in place **before** `docker compose up`:
    No mail program loses its connection.
 6. [Set the source check](#set-the-source-check), and with the role filter install
    [the filter's file](#the-firewall-file-of-the-filter).
-7. `./nuntius migrate`, then `docker compose up -d --no-build`. **No `docker compose down`:** the
-   networks of 0.2.0 stay as they are.
-8. [Check both files](#check-the-firewall-file).
+7. **Update control alone:** `./nuntius migrate`. This also starts the new control. The rest of the
+   server still runs 0.2.0 and takes mail. The command warns that mail waits without a
+   filter: the next step ends that.
+8. **Give the server the role filter and the address of its gate**, here for `mail-one`:
 
-**Back to 0.2.0:** you can keep the new files. The edge's lets nothing out there, as the old one.
+   ```sh
+   ./nuntius server roles mail-one --add filter
+   ./nuntius server configure mail-one --filter-gate-ipv4 172.29.8.50
+   ```
+
+   **Without the second command all mail waits for good.** The address holds for the usual
+   `NUNTIUS_SUBNET4`. With another one in `.env`, put that in the place of `172.29`.
+9. **Update the rest:** `docker compose up -d --no-build`. **No `docker compose down`:** the
+   networks of 0.2.0 stay as they are.
+
+   From now on mail waits at the other servers, and nobody can send, until the filter is ready.
+   That takes some minutes. Nothing is lost. Mail that the server had already accepted is
+   delivered without the filter.
+10. **Wait until this prints a line**, `the filter refused the test virus: mail may pass`:
+
+    ```sh
+    docker compose logs filter-gate | grep 'mail may pass'
+    ```
+
+    Then send yourself a mail from another provider. If it does not arrive:
+    [when mail waits for the filter](#when-mail-waits-for-the-filter).
+11. [Check both files](#check-the-firewall-file).
+
+**Back to 0.2.0:** follow [the steps](agent.md#back-to-020). You can keep the new firewall files.
+The edge's lets nothing out there, as the old one.
 
 **From a version before 0.2.0** run `docker compose down` before step 7. An `up` alone removes
 the old network, fails, and leaves mail down; `down` and `up` repair that too.
@@ -488,7 +580,7 @@ database: the keys are stored there, sealed. The export has the key that opens t
 | The mail program says | Meaning |
 |---|---|
 | Wrong password (`535`, `AUTHENTICATIONFAILED`) | The password, the address or the protocol is really not allowed. The answer comes after 2 seconds |
-| Temporary error (`454`, `450`, `421`, `UNAVAILABLE`, `SYS/TEMP`), or the connection closes | A part of the server is away, a limit is reached, or the address is banned for 1 to 24 hours ([below](#when-an-address-is-banned)). The password is not the reason; the program tries again |
+| Temporary error (`454`, `450`, `421`, `UNAVAILABLE`, `SYS/TEMP`), or the connection closes | A part of the server is away (only for sending: also [the filter](#when-mail-waits-for-the-filter)), a limit is reached, or the address is banned for 1 to 24 hours ([below](#when-an-address-is-banned)). The password is not the reason; the program tries again |
 
 The log of `edge-postfix` (`authentication failed`) and of `edge-dovecot` names the address
 and the account of a failed login. `not-an-address` means that the user name was no plain
@@ -716,7 +808,7 @@ A mailbox with quota 0 has no limit. For the others:
 ### The folder Junk
 
 Every mailbox has the folder `Junk`. Doubtful mail arrives there instead of in the inbox.
-**Nothing arrives there yet**: the spam filter that decides this is not connected yet.
+**Nothing arrives there yet**: the filter does not look for spam yet.
 
 - Look into it now and then: a normal mail can be there by mistake. Move it to the inbox.
 - Nuntius deletes nothing from it, and it counts for the quota.

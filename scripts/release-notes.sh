@@ -132,6 +132,13 @@ if [ -n "$last" ] && [ -f "$prev_file" ] && [ "$(cat "$prev_file")" = "$last" ];
 	echo "First release from the public repository pklnx/nuntius, which starts with a fresh history after $last. This and later versions are licensed under the PolyForm Strict License 1.0.0 (\`LICENSE\`, \`NOTICE\`). The images of $last are no longer available, so there is nothing to upgrade from: install as described above."
 elif [ -n "$last" ]; then
 	echo "**Upgrade from $last:** back up, extract \`nuntius-$version.tar.gz\` in the directory above your \`nuntius/\` directory (it keeps \`.env\` and the volumes), run \`chmod 600 .env\` (it holds the password of the database), then \`docker compose pull\`, \`./nuntius migrate\` and \`docker compose up -d --no-build\` (read the breaking changes and database migrations below first)."
+	case "$last $version" in
+	"0.2."*" 0.2."*) ;;
+	"0.2."*)
+		echo
+		echo "**Every mail now goes through a virus filter, and without one all mail waits.** So one server needs the role filter, and control must know the address of its gate *before* \`docker compose up\`: \`./nuntius server roles <name> --add filter\`, then \`./nuntius server configure <name> --filter-gate-ipv4 <address>\`. [All steps of the update](https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#update-from-020). During the update mail waits for some minutes at the servers that send it."
+		;;
+	esac
 else
 	echo "This is the first release: there is nothing to upgrade from."
 fi

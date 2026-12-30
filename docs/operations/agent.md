@@ -1,6 +1,6 @@
 # The agent
 
-`nuntius agent` runs once on every server with the role control, edge or store, as
+`nuntius agent` runs once on every server with the role control, edge, store or filter, as
 the service `agent` of `docker-compose.yml`. It joins the server to control, writes
 the configuration of the roles into their volumes, and applies it (the Dovecots
 through their doveadm sockets, "Dovecot apply messages" below). It reports to control
@@ -34,13 +34,15 @@ unhealthy, logins get "unavailable" and deliveries are deferred. Nothing is lost
    its gate addresses. Control creates the token once and does not store it:
 
    ```sh
-   (umask 077; ./nuntius server add mail-one --roles control,edge,store > token)
-   ./nuntius server configure mail-one --store-gate-ipv4 172.29.8.40 --edge-gate-ipv4 172.29.2.20
+   (umask 077; ./nuntius server add mail-one --roles control,edge,store,filter > token)
+   ./nuntius server configure mail-one --store-gate-ipv4 172.29.8.40 --edge-gate-ipv4 172.29.2.20 --filter-gate-ipv4 172.29.8.50
    ```
 
-   The addresses are those of `store-gate` in the network `mesh` and of `edge-gate`
-   in `edge-private`; with another `NUNTIUS_SUBNET4` they start with that. Leave out
-   the address of a role that the server does not have.
+   The addresses are those of `store-gate` and `filter-gate` in the network `mesh` and of
+   `edge-gate` in `edge-private`; with another `NUNTIUS_SUBNET4` they start with that. Leave out
+   the address of a role that the server does not have. **One of your servers must have the
+   role filter**: without it, or without the address of its gate, no mail arrives and nobody can
+   send ([the filter](mail.md#the-filter)). `./nuntius server list` warns then.
 4. **On the new server**, give the agent the token, then delete the file:
 
    ```sh
@@ -311,14 +313,16 @@ no account of the host, also none from a directory such as LDAP, one of these nu
 | 65532 | the agent, control, the gates, `nuntius-edge` | keys, the database password |
 | 999 | `postgres`, `valkey` | the database: addresses and password hashes |
 | 10025, 2527 | `edge-postfix`, the login processes of `edge-dovecot` | mail that waits, passwords while people log in |
-| 10053, 10055, 10060, 11211, 11333, 1000 | the resolvers and the roles filter and groupware | no mail before 0.3.0 |
+| 11333, 10055, 1000 | `filter-rspamd`, `filter-olefy`, `filter-clamd` | every mail while the filter checks it; 11333 also the private DKIM keys. It could let a virus pass |
+| 10053, 10060, 11211 | the resolvers and the role groupware | no mail |
 | 65534 | the address check and the health check of `edge-dovecot`, each for a moment | no mail and no keys; three internal sockets of edge Dovecot and its `/tmp` |
 
 Debian gives 61143 and 65532 to no person and, so far, to no package. **999 is different**: it
 is often the first system account that a package creates on the host, and 1000 is
 usually the first person. 65534 is `nobody`, which every Debian has. This command shows the
-accounts with the other numbers; it should print nothing, or only 1000, which is harmless until
-0.3.0 sends mail through the virus scanner:
+accounts with the other numbers; it should print nothing, or only 1000. That is fine if this
+person administers the server and can become root anyway. If not, give the person another
+number:
 
 ```sh
 getent passwd 61143 65532 999 10025 2527 10053 10055 10060 11211 11333 1000
@@ -433,25 +437,13 @@ writable. A lower restored control
 publication remains refused even after agent restart. Recovery of a simultaneous
 control and agent disk rollback is not claimed.
 
-**No image downgrade across the journal upgrade.** A release with journal
+**No image downgrade across the journal upgrade** without [the way back](#back-to-020). A release with journal
 version 2 (pklnx/nuntius#39) upgrades a version 1 journal once when the agent
 starts. An older agent image refuses the upgraded journal with `agent journal
 recovery required`; going back to it is not supported. Keep the journal volume
 and start the newer image again. The same is true on an edge from the first answer
 about public TLS (pklnx/nuntius#100): an older image does not know the file
 `public-tls.json` in the journal volume.
-
-**Back to 0.2.0** (pklnx/nuntius#160). 0.2.0 cannot read the files that 0.3.0 wrote on an
-edge. **From the change of the images until an edge has joined again, its mail waits and
-nobody can log in there.** Nothing is lost, but do step 4 at once:
-
-1. If a server has the role filter, take it away on control:
-   `./nuntius server roles <name> --remove filter`. Wait until the last `applied generation`
-   in the log of every `edge-gate` ends with `filter="no filter"`.
-2. Restore the backup of the database from before the update ([Update of several
-   servers](#update-of-several-servers)).
-3. Start the images of 0.2.0, control first.
-4. [Rejoin](#rejoin-a-server) every server at once, the edges first.
 
 `control_rollback: agent journal recovery required` identifies a lower control G,
 conflicting content at an accepted G, or a signed list that regresses or conflicts
@@ -475,13 +467,24 @@ first:
 1. **Make an export and a backup.** Run `./nuntius secrets export` and back up the
    database on control. **You can go back to 0.2.0 only with this backup:** 0.2.0 does not start with the
    keys that 0.3.0 stores.
-2. **Update control.**
-3. **Update the other servers,** one after the other.
-4. **Check** `./nuntius server list`: no line says `(needs the update)`.
+2. **Update control.** If it is on a server with other roles too, update only control:
+   `./nuntius migrate`.
+3. **Give one server the role filter.** From 0.3.0 on an edge takes no mail without a filter:
 
-A server that should get the role filter gets it between steps 2 and 3:
-`./nuntius server roles <name> --add filter`, then
-`./nuntius server configure <name> --filter-gate-ipv4 <address>`.
+   ```sh
+   ./nuntius server roles mail-one --add filter
+   ./nuntius server configure mail-one --filter-gate-ipv4 <address>
+   ```
+
+   `mail-one` is the name of that server, and the address is the one of its `filter-gate` in
+   the private network of your servers. `COMPOSE_PROFILES` in the `.env` of this server must name
+   `filter`.
+4. **Update the server with the filter** ([Update from 0.2.0](mail.md#update-from-020)), and wait
+   until its `filter-gate` says `mail may pass`.
+5. **Update the edges, then the rest,** one after the other. So the mail of an edge waits only for
+   a moment. If the filter is on an edge, its mail waits some minutes.
+6. **Check** `./nuntius server list`: no line says `(needs the update)`, and there is no warning
+   that mail waits.
 
 **While a server still runs 0.2.0:**
 
@@ -494,6 +497,31 @@ A server that should get the role filter gets it between steps 2 and 3:
 
 If you update another server before control, it also goes on with its old data until control
 has the update.
+
+### Back to 0.2.0
+
+0.2.0 cannot read the files that 0.3.0 wrote on an edge (pklnx/nuntius#160). **From step 1 until
+an edge has joined again, its mail waits and nobody can send there; from step 3 on nobody can
+log in either.** Nothing is lost, but do the steps without a pause. You need the backup of the
+database from before the update. What you changed on control since then is gone, also new
+passwords. Do not delete the volumes: they have the mail that arrived since then.
+
+1. On control, take the role filter away from every server that has it:
+
+   ```sh
+   ./nuntius server roles mail-one --remove filter
+   ```
+
+   Wait until the last `applied generation` in the log of every `edge-gate` ends with
+   `filter="no filter"`:
+
+   ```sh
+   docker compose logs edge-gate | grep 'applied generation' | tail -n 1
+   ```
+2. On control, stop the service `nuntius` and restore the backup of the database.
+3. On every server, control first, unpack the bundle of 0.2.0 over this one, as for an
+   update, and start it: `docker compose up -d --no-build`. In `.env` nothing changes.
+4. [Rejoin](#rejoin-a-server) every server at once, the edges first.
 
 ## Store addresses
 
@@ -665,7 +693,7 @@ INFO `report: the role is healthy` or WARN `report: the role is not healthy`
 with `role`, `component` and `cause`. The line names the first component that
 is not healthy; fix it, and the next line names the next one or says healthy. After
 a start or a new generation one such line is normal; it clears within a minute.
-Roles are `agent`, `edge`, `edge-dovecot` and `store`.
+Roles are `agent`, `edge`, `edge-dovecot`, `store` and `filter`.
 
 | `cause` | What to do |
 | --- | --- |
