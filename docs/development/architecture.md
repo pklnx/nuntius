@@ -1744,7 +1744,10 @@ them is only the volume `clamav-signatures`, which clamd's container cannot writ
 - **A reload does not stop mail.** clamd loads the new set beside the old one, which needs
   most of its memory for some seconds. If costly mails come at the same time and the limit is
   reached, clamd starts again by itself with the new set. Mail waits for these seconds, and
-  none passes unchecked. Fewer threads in clamd did not help.
+  none passes unchecked. `ConcurrentDatabaseReload` stays `yes`: with `no` all mail stands still
+  at each update, and after a set that does not load clamd has no signatures at all.
+- **Parts of mails do not stay.** clamd unpacks mails into a folder of its own. If it was killed
+  during a check, the start script empties that folder before clamd starts again.
 - **The wait for a reload ends.** If clamd says nothing for 10 minutes, the script logs that, keeps no
   copy of that set, and goes on with the next one.
 - **Known and accepted:** a set that loads and makes clamd crash later. Then mail waits, and the

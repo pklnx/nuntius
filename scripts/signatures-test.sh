@@ -11,10 +11,11 @@
 #            when the container starts again and again; a damaged file; the memory of
 #            both, clamd's with a reload beside costly mails
 #   keep     nuntius-clamd alone, with a few small signatures: a cut file, signatures that
-#            do not load, a full disk, a stop at every step of the copy, no answer to a
-#            reload, and the start after each
+#            do not load, a full disk, a stop at every step of the copy, a file that changes
+#            during the copy, no answer to a reload, and the start after each; what clamd
+#            has unpacked of a mail when it is killed
 #   time     nuntius-freshclam alone: a full disk, a volume that it cannot write, a wrong
-#            clock
+#            clock, a kill in the middle of a check
 #
 # The signatures are those of the image and some of the test's own. Counter-proofs are
 # lines that say so. No container has a way out.
@@ -147,11 +148,20 @@ keep_image() {
 	local c=$p-image
 	mkdir "$tmp/image"
 	clamd image $(kept_at image)
-	says "$c" "started with the signatures of the image"
+	says "$c" "started with the signatures of the image: there are no others yet"
+	check "an empty volume is no reason for a WARN" "$(said "$c" WARN)" 0
 	cp "$tmp/bytecode.cvd" "$tmp/image/"
 	signature one | put "$tmp/image" one.ndb
 	says "$c" "$kept"
 	check "without any fetched signatures it starts with those of the image, and changes over later" "$(finds "$c" one)" yes
+}
+keep_worst() {
+	local c=$p-worst
+	mkdir "$tmp/worst"
+	echo "this is no signature" | put "$tmp/worst" one.ndb
+	clamd worst $(kept_at worst)
+	says "$c" "WARN neither the newest signatures nor a copy load"
+	check "neither the fetched ones nor a copy load: it runs with those of the image and says WARN" "$(finds "$c" one) $(said "$c" "$kept")" "no 0"
 }
 # full <name> <what> <want>: the disk has room for one copy, not for two.
 full() {
@@ -204,6 +214,60 @@ at_step() {
 	says "$c" "nuntius-clamd: " $((lines + 1))
 	check "$4" "${got#"$1"-} $(said "$c" "$fell_back") $(finds "$c" one)" "$3"
 }
+# swapped <name> <what> <want>: one of the files becomes a bad one between clamd's load
+# and the copy.
+swapped() {
+	local c=$p-$1
+	mkdir "$tmp/$1-state"
+	chmod 777 "$tmp/$1-state"
+	prepare "$1"
+	clamd "$1" $(kept_at "$1") -v "$tmp/tools-steps:/steps:ro" -v "$tmp/$1-state:/state" -e PATH=/steps:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+	says "$c" "$kept"
+	cp -Rp "$tmp/$1" "$tmp/$1-old"
+	echo "4 wait" >"$tmp/$1-state/at"
+	signature two | put "$tmp/$1" two.ndb
+	timeout 60 bash -c 'until [ -e "$0" ]; do sleep 0.1; done' "$tmp/$1-state/reached" || { fail "$1: the copy is not reached"; return; }
+	echo "this is no signature" | put "$tmp/$1" two.ndb
+	touch "$tmp/$1-state/go"
+	says "$c" "$loads_not"
+	check "$2" "$(copy "$(kept_at "$1")" "$1-old") $(said "$c" "$kept") $(said "$c" "newer signatures came meanwhile")" "$3"
+}
+keep_swapped() { swapped swapped "a file that changes before it is copied: the old copy stays, and the log does not claim a new one" "swapped-old 1 1"; }
+keep_swapped_proof() {
+	local script=$tmp/trusting
+	sed 's#if \[ "$(stamp "$kept/$new")" != "$1" \]#if false#' deploy/filter/clamav/nuntius-clamd >"$tmp/trusting"
+	! cmp -s deploy/filter/clamav/nuntius-clamd "$tmp/trusting" || fail "the counter-proof does not match nuntius-clamd"
+	swapped swapped-proof "counter-proof: without the comparison a file that never loaded is in the copy" "broken 2 0"
+}
+# left <name> <what> <want>: clamd is killed while it has a part of a mail. The stand-in
+# for clamd writes at each start which files with that part are there.
+left() {
+	local c=$p-$1 at
+	prepare "$1"
+	clamd "$1" $(kept_at "$1") -v "$tmp/tools-left:/steps:ro" -e PATH=/steps:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+	says "$c" "$kept"
+	# A mail of which only the first piece comes: 16 bytes, NUNTIUS-MARK-one.
+	docker exec -d "$c" bash -c 'exec 3<>/dev/tcp/127.0.0.1/3310; printf "zINSTREAM\0\0\0\0\020NUNTIUS-MARK-one" >&3; exec sleep infinity'
+	at='grep -rl --exclude-dir=proc NUNTIUS-MARK-one /tmp /var/tmp 2>/dev/null | wc -l'
+	timeout 60 docker exec "$c" bash -c "until [ \"\$($at)\" = 1 ]; do sleep 0.1; done" || { fail "$1: clamd has no file with the part of the mail"; return; }
+	signature two | put "$tmp/$1" two.ndb
+	says "$c" "$kept" 2
+	check "$1: a reload leaves the part of a mail that is being checked" "$(docker exec "$c" bash -c "$at")" 1
+	docker kill -s KILL "$c" >/dev/null
+	docker start "$c" >/dev/null
+	says "$c" "clamd starts beside" 2
+	says "$c" "Self checking disabled" 2
+	check "$2" "$(docker logs "$c" 2>&1 | sed -n 's/^clamd starts beside //p' | xargs) $(docker exec "$c" bash -c "$at")" "$3"
+	docker exec "$c" clamdscan --config-file=/etc/nuntius/clamd.conf --ping 60:1 >/dev/null
+	check "$1: the next mail is checked" "$(finds "$c" one)" yes
+}
+keep_left() { left left "clamd was killed during a check: the part of the mail is gone before it starts again, in the same container" "0 0 0"; }
+keep_left_proof() {
+	local script=$tmp/leaving
+	sed 's#^rm -rf "$unpacked" \&\& mkdir -m 700 "$unpacked"#mkdir -p "$unpacked"#' deploy/filter/clamav/nuntius-clamd >"$tmp/leaving"
+	! cmp -s deploy/filter/clamav/nuntius-clamd "$tmp/leaving" || fail "the counter-proof does not match nuntius-clamd"
+	left left-proof "counter-proof: without that the part of the mail stays" "0 1 1"
+}
 keep_step() { # <step> <old|new>
 	at_step "step-${1/ /-}" "$1" "$2 1 yes" "a stop before step $1 leaves the whole $2 copy, and the next start uses it"
 }
@@ -244,18 +308,20 @@ keep_silent_proof() {
 
 part_keep() {
 	local jobs=() job n
-	mkdir "$tmp/tools-steps" "$tmp/tools-silent"
+	mkdir "$tmp/tools-steps" "$tmp/tools-silent" "$tmp/tools-left"
 	cat >"$tmp/tools-steps/rm" <<-'END'
 		#!/bin/bash
-		# Stands in for the tools of nuntius-clamd. Before call number `at` it waits to be killed.
+		# Stands in for the tools of nuntius-clamd. Before call number `at` it waits to be
+		# killed, or with `wait` for the file `go`.
 		tool=${0##*/}
 		if [ -e /state/at ]; then
 			read -r at half </state/at
 			echo "$tool" >>/state/calls
 			if [ "$(wc -l </state/calls)" = "$at" ]; then
-				[ -z "$half" ] || head -c 100000 bytecode.cvd >"${!#}/bytecode.cvd"
+				[ "$half" != half ] || head -c 100000 bytecode.cvd >"${!#}/bytecode.cvd"
 				touch /state/reached
-				exec sleep infinity
+				[ "$half" = wait ] || exec sleep infinity
+				until [ -e /state/go ]; do sleep 0.1; done
 			fi
 		fi
 		exec "/usr/bin/$tool" "$@"
@@ -267,9 +333,14 @@ part_keep() {
 			[[ -e /state/silent && $line == *"Database correctly reloaded"* ]] || printf '%s\n' "$line"
 		done) 2>&1
 	END
+	cat >"$tmp/tools-left/clamd" <<-'END'
+		#!/bin/bash
+		echo "clamd starts beside $(grep -rl NUNTIUS-MARK-one /tmp /var/tmp 2>/dev/null | wc -l)"
+		exec /usr/sbin/clamd "$@"
+	END
 	chmod 755 "$tmp"/tools-*/*
 	jq -r '.configs["filter-clamd"].content' <<<"$config" | sed 's/^TCPAddr .*/TCPAddr 127.0.0.1/' >"$tmp/clamd.conf"
-	for job in bad image full full_proof silent silent_proof steps_proof "step 2 old" "step 3 old" "step 4 old" "step 4_half old" \
+	for job in bad image worst full full_proof swapped swapped_proof left left_proof silent silent_proof steps_proof "step 2 old" "step 3 old" "step 4 old" "step 4_half old" \
 		"step 5 old" "step 6 old" "step 7 old" "step 8 new" "step 9 new"; do
 		n=${job//[ _]/-}
 		{ set -- $job "" ""; "keep_$1" "${2/_/ }" "$3"; } >"$tmp/log.$n" 2>&1 &
@@ -286,6 +357,7 @@ part_keep() {
 
 # freshclam <name> [docker run argument]...: nuntius-freshclam with a program in place of
 # freshclam that only says that it was started.
+loop=$PWD/deploy/filter/clamav/nuntius-freshclam
 freshclam() {
 	local name=$1
 	shift
@@ -295,6 +367,22 @@ freshclam() {
 }
 next=/var/lib/clamav/.next-check
 hours() { docker exec "$1" bash -c 'echo $((($(stat -c %Y "$0") - $(date +%s) + 1800) / 3600))' "$next"; }
+# killed_inside <name> <what> <want>: the container is killed four times. Its freshclam
+# never ends, so each kill is in the middle of a check if there is one.
+killed_inside() {
+	local c=$p-$1 n
+	mkdir "$tmp/$1"
+	chmod 777 "$tmp/$1"
+	freshclam "$1" -v "$tmp/$1:/var/lib/clamav" -e HANG=1
+	says "$c" "a question"
+	for n in 1 2 3 4; do
+		docker kill -s KILL "$c" >/dev/null
+		docker start "$c" >/dev/null
+		# One of the two comes at each start.
+		timeout 60 bash -c 'until [ "$(docker logs "$0" 2>&1 | grep -c "a question\|the next check is in")" -gt "$1" ]; do sleep 0.1; done' "$c" "$n" || fail "$1: no line after start $n"
+	done
+	check "$2" "$(said "$c" "a question")" "$3"
+}
 part_time() {
 	local c n
 	mkdir "$tmp/asks" "$tmp/locked"
@@ -313,6 +401,10 @@ part_time() {
 	c=$p-locked
 	says "$c" "WARN cannot write the time of the next check"
 	check "without a place for the time nobody is asked" "$(said "$c" "a question")" 0
+	killed_inside inside "four kills in the middle of a check: one question in all" 1
+	sed 's#^\t\tif after "$every"; then#\t\tif true; then#; s#^\t\t\tcase $? in#\t\t\tset -- $?; after "$every"; case $1 in#' "$loop" >"$tmp/late"
+	[ "$(diff "$loop" "$tmp/late" | grep -c '^>')" = 2 ] || fail "the counter-proof does not match nuntius-freshclam"
+	loop=$tmp/late killed_inside inside-proof "counter-proof: with the time set only after the check each start asks" 5
 }
 
 # ---- fetch ------------------------------------------------------------------------
@@ -345,6 +437,8 @@ part_fetch() {
 	mode ok
 	chmod -R a+rX "$tmp/mirror" "$tmp/state" "$tmp"/*.conf "$tmp/main.cf" "$tmp/scan.lua"
 
+	check "the template lets clamd only read what freshclam has fetched" \
+		"$(jq -c '.services["filter-clamd"].volumes[] | select(.target == "/signatures") | [.source, .read_only]' <<<"$config")" '["clamav-signatures",true]'
 	echo "---- a new volume has the signatures of the image; a check that is not due asks nobody"
 	compose run --rm -T --no-deps --entrypoint touch filter-freshclam -d "1 hour" "$next" >"$tmp/up.log" 2>&1 || { cat "$tmp/up.log"; return 1; }
 	check "the volume" "$(volume 'cd && ls *.cvd | xargs')" "bytecode.cvd daily.cvd main.cvd"
@@ -357,7 +451,6 @@ part_fetch() {
 	says "$mirror" ready
 	ask ready "$NUNTIUS_SUBNET4.5.10"
 	first=$(docker inspect -f '{{.State.StartedAt}}' "$clamd")
-loop=$PWD/deploy/filter/clamav/nuntius-freshclam
 	check "clamd has only the old file, no version of daily.cvd" "$(daily "$clamd")" ""
 	check "nobody was asked" "$(asked) $(said "$mirror" "name ")" "0 0"
 
@@ -367,22 +460,6 @@ loop=$PWD/deploy/filter/clamav/nuntius-freshclam
 	due
 	says "$clamd" "$kept" 2
 	check "clamd has the version of daily.cvd that the server has" "$(daily "$clamd")" "$(head -c 60 "$tmp/mirror/daily.cvd" | cut -d: -f3)"
-# killed_inside <name> <what> <want>: the container is killed four times. Its freshclam
-# never ends, so each kill is in the middle of a check if there is one.
-killed_inside() {
-	local c=$p-$1 n
-	mkdir "$tmp/$1"
-	chmod 777 "$tmp/$1"
-	freshclam "$1" -v "$tmp/$1:/var/lib/clamav" -e HANG=1
-	says "$c" "a question"
-	for n in 1 2 3 4; do
-		docker kill -s KILL "$c" >/dev/null
-		docker start "$c" >/dev/null
-		# One of the two comes at each start.
-		timeout 60 bash -c 'until [ "$(docker logs "$0" 2>&1 | grep -c "a question\|the next check is in")" -gt "$1" ]; do sleep 0.1; done' "$c" "$n" || fail "$1: no line after start $n"
-	done
-	check "$2" "$(said "$c" "a question")" "$3"
-}
 	ask postfix eicar=554
 	touch "$tmp/enough"
 	wait "$pid"
@@ -401,10 +478,6 @@ killed_inside() {
 	again "bytecode.cvd database is up-to-date"
 	check "nothing new: only DNS is asked" "$(($(asked) - before))" 0
 
-	killed_inside inside "four kills in the middle of a check: one question in all" 1
-	sed 's#^\t\tif after "$every"; then#\t\tif true; then#; s#^\t\t\tcase $? in#\t\t\tset -- $?; after "$every"; case $1 in#' "$loop" >"$tmp/late"
-	[ "$(diff "$loop" "$tmp/late" | grep -c '^>')" = 2 ] || fail "the counter-proof does not match nuntius-freshclam"
-	loop=$tmp/late killed_inside inside-proof "counter-proof: with the time set only after the check each start asks" 5
 	echo "---- a server with a fault"
 	mode error
 	docker exec "$fresh" bash -c 'mkdir ~/tmp.old && mv ~/daily.cvd ~/tmp.old/'
@@ -428,6 +501,25 @@ killed_inside() {
 		says "$fresh" "WARN this check failed" $((c + 1))
 	done
 	[ $(($(asked) - before)) -ge 3 ] && pass "counter-proof: without the time in the volume each start asks" || fail "counter-proof: three starts asked $(($(asked) - before)) times"
+	echo "---- a stop in the middle of a check"
+	mode silent
+	before=$(asked)
+	due
+	for n in $(seq 300); do [ "$(asked)" = "$before" ] || break; sleep 0.2; done
+	for n in 1 2 3 4; do
+		c=$(said "$fresh" "the next check is in")
+		docker kill -s KILL "$fresh" >/dev/null
+		docker start "$fresh" >/dev/null
+		says "$fresh" "the next check is in" $((c + 1))
+	done
+	check "four kills while the server does not answer: one question in all" "$(($(asked) - before))" 1
+	mode error
+	sed 's/^MaxAttempts 1$/MaxAttempts 3/' deploy/filter/clamav/freshclam.conf >"$tmp/freshclam.conf"
+	before=$(asked)
+	again "WARN this check failed"
+	check "counter-proof: with MaxAttempts 3 a check that fails asks more often" "$(($(asked) - before))" 3
+	cat deploy/filter/clamav/freshclam.conf >"$tmp/freshclam.conf"
+
 	echo "---- a damaged file"
 	mode damaged
 	again "WARN this check failed"
@@ -436,8 +528,6 @@ killed_inside() {
 	n=$(said "$clamd" "$kept")
 	again "daily.cvd updated"
 	says "$clamd" "$kept" $((n + 1))
-	check "the template lets clamd only read what freshclam has fetched" \
-		"$(jq -c '.services["filter-clamd"].volumes[] | select(.target == "/signatures") | [.source, .read_only]' <<<"$config")" '["clamav-signatures",true]'
 
 	echo "---- a reload beside costly mails"
 	docker exec "$clamd" bash -c 'max=0; until [ -e /tmp/enough ]; do read -r _ now </sys/fs/cgroup/memory.stat; [ "$now" -le "$max" ] || max=$now; sleep 0.1; done; echo $((max >> 20))' >"$tmp/memory" &
@@ -501,25 +591,6 @@ for part in $parts; do
 	{ SECONDS=0; "part_$part"; echo "     ($part: $SECONDS s)"; } >"$tmp/out.$part" 2>&1 &
 	jobs+=("$part:$!")
 done
-	echo "---- a stop in the middle of a check"
-	mode silent
-	before=$(asked)
-	due
-	for n in $(seq 300); do [ "$(asked)" = "$before" ] || break; sleep 0.2; done
-	for n in 1 2 3 4; do
-		c=$(said "$fresh" "the next check is in")
-		docker kill -s KILL "$fresh" >/dev/null
-		docker start "$fresh" >/dev/null
-		says "$fresh" "the next check is in" $((c + 1))
-	done
-	check "four kills while the server does not answer: one question in all" "$(($(asked) - before))" 1
-	mode error
-	sed 's/^MaxAttempts 1$/MaxAttempts 3/' deploy/filter/clamav/freshclam.conf >"$tmp/freshclam.conf"
-	before=$(asked)
-	again "WARN this check failed"
-	check "counter-proof: with MaxAttempts 3 a check that fails asks more often" "$(($(asked) - before))" 3
-	cat deploy/filter/clamav/freshclam.conf >"$tmp/freshclam.conf"
-
 failed=0
 for job in "${jobs[@]}"; do
 	wait "${job#*:}" || { echo "FAIL the part ${job%:*} ended early" >>"$tmp/out.${job%:*}"; }

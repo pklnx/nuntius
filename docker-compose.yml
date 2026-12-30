@@ -1440,6 +1440,8 @@ configs:
       TCPSocket 3310
       TCPAddr ${NUNTIUS_SUBNET4:-172.29}.5.11
       LocalSocket /tmp/clamd.sock
+      # What it unpacks of a mail. nuntius-clamd empties it before each start.
+      TemporaryDirectory /tmp/unpacked
       LogTime yes
       # Above the largest mail (message_size_limit, 100 MiB).
       StreamMaxLength 110M

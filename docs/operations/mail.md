@@ -100,7 +100,8 @@ or of the source.
 - It does not look for spam yet.
 - A large mail with many files can take up to three minutes until the sender gets the answer.
 - **The filter reads every mail in plain text.** For the time of the check ClamAV also keeps
-  it in temporary files on the disk of that server, so encrypt that disk too. The log
+  it in temporary files on the disk of that server, so encrypt that disk too. If ClamAV is
+  killed during a check, they are deleted when it starts again. The log
   of `filter-rspamd` has the message ID, sender, recipients and login name of each mail, the IP
   address that it came from, and the name of a virus. It does not have the text or the subject.
 - **What leaves the server:** the filter asks ClamAV's server for new signatures. That server sees
@@ -163,7 +164,9 @@ them for some days. A mail program keeps the mail that it could not send.
    one: `the filter refused the test virus: mail may pass` is good. No line, or `stopped
    listening`: no mail passes. If `filter-gate` is not healthy and the other three are, read the
    log of `filter-rspamd`. After a start ClamAV first loads its signatures, which can take a
-   minute. If only `filter-olefy` is away, only mails with Office files wait.
+   minute. If `filter-clamd` starts again and again, go
+   [back to the signatures of the release](#the-virus-signatures). If only `filter-olefy` is
+   away, only mails with Office files wait.
 3. On the edge: `docker compose logs --since 10m edge-gate`. A line `mail waits: …` names the reason
    on this side, for example an expired certificate.
 4. After a repair nothing else is needed. The next try of the other servers brings the mail.

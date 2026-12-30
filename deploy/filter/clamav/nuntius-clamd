@@ -14,7 +14,8 @@
 set -u
 fetched=/signatures kept=/var/log/clamav image=/var/lib/clamav
 conf=/etc/nuntius/clamd.conf
-socket=/tmp/clamd.sock used=/tmp/signatures # both are in clamd.conf; `used` is a link
+# These are in clamd.conf too; `used` is a link.
+socket=/tmp/clamd.sock used=/tmp/signatures unpacked=/tmp/unpacked
 look=${NUNTIUS_LOOK_SECONDS:-60}            # the tests look more often
 longest=${NUNTIUS_RELOAD_SECONDS:-600}      # and wait less for clamd's answer
 
@@ -49,6 +50,8 @@ keep() {
 }
 
 # hear <seconds>: passes on what clamd writes, for that long. False when clamd has ended.
+# SECONDS follows the clock of the host: if that is set back, the next look comes later by
+# the same time.
 pid= log= part= answer=
 hear() {
 	local end=$((SECONDS + $1)) line
@@ -80,13 +83,21 @@ start() {
 trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; trap "" TERM INT; stopped=1' TERM INT
 stopped=
 
+# clamd deletes what it has unpacked of a mail after each check. If it was killed, parts of
+# mails are still there. No clamd runs yet in this container, so nobody uses them.
+rm -rf "$unpacked" && mkdir -m 700 "$unpacked" || { say "cannot empty $unpacked"; exit 1; }
+
 seen=$(stamp "$fetched")
 if [ -n "$seen" ] && start "$fetched"; then
 	keep "$seen"
 elif [ -z "$stopped" ] && [ -n "$(stamp "$kept/last")" ] && start "$kept/last"; then
 	say "WARN the newest signatures do not load: started with the last ones that did"
 elif [ -z "$stopped" ] && start "$image"; then
-	say "started with the signatures of the image: no newer ones load"
+	if [ -n "$seen$(stamp "$kept/last")" ]; then
+		say "WARN neither the newest signatures nor a copy load: started with the signatures of the image, which can be old"
+	else
+		say "started with the signatures of the image: there are no others yet"
+	fi
 else
 	[ -n "$stopped" ] || say "no signatures load"
 	exit 1
