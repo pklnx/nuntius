@@ -9,16 +9,20 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/pklnx/nuntius/internal/agentprotocol"
 	"github.com/pklnx/nuntius/internal/edge"
 	"github.com/pklnx/nuntius/internal/gate"
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 // queueJSON is what nuntius-queue writes, counted at this time.
@@ -50,7 +54,15 @@ func TestReadQueue(t *testing.T) {
 			t.Errorf("%s: %+v, %v", name, q, ok)
 		}
 	}
+	// The clock stood at 1970 when this mail came.
 	dir := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(dir, "queue.json"), []byte(strings.Replace(good, fmt.Sprintf(`"oldest": %d`, at-600), `"oldest": 60`, 1)), 0644))
+	old := want
+	old.Here.Oldest = agentprotocol.MaxMailAge
+	if q, ok := readQueue(dir, now); !ok || *q != old {
+		t.Errorf("a mail of 1970: %+v, %v", q, ok)
+	}
+	dir = t.TempDir()
 	if q, ok := readQueue(dir, now); q != nil || !ok {
 		t.Errorf("no file: %+v, %v, want none and no fault", q, ok)
 	}
@@ -58,6 +70,22 @@ func TestReadQueue(t *testing.T) {
 	must(t, os.Symlink("other", filepath.Join(dir, "queue.json")))
 	if q, ok := readQueue(dir, now); q != nil || ok {
 		t.Errorf("a link: %+v, %v", q, ok)
+	}
+	// Nobody writes into the pipe, so an open that waits would hold up the agent.
+	dir = t.TempDir()
+	must(t, unix.Mkfifo(filepath.Join(dir, "queue.json"), 0644))
+	read := make(chan bool, 1)
+	go func() {
+		q, ok := readQueue(dir, now)
+		read <- q == nil && !ok
+	}()
+	select {
+	case right := <-read:
+		if !right {
+			t.Error("a named pipe counts as figures, or as none")
+		}
+	case <-time.After(testwait.Limit(t)):
+		t.Error("a named pipe holds up the agent")
 	}
 }
 
@@ -146,7 +174,7 @@ func TestMailStatusReachesControl(t *testing.T) {
 		ready bool
 		mail  string
 		open  bool
-	}{{true, "no filter gate answers", false}, {true, gate.MailReady, true}, {false, gate.MailReady, false}, {true, gate.MailReady, true}} {
+	}{{true, gate.NoFilterAnswers, false}, {true, gate.MailReady, true}, {false, gate.MailReady, false}, {true, gate.MailReady, true}} {
 		f.clock.seconds.Add(5)
 		way.say(c.ready, c.mail)
 		if n := pass(); n != 1 {
@@ -156,12 +184,32 @@ func TestMailStatusReachesControl(t *testing.T) {
 			t.Errorf("%+v: %+v", c, m)
 		}
 	}
-	// With the role filter its own gate counts too.
-	f.a.cfg.Roles = append(f.a.cfg.Roles, roleFilter)
-	if pass() != 1 || control().FilterOpen {
-		t.Error("the filter gate here is closed, but control says open")
+	// With both roles both gates count.
+	roles := f.a.cfg.Roles
+	f.a.cfg.Roles = append(slices.Clone(roles), roleFilter)
+	for _, c := range []struct{ way, own string }{{gate.MailReady, "the filter has not refused the test virus"}, {gate.NoFilterAnswers, gate.MailReady}} {
+		for _, now := range []struct {
+			way, own string
+			open     bool
+		}{{c.way, c.own, false}, {gate.MailReady, gate.MailReady, true}} {
+			way.say(true, now.way)
+			own.say(true, now.own)
+			f.clock.seconds.Add(5)
+			if n := pass(); n != 1 || control().FilterOpen != now.open {
+				t.Errorf("both roles, way %q, own gate %q: %d requests, control says open %v", now.way, now.own, n, control().FilterOpen)
+			}
+		}
 	}
-	f.a.cfg.Roles = f.a.cfg.Roles[:len(f.a.cfg.Roles)-1]
+	// With the role filter alone there is nothing to say about an edge, and control
+	// would refuse the whole report.
+	f.a.cfg.Roles = []string{roleFilter}
+	way.say(true, gate.NoFilterAnswers)
+	f.clock.seconds.Add(60)
+	if n, m := pass(), control(); n != 1 || !m.FilterOpen || m.Queue != nil || m.Data != nil {
+		t.Errorf("the role filter alone: %d requests, %+v", n, m)
+	}
+	f.a.cfg.Roles = roles
+	way.say(true, gate.MailReady)
 	if n := logs.count("mail status:"); n != 0 {
 		t.Errorf("%d lines without a fault:\n%s", n, logs.text())
 	}

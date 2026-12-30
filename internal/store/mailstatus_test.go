@@ -33,9 +33,14 @@ func TestMailStatusOfServers(t *testing.T) {
 		for _, s := range got {
 			if s.Status != nil {
 				s.Status.Reported, s.Status.FilterSince = s.Status.Reported.UTC(), s.Status.FilterSince.UTC()
+				times := []*time.Time{s.Status.Data}
 				if q := s.Status.Queue; q != nil {
-					q.Counted = q.Counted.UTC()
-					*q.Here.Oldest = q.Here.Oldest.UTC()
+					times = append(times, &q.Counted, q.Here.Oldest, q.Outside.Oldest, q.Untried.Oldest)
+				}
+				for _, at := range times {
+					if at != nil {
+						*at = at.UTC()
+					}
 				}
 			}
 		}
@@ -46,16 +51,19 @@ func TestMailStatusOfServers(t *testing.T) {
 	two, four := store.ServerMailStatus{Server: "srv2", Roles: []string{"edge"}}, store.ServerMailStatus{Server: "srv4", Roles: []string{"store", "edge"}}
 	list(two, four)
 
-	oldest := b.now.Add(-time.Hour)
-	first := store.MailStatus{Reported: b.now, FilterOpen: true, Queue: &store.MailQueue{Counted: b.now, Here: store.MailGroup{Mails: 2, Oldest: &oldest}, Servers: 1}}
+	// Every number and every time of the two reports is another one.
+	ago := func(minutes int) *time.Time { return new(b.now.Add(-time.Duration(minutes) * time.Minute)) }
+	first := store.MailStatus{Reported: b.now, FilterOpen: true, Data: ago(1), Queue: &store.MailQueue{Counted: *ago(2),
+		Here: store.MailGroup{Mails: 11, Oldest: ago(3)}, Outside: store.MailGroup{Mails: 12, Oldest: ago(4)}, Untried: store.MailGroup{Mails: 13, Oldest: ago(5)}, NoConnection: 9, Servers: 8}}
 	b.mailStatus(b.f.srv2, first)
 	first.FilterSince = b.now
 	two.Status = &first
 	list(two, four)
 
-	next := first
-	next.Reported = b.now.Add(time.Minute)
-	b.mailStatus(b.f.srv2, next) // still open
+	next := store.MailStatus{Reported: b.now.Add(time.Minute), FilterOpen: true, Data: ago(21), Queue: &store.MailQueue{Counted: *ago(22),
+		Here: store.MailGroup{Mails: 31, Oldest: ago(23)}, Outside: store.MailGroup{Mails: 32, Oldest: ago(24)}, Untried: store.MailGroup{Mails: 33, Oldest: ago(25)}, NoConnection: 29, Servers: 28}}
+	b.mailStatus(b.f.srv2, next)
+	next.FilterSince = first.FilterSince // still open
 	two.Status = &next
 	list(two, four)
 

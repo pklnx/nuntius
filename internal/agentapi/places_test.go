@@ -156,6 +156,11 @@ func TestOneServerHoldsOnePlace(t *testing.T) {
 		r, b = f.dial(t, true, leaf).request("GET", path, "", "")
 		status(t, r, 200, b)
 	}
+	mail := mailStatusBody(t, agentprotocol.MailStatusRequest{FilterOpen: true})
+	r, b = f.dial(t, true, f.leaf).request("POST", mailStatusPath, mail, "")
+	status(t, r, 503, b)
+	r, b = f.dial(t, true, leaf).request("POST", mailStatusPath, mail, "")
+	status(t, r, 200, b)
 	if len(f.s.small) != 0 || len(f.s.large) != 0 {
 		t.Fatal("a refused request kept a place")
 	}

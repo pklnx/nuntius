@@ -218,7 +218,10 @@ func TestQueueNumbers(t *testing.T) {
 	}
 
 	// A queue that cannot be read, or not all of it, leaves the old numbers.
-	for name, script := range map[string]string{"an error": "exit 1", "another line": "echo '{\"queue_name\": 1}'"} {
+	for name, script := range map[string]string{
+		"an error": "exit 1", "another line": "echo '{\"queue_name\": 1}'",
+		"another kind of recipient": "echo '" + strings.Replace(mail("A1", 5, "").line(q.now), `}]}`, `, "group": "x"}]}`, 1) + "'",
+	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "queue.json"), []byte("old"), 0o600); err != nil {
 			t.Fatal(err)
@@ -319,6 +322,18 @@ func TestQueueOfOddSenders(t *testing.T) {
 	}
 }
 
+// Nobody can send commands to the operator's terminal with a sender or a recipient.
+func TestQueueShowsNoControlCharacter(t *testing.T) {
+	q := newQueueTools(t, queued{id: "A1", sender: "\"\x1b]0;x\a\r\"@example.test", login: "one@example.test", to: [][2]string{{"\x1b[2J@other.test", "\x1b[2J"}}})
+	out, stderr, code := q.run("one@example.test")
+	if code != 0 || stderr != "" || !strings.Contains(out, `sender \"\u001b]0;x`) || !strings.Contains(out, `to \u001b[2J@other.test`) {
+		t.Errorf("exit %d, %q %q", code, out, stderr)
+	}
+	if strings.ContainsFunc(out, func(c rune) bool { return c != '\n' && c < ' ' }) {
+		t.Errorf("a control character is shown: %q", out)
+	}
+}
+
 // What the script cannot do, it says.
 func TestQueueFailures(t *testing.T) {
 	q, _ := stolenQueue(t)
@@ -334,6 +349,23 @@ func TestQueueFailures(t *testing.T) {
 	if out, stderr, code := q.run("one@example.test", "--delete"); code == 0 || !strings.Contains(stderr, "could not be read, so look at them yourself: A2\n") || !strings.Contains(out, "gone in the meantime: 3") {
 		t.Errorf("an unreadable mail: exit %d, %q %q", code, out, stderr)
 	}
+	// A queue file that is not as Postfix writes it says nothing about a login.
+	for name, text := range map[string]string{
+		"two logins": "named_attribute: sasl_username=1a2b3c4d/two@example.test\nnamed_attribute: sasl_username=1a2b3c4d/one@example.test\nsender: one@example.test\n",
+		"no sender":  "named_attribute: sasl_username=1a2b3c4d/one@example.test\n",
+	} {
+		q, _ = stolenQueue(t)
+		q.write("mails/A2", text)
+		if out, stderr, code := q.run("one@example.test", "--delete"); code == 0 || !strings.Contains(stderr, "could not be read, so look at them yourself: A2\n") || !strings.Contains(out, "gone in the meantime: 3") {
+			t.Errorf("%s: exit %d, %q %q", name, code, out, stderr)
+		}
+	}
+	// Only the place where Postfix writes the login counts.
+	q, _ = stolenQueue(t)
+	q.write("mails/B3", "named_attribute: sasl_username=1a2b3c4d/someone@example.test\nsender: someone@example.test\nnamed_attribute: sasl_username=1a2b3c4d/one@example.test\n")
+	if out, stderr, code := q.run("one@example.test"); code != 0 || stderr != "" || !strings.HasPrefix(out, "Waiting mail of one@example.test: 4\n") || strings.Contains(out, "B3") {
+		t.Errorf("a login after the sender: exit %d, %q %q", code, out, stderr)
+	}
 	// It was delivered between the list and the look: no error.
 	q, _ = stolenQueue(t)
 	q.tool("postcat", `[ "$2" != A2 ] || { rm "$Q/lines/A2"; exit 1; }
@@ -341,7 +373,11 @@ cat "$Q/mails/$2"`)
 	if out, stderr, code := q.run("one@example.test"); code != 0 || stderr != "" || !strings.HasPrefix(out, "Waiting mail of one@example.test: 3\n") {
 		t.Errorf("a mail that left: exit %d, %q %q", code, out, stderr)
 	}
-	for name, script := range map[string]string{"an error": "exit 1", "another line": "echo something"} {
+	known := queued{id: "A9", sender: "one@example.test", to: [][2]string{{"a@other.test", ""}}}.line(q.now)
+	for name, script := range map[string]string{
+		"an error": "exit 1", "another line": "echo something",
+		"another kind of recipient": "echo '" + strings.Replace(known, `}]}`, `}, {"group": "x"}]}`, 1) + "'",
+	} {
 		q, _ = stolenQueue(t)
 		q.tool("postqueue", script)
 		if out, stderr, code := q.run("one@example.test", "--delete"); code == 0 || out != "" || stderr == "" {
@@ -407,6 +443,19 @@ func TestWaitingMail(t *testing.T) {
 		out, code := docker(t, "exec", r.post, "bash", "-c", `mkdir -p /tmp/bin && printf '#!/bin/bash\n%s\n' "$1" >/tmp/bin/nuntius-queue && chmod 755 /tmp/bin/nuntius-queue && PATH=/tmp/bin:$PATH exec nuntius-health`, "bash", stub)
 		if took := time.Since(start); code != 0 || !strings.HasPrefix(out, "220 ") || took > 5*time.Second {
 			t.Errorf("a count that %s: exit %d after %v, %q", name, code, took, out)
+		}
+	}
+	// After a slow greeting there is no time for the count: Docker waits 5 s in all.
+	for _, c := range []struct{ wait, mark string }{{"0", "counted"}, {"2.5", ""}} {
+		out, code := docker(t, "run", "--rm", "--pull", "never", "--network", "none", "--cap-drop", "ALL", "--cap-add", "NET_BIND_SERVICE", "--entrypoint", "bash", r.postfix, "-c", `
+			mkdir -p /tmp/bin /run/nuntius-queue && printf '#!/bin/bash\necho counted >/tmp/mark\n' >/tmp/bin/nuntius-queue && chmod 755 /tmp/bin/nuntius-queue || exit 9
+			perl -MSocket -e 'socket(S, PF_INET, SOCK_STREAM, 0) && bind(S, sockaddr_in(25, INADDR_LOOPBACK)) && listen(S, 1) or die $!;
+				open(my $up, ">", "/tmp/up"); close $up; accept(C, S) or die $!; select(undef, undef, undef, $ARGV[0]); syswrite(C, "220 slow\r\n"); sysread(C, my $b, 9)' "$1" &
+			until [ -e /tmp/up ]; do sleep 0.05; done
+			PATH=/tmp/bin:$PATH nuntius-health || exit 8
+			cat /tmp/mark 2>/dev/null; exit 0`, "bash", c.wait)
+		if want := strings.TrimSpace("220 slow\n" + c.mark); code != 0 || strings.TrimSpace(out) != want {
+			t.Errorf("a greeting after %s s: exit %d, %q, want %q", c.wait, code, out, want)
 		}
 	}
 	if out, code := docker(t, "exec", "-e", "NUNTIUS_HEALTH_ADDR=192.0.2.1", r.post, "nuntius-health"); code == 0 {
