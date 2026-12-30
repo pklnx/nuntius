@@ -96,6 +96,10 @@ GOOD = {
     "a quoted quote": f'"Ann \\"A\\" Doe" <{A}>', "an encoded name": f"=?utf-8?Q?Doe=2C_Ann_=3Cx=40other.example.test=3E?= <{A}>",
     "a name in UTF-8": f"Jörg Müller <{A}>", "a dot in the name": f"Ann B. Doe <{A}>", "brackets in the name": f"[Shop] Ann <{A}>",
     "brackets in a quoted name": f'"[Shop] Ann" <{A}>', "brackets behind the name": f"Ann [Shop] <{A}>",
+    "brackets and an encoded name": f"[Shop] =?utf-8?Q?J=C3=B6rg?= <{A}>", "brackets in an encoded name": f"=?utf-8?Q?[Shop]_J=C3=B6rg?= <{A}>",
+    "brackets and a base64 name": f"[Shop] =?utf-8?B?SsO2cmc=?= <{A}>", "brackets in a base64 name": f"=?utf-8?B?W1Nob3BdIErDtnJn?= <{A}>",
+    "brackets and an old charset": f"[Shop] =?iso-8859-1?q?J=F6rg?= <{A}>", "brackets and Japanese": f"[Shop] =?iso-2022-jp?B?GyRCJSIbKEI=?= <{A}>",
+    "quoted brackets and a name": f'"[Shop]" Ann <{A}>', "brackets and a quoted name": f'[Shop] "Ann" <{A}>',
     "a comment behind": f"{A} (Ann Doe)", "a comment in front": f"(Ann) <{A}>", "two lines": f"Ann Doe\r\n <{A}>",
     "another person of the domain": "bob@on.example.test", "a plus": "ann+shop@on.example.test", "no name": f'"" <{A}>',
 }
@@ -114,8 +118,16 @@ BAD = {
     "a space behind the at sign": "<ann@ on.example.test>", "a comment before the at sign": "ann(x)@on.example.test",
     "a comment in the domain": "ann@on(x).example.test", "spaces in the brackets": f"< {A} >",
     "an address literal": "ann@[192.0.2.1]", "a domain in UTF-8": "ann@ön.example.test", "a control character": f"Ann\x01 <{A}>",
-    "brackets and a quoted name": f'[Shop] "Ann" <{A}>', "a quoted name and brackets": f'"Ann" [Shop] <{A}>',
-    "brackets and an encoded name": f"[Shop] =?utf-8?Q?J=C3=B6rg?= <{A}>", "an encoded name and a bracket": f"=?utf-8?Q?J=C3=B6rg?= Shop] <{A}>",
+    # Brackets, and an @ in the name.
+    "brackets and a quoted address": f'[Shop] "x@other.example.test" <{A}>', "a quoted address and a bracket": f'"x@other.example.test" ] <{A}>',
+    "brackets and an encoded address": f"[Shop] =?utf-8?Q?x=40other.example.test?= <{A}>", "an encoded address and a bracket": f"=?utf-8?Q?x=40other.example.test?= ] <{A}>",
+    "brackets in an encoded address": f"=?utf-8?Q?[Shop]_x@other.example.test?= <{A}>", "brackets and a base64 address": f"[Shop] =?utf-8?B?eEBvdGhlci5leGFtcGxlLnRlc3Q=?= <{A}>",
+    "brackets and an encoded address in a quoted name": f'[Shop] "=?utf-8?Q?x=40other.example.test?=" <{A}>',
+    "brackets and an address encoded twice": f"[Shop] =?utf-8?Q?=3D=3Futf-8=3FQ=3Fx=3D40other.example.test=3F=3D?= <{A}>",
+    # Brackets, and an encoded word that cannot be decoded in one way.
+    "brackets and UTF-7": f"[Shop] =?utf-7?Q?x+AEA-other.example.test?= <{A}>", "brackets and UTF-16": f"[Shop] =?utf-16be?B?AEoA9g==?= <{A}>",
+    "brackets and an unknown charset": f"[Shop] =?nonsense?Q?Ann?= <{A}>", "brackets and a wrong byte": f"[Shop] =?utf-8?Q?J=F6rg?= <{A}>",
+    "brackets and wrong base64": f"[Shop] =?utf-8?B?SsO!cmc=?= <{A}>", "brackets and half an encoded word": f"[Shop] =?utf-8?Q?Ann <{A}>",
     "a tab in the address": "ann@on.\texample.test", "two lines in the address": "ann@on\r\n .example.test",
 }
 

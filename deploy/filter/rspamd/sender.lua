@@ -23,6 +23,7 @@ local log = require 'rspamd_logger'
 local ucl = require 'ucl'
 local spf = require 'rspamd_spf'
 local rsa = require 'rspamd_rsa_privkey'
+local util = require 'rspamd_util'
 local bit = require 'bit'
 
 local cfg = rspamd_config:get_all_opt('nuntius')
@@ -97,16 +98,46 @@ end
 -- reading of addresses, which changes between versions. Whatever two programs could read in
 -- two ways gives nil: a group, a second address, also as a name without quotes, a quoted
 -- name in the address, spaces or comments inside it, and comments with a comment, a quote
--- or a backslash in them. Bare brackets are allowed only in a plain name.
+-- or a backslash in them. Bare brackets beside a quoted part or an encoded word are allowed
+-- only if there is no @ around the address.
 local WORD = '[^%s%c"()<>,;:@\\%[%]]+'
 local ADDRESS = '(' .. WORD .. ')@([%w.-]+)'
+
+-- Whether a text has an @, also inside its encoded words. One that cannot be decoded, or
+-- that programs could decode in two ways, counts as yes.
+local function has_at(text)
+  local unclear = text:find('@', 1, true)
+  local rest = text:gsub('=%?([^?]*)%?([QqBb])%?([^?]*)%?=', function(charset, how, word)
+    charset = charset:gsub('%*.*$', '')
+    if how:lower() == 'q' then
+      if word:gsub('=%x%x', ''):find('=', 1, true) then unclear = true end
+      word = word:gsub('_', ' '):gsub('=(%x%x)', function(hex) return string.char(tonumber(hex, 16)) end)
+    else
+      if not word:find('^[%w+/]*=?=?$') then unclear = true end
+      word = tostring(util.decode_base64(word) or '')
+    end
+    -- Not UTF-7, UTF-16 and others in which the bytes of ASCII mean something else.
+    local probe = '+AEA-&AEA-'
+    if tostring(util.to_utf8(probe, charset)) ~= probe then unclear = true end
+    local decoded = tostring(util.to_utf8(word, charset) or '@')
+    -- The first is what stands for a wrong byte.
+    if decoded:find('\239\191\189', 1, true) or decoded:find('[%z\1-\31\127@]') or decoded:find('=?', 1, true) then unclear = true end
+    return ''
+  end)
+  return unclear or rest:find('=?', 1, true) ~= nil
+end
+
 local function from_domain(line)
   line = line:gsub('^[^:]*:', ''):gsub('\r?\n$', ''):gsub('\r?\n([ \t])', '%1')
   if line:find('[%z\1-\8\10-\31\127]') then return end
   local i, name, domain, brackets, plain = 1, false, nil, false, true
+  local around -- the line without the address
   while true do
     i = line:match('^[ \t]*()', i)
-    if i > #line then return (plain or not brackets) and domain and domain:lower() or nil end
+    if i > #line then
+      if not domain or brackets and not plain and has_at(around) then return end
+      return domain:lower()
+    end
     local c, after = line:sub(i, i), nil
     if c == '(' then
       after = line:match('^%([^()"\\]*%)()', i)
@@ -134,6 +165,7 @@ local function from_domain(line)
       end
     end
     if not after then return end
+    if domain and not around then around = line:sub(1, i - 1) .. ' ' .. line:sub(after) end
     i = after
   end
 end
