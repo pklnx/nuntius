@@ -88,8 +88,10 @@ nothing.
   times. A digest that was noted never changes.
 - **What it writes:** `filter-gate-pki` as for the other gates, and `filter.json` in
   `filter-data`: the domains and the private DKIM keys, mode 0440, group 11333 (rspamd's).
-  Nothing else mounts `filter-data` yet; rspamd does with pklnx/nuntius#163. No key goes into
-  a log, a status or the report.
+  Only rspamd mounts `filter-data` too, read-only. No key goes into a log, a status or the
+  report. **The file goes when the profile has no filter any more**, with the keys in it. It
+  stays when only control sends no bundle: that also happens after a fault of control, and the
+  filter then keeps its last data.
 - **The edge's way to a filter** is the part `filter` of `egress.json`: every filter gate
   that has joined and has an address inside `--mesh-net`, and the certificate from the
   bundle `edge-gate`. `gate.ValidateEgress` checks it before the write. With such a part

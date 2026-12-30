@@ -320,8 +320,7 @@ services:
       - store-gate-pki:/var/lib/nuntius/store-gate
       - store-dovecot:/var/lib/nuntius/store-dovecot
       - filter-gate-pki:/var/lib/nuntius/filter-gate
-      # The domains and their DKIM keys for rspamd. No other service mounts it
-      # yet (pklnx/nuntius#163).
+      # The domains and their DKIM keys, for rspamd.
       - filter-data:/var/lib/nuntius/filter-data
       # What it asks: status sockets, and doveadm of both Dovecots.
       - edge-status:/run/nuntius-edge-status:ro
@@ -767,10 +766,17 @@ services:
         target: /etc/nuntius/rspamd.conf
       - source: filter-rspamd-scan
         target: /etc/nuntius/scan.lua
+      - source: filter-rspamd-sender
+        target: /etc/nuntius/sender.lua
+    # A new filter-data gets its owner from the agent's image (as in edge-postfix).
+    depends_on:
+      agent:
+        condition: service_started
     tmpfs:
       - /tmp:uid=11333,gid=11333,mode=0700,size=64m
     volumes:
       - rspamd-data:/var/lib/rspamd
+      - filter-data:/var/lib/nuntius/filter-data:ro
     healthcheck:
       <<: *health
       # Replaces the image's check, which asks a worker that does not run. The milter
@@ -1281,8 +1287,8 @@ configs:
         # IPv4 only, as in edge-unbound.
         interface: ${NUNTIUS_SUBNET4:-172.29}.5.53
         interface: ${NUNTIUS_SUBNET4:-172.29}.11.53
-        # rspamd, whose configuration has it ask no third party
-        # (deploy/filter/rspamd/rspamd.conf), and freshclam.
+        # rspamd, which asks only for the domains of senders
+        # (deploy/filter/rspamd/sender.lua), and freshclam.
         access-control: ${NUNTIUS_SUBNET4:-172.29}.5.10/32 allow
         access-control: ${NUNTIUS_SUBNET4:-172.29}.11.12/32 allow
 
@@ -1443,6 +1449,8 @@ configs:
     file: ./deploy/filter/rspamd/rspamd.conf
   filter-rspamd-scan:
     file: ./deploy/filter/rspamd/scan.lua
+  filter-rspamd-sender:
+    file: ./deploy/filter/rspamd/sender.lua
 
   # clamd reads no environment and has no include, so clamd.conf is here
   # whole. No LogFile: with /dev/stdout clamd exits (M2); in the

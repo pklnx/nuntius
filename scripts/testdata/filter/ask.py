@@ -2,7 +2,7 @@
 
   ask.py ready <address>...        waits for a milter that answers
   ask.py postfix <mail>=<want>...  through Postfix, and looks at what arrives
-  ask.py gates <mail>=<want>...    through Postfix and both gates
+  ask.py gates <mail>=<want>...    through Postfix and both gates, and the sender becomes empty
   ask.py milter <mail>=<want>...   directly to rspamd
   ask.py forms                     every way to send the test virus is refused
   ask.py other                     another rule wants another result (other-rule.lua)
@@ -78,6 +78,9 @@ def through_postfix(way, mail, accepted):
     body = mail.partition(b"\r\n\r\n")[2]
     if len(copies) != 1 or copies[0]["sha256"] != hashlib.sha256(body).hexdigest():
         return "250, but not complete or not once", []
+    # Nothing confirms this sender. Both gates must pass the change on.
+    if way == "gates" and (copies[0]["from"] != "" or "X-Nuntius-Sender: a@example.test" not in copies[0]["head"]):
+        return f"250, but from <{copies[0]['from']}>", []
     return "250", [line for line in copies[0]["head"] if line.lower().startswith("x-nuntius-scan")]
 
 
@@ -88,7 +91,8 @@ def compare(way, name, want, note="", mail=None, most=None):
         if way in POSTFIX:
             got, marks = through_postfix(way, mail, want == "250" or want.startswith("mark:"))
         else:
-            got, marks = milter.ask(RSPAMD, mail)
+            got, added = milter.ask(RSPAMD, mail)
+            marks = [line for line in added if line.lower().startswith("x-nuntius-scan")]
     except (OSError, EOFError, smtplib.SMTPException) as error:
         got, marks = repr(error), []
     took = time.monotonic() - start
@@ -135,22 +139,24 @@ def ready(addresses):
 
 def other():
     # What another rule wants, and what comes of it for a clean mail, one that could not
-    # be checked, and a virus. Ours wins except in the last three lines: these are the
+    # be checked, a virus, and with a login: a From line of somebody else, and a domain that
+    # has no key. Ours wins except in the last three lines: these are the
     # ways past the rule that rspamd.conf must never use.
-    ours = ("250", "451", "554")
+    ours = ("250", "451", "554", "554", "451")
     table = [(f"{when}/{what}/0", ours)
              for when in ("prefilter", "normal", "postfilter", "idempotent")
              for what in ("no action", "add header", "soft reject", "score", "least", "process all")]
     table += [("normal/no action/999", ours), ("postfilter/quarantine/0", ours), ("postfilter/discard/0", ours)]
-    past = [("prefilter/no action/2000", ("250", "250", "250")), ("prefilter/skip/0", ("250", "250", "250")),
-            ("prefilter/switch off/0", ("250", "250", "250"))]
+    past = [(want, ("250",) * 5) for want in ("prefilter/no action/2000", "prefilter/skip/0", "prefilter/switch off/0")]
 
     def one(want, results, counter):
         got = []
-        for answer in ("ok", "no-memory", "virus"):
+        for answer, login in (("ok", None), ("no-memory", None), ("virus", None), ("ok", "a@on.example.test"), ("ok", "a@no-key.example.test")):
             mail = mails.text(extra=f"X-Fake: {answer}\r\nX-Want: {want}\r\n".encode())
+            if login and "no-key" in login:
+                mail = mail.replace(b"From: a@example.test", b"From: " + login.encode())
             try:
-                got.append(milter.ask(RSPAMD, mail)[0])
+                got.append(milter.ask(RSPAMD, mail, login=login, sender=login or "a@example.test")[0])
             except (OSError, EOFError) as error:
                 got.append(repr(error))
         # A clean mail may be refused or put off by another rule, never the other way.

@@ -286,7 +286,7 @@ refused() { # <what> <message>: the pipe on stdin is refused and changes nothing
 }
 sends() { # <port> <subject>
 	grep -q '^250 2\.0\.0 Ok: queued' <<<"$(submit "$1" "EHLO probe.example.test" "AUTH PLAIN $(plain alice@example.test "$password")" "MAIL FROM:<alice@example.test>" \
-		"RCPT TO:<alice@example.test>" DATA "Subject: $2"$'\r\n\r\n'"plain text of $2"$'\r\n.' QUIT)"
+		"RCPT TO:<alice@example.test>" DATA "From: alice@example.test"$'\r\n'"Subject: $2"$'\r\n\r\n'"plain text of $2"$'\r\n.' QUIT)"
 }
 imap_out() { program 993 "a LOGIN alice@example.test $1" "b SELECT INBOX" "c FETCH 1:* BODY.PEEK[TEXT]" "d LOGOUT"; } # <password>
 imap_reads() { grep -q "plain text of $1" <<<"$(imap_out "$password")"; }

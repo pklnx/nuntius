@@ -8,7 +8,11 @@
 #  1. On 25, 465 and 587 a good mail arrives, and the test virus gets 554. Control knows
 #     the filter as healthy.
 #  2. The DKIM key of a domain is in filter-data, for rspamd's group alone, and in no
-#     other volume of the agent and no log.
+#     other volume of the agent or rspamd and no log.
+#     The same key signs what comes with a login: a mail from 465 and one from 587 have a
+#     good signature (tools/dkim-probe, with the DNS record that the operator got), one from
+#     25 with the same From line has none, and its sender, which nothing confirms, is in
+#     X-Nuntius-Sender.
 #  3. Each of the five parts of the way is stopped: rspamd, clamd, olefy (then only Office
 #     files wait), the filter gate and the edge gate. No port takes a mail, none refuses
 #     one for good, and the rest of the server is healthy. After the start the mail that
@@ -120,7 +124,8 @@ healthy() { # <service...>
 }
 
 echo "---- 30: mail through the filter"
-./nuntius dkim add example.test --selector one >/dev/null || die "dkim add"
+record=$(./nuntius dkim add example.test --selector one) || die "dkim add"
+record=$(grep -o '"[^"]*"' <<<"$record" | tr -d '"\n')
 ./nuntius dkim activate example.test --selector one >/dev/null || die "dkim activate"
 ./nuntius mailbox add "$to" --quota 1GiB --password-stdin <<<"$password" || die "mailbox add"
 for port in 25 465 587; do
@@ -133,10 +138,32 @@ done
 until_ok "$limit" "control knows the filter as healthy" filter_is t || fail "agent_status: $(control_sql "SELECT * FROM agent_status WHERE role = 'filter'")"
 warns && fail "server list says that mail waits" || pass "server list says nothing about the filter"
 
+echo "---- 30: the signature"
+(cd "$here/.." && CGO_ENABLED=0 go build -trimpath -o "$tmp/dkim-probe" ./tools/dkim-probe) || die "build dkim-probe"
+# whole <id>: the mail in the mailbox, as it went over the wire.
+whole() {
+	docker compose exec -T -u 61143:61143 store-dovecot doveadm fetch -u "$to" text mailbox INBOX header message-id "<$1@probe.example.test>" |
+		sed -e 1d -e 's/\r$//' -e 's/\f//g' -e 's/$/\r/'
+}
+# signs <port>: a new mail has one good signature. rspamd reads the key within seconds.
+signs() {
+	local id="signed-$1-$SECONDS"
+	takes "$1" text "$id" && until_ok 60 "the mail $id arrives" arrived "$id" && got=$(whole "$id" | "$tmp/dkim-probe" verify "$record") && [ "$got" = "example.test one good" ]
+}
+got=
+for port in 465 587; do
+	until_ok "$limit" "a mail from port $port has a good signature" signs "$port" || fail "the signatures of a mail from port $port: [$got]"
+done
+takes 25 text unsigned && until_ok 60 "a mail from port 25 arrives" arrived unsigned || fail "port 25 does not take a mail"
+got=$(whole unsigned | "$tmp/dkim-probe" verify "$record")
+[ -z "$got" ] && pass "without a login it has no signature" || fail "a mail from port 25 is signed: $got"
+got=$(whole unsigned | grep -i '^X-Nuntius-Sender:' | tr -d '\r' || true)
+[ "$got" = "X-Nuntius-Sender: sender@elsewhere.test" ] && pass "its sender is not confirmed: $got" || fail "X-Nuntius-Sender of a mail from port 25: [$got]"
+
 echo "---- 30: the keys"
 docker compose stop agent # so that no file changes while it is read
 mounts=()
-for v in agent-identity agent-journal agent-staging edge-replica edge-gate-pki edge-dovecot postfix-config store-gate-pki store-dovecot filter-gate-pki filter-data; do
+for v in agent-identity agent-journal agent-staging edge-replica edge-gate-pki edge-dovecot postfix-config store-gate-pki store-dovecot filter-gate-pki filter-data rspamd-data; do
 	mounts+=(--mount "type=volume,src=${COMPOSE_PROJECT_NAME}_$v,dst=/v/$v,readonly,volume-nocopy")
 done
 look() { # <user:group> <script> [argument]: in a container with the agent's volumes
@@ -151,7 +178,7 @@ key=$(look 11333:11333 'cat /v/filter-data/filter.json' | jq -r '.dkim_keys[0].p
 got=$(look 65533:65533 'cat /v/filter-data/filter.json >/dev/null' || true)
 [[ $got == *"ermission denied"* ]] && pass "another user cannot read it" || fail "another user: [$got]"
 got=$(look 65532:11333 'grep -rlF -e "$1" /v || true' "$key")
-[ "$got" = /v/filter-data/filter.json ] && pass "no other volume of the agent has it" || fail "the key is in [$got]"
+[ "$got" = /v/filter-data/filter.json ] && pass "no other volume of the agent or rspamd has it" || fail "the key is in [$got]"
 logs=$(docker compose logs --no-log-prefix 2>&1)
 grep -qF -e "$key" <<<"$logs" && fail "the key is in a log" || pass "no log has it"
 docker compose start agent

@@ -23,7 +23,7 @@ def lmtp(connection):
                 say(b"250-sink\r\n250 SIZE")
             elif word == b"DATA":
                 say(b"354 go")
-                head, digest, size, inside = [], hashlib.sha256(), 0, True
+                head, digest, size, inside, start = [], hashlib.sha256(), 0, True, b""
                 while (line := stream.readline()) != b".\r\n":
                     if not line:
                         return
@@ -34,10 +34,14 @@ def lmtp(connection):
                     else:
                         digest.update(line)
                         size += len(line)
+                        start += line if size < 10000 else b""
                 with arrived:
-                    mails.append({"head": head, "size": size, "sha256": digest.hexdigest()})
+                    mails.append({"from": sender, "head": head, "size": size, "sha256": digest.hexdigest(), "start": start.decode("latin-1")})
                     arrived.notify_all()
                 say(b"250 taken")
+            elif word == b"MAIL":
+                sender = line[line.index(b"<") + 1:line.index(b">")].decode("latin-1")
+                say(b"250 ok")
             elif word == b"QUIT":
                 say(b"221 bye")
                 return

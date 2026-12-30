@@ -19,7 +19,7 @@ echo "---- 29: sending, from one store to the other [4]"
 hand_in() {
 	local got more=${header:+$header$'\r\n'}
 	got=$(smtp "$1" "$2" "$password" "MAIL FROM:<$2@example.test>" "RCPT TO:<$4@example.test>" DATA \
-		"Message-ID: <$3@probe.example.test>"$'\r\n'"Subject: subject_$3"$'\r\n'"$more"$'\r\n'"text_$3 is the text."$'\r\n.')
+		"From: $2@example.test"$'\r\n'"Message-ID: <$3@probe.example.test>"$'\r\n'"Subject: subject_$3"$'\r\n'"$more"$'\r\n'"text_$3 is the text."$'\r\n.')
 	id=$(sed -n 's/^250 2\.0\.0 Ok: queued as //p' <<<"$got")
 	[ -n "$id" ] || fail "$2 cannot send to $4 on $1: $got"
 }
