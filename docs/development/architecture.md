@@ -726,7 +726,7 @@ the settings.
   `nuntius-edge` speaks that protocol itself and closes the connection when it cannot
   tell: Postfix then answers `454`.
 - **Only own sender addresses** (`reject_sender_login_mismatch`), checked at the
-  envelope. A recipient at another server gets `450` until 0.3.0, so the mail
+  envelope. A recipient at another server gets `450` while the domain may not send, so the mail
   program keeps the mail and shows the error.
 - **An open session ends when its mailbox is locked or gets a new password**
   (pklnx/nuntius#136). Postfix knows a session only by its login name, so
