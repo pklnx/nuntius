@@ -671,6 +671,12 @@ edge, usually within seconds:
   journal, which decides how long they stay.
 - The database (volume `postgres-data`) and its copy on each edge (`edge-replica`) hold all
   addresses and aliases in plain text. Passwords of mailboxes are there only as hashes.
+- **Refused mail.** Nuntius keeps a copy of mail that the filter refused, for 30 days. You
+  can change this to between 1 and 90 days. The copy, the addresses and the subject are
+  encrypted; the time, the size and the kind of reason are not. Whoever runs this server can
+  read these copies. Each look with the `quarantine` commands is written to the audit log and
+  stays there for 30 days. Tell your users that refused mail is kept.
+  More: [Refused mail](#refused-mail).
 - The mail key is on the same disk too: in the volume with the keys, and as a copy inside
   the container `store-dovecot`, until the container is made again. So are the private key
   of the public certificate, on each edge, and the keys and the password that the servers
@@ -723,6 +729,61 @@ Every mailbox has the folder `Junk`. Doubtful mail arrives there instead of in t
 - If a mail program shows two such folders, for example "Spam" and "Junk", doubtful mail
   is in `Junk`.
 - **POP3 programs do not show this folder.** Use IMAP.
+
+### Refused mail
+
+When the filter refuses a mail, for example because of a virus, the sender gets `554` and
+nobody receives the mail. The server with the role control keeps a copy, so that you can look
+into it when somebody misses a mail. **Nothing is kept yet**: the filter is not connected yet.
+
+```sh
+./nuntius quarantine list
+./nuntius quarantine show 5
+./nuntius quarantine export 5 > refused.eml
+./nuntius quarantine delete 5
+```
+
+- **`list`** shows the newest 50 and how much is used. `--limit`, `--reason virus|spam|rule`,
+  `--from` and `--to` choose others. `--to` knows only the first 20 recipients of a mail.
+- **`show`** shows sender, recipients, subject, the address that sent the mail, what was found
+  and the header lines. It never shows the text.
+- **`export`** writes the mail to a file, as it came. A mail with a virus also needs
+  `--with-virus`. **The file can be dangerous:** keep the ending `.eml`, and do not open it on
+  the server or in a mail program with real accounts.
+- **`delete`** also takes many at once: `--reason spam`, `--before 2027-01-31` or both. It only
+  counts them until you add `--yes`.
+
+**How long.** A refused mail is deleted after 30 days, within an hour after that.
+`./nuntius quarantine retention 14` changes the days, for the mails that are there as well. If some
+of them have to go then, it says how many and needs `--yes`. Set the clock of the server
+right: if it is far ahead, all copies are deleted within an hour. A mail that arrives
+while it is ahead is kept longer, by as much as the clock was ahead.
+
+**How much.** A copy can have 25 MiB and all together 2 GiB. The data about a mail are kept for up
+to 50,000 mails. Above that:
+
+| `COPY` in the list | Meaning |
+|---|---|
+| `none: too large` | The mail has more than 25 MiB |
+| `none: store full` | There was no room. Old copies are not deleted early; make room with `delete`. After you deleted much, the room can take some minutes to be free |
+| `none: failed` | The connection broke, or Nuntius stopped, while the copy was being stored |
+| `missing` | The copy is not in the database, for example after a restore from a backup without the copies |
+
+The mail is refused in all these cases, and the sender learns it.
+
+**In the database** all this is encrypted, except the time, the size, the kind of reason, the
+name of the filter's server and the state of the copy. The key comes from the key-encryption
+key: without it nobody can read the copies, you neither.
+
+**Backups** of the database contain the copies. That is up to 2 GiB more, and in plain
+`pg_dump` twice as much. To leave them out:
+
+```sh
+docker compose exec -T postgres pg_dump -U nuntius -Fc --exclude-table-data=refused_mail_pieces nuntius > nuntius.dump
+```
+
+After a restore, mail that you had deleted by hand is there again: delete it once more. What is
+due goes by itself.
 
 ### Number of connections
 

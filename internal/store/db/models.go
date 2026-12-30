@@ -219,11 +219,12 @@ type JoinToken struct {
 }
 
 type MailSetting struct {
-	ID          bool
-	MailName    *string
-	MailboxHour int32
-	MailboxDay  int32
-	EdgeHour    int32
+	ID              bool
+	MailName        *string
+	MailboxHour     int32
+	MailboxDay      int32
+	EdgeHour        int32
+	RefusedMailDays int32
 }
 
 type Mailbox struct {
@@ -294,6 +295,24 @@ type PublicTlsStatus struct {
 	PostfixVersion *int32
 	DovecotVersion *int32
 	ObservedAt     pgtype.Timestamptz
+}
+
+type RefusedMail struct {
+	ID         int64
+	Uid        []byte
+	KekID      []byte
+	ReceivedAt pgtype.Timestamptz
+	Size       int64
+	ServerID   int64
+	Reason     string
+	Copy       string
+	Details    []byte
+}
+
+type RefusedMailPiece struct {
+	MailID int64
+	N      int32
+	Sealed []byte
 }
 
 type SecretKeyring struct {

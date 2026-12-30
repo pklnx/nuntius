@@ -68,6 +68,12 @@ func startServe(t *testing.T) (addr string, stop func() error) {
 // startServeLog is startServe that also returns serve's log.
 func startServeLog(t *testing.T) (addr string, stop func() error, log *syncBuffer) {
 	t.Helper()
+	return startServeWith(t, options{})
+}
+
+// startServeWith is startServeLog with other options.
+func startServeWith(t *testing.T, o options) (addr string, stop func() error, log *syncBuffer) {
+	t.Helper()
 	if os.Getenv(config.EnvKEKFile) == "" {
 		t.Setenv(config.EnvKEKFile, filepath.Join(t.TempDir(), "kek"))
 	}
@@ -80,7 +86,8 @@ func startServeLog(t *testing.T) (addr string, stop func() error, log *syncBuffe
 	done := make(chan error, 1)
 	log = &syncBuffer{}
 	go func() {
-		root := newRootCmd(options{ready: func(a net.Addr) { addrc <- a }})
+		o.ready = func(a net.Addr) { addrc <- a }
+		root := newRootCmd(o)
 		root.SetArgs([]string{"serve", "--listen", "127.0.0.1:0"})
 		root.SetOut(io.Discard)
 		root.SetErr(log)
