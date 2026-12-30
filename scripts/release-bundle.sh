@@ -251,6 +251,10 @@ explains:
     another network of the host;
   - find your own changes in the firewall file of the edge, before you
     extract:  diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft
+  - on an edge, look at the mail that waits:
+      docker compose exec edge-postfix postqueue -p
+    From 0.3.0 on it waits 7 days, not 30. Older mail is deleted when its next
+    try fails.
 Then extract the newer nuntius-X.Y.Z.tar.gz in the directory above this one,
 so that it replaces these files and keeps .env and the volumes:
   chmod 600 .env                  # it holds the password of the database
@@ -269,6 +273,10 @@ so that it replaces these files and keeps .env and the volumes:
   # From 0.2.0: mail waits at the other servers for some minutes, until this
   # prints a line:
   docker compose logs filter-gate | grep 'mail may pass'
+  # From 0.2.0, on an edge: about a minute after "docker compose ps" shows
+  # everything as healthy, and before you switch on sending, try all waiting
+  # mail once.
+  docker compose exec edge-postfix postqueue -f
 
 Tags: X.Y.Z never changes. The bundle pins every image by digest.
 EOF

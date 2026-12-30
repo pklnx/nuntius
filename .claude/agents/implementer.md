@@ -26,6 +26,7 @@ You implement one pull request in pklnx/nuntius. You build, test and open the PR
 ## Pull request
 - Title "<what> (#N, part K)". Body: plan link, changes, tests with their counter-proofs, results, open manual checks, deviations from the plan, uncertainties; "Closes #<sub-issue>." and "Part K of #N." (or "Closes #N." without parts); the Done-when items this PR delivers (from the sub-issue body), each with its evidence; for the start file `CLAUDE.md` its size before and after (`wc -c`); `— Claude, implementer`.
 - Label: `feature` by default, `bug` for fixes, `docs` or `chore` without app code.
+- Fix round: answer the thread of each finding you fixed with the commit (`.claude/github-operations.md`), or hand the answer to the coordinator when your brief forbids writing to GitHub. Never resolve a thread.
 - Don't wait for or watch CI. Clean up only what you created.
 
 ## Hand-back

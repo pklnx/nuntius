@@ -137,6 +137,8 @@ elif [ -n "$last" ]; then
 	"0.2."*)
 		echo
 		echo "**Every mail now goes through a virus filter, and without one all mail waits.** So one server needs the role filter, and control must know the address of its gate *before* \`docker compose up\`: \`./nuntius server roles <name> --add filter\`, then \`./nuntius server configure <name> --filter-gate-ipv4 <address>\`. [All steps of the update](https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#update-from-020). During the update mail waits for some minutes at the servers that send it."
+		echo
+		echo "**Mail that waits on an edge now waits 7 days, not 30.** Mail that is older is deleted when its next try fails, and a sender at another server is not told. [Look at it before the update, and try all of it once after it](https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#update-from-020). The update also deletes the failure notices to other servers that $last could not send."
 		;;
 	esac
 else

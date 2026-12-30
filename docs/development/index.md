@@ -1956,7 +1956,7 @@ image-pins` reports "cannot resolve the bake definition" and fails: it
 never passes a bake file unread. CI's `docker` job runs on a runner with
 Docker.
 
-Both tools use BuildKit v0.35.1's Dockerfile parser and shell lexer through
+Both tools use BuildKit v0.35.2's Dockerfile parser and shell lexer through
 `tools/internal/dockerfile`. The AST supplies instruction boundaries, flags,
 JSON arguments, heredocs and the escape token. Syntax pinning checks BuildKit's
 complete directive command, including any extra text. R1 compares raw command

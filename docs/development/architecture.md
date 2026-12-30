@@ -563,7 +563,7 @@ the settings.
 - **Two recipients that Postfix accepts by itself.** It asks no restriction about
   `postmaster` without a domain (RFC 5321, 4.5.1) and about its own address
   `double-bounce@<mail name>`, on every port, with or without a login. There is no such
-  mailbox, so their mail would fill the queue for 30 days.
+  mailbox, so their mail would fill the queue for 7 days.
   - `smtpd_command_filter` turns `postmaster` into `postmaster@<mail name>`, which is
     what Postfix makes of it later anyway. It is then looked up like every name: if the
     mail name is a domain here with a `postmaster`, or a catch-all, the mail arrives;
@@ -589,11 +589,23 @@ the settings.
   - **The greeting waits for the filter too:** up to 30 s while no filter gate answers and in
     the first minute after the edge gate went, later about 3 s while that is gone. The health
     check and the agent want only the greeting, so for their two addresses
-    `smtpd_milter_maps` leaves the filter out, and `smtpd_client_restrictions` refuses every recipient from them. A filter
-    that is away therefore does not make the edge look broken.
+    `smtpd_milter_maps` leaves the filter out, and `smtpd_client_restrictions` refuses every
+    recipient from them. A filter that is away therefore does not make the edge look broken.
   - **Postfix's own notices** are made behind the filter and do not go through it.
   - `TestFilter` (`tools/edge-postfix-probe`) shows this with the real Postfix, and
     `scripts/filter-way-test.sh` with every real part.
+- **Postfix's own notices to other servers are dropped** while sending is off
+  (`sender_dependent_default_transport_maps`, empty sender to `discard`), with a line in the
+  log. Notices to mailboxes here arrive. A user's mail with an empty sender to another server,
+  such as a read receipt, would take the same way after a `250`; so
+  `smtpd_recipient_restrictions` gives it `450`, as for the user's own address.
+- **Before each start of Postfix, `nuntius-queue-start` (`images/postfix`) looks at the
+  queue** (pklnx/nuntius#128). It deletes the notices that 0.2.0 could not send: empty sender,
+  and **every** recipient with the reason of 0.2.0, a text that no later version uses. It keeps
+  no state, a stop in the middle is harmless, and an error in it does not stop Postfix. It
+  changes no other mail. In particular it does not make waiting mail due at once: the
+  store is often not ready yet when Postfix starts, and mail older than 7 days would end at
+  that one try.
 - **`name+word@` arrives at `name@`** (maintainer, 2026-12-24).
 - **8 deliveries at once.** Edge Dovecot has 12 LMTP places; the agent and the health
   check need one each, and up to two are just closing.
@@ -1573,8 +1585,8 @@ From review 4, N14 to N16 and review 5, N20.
   filtered keep working for at least 5 days (7 days validity, minus up to 1
   day since the last reissue, minus the 1-day not-ready margin). New inbound
   mail waits for Valkey from the start (section 6). Deferred, not bounced,
-  holds within queue lifetimes: the edge keeps mail 30 days until 0.3.0, then
-  7 (Postfix's default is 5 days, upstream), and mail refused with 4xx waits in
+  holds within queue lifetimes: the edge keeps mail 7 days
+  (Postfix's default is 5 days, upstream), and mail refused with 4xx waits in
   the sender's queue under the sender's lifetime (property 3, section 13).
 - **Rejected:** 24-hour certificates, because they bound a control outage to
   24 hours (N16); short certificates without a list, because revocation would
@@ -2337,7 +2349,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Port 465: logins of one client in a minute | 30 | `smtpd_client_auth_rate_limit`, same file | `450`, a temporary error for the login |
 | Port 587: logins of one client in a minute | 30 | As above | As for 465, counted separately |
 | Free disk that new mail needs | 8589934592 | `queue_minfree` in bytes, `docker-compose.yml` | 8 GiB. Below it new mail is put off (`452`) |
-| Days that mail waits in the queue | 30 | `maximal_queue_lifetime`, `docker-compose.yml` | The mail is deleted, and a sender at another server is not told ([mail](../operations/mail.md#mail-that-waits)). 7 days again with 0.3.0 (pklnx/nuntius#128) |
+| Days that mail waits in the queue | 7 | `maximal_queue_lifetime`, `docker-compose.yml`; `days`, `images/postfix/nuntius-queue-start` | The mail is deleted, and a sender at another server is not told ([mail](../operations/mail.md#mail-that-waits)). The two must be the same (`TestReceivingNumbers`) |
 | Edge gate: connections | 512 | `DefaultMaxConns`, `internal/gate/config.go`; `--max-conns` | Closed at once; the gate logs `the connection cap is reached`. IMAP and POP3 together get 476 (see "kept for mail") |
 | Store gate: connections | 256 | As above | As above: a login fails for now, a delivery is put off (`451`). IMAP and POP3 together get 220 |
 | Control gate: connections | 128 | As above | As above: an agent tries again later |
@@ -2543,10 +2555,9 @@ reviews. The bold parts are the refinement.
    a full mailbox; the edge never stores mail and never answers 5xx for a
    recipient; only Postfix's RCPT check rejects unknown or disabled
    recipients**. This holds within queue
-   lifetimes: the edge keeps deferred mail 30 days until outbound mail exists
-   (0.3.0), then 7 (maintainer, 2026-12-24), because until then the edge cannot tell a
-   sender at another server that a mail was given up. The change back to 7 days ends
-   all mail that has waited longer at its next try. Mail refused with 4xx follows
+   lifetimes: the edge keeps deferred mail 7 days (30 in 0.2.0; maintainer, 2026-12-24).
+   After the update from 0.2.0, mail that has waited longer ends when its next try
+   fails. Mail refused with 4xx follows
    the sender's queue lifetime. **A mail that the filter marks as doubtful goes to the
    folder `Junk` of the mailbox, never away: if the script that sorts it is missing or
    fails, the mail is in the inbox, or it waits** (pklnx/nuntius#162).

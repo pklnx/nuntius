@@ -124,7 +124,7 @@ Dovecot. Name, ID, roles, addresses, mailboxes and the stored mail stay.
 Nobody can undo that. Check the name twice.
 
 1. **Was the server off for a long time?** First of all stop Postfix on an edge. Mail that
-   has waited for 30 days is deleted when its next try fails, and it does fail until the
+   has waited for 7 days is deleted when its next try fails, and it does fail until the
    server has joined again. Postfix starts with the machine, so this only makes the loss
    less likely:
 
@@ -483,7 +483,8 @@ first:
 4. **Update the server with the filter** ([Update from 0.2.0](mail.md#update-from-020)), and wait
    until its `filter-gate` says `mail may pass`.
 5. **Update the edges, then the rest,** one after the other. So the mail of an edge waits only for
-   a moment. If the filter is on an edge, its mail waits some minutes.
+   a moment. If the filter is on an edge, its mail waits some minutes. On each edge also follow
+   [Update from 0.2.0](mail.md#update-from-020): the firewall file, and the mail that waits.
 6. **Check** `./nuntius server list`: no line says `(needs the update)`, and there is no warning
    that mail waits.
 
@@ -617,7 +618,7 @@ nuntius server configure mail-one --store-gate-ipv4 172.29.8.31 --store-gate-ipv
   clients connect again. Postfix retries a delivery that was in progress. If the
   connection broke just after the store saved a mail, that mail can arrive twice.
 - A wrong address cuts off the whole store. Its users cannot log in, and its mail
-  waits on the edges for up to 30 days ([Mail](mail.md#mail-that-waits)). The same command corrects
+  waits on the edges for up to 7 days ([Mail](mail.md#mail-that-waits)). The same command corrects
   it. Mail and logins do not go to another store at that address, because the edge
   checks the name in the gate's certificate.
 
@@ -677,7 +678,7 @@ log.
 
 **An active store stays active**, also when it fails. There is no way back to
 `joining`. While it is down, its users cannot log in, and its mail waits on the edges
-for up to 30 days ([Mail](mail.md#mail-that-waits)). `mailbox add` may still choose it; name another
+for up to 7 days ([Mail](mail.md#mail-that-waits)). `mailbox add` may still choose it; name another
 store with `--store` until it works again. To take a store away for good, use
 `server remove`; it refuses while the store has mailboxes.
 

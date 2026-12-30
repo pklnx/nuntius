@@ -29,9 +29,11 @@ type receiving struct {
 	nuntius, postfix                string
 	mainCF, masterCF, tls           string
 	edge, post, dove, client, other string
-	filter                          string // stands in for the edge gate's way to the filter
-	ca                              string // the certificates so far, without keys
-	outside                         string // a further network of Postfix, for TestBans
+	filter                          string   // stands in for the edge gate's way to the filter
+	ca                              string   // the certificates so far, without keys
+	outside                         string   // a further network of Postfix, for TestBans
+	spool                           string   // a volume for the queue, for TestOldQueue
+	command                         []string // in place of the image's, for TestOldQueue
 }
 
 func (r *receiving) must(args ...string) string {
@@ -64,16 +66,22 @@ func (r *receiving) until(what string, ok func() bool) {
 }
 
 // startPostfix runs the image as the template does (docker-compose.yml,
-// edge-postfix), with its spool in memory: queue_minfree then does not depend on
-// the disk of the machine.
+// edge-postfix), with its spool in memory (except in TestOldQueue): queue_minfree
+// then does not depend on the disk of the machine.
 func (r *receiving) startPostfix(name, spool string) {
 	r.t.Helper()
+	queue := []string{"--tmpfs", "/var/spool/postfix:rw,nosuid,size=" + spool}
+	if r.spool != "" {
+		queue = []string{"-v", r.spool + ":/var/spool/postfix"}
+	}
 	args := []string{"create", "--pull", "never", "--name", name, "--network", r.prefix + "-private", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "SETUID", "--cap-add", "SETGID", "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "512",
 		"--sysctl", "net.ipv4.tcp_rmem=4096 131072 524288", "--sysctl", "net.ipv4.tcp_wmem=4096 16384 1048576",
-		"--tmpfs", "/var/spool/postfix:rw,nosuid,size=" + spool, "-v", r.mainCF + ":/etc/postfix/main.cf:ro", "-v", r.masterCF + ":/etc/postfix/master.cf:ro",
+		"-v", r.mainCF + ":/etc/postfix/main.cf:ro", "-v", r.masterCF + ":/etc/postfix/master.cf:ro",
 		"-v", r.probe + ":/probe:ro", "-v", r.prefix + "-maps:/run/nuntius-edge-maps:ro", "-v", r.tls + ":/var/lib/nuntius/postfix:ro", "-e", "NUNTIUS_HEALTH_ADDR=" + r.net4 + ".2.10"}
+	args = append(args, queue...)
 	args = append(args, "--ip", r.net4+".2.10", "--ip6", r.net6+":2::10", r.postfix)
+	args = append(args, r.command...)
 	r.must(args...)
 	r.remove(name)
 	r.must("network", "connect", "--ip", r.net4+".3.10", "--ip6", r.net6+":3::10", r.prefix+"-public", name)
