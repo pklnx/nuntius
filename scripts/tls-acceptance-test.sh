@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The acceptance of public TLS on the whole template (pklnx/nuntius#103; plan of #6,
 # section 9 PR 7 and proof 4): docker-compose.yml with the profiles control, edge,
-# acme and store, enrolled as an operator does it, against Pebble, the ACME test
+# acme, store and filter (without the filter Postfix offers neither TLS nor a login),
+# enrolled as an operator does it, against Pebble, the ACME test
 # server. Only synthetic data; nothing reaches the real Let's Encrypt.
 #
 # The test's Internet is one container without a Docker network, joined to this host
@@ -47,7 +48,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 . scripts/pebble-validations.sh
-export COMPOSE_PROJECT_NAME=nuntius-tls COMPOSE_PROFILES=control,edge,acme,store NUNTIUS_SERVER_NAME=mail-one
+export COMPOSE_PROJECT_NAME=nuntius-tls COMPOSE_PROFILES=control,edge,acme,store,filter NUNTIUS_SERVER_NAME=mail-one
 export COMPOSE_FILE=docker-compose.yml:scripts/testdata/acme/acceptance.yml
 p=$COMPOSE_PROJECT_NAME
 zones=$PWD/scripts/testdata/acme
@@ -72,7 +73,7 @@ fail() {
 	exit 1
 }
 for c in ip nft nsenter jq go; do command -v "$c" >/dev/null || fail "$c is not installed"; done
-for v in NUNTIUS_IMAGE NUNTIUS_POSTFIX_IMAGE NUNTIUS_UNBOUND_IMAGE NUNTIUS_DOVECOT_IMAGE; do
+for v in NUNTIUS_IMAGE NUNTIUS_POSTFIX_IMAGE NUNTIUS_UNBOUND_IMAGE NUNTIUS_OLEFY_IMAGE NUNTIUS_DOVECOT_IMAGE; do
 	[[ ${!v:-} =~ ^sha256:[0-9a-f]{64}$ ]] || fail "$v is '${!v:-}', want a verified image ID"
 done
 # Never on a host where Nuntius runs: the clean-up would remove its firewall.
@@ -271,8 +272,9 @@ until_ok 30 "the name server" logs authority 'start of service'
 (
 	./nuntius migrate
 	docker compose up -d --no-build --pull never
-	(umask 077 && ./nuntius server add mail-one --roles control,edge,store >"$tmp/token")
-	./nuntius server configure mail-one --store-gate-ipv4 "$(address store-gate mesh)" --edge-gate-ipv4 "$(address edge-gate edge-private)"
+	(umask 077 && ./nuntius server add mail-one --roles control,edge,store,filter >"$tmp/token")
+	./nuntius server configure mail-one --store-gate-ipv4 "$(address store-gate mesh)" --edge-gate-ipv4 "$(address edge-gate edge-private)" \
+		--filter-gate-ipv4 "$(address filter-gate mesh)"
 	docker compose exec -T agent nuntius agent token <"$tmp/token"
 ) >"$tmp/start" 2>&1 || fail "the template does not start or enrol: $(tail -n 20 "$tmp/start")"
 rm "$tmp/token"
@@ -280,6 +282,7 @@ sql() { docker compose exec -T postgres psql -XqAt -U nuntius -d nuntius -c "$1"
 in_force() {
 	[ "$(sql "SELECT h.published_revision = h.data_revision AND h.generation > 0 AND
 			(SELECT count(*) FROM stores WHERE state = 'active') = 1 AND
+			(SELECT count(*) FROM agent_status WHERE role = 'filter') = 1 AND
 			(SELECT bool_and(a.healthy AND a.successful_generation = h.generation) FROM agent_status a)
 		FROM desired_state_head h" 2>/dev/null)" = t ]
 }

@@ -19,9 +19,10 @@
 #  6. The token and the password are in no log, no argument and no environment;
 #     no container restarted; the test bootstrap refuses this server.
 #  7. Mail from outside through the published port 25 (pklnx/nuntius#5): put off
-#     (451) before the enrolment; then name+word@ arrives at name@, an unknown
-#     name gets 550 and another server's address 554. Eight mails of 50 MB at
-#     once arrive, go through the disk and not through memory, and leave no
+#     (451) before the enrolment, because nothing has checked it
+#     (pklnx/nuntius#160); then name+word@ arrives at name@, an unknown name gets
+#     550 and another server's address 554. Eight mails of 50 MB at once arrive,
+#     go through the filter and the disk and not through memory, and leave no
 #     temporary file.
 #  8. An own certificate, as docs/operations/tls.md imports it: through a pipe into
 #     ./nuntius, twice. A pipe without the key, without the chain or cut off is
@@ -140,7 +141,7 @@ mail25() {
 	timeout 300 docker run --rm --pull never --network host --cap-drop ALL \
 		--security-opt no-new-privileges:true --user 65534:65534 --read-only --entrypoint bash "$helper_image" -c '
 		exec 3<>"/dev/tcp/$1/25" || exit 0
-		reply() { while IFS= read -r -t 120 l <&3; do echo "${l%$'"'\r'"'}"; [[ $l =~ ^[0-9]{3}\  ]] && return; done; exit 0; }
+		reply() { while IFS= read -r -t 280 l <&3; do echo "${l%$'"'\r'"'}"; [[ $l =~ ^[0-9]{3}\  ]] && return; done; exit 0; }
 		reply; for c in "EHLO probe.example.test" "MAIL FROM:<sender@example.test>" "RCPT TO:<$2>" DATA; do printf "%s\r\n" "$c" >&3; reply; done
 		[[ $l == 354* ]] || exit 0
 		printf "Subject: %s\r\n\r\nplain text of %s\r\n" "$3" "$3" >&3
@@ -161,10 +162,10 @@ for r in edge store; do # the store's Dovecot starts last
 done
 
 got=$(mail25 alice@example.test early)
-grep -q '^451 4\.3\.' <<<"$got" && pass "not enrolled: port 25 puts mail off: $(grep -m1 '^451' <<<"$got")" || fail "not enrolled: port 25 answers $(xargs -0 <<<"$got")"
+grep -q '^451 4\.7\.1' <<<"$got" && pass "not enrolled: port 25 puts mail off: $(grep -m1 '^451' <<<"$got")" || fail "not enrolled: port 25 answers $(xargs -0 <<<"$got")"
 
 echo "---- 15b: enrol"
-(umask 077 && ./nuntius server add mail-one --roles control,edge,store >"$tmp/token") || die "server add"
+(umask 077 && ./nuntius server add mail-one --roles control,edge,store,filter >"$tmp/token") || die "server add"
 docker compose exec -T agent nuntius agent token <"$tmp/token" || die "agent token"
 until_ok 60 "the agent has joined" agent_log 'msg=enrolled' || die "no join"
 # A new process says how its first pass ended: enrolled, it has asked control.
@@ -172,7 +173,8 @@ since=$(now)
 docker compose restart agent
 until_ok 60 "without server configure the agent gets no configuration" agent_log 'agent: not ready' "$since" || true
 store_is - && pass "without server configure there is no store" || fail "without server configure: $(./nuntius server list 2>/dev/null)"
-./nuntius server configure mail-one --store-gate-ipv4 "$(addr store-gate mesh)" --edge-gate-ipv4 "$(addr edge-gate edge-private)" || die "server configure"
+./nuntius server configure mail-one --store-gate-ipv4 "$(addr store-gate mesh)" --edge-gate-ipv4 "$(addr edge-gate edge-private)" \
+	--filter-gate-ipv4 "$(addr filter-gate mesh)" || die "server configure"
 until_ok 240 "the store is active" store_is active || die "the store never became active"
 until_ok 60 "the agent is ready" agent_log 'agent: ready' "$since" || true
 docker compose up -d --wait --wait-timeout 300 --no-build --pull never && pass "every service is healthy" || die "not every service is healthy"
@@ -220,6 +222,7 @@ docker compose start agent
 until_ok 90 "the agent is healthy again" healthy agent || true
 
 echo "---- 15b: mail from outside"
+until_ok 180 "the filter has checked a mail" accepted alice@example.test checked || die "$(mail25 alice@example.test again)"
 accepted alice+news@example.test outside && until_ok 60 "mail to name+word on port 25 arrives" reads outside || fail "mail from outside: $(mail25 alice@example.test again)"
 got=$(mail25 nobody@example.test unknown)
 grep -q '^550 5\.1\.1' <<<"$got" && pass "an unknown name: $(grep -m1 '^550' <<<"$got")" || fail "an unknown name: $(xargs -0 <<<"$got")"
