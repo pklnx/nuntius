@@ -372,7 +372,7 @@ func TestGoBuildStage(t *testing.T) {
 	}
 }
 
-// TestInstructions (#88): the AST retains the historical line cases. BuildKit v0.35.1's
+// TestInstructions (#88): the AST retains the historical line cases. BuildKit v0.35.2's
 // parser does (frontend/dockerfile/parser/parser.go): comment and empty
 // lines are skipped inside a continuation too, "empty" by unicode.IsSpace;
 // a line continues only when its backslash is not escaped; and a
