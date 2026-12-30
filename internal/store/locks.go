@@ -57,6 +57,10 @@ import (
 //     tables follow, and in the commands the audit row and, for `ban allow`,
 //     the head row, which an exchange never touches; the foreign key of a new ban asks for the servers row that
 //     the exchange already holds.
+//   - LockClassRefusedMail is the only advisory lock of its transaction, which
+//     reserves the place of one refused mail. After it come only a new row of
+//     refused_mails and, for its foreign key, a KEY SHARE on the servers row.
+//     So nobody who holds a servers row may ask for this lock.
 const (
 	// LockClassDesiredState serializes source writers and publication.
 	LockClassDesiredState int32 = 9801
@@ -88,6 +92,10 @@ const (
 	// never banned (pklnx/nuntius#161), so two edges that report one address at
 	// once make one ban, and the counts hold; the key is 0.
 	LockClassBans int32 = 16100
+	// LockClassRefusedMail serializes the reservations for refused mails
+	// (pklnx/nuntius#164), so two at once cannot pass the limits together; the
+	// key is 0.
+	LockClassRefusedMail int32 = 16400
 )
 
 // ErrLockTimeout is wrapped by the error of an operation that waited
