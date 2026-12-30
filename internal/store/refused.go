@@ -352,6 +352,10 @@ func RefusedMailsDue(now time.Time, days int) time.Time {
 // that are there as well. If some of them are due with it, it changes nothing
 // without yes. It returns how many are due.
 func (s *Store) SetRefusedMailDays(ctx context.Context, days int, yes bool, now time.Time) (due int64, err error) {
+	if days < 1 || days > 90 {
+		return 0, refusef("refused mail can be kept for 1 to 90 days, not %d", days)
+	}
+	stored := int32(days) // here, not in the closure: the check above bounds it
 	err = s.direct(ctx, "quarantine.retention", func(ctx context.Context, q *db.Queries) (audit, error) {
 		if due, err = q.CountRefusedMails(ctx, db.CountRefusedMailsParams{Before: tstz(RefusedMailsDue(now, days))}); err != nil {
 			return audit{}, err
@@ -363,7 +367,7 @@ func (s *Store) SetRefusedMailDays(ctx context.Context, days int, yes bool, now 
 		if err != nil {
 			return audit{}, err
 		}
-		return audit{object: strconv.Itoa(days), details: map[string]any{"before": old, "due": due}}, q.SetRefusedMailDays(ctx, int32(days)) //nolint:gosec // the caller and the CHECK bound it
+		return audit{object: strconv.Itoa(days), details: map[string]any{"before": old, "due": due}}, q.SetRefusedMailDays(ctx, stored)
 	})
 	return due, err
 }
