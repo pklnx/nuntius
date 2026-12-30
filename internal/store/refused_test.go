@@ -200,6 +200,32 @@ func TestUnfinishedRefusedMails(t *testing.T) {
 	check(map[int64]string{young: store.CopyFailed, edge: store.CopyFailed, kept: store.CopyKept})
 }
 
+// dead is the space that is not free again yet.
+func (r *refusedFixture) dead() int64 {
+	r.t.Helper()
+	use, err := r.st.RefusedMailUse(context.Background())
+	must(r.t, err)
+	return use.Dead
+}
+
+// A backup can leave the pieces out. What is not there takes no room, so new
+// copies are kept after a restore.
+func TestLostCopiesTakeNoRoom(t *testing.T) {
+	r := newRefusedFixture(t)
+	ctx := context.Background()
+	r.lim = store.RefusedLimits{Copy: 100, Total: 200, Mails: 10}
+	for range 2 {
+		must(t, r.st.WriteRefusedMail(ctx, r.wants(100, store.CopyWriting), pieces(1, 128, io.EOF)))
+	}
+	r.wants(1, store.CopyFull)
+	exec(t, r.conn, "DELETE FROM refused_mail_pieces WHERE mail_id = (SELECT min(id) FROM refused_mails)")
+	if use, err := r.st.RefusedMailUse(ctx); err != nil || use.Bytes != 100 || use.Mails != 3 {
+		t.Errorf("%+v (%v), want 100 bytes of 3 mails", use, err)
+	}
+	r.wants(100, store.CopyWriting) // counts from now on, without a piece yet
+	r.wants(1, store.CopyFull)
+}
+
 // tableSize is the size of the table of the pieces with everything.
 func (r *refusedFixture) tableSize() (n int64) {
 	r.t.Helper()
@@ -232,10 +258,7 @@ func TestBrokenUploadsDoNotFillTheDisk(t *testing.T) {
 	if size, limit := r.tableSize(), r.lim.Total*13/10; size > limit || full == 0 {
 		t.Errorf("the table has %d MiB after broken uploads, want at most %d; %d were refused", size>>20, limit>>20, full)
 	}
-	must(t, r.st.VacuumRefusedMails(ctx))
-	if use, err := r.st.RefusedMailUse(ctx); err != nil || use.Dead != 0 {
-		t.Errorf("%+v (%v) after VACUUM", use, err)
-	}
+	storetest.VacuumUntilFree(t, r.st.VacuumRefusedMails, r.dead)
 	r.wants(2*piece, store.CopyWriting)
 }
 
@@ -245,23 +268,27 @@ func TestDeletedCopiesCountUntilVacuum(t *testing.T) {
 	ctx := context.Background()
 	exec(t, r.conn, "ALTER TABLE refused_mail_pieces SET (autovacuum_enabled = false, toast.autovacuum_enabled = false)")
 	const piece = 1 << 20
-	r.lim = store.RefusedLimits{Copy: 2 * piece, Total: 16 * piece, Mails: 1000}
+	// One piece more than 8 copies: VACUUM can leave a small rest.
+	r.lim = store.RefusedLimits{Copy: 2 * piece, Total: 17 * piece, Mails: 1000}
 	fill := func() (ids []int64) {
 		t.Helper()
 		for range 8 {
 			ids = append(ids, r.wants(2*piece, store.CopyWriting))
 			must(t, r.st.WriteRefusedMail(ctx, ids[len(ids)-1], pieces(2, piece, io.EOF)))
 		}
-		r.wants(1, store.CopyFull)
+		r.wants(2*piece, store.CopyFull)
 		return ids
 	}
 	ids := fill()
 	first := r.tableSize()
 	must(t, r.st.DeleteRefusedMailsByID(ctx, ids[:4]))
+	if d := r.dead(); d < 8*piece {
+		t.Errorf("%d bytes count at once after a delete by number, want at least %d", d, 8*piece)
+	}
 	_, err := r.st.DeleteRefusedMails(ctx, store.RefusedFilter{Before: r.now.Add(time.Second)})
 	must(t, err)
 	r.wants(2*piece, store.CopyFull)
-	must(t, r.st.VacuumRefusedMails(ctx))
+	storetest.VacuumUntilFree(t, r.st.VacuumRefusedMails, r.dead)
 	fill()
 	if size := r.tableSize(); size > first*13/10 {
 		t.Errorf("filled again: %d MiB, the first time %d", size>>20, first>>20)
@@ -354,8 +381,14 @@ func TestRefusedMailDays(t *testing.T) {
 			t.Errorf("%+v: %d due, %d days (%v)", c, due, left, err)
 		}
 	}
-	if _, err := r.st.SetRefusedMailDays(ctx, 91, true, r.now); store.Rule(err) != "mail_settings_refused_mail_days_range" {
-		t.Errorf("91 days: %v", err)
+	// The last two would be 30 and 1 when cut to 32 bits.
+	for _, days := range []int{-1, 0, 91, 1<<32 + 30, -1<<32 + 1} {
+		if due, err := r.st.SetRefusedMailDays(ctx, days, true, r.now); due != 0 || !errors.Is(err, store.ErrRefused) {
+			t.Errorf("%d days: %d due, %v", days, due, err)
+		}
+	}
+	if left, err := r.st.RefusedMailDays(ctx); err != nil || left != 90 {
+		t.Errorf("%d days (%v) after refused ones, want 90", left, err)
 	}
 }
 

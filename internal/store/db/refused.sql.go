@@ -255,10 +255,11 @@ func (q *Queries) RefusedMailPiece(ctx context.Context, arg RefusedMailPiecePara
 const refusedMailUse = `-- name: RefusedMailUse :one
 
 SELECT count(*) AS mails,
-	coalesce(sum(size) FILTER (WHERE copy IN ('kept', 'writing')), 0)::bigint AS bytes,
+	coalesce(sum(m.size) FILTER (WHERE m.copy = 'writing'
+		OR m.copy = 'kept' AND EXISTS (SELECT 1 FROM refused_mail_pieces p WHERE p.mail_id = m.id)), 0)::bigint AS bytes,
 	(SELECT coalesce(pg_stat_get_dead_tuples(c.reltoastrelid), 0) * 2048
 		FROM pg_catalog.pg_class c WHERE c.oid = 'refused_mail_pieces'::regclass)::bigint AS dead
-FROM refused_mails
+FROM refused_mails m
 `
 
 type RefusedMailUseRow struct {
@@ -269,7 +270,8 @@ type RefusedMailUseRow struct {
 
 // Refused mails (pklnx/nuntius#164). The time is the caller's.
 // What the limits count. Dead rows take space until a VACUUM, so they count as
-// well; one row of a TOAST table holds up to 2 KiB.
+// well; one row of a TOAST table holds up to 2 KiB. A copy without pieces takes
+// none: the backup left it out.
 func (q *Queries) RefusedMailUse(ctx context.Context) (RefusedMailUseRow, error) {
 	row := q.db.QueryRow(ctx, refusedMailUse)
 	var i RefusedMailUseRow
