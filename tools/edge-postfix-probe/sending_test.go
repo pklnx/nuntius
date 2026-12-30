@@ -116,7 +116,11 @@ func TestSending(t *testing.T) {
 		send := func(want string) {
 			t.Helper()
 			for _, port := range []string{":465", ":587"} {
-				got := last(r.talk(r.other, r.net4+".3.10"+port, login(port, "PLAIN", other, "short", mailTo(other, 1, false)...))[0])
+				all := r.talk(r.other, r.net4+".3.10"+port, login(port, "PLAIN", other, "short", mailTo(other, 1, false)...))[0]
+				got := last(all)
+				if i := slices.IndexFunc(all, func(s string) bool { return strings.HasPrefix(s, "4") }); i >= 0 {
+					got = all[i] // of RCPT already
+				}
 				if !strings.HasPrefix(got, want) {
 					t.Errorf("%s: %q, want %s", port, got, want)
 				}

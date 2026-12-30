@@ -12,6 +12,9 @@
 # 3. it waits for the master and exits with its status (143 after SIGTERM).
 # Docker kills the container 10 s after its signal, so 1. must stay well below that.
 # What is still in the queue is delivered after the next start.
+#
+# First it makes NUNTIUS_RESOLVER the only name server. Docker writes its own one into
+# /etc/resolv.conf at each start, which also knows the names of our containers.
 set -u
 log() { echo "nuntius-postfix-start: $*" >&2; }
 
@@ -33,6 +36,9 @@ stop() {
 }
 trap stop TERM INT
 
+if [ -n "${NUNTIUS_RESOLVER-}" ]; then
+	echo "nameserver $NUNTIUS_RESOLVER" >/etc/resolv.conf || exit 1
+fi
 postfix check
 checked=$?
 [ "$stopping" = 0 ] || exit 143 # the signal ends the check too

@@ -29,11 +29,13 @@ type receiving struct {
 	nuntius, postfix                string
 	mainCF, masterCF, tls           string
 	edge, post, dove, client, other string
-	filter                          string   // stands in for the edge gate's way to the filter
-	ca                              string   // the certificates so far, without keys
-	outside                         string   // a further network of Postfix, for TestBans
-	spool                           string   // a volume for the queue, for TestOldQueue and TestEnds
-	command                         []string // in place of the image's, for TestOldQueue
+	filter                          string                            // stands in for the edge gate's way to the filter
+	ca                              string                            // the certificates so far, without keys
+	outside                         string                            // a further network of Postfix, for TestBans
+	spool                           string                            // a volume for the queue, for TestOldQueue and TestEnds
+	command                         []string                          // in place of the image's, for TestOldQueue
+	run                             func(name string, args ...string) // starts a stand-in
+	servers                         [2]string                         // outside, after outsideServers
 }
 
 func (r *receiving) must(args ...string) string {
@@ -78,7 +80,8 @@ func (r *receiving) startPostfix(name, spool string) {
 		"--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "SETUID", "--cap-add", "SETGID", "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "512",
 		"--sysctl", "net.ipv4.tcp_rmem=4096 131072 524288", "--sysctl", "net.ipv4.tcp_wmem=4096 16384 1048576",
 		"-v", r.mainCF + ":/etc/postfix/main.cf:ro", "-v", r.masterCF + ":/etc/postfix/master.cf:ro",
-		"-v", r.probe + ":/probe:ro", "-v", r.prefix + "-maps:/run/nuntius-edge-maps:ro", "-v", r.tls + ":/var/lib/nuntius/postfix:ro", "-e", "NUNTIUS_HEALTH_ADDR=" + r.net4 + ".2.10"}
+		"-v", r.probe + ":/probe:ro", "-v", r.prefix + "-maps:/run/nuntius-edge-maps:ro", "-v", r.tls + ":/var/lib/nuntius/postfix:ro", "-e", "NUNTIUS_HEALTH_ADDR=" + r.net4 + ".2.10",
+		"-e", "NUNTIUS_RESOLVER=" + r.net4 + ".2.53"}
 	args = append(args, queue...)
 	args = append(args, "--ip", r.net4+".2.10", "--ip6", r.net6+":2::10", r.postfix)
 	args = append(args, r.command...)
@@ -231,15 +234,15 @@ func newReceiving(t *testing.T, without ...string) *receiving {
 	r.edge, r.post, r.dove, r.client, r.other = r.prefix+"-edge", r.prefix+"-postfix", r.prefix+"-lmtp", r.prefix+"-client", r.prefix+"-other"
 	r.filter = r.prefix + "-filter"
 	helper := []string{"--pull", "never", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:mode=1777,size=1m", "--memory", "64m", "--pids-limit", "64", "--user", "65534:65534", "-v", r.probe + ":/probe:ro", "--entrypoint", "/usr/bin/tini"}
-	run := func(name string, args ...string) {
-		t.Helper()
+	r.run = func(name string, args ...string) {
+		r.t.Helper()
 		r.must(slices.Concat([]string{"run", "-d", "--name", name}, helper, args)...)
 		r.remove(name)
 	}
-	run(r.dove, "--network", r.prefix+"-private", "--ip", r.net4+".2.11", r.postfix, "--", "/probe", "-mode", "lmtp", "-addr", ":24")
-	run(r.filter, "--network", r.prefix+"-private", "--ip", r.net4+".2.20", r.postfix, "--", "/probe", "-mode", "milter", "-addr", ":7332")
-	run(r.client, "--network", r.prefix+"-public", r.postfix, "--", "sleep", "infinity")
-	run(r.other, "--network", r.prefix+"-public", r.postfix, "--", "sleep", "infinity")
+	r.run(r.dove, "--network", r.prefix+"-private", "--ip", r.net4+".2.11", r.postfix, "--", "/probe", "-mode", "lmtp", "-addr", ":24")
+	r.run(r.filter, "--network", r.prefix+"-private", "--ip", r.net4+".2.20", r.postfix, "--", "/probe", "-mode", "milter", "-addr", ":7332")
+	r.run(r.client, "--network", r.prefix+"-public", r.postfix, "--", "sleep", "infinity")
+	r.run(r.other, "--network", r.prefix+"-public", r.postfix, "--", "sleep", "infinity")
 	r.must("run", "-d", "--pull", "never", "--name", r.edge, "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "384m", "--pids-limit", "128",
 		"--user", "65532:65532", "--group-add", "2525", "--group-add", "2526", "-v", edge+":/nuntius:ro", "-v", r.fixture+":/fixture-probe:ro", "-v", r.prefix+"-replica:/var/lib/nuntius-edge:ro",
 		"-v", r.prefix+"-auth:/run/nuntius-edge-auth", "-v", r.prefix+"-maps:/run/nuntius-edge-maps", "-v", r.prefix+"-status:/run/nuntius-edge-status", "--entrypoint", "/nuntius", r.nuntius, "edge", "--edge-gate-ip", "172.30.1.2")

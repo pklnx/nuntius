@@ -551,9 +551,9 @@ Postfix, below (pklnx/nuntius#5).
 `docker-compose.yml` and `deploy/edge/postfix/master.cf`, with the reasons next to
 the settings.
 
-- **No relay.** Nothing is local, no network is trusted, and there is no service
-  that sends mail to other servers. Even with a trusted network by mistake, foreign
-  mail would only be put off.
+- **No relay.** Nothing is local and no network is trusted. Even with a trusted network by
+  mistake, foreign mail would only be put off: see the four locks in "Mail to other servers"
+  below.
 - **5xx only from Postfix. Whether a recipient exists or is foreign, it says only with
   an answer of `nuntius-edge`**: `550 5.1.1` for an unknown or disabled recipient,
   `554 5.7.1` for a foreign one. Without an answer every recipient gets `451`, except one
@@ -594,11 +594,11 @@ the settings.
   - **Postfix's own notices** are made behind the filter and do not go through it.
   - `TestFilter` (`tools/edge-postfix-probe`) shows this with the real Postfix, and
     `scripts/filter-way-test.sh` with every real part.
-- **Postfix's own notices to other servers are dropped** while sending is off
-  (`sender_dependent_default_transport_maps`, empty sender to `discard`), with a line in the
-  log. Notices to mailboxes here arrive. A user's mail with an empty sender to another server,
-  such as a read receipt, would take the same way after a `250`; so
-  `smtpd_recipient_restrictions` gives it `450`, as for the user's own address.
+- **Postfix's own notices to other servers are dropped** while sending is off for every
+  domain (`way_out`, below), with a line in the log. Notices to mailboxes here arrive. A
+  user's mail with an empty sender to another server, such as a read receipt, would take the
+  same way after a `250`; so the policy service gives it `450` at `RCPT` while the domain of the
+  login is off, as for the user's own address.
 - **Before each start of Postfix, `nuntius-queue-start` (`images/postfix`) looks at the
   queue** (pklnx/nuntius#128). It deletes the notices that 0.2.0 could not send: empty sender,
   and **every** recipient with the reason of 0.2.0, a text that no later version uses. It keeps
@@ -614,11 +614,10 @@ the settings.
     for other servers, for mailboxes here (every other reason), and without a reason yet. A mail
     to recipients of both kinds counts in both. A mail without any recipient left, whose notice
     could not be written, is in the third.
-  - **"For other servers" is known by these texts:** the one of `default_transport`, `the other
-    server said: ` at the start, `connect to <name>[<address>]:25: `, `Host or domain name not
-    found`, and `host`, `lost connection with` or `conversation with` a server whose name is not
-    just its address. Edge Dovecot is always named by its address. Whoever changes a text of
-    `main.cf` or adds a filter for the reasons changes `nuntius-queue` too.
+  - **"For other servers" is known by the texts** of `default_transport` in `main.cf` and of the
+    filter for `smtp` in `master.cf`. Those without a connection are counted by the domain of
+    the recipient, because the texts name no server. Whoever changes a text changes
+    `nuntius-queue` too.
 - **Whether a filter gate answers, the edge gate finds out by itself** (`internal/gate/filterway.go`,
   pklnx/nuntius#163), so that also a server without mail knows it. It connects to all filter gates
   of its list at once, with the certificates, waits for the filter's first answer, and ends the
@@ -637,6 +636,50 @@ the settings.
   nuntius-edge, before the line with the sender), not by the sender: with a stolen password one can send with an empty sender or
   as another address of the mailbox. Only mail without a login goes by its sender. Addresses are
   compared whole, never as patterns. `TestWaitingMail` shows it with the real Postfix.
+**Mail to other servers** (pklnx/nuntius#163, part 4). A mail with a login → the filter signs it
+→ Postfix `smtp` → the other server.
+
+- **Four locks against an open relay.** All of them must fail at once:
+  1. A recipient outside needs a login, on every port (`554`).
+  2. The map `way_out`, which Postfix asks with the sender before each delivery, knows only our own
+     domains that are active and switched on. Every other sender waits (`450`), the empty one goes
+     out if some domain is on and is otherwise dropped, and without an answer the mail waits. So a domain
+     that is switched off sends nothing, not even what is already in the queue. Postfix's queue
+     manager keeps its last answer for up to 30 s, or until a mail for another address.
+  3. The filter lets nothing with a login pass unsigned to another server.
+  4. The firewall file lets only Postfix reach port 25.
+- **`450` already at `RCPT`** while the domain is off, from the policy service of `nuntius-edge`
+  on 465 and 587. It also sees an alias that leads outside, which Postfix's own rules do not.
+- **An alias that leads outside** is resolved only for mail with a login: 465 and 587 have the
+  map `aliases_user` and a `cleanup` of their own with it. The one for notices has it too,
+  because such an alias can be the sender. Port 25 keeps `aliases`, which answers `TEMP`, until there is SRS
+  (pklnx/nuntius#166).
+- **Each `cleanup` removes `X-Nuntius-Junk`.** The three lines stand in each of them, and
+  `TestCleanups` compares them.
+- **Names only from `edge-unbound`.** Docker's resolver answers for the names of containers. So the
+  start script writes our resolver into `/etc/resolv.conf`, and `smtp_host_lookup` is `dns`. A
+  recipient at `[<address>]` gets `550`.
+- **IPv6 only with a real `EDGE_IPV6`:** with the documentation address of `.env.example` a
+  connection would leave with an address that no answer finds.
+- **Notices tell nothing about the inside.** An alias must not show where it leads, and no
+  address of our networks may leave.
+  - `smtp_delivery_status_filter` and `lmtp_delivery_status_filter` turn every reason
+    into one of a few fixed texts. Only the answer of the server stays, with the addresses
+    in it replaced.
+  - `cleanup-notice` replaces the two lines of the report that name the final recipient and
+    repeat the reason, and `bounce_size_limit = 1` leaves out the text of the mail.
+  - All this is fixed text in `master.cf`, not a map: a map without an answer after the delivery
+    could send a mail twice.
+  - Known: the answer of the other server can name that server.
+- **At most 10 deliveries at once, 5 to one domain.** Two servers that hold each connection as
+  long as possible take all 10, and the other mail waits meanwhile.
+- **A mail is sent twice only if the answer at its end gets lost**, as with every SMTP server.
+- `TestNoOpenRelay`, `TestWayOut`, `TestOtherServers`, `TestOutage` and `TestNotices`
+  (`tools/edge-postfix-probe`) show this with the real Postfix, and `scripts/sending-test.sh` with
+  the real filter and the operator's commands.
+
+**More about delivery:**
+
 - **`name+word@` arrives at `name@`** (maintainer, 2026-12-24).
 - **8 deliveries at once.** Edge Dovecot has 12 LMTP places; the agent and the health
   check need one each, and up to two are just closing.
@@ -1945,9 +1988,9 @@ takes a place without a mail:
   hide their address (upstream). **Rejected:** `network_mode: host` for the
   edge (no isolation, no fixed addresses).
 - **Outbound source address:** mail must leave from the edge address that
-  matches PTR and SPF. The bridge's SNAT address is set with Docker's
-  `com.docker.network.host_ipv4` option (upstream); #5 verifies the IPv6
-  equivalent (predicted).
+  matches PTR and SPF. The bridge's SNAT addresses are set with Docker's options
+  `com.docker.network.host_ipv4` and `host_ipv6` (`scripts/sending-test.sh` sees both from
+  outside).
 - **Docker Engine 28 or later** (gateway mode `isolated` on the internal
   networks, #61). Every internal network sets
   `com.docker.network.bridge.gateway_mode_ipv4/ipv6: isolated`, so its
@@ -2169,7 +2212,7 @@ cached yet).
 | control | nuntius | measured idle 3.9 MiB (#26). The CLI runs in the same cgroup, with one Argon2id (64 MiB array, about 75 MiB) at a time under the hash lock. The peak with `serve` is about 90 MiB, and about 154 MiB if a release lags (predicted; #95's test 7b measures `memory.peak`; CD-C4 of #95 and #96). | 256 MiB |
 | control | postgres | measured idle 31 MiB (#26); upstream default `shared_buffers` 128 MB | 384 MiB |
 | control | valkey | measured idle 4.0 MiB (#26); predicted: Bayes tokens dominate | 256 MiB |
-| edge | postfix | measured idle 7.0 MiB (#26), 9.7–9.8 MiB (#3 F7); about 155 MiB with TLS on all 70 connections and 8 deliveries (pklnx/nuntius#5) | 256 MiB |
+| edge | postfix | measured idle 7.0 MiB (#26), 9.7–9.8 MiB (#3 F7); about 186 MiB with TLS on all 70 connections and 15 deliveries, 10 of them to other servers (pklnx/nuntius#163) | 320 MiB |
 | edge | dovecot proxy | measured idle 9.3 MiB (#26), 9.7–11.0 MiB (#3 F7), plus login processes per connection; 175 MiB with 1024 silent TLS connections on 993 and 995 (pklnx/nuntius#5); the limit with the login limits of section 5 (maintainer, 2026-12-06) | 384 MiB |
 | edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak; pklnx/nuntius#112 frees each array before its worker takes the next login ([Edge service](edge-service.md), "Throughput tuning"). | 384 MiB |
 | edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
@@ -2275,7 +2318,7 @@ a machine that does not count it to the containers:
 
 - **One user fits:** 39 IMAP and 7 POP3 connections, each with two sockets of at most
   1.5 MiB, are 138 MiB. With Dovecot's own 175 MiB for 1024 connections that is 313 of
-  384 MiB. Postfix: 70 full receive buffers, 35 MiB, and its own 155 MiB
+  384 MiB. Postfix: 70 full receive buffers, 35 MiB, and its own 186 MiB
   (`TestClientBuffersFit`). Test 29 checks it for edge Dovecot in CI, where sockets
   count, and also that one connection holds no more than the maxima allow.
 - **Not covered:** several users together, or many strangers before a login, can still
@@ -2285,15 +2328,15 @@ a machine that does not count it to the containers:
   (before 33). Without delay there is no loss.
 
 Per role (sum of the limits above, without gate, agent and `unbound`):
-control 896 MiB, edge 1056 MiB, store 1024 MiB, filter 4864 MiB, groupware
+control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 4864 MiB, groupware
 640 MiB.
 
-- **All roles on one server:** the sum of the limits is **9472 MiB, about
+- **All roles on one server:** the sum of the limits is **9536 MiB, about
   9.3 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
   of it.
 
-  Arithmetic: per role 896 + 1056 + 1024 + 4864 + 640 = 8480, plus gates
-  2 × 32 + 96 + 224 + 128 = 512, the agent 96 and `unbound` 3 × 128 = 384, gives 9472.
+  Arithmetic: per role 896 + 1120 + 1024 + 4864 + 640 = 8544, plus gates
+  2 × 32 + 96 + 224 + 128 = 512, the agent 96 and `unbound` 3 × 128 = 384, gives 9536.
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
@@ -2303,8 +2346,9 @@ control 896 MiB, edge 1056 MiB, store 1024 MiB, filter 4864 MiB, groupware
     512 MiB for the store's and 128 MiB for Postfix (pklnx/nuntius#5), so the
     0.2.0 template totals 8096 MiB. Without the profile `acme` it is 8064 MiB.
   - For 0.3.0 (pklnx/nuntius#160) rspamd got 1024 MiB more, `filter-gate` 96 MiB and
-    `edge-gate` 32 MiB more, and pklnx/nuntius#165 adds freshclam (128 MiB): the
-    template totals **9376 MiB**.
+    `edge-gate` 32 MiB more, and pklnx/nuntius#165 adds freshclam (128 MiB),
+    and Postfix got 64 MiB more for the mail to other servers (pklnx/nuntius#163): the
+    template totals **9440 MiB**.
   - The groupware gate (32 MiB) and groupware-web (64 MiB) add 96 MiB later. There is no `rspamd-proxy` on the edge (128 MiB in the first plan): the
     edge gate brings the mails to the filter.
 
@@ -2320,7 +2364,7 @@ control 896 MiB, edge 1056 MiB, store 1024 MiB, filter 4864 MiB, groupware
   from 8 GiB with the Argon2id limits), **with Docker Engine 28 or later**
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
-  9472 MiB. All limits follow from one target size, 50 active mailboxes on
+  9536 MiB. All limits follow from one target size, 50 active mailboxes on
   such a server (maintainer, 2026-12-24; [Every limit](#every-limit)). The rest is for the host, Docker and the page cache. Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204
@@ -2458,6 +2502,8 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Port 25: connections of one client | 10 | `smtpd_client_connection_count_limit`, `docker-compose.yml` | `421`, the other server tries again. For IPv6 a client is a /64 |
 | Port 25: new connections of one client in a minute | 60 | `smtpd_client_connection_rate_limit`, `deploy/edge/postfix/master.cf` | `421`, the other server tries again |
 | Port 25: slowest sender | 5000 | `smtpd_min_data_rate` in bytes per second, `deploy/edge/postfix/master.cf` | `421` after 300 s in arrears; the other server tries again |
+| Postfix: deliveries to other servers | 10 | `smtp`, `deploy/edge/postfix/master.cf` | Mail waits in the queue |
+| Postfix: deliveries to one domain outside | 5 | `smtp_destination_concurrency_limit`, `docker-compose.yml` | As above |
 | Postfix: deliveries to edge Dovecot | 8 | `lmtp`, same file; `lmtp_destination_concurrency_limit`, `docker-compose.yml` | Mail waits in the queue. The two must be the same (`TestReceivingNumbers`) |
 | Port 465: connections | 15 | `submissions`, `deploy/edge/postfix/master.cf` | Further ones wait without a greeting. One client gets 10, as on port 25 |
 | Port 587: connections | 15 | `submission`, same file | As for 465 |
@@ -2528,7 +2574,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `control-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `agent` | 96 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap |
 | Memory / processes of `edge-addresses` | 16 MiB / 16 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Runs only for a moment at the start |
-| Memory / processes of `edge-postfix` | 256 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. About 155 MiB with all 70 connections in use, those of 465 and 587 with TLS (measured) |
+| Memory / processes of `edge-postfix` | 320 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. About 186 MiB with all 70 connections in use, all with TLS, and 15 deliveries (measured) |
 | Memory / processes of `edge-acme` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `nuntius-edge` | 384 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap. Logins and mail for this edge fail for now until it is back |
 | Memory / processes of `edge-dovecot` | 384 MiB / 200 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If a login process ends, up to 64 connections end with it |

@@ -51,17 +51,18 @@ sub each_mail { # calls the function with each waiting mail
 	return;
 }
 
-# What the reasons of Postfix say. qmgr puts the first text before the last reason
-# while it leaves a server alone. A server that is named by its address alone is edge
-# Dovecot (main.cf, virtual_transport): nobody can send to such an address. Every
-# reason that is not one of these is about a mailbox here.
+# The reasons that say that a mail is for another server: default_transport in main.cf,
+# and what master.cf makes of the reasons of the service smtp. qmgr puts the first text
+# before the last reason while it leaves a server alone. Every reason that is not one of
+# these is about a mailbox here.
 my $paused = qr/^delivery temporarily suspended: /;
-my $no_connection = qr/^connect to ([^\[\s]+)\[[^\]]*\]:25: |^Host or domain name not found\. Name service error for name=(\S+)/;
-my $outside = qr/^sending to other servers is off for this domain$|^the other server said: |^(?:host|lost connection with|conversation with) (?!(\S+)\[\1\])[^\[\s]+\[/;
+my $no_connection = qr/^no connection to the other server: |^no mail server was found for the domain of this address$/;
+my $outside = qr/^sending to other servers is off for this domain$|^the other server |^the connection to the other server |^this mail is too large for the other server$|^the domain of this address takes no mail$/;
 
 sub count {
 	my $dir = shift;
 	my %group = map { $_ => { mails => 0, oldest => 0 } } qw(here outside untried);
+	# The reasons name no server, so the domain of the recipient stands for it.
 	my ($unreached, %servers) = (0);
 	my $now = time;
 	each_mail(sub {
@@ -75,7 +76,7 @@ sub count {
 			} elsif ($reason =~ $no_connection) {
 				$in->{outside}++;
 				$failed++;
-				$servers{ lc($1 // $2) } = 1;
+				$servers{ lc(text($to->{address}) =~ s/^.*\@//sr) } = 1;
 			} elsif ($reason =~ $outside) {
 				$in->{outside}++;
 			} else {

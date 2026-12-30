@@ -630,8 +630,8 @@ request is a map name, one space and the key, at most 4096 bytes. A
 connection may send requests one after another. Malformed frames close the
 connection; a malformed request (unknown map, empty key) gets `TEMP unavailable`.
 A key may hold spaces: `"a b"@example.org` is a valid address. No address here has white
-space, so the four address maps answer `NOTFOUND`, and `smtp_session` answers `TEMP`.
-Postfix also asks `aliases` for the sender of a mail when it writes a failure notice. For an
+space, so the address maps answer `NOTFOUND`, and `smtp_session` answers `TEMP`.
+Postfix also asks `aliases_user` for the sender of a mail when it writes a failure notice. For an
 address here that cannot be resolved at the moment the answer stays `TEMP`, and the notice waits.
 
 | Map | Lookup ([edge contracts](edge-contracts.md)) | `OK` value |
@@ -639,6 +639,8 @@ address here that cannot be resolved at the moment the answer stays `TEMP`, and 
 | `domains` | canonical and alias domains, also inactive ones | `1` |
 | `mailboxes` | complete recipient resolution | `1` |
 | `aliases` | a required complete rewrite only, never a bare `@domain` | comma-separated canonical recipients |
+| `aliases_user` | the same with the addresses outside, for mail with a login and for notices | comma-separated canonical recipients, then addresses outside |
+| `way_out` | whether mail of this sender may go to other servers (architecture, "Mail to other servers") | `smtp:`, or for the empty sender `discard:` while every domain is off |
 | `sender_logins` | canonical SMTP identities owning the sender | comma-separated current session names ("SMTP logins") |
 | `smtp_session` | the login name of an SMTP session (`BeginAuth`) | `DUNNO` if it is current, otherwise `421 4.7.0 Please log in again` |
 
@@ -707,14 +709,19 @@ of accepted recipients at `DATA`, and for `BDAT` too, so a mail goes out whole o
 | above the day or the hour of the mailbox | `450 4.7.1`, with the number |
 | above the hour of the edge | `450 4.7.1` |
 | no data, data past the store deadline, a store without a route | `451 4.3.0` |
-| another state than `DATA`, no number of recipients, not readable | the connection closes: `451` |
+| at `RCPT`: the recipient is outside, or an alias leads there, and the domain of the sender (of the login, if the sender is empty) is off | `450 4.7.1 sending to other servers is off for this domain` |
+| at `RCPT`: every other recipient | `DUNNO` |
+| at `DATA`: a mail whose recipients it did not see on this connection | `451 4.3.0` |
+| another state, no number of recipients, not readable | the connection closes: `451` |
 
 - **The limits** are those of `Loader.SendingLimits` ([edge contracts](edge-contracts.md),
   "Data for sending"). One mailbox gets at most half of the edge's hour, rounded up
   (`edgereplica.MailboxHourMax`), so that one stolen password does not stop everybody. The
   hour that counts is the smaller of the two, and a day limit below it counts too.
 - **What counts:** every recipient that Postfix accepted, also one on this server; an alias
-  is one. A refused mail counts nothing. A mail that breaks off after `DATA` counts, and one
+  is one, and each address outside behind it is one more (without mailboxes here only these
+  count). Postfix tells the number of recipients before aliases, so the service adds what it saw at
+  `RCPT` of the same mail (`instance`), on the same connection. A refused mail counts nothing. A mail that breaks off after `DATA` counts, and one
   that got `451` at its end counts again when it is sent again.
 - **The windows slide**, exact to the minute: a mail leaves the hour 60 minutes later.
   Minutes are counted from the start of the process with the monotonic clock, so setting
@@ -1242,7 +1249,7 @@ disk.
 `TestSubmission` runs the login ports 465 and 587 of the same configuration: no
 data, no certificate, the sender table, nothing without TLS and a login, wrong
 passwords, the login rate, a new certificate (also for connections that were open
-before), a stopped `nuntius-edge`, and all 70 connections with TLS.
+before), a stopped `nuntius-edge`, and the memory with all 70 connections with TLS and 15 deliveries.
 
 `TestSessions` keeps sessions open on both ports, each at another step of a mail (the next
 mail with the own, the empty and a foreign sender, the next recipient, `DATA`, `BDAT`, the
@@ -1262,6 +1269,13 @@ the current one on it. The notices to other servers are deleted, also after erro
 in the middle, and all other mail stays. Mail older than 7 days arrives when the store comes
 back after Postfix has started. If its try fails it ends: a user gets a notice, and the one to
 another server is dropped.
+
+Then the first domain is switched on, and only new mail of its user leaves.
+
+`TestNoOpenRelay`, `TestWayOut`, `TestOtherServers`, `TestOutage` and `TestNotices` have servers
+outside and a name server as stand-ins (pklnx/nuntius#163): no way out without a login, whose
+mail leaves and when, how it leaves (addresses, names, TLS, IPv6, connections), each mail once
+after an outage in which Postfix was killed, and what failure notices show.
 
 `TestBans` bans an address over both login ports: `454` also for the right password, while
 another address and IPv6 still log in and port 25 takes mail. A private address is not
