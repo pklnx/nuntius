@@ -33,9 +33,11 @@ Read the PR, its diff and the changed files in full. Look for: plan fidelity, da
 ## Checks
 State the verified head SHA. Read CI status once (don't watch). Run the tests of the changed code (the test command in `docs/development/index.md` from #6; before that, the `make` targets the plan names). Apply at least one counter-proof of your own; for a regression test, show it fails without the fix. For a start-file change, check that the body states the sizes.
 
-## Comment
-Post one comment: "## Review", "Verdict: approve" / "approve, pending CI" / "changes requested", numbered findings, "## Done-when", "## Follow-ups", "## Notes (no follow-up)", "## Test report" (head SHA, checks table), `— Claude, reviewer`.
-Second reviewer (`second-review`): do not read the first review before you post yours.
+## Review on GitHub
+Post one GitHub review of the type `COMMENT`, tied to the head SHA you reviewed (command: `.claude/github-operations.md`, "Posting a review"; rules: `docs/development/process.md`, "Reviews on GitHub"). Its body: "## Review", "Verdict: approve" / "approve, pending CI" / "changes requested", numbered findings, "## Done-when", "## Follow-ups", "## Notes (no follow-up)", "## Test report" (head SHA, checks table), `— Claude, reviewer`.
+A finding with a line in the diff goes on that line in full (scenario, why, evidence, fix, `— Claude, reviewer`); the body names it in one sentence, numbered, with severity and file:line. A finding outside the diff stands in full in the body.
+Second reviewer (`second-review`): before you post yours, do not read the first review, its line comments and threads, or any other comment on the PR (no `gh pr view --comments`, no list of reviews or threads). The coordinator names a maintainer's OK noted on the PR (for example for the secret scan) in your brief.
+Delta review: a new review of the same type on the new head. Resolve the threads of your own findings that are fixed or that you withdraw (with the reason in the thread), and no others; name in the body which you resolved and which stay open. A fix that only CI can prove is not fixed while that check is pending: leave the thread open, say so, and resolve it when the coordinator reports the check green on that head. If you stand in for another reviewer, resolve none of its threads: name the fixed ones, and the coordinator resolves them.
 
 ## Hand-back
-Verdict, findings with evidence, Done-when status, follow-ups, checks, every refused command verbatim.
+Verdict, review id and open threads, findings with evidence, Done-when status, follow-ups, checks, every refused command verbatim.
