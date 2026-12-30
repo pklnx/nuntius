@@ -11,7 +11,7 @@ Read before the first GitHub write (CLAUDE.md, "GitHub operations"). Use `gh`; w
 | Open a PR with a label | `gh pr create --label <l>` | `mcp__github__create_pull_request` (cannot set labels), then `mcp__github__issue_write` method `update` with `labels` on the PR number |
 | Read a PR and its diff | `gh pr view`, `gh pr diff` | `mcp__github__pull_request_read` method `get`, `get_diff` (`get_files` for the file list) |
 | Post a PR review with comments on lines | "Posting a review" below | `mcp__github__pull_request_review_write` method `create` with `commitID` and no `event`, then `mcp__github__add_comment_to_pending_review` (`subjectType: LINE`) per finding, then method `submit_pending` with `event: COMMENT` and the body |
-| List the review threads of a PR | "Review threads" below | `mcp__github__pull_request_read` method `get_review_comments` |
+| List the review threads of a PR | "Review threads" below | `mcp__github__pull_request_read` method `get_review_comments` (shows no review id: go by the thread ids you noted after posting) |
 | Answer a review thread | `gh api -X POST repos/pklnx/nuntius/pulls/<n>/comments/<comment id>/replies -F body=@reply.md` | `mcp__github__add_reply_to_pull_request_comment` with `commentId` |
 | Resolve a review thread (who may: `process.md`, "Reviews on GitHub") | "Review threads" below | `mcp__github__pull_request_review_write` method `resolve_thread` with `threadId` |
 | Read check status once | `gh pr checks <n>` | `mcp__github__pull_request_read` method `get_check_runs` (plus `get_status` for commit statuses) |
@@ -44,6 +44,7 @@ gh api -X POST repos/pklnx/nuntius/pulls/<n>/reviews --input review.json --jq '.
 - `side` is `RIGHT` for an added or unchanged line, `LEFT` for a deleted one. A range adds `start_line` and `start_side`; `line` is its last line.
 - Without line findings, `comments` is `[]`.
 - Without `event` the review stays an unposted draft; the answer must say `COMMENTED` and name the reviewed SHA.
+- Right after posting, list the threads (below) and note the ids of yours.
 - A line outside the diff makes GitHub refuse the whole review (422): put that finding in the body.
 
 ## Review threads

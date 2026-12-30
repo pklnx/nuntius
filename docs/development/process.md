@@ -89,20 +89,25 @@ that it names the head to be merged. Plan reviews stay comments on the issue.
   outside the diff stands in full in the body, like the verdict and the other
   sections.
 - **Second reviewer.** Reads no other review, line comment, thread or comment
-  on the pull request before posting.
+  on the pull request before posting. The coordinator's brief names any OK of
+  the maintainer that is noted there.
 - **Answers.** Whoever fixes a finding answers its thread with the commit, and
   does not resolve it.
 - **Resolving.** In the delta review, a reviewer resolves the threads of its
   own findings that are fixed, and no others. If that reviewer cannot be
   reached, a fresh one makes the delta review and names the fixed findings,
   and the coordinator resolves exactly those threads.
+- **Withdrawn findings.** A reviewer also resolves the thread of an own finding
+  that it withdraws, with the reason in the thread. If the maintainer or the
+  coordinator overrules a finding, nobody else resolves its thread: the
+  reviewer is told and withdraws it, or the case goes to the maintainer.
 - **CI as proof.** Where only CI can prove a fix, "pending CI" is not enough:
   the thread stays open until that check is green on the reviewed head. The
   coordinator then tells the reviewer, who resolves it.
 - **Before the merge** every thread of a blocking finding is resolved. A
-  non-blocking thread may stay open; without a delta review, the coordinator
-  says in the merge check what happened to it (fixed in which commit,
-  follow-up, or no change and why).
+  non-blocking thread may stay open; the coordinator says in the merge check
+  what happened to every thread still open (fixed in which commit, follow-up,
+  or no change and why).
 
 Commands: `.claude/github-operations.md`.
 
