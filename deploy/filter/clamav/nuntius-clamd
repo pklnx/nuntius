@@ -24,10 +24,10 @@ longest=${NUNTIUS_LONGEST_SECONDS:-600}
 say() { echo "nuntius-clamd: $*"; }
 # The signature files in a folder; freshclam.dat is freshclam's own.
 files() { (cd "$1" 2>/dev/null && for f in *; do [ ! -f "$f" ] || [ -L "$f" ] || [ "$f" = freshclam.dat ] || echo "$f"; done); }
-# What else is there, besides folders. clamd loads all that it finds in the folder, and
-# freshclam writes only ordinary files. With anything else clamd could wait for good, or read
+# What else is there, besides freshclam's working folder and that of a file system. clamd
+# loads all that it finds in the folder, and freshclam writes only ordinary files. With anything else clamd could wait for good, or read
 # what is no signature, so then the whole set does not count.
-others() { find "$1/" -mindepth 1 -maxdepth 1 ! -type f ! -type d 2>/dev/null; }
+others() { find "$1/" -mindepth 1 -maxdepth 1 ! -type f ! \( -type d \( -name 'tmp.*' -o -name lost+found \) \) 2>/dev/null; }
 ordinary() { [ -z "$(others "$fetched")" ] || { say "WARN not every signature file is an ordinary file, so none of the newest ones is used"; return 1; }; }
 # Names, sizes and times of the files: another text means other files.
 stamp() { (cd "$1" 2>/dev/null && files . | xargs -r -d '\n' stat -c '%n %s %.9Y' -- 2>/dev/null; others "$1"); }

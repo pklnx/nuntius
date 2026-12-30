@@ -309,6 +309,13 @@ keep_other() {
 	rm "$tmp/other/other.ndb"
 	says "$c" "$kept" 2
 	check "without it the new ones count" "$(finds "$c" two)" yes
+	mkdir "$tmp/other/tmp.1" "$tmp/other/other.ndb"
+	signature three | put "$tmp/other" three.ndb
+	says "$c" "WARN not every signature file is an ordinary file" 3
+	check "a folder in place of a file: the signatures from before stay in use" "$(finds "$c" two) $(finds "$c" three)" "yes no"
+	rmdir "$tmp/other/other.ndb"
+	says "$c" "$kept" 3
+	check "freshclam's own folder does not matter" "$(finds "$c" three)" yes
 }
 keep_step() { # <step> <old|new>
 	at_step "step-${1/ /-}" "$1" "$2 1 yes" "a stop before step $1 leaves the whole $2 copy, and the next start uses it"
