@@ -101,6 +101,10 @@ takes() { [[ $(once "$@") == "250 "* ]]; }
 ids() { docker compose exec -T -u 61143:61143 store-dovecot doveadm -f tab fetch -u "$to" hdr.message-id mailbox '*' all 2>/dev/null | sed -n 's/^<\(.*\)@probe\.example\.test>$/\1/p' | sort; }
 has() { ids >"$tmp/ids" && grep -qx "$1" "$tmp/ids"; }
 healthy_roles() { [ "$(sql "SELECT count(*) FROM agent_status a, desired_state_head h WHERE a.healthy AND a.generation = h.generation" 2>/dev/null)" -ge "$1" ]; }
+# While a server joins again, a store can refuse the edge for some seconds. Postfix keeps
+# such a mail and tries again after 5 minutes: here at once.
+again() { docker compose exec -T edge-postfix postqueue -f && false; }
+arrived() { has "$1" || again; }
 # stream <name>: the other server starts. settled <name>: it stops when all of its mail is
 # taken; then each has arrived once.
 stream() {
@@ -116,7 +120,7 @@ settled() {
 	wait "$sender" || die "the other server: $(tail -n 3 "$tmp/stream.$1.log")"
 	made=$(sed -n 's/^sent \([0-9]*\) .*/\1/p' "$tmp/stream.$1")
 	[ "${made:-0}" -gt 5 ] || die "the other server says [$(<"$tmp/stream.$1")]"
-	all_there() { [ "$(ids | grep -c "^$1-")" -ge "$2" ]; }
+	all_there() { [ "$(ids | grep -c "^$1-")" -ge "$2" ] || again; }
 	until_ok 300 "all $made mails have arrived ($(<"$tmp/stream.$1") s)" all_there "$1" "$made"
 	[ -z "$(ids | uniq -d)" ] || die "these are there twice: $(ids | uniq -d | xargs)"
 	pass "none is there twice"
@@ -199,18 +203,13 @@ documented agent.md 'docker compose up -d --no-build agent'
 until_ok 120 "control of 0.2.0 answers" ./nuntius server list
 documented agent.md '(umask 077; ./nuntius server token mail-one --rejoin > token)'
 documented agent.md 'docker compose exec -T agent nuntius agent token < token && rm token'
+ready() { [ -n "$(docker compose logs --no-log-prefix agent | grep -x 'agent: ready')" ]; }
+until_ok 300 "the server has joined again" ready
 until_ok 300 "0.2.0 takes mail again" takes text back
-if [ "$half" = half ]; then
-	# The edge has its old files here and takes mail before it has joined again. Postfix
-	# keeps that mail and tries again after 5 minutes or more: here at once.
-	ready() { [ -n "$(docker compose logs --no-log-prefix agent | grep -x 'agent: ready')" ]; }
-	until_ok 120 "the agent is ready" ready
-	docker compose exec -T edge-postfix postqueue -f
-fi
 settled "$name"
 marks=(before between back)
 [ "$half" = half ] || marks+=(after)
-for m in "${marks[@]}"; do has "$m" || die "the mail $m is not there"; done
+for m in "${marks[@]}"; do until_ok 60 "the mail $m is there" arrived "$m"; done
 takes eicar virus-back || die "this is not 0.2.0"
 [ "$(running agent)" = "$old_version" ] || die "the agent is $(running agent)"
 if [ "$half" != half ]; then
