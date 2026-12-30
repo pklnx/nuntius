@@ -1351,12 +1351,16 @@ configs:
       virtual_mailbox_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:mailboxes
       virtual_alias_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:aliases
       # For the mail of our own users and for Postfix's own notices (master.cf): with
-      # the addresses at other servers behind an alias. Mail from outside to such an
-      # alias waits at its sender: it cannot be forwarded yet (pklnx/nuntius#166).
+      # the addresses at other servers behind an alias. For mail from outside `aliases`
+      # gives them in a form for a second pass (pklnx/nuntius#166; master.cf, `forward`):
+      # there forward_alias_maps makes the real address of it, and forward_sender_maps
+      # a return address of the sender.
       user_alias_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:aliases_user
+      forward_alias_maps = regexp:{{/^([^#@]+)#([^#@]+)#.+@.+\.forward\.invalid$$$$/ $$$${1}@$$$${2}}}
+      forward_sender_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:forward_sender
       # All tables with proxy: must be here, also those that only master.cf uses.
       proxy_read_maps = $$virtual_alias_maps $$virtual_mailbox_maps $$virtual_mailbox_domains
-        $$smtpd_sender_login_maps $$user_alias_maps
+        $$smtpd_sender_login_maps $$user_alias_maps $$forward_sender_maps
       # One mail to many names of a mailbox is one delivery. With `yes`, Postfix
       # delivers it once for each name, more than Dovecot takes for one user.
       enable_original_recipient = no
@@ -1386,7 +1390,9 @@ configs:
       relay_transport = $$default_transport
       # name@[10.0.0.1] would lead to any address, also in our own networks.
       # The same with a number that is a domain in form only, as system libraries read it.
-      transport_maps = regexp:{ {/@\[[^@]*$$$$/ error:5.1.3 an address must have a domain name}
+      # The first is the second pass of forwarded mail (master.cf).
+      transport_maps = regexp:{ {/\.forward\.invalid$$$$/ forward:[127.0.0.1]:10025}
+        {/@\[[^@]*$$$$/ error:5.1.3 an address must have a domain name}
         {/@(.*\.)?([0-9]+|0x[0-9a-f]*)\.?$$$$/ error:5.1.3 an address must have a domain name} }
       # A mail server has a name (RFC 5321, 5.1), so an MX record with an address counts as
       # none.

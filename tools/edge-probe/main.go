@@ -39,7 +39,8 @@ type settings struct {
 	generation                                 uint64
 	stale, partialRoute, postmaster, argon2id  bool
 	locked, outside                            bool
-	sending                                    string
+	sending, srsKeys, mailName                 string
+	manyTargets                                int
 	storedHash                                 string
 	count, sessions                            int
 	ca, serverName                             string
@@ -60,6 +61,9 @@ func main() {
 	flag.BoolVar(&s.locked, "locked", false, "init-local: one@example.test is disabled")
 	flag.BoolVar(&s.outside, "outside", false, "init-local: away@example.test leads only outside, both@example.test also to one@example.test")
 	flag.StringVar(&s.sending, "sending", "", "init-local: the domains and alias domains that may send, comma separated")
+	flag.StringVar(&s.srsKeys, "srs-keys", "", "init-local: the keys for return addresses, comma separated, the newest first")
+	flag.StringVar(&s.mailName, "mail-name", "", "init-local: the mail name")
+	flag.IntVar(&s.manyTargets, "many", 0, "init-local: many@example.test leads to so many addresses outside")
 	flag.StringVar(&s.storedHash, "stored-hash", "", "init-local: the stored hash of another password for one@example.test (synthetic)")
 	flag.BoolVar(&s.argon2id, "argon2id", false, "init-local: production-cost Argon2id hashes instead of the cheap fixture hash")
 	flag.IntVar(&s.count, "count", 40, "imap-hold: connections; auth-flood: clients; sasl-flood: logins; mail-clients: users")
@@ -302,6 +306,16 @@ func initLocal(s settings) error {
 			edgereplica.Alias{ID: 10, DomainID: 1, LocalPart: pointer(longAlias), Active: true, Targets: []int64{}}, edgereplica.Alias{ID: 11, DomainID: 1, LocalPart: pointer("silent"), Active: true, Targets: []int64{}})
 		p.ExternalTargets = []edgereplica.ExternalTarget{{AliasID: 8, Address: "secret@outside.test"}, {AliasID: 9, Address: "o'secret-2@outside.test"}, {AliasID: 9, Address: "secret-3@second.test"},
 			{AliasID: 10, Address: strings.Repeat("secret-", 8) + "4@outside.test"}, {AliasID: 11, Address: "secret-5@gone.test"}}
+	}
+	if s.manyTargets > 0 {
+		p.Aliases = append(p.Aliases, edgereplica.Alias{ID: 12, DomainID: 1, LocalPart: pointer("many"), Active: true, Targets: []int64{}})
+		for i := range s.manyTargets {
+			p.ExternalTargets = append(p.ExternalTargets, edgereplica.ExternalTarget{AliasID: 12, Address: fmt.Sprintf("many-%03d@outside.test", i)})
+		}
+	}
+	p.MailName = s.mailName
+	if s.srsKeys != "" {
+		p.Role.SRSKeys = strings.Split(s.srsKeys, ",")
 	}
 	for name := range strings.SplitSeq(s.sending, ",") {
 		for i := range p.Domains {

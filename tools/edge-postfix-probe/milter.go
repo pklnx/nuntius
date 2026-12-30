@@ -18,7 +18,7 @@ func there(file string) bool {
 // milter stands in for the edge gate and the filter behind it (Sendmail's milter
 // protocol, version 6: a length of four bytes, a letter for the command, its data).
 // It takes every mail and prints "mail" for it. With /tmp/mark it adds the mark of
-// doubtful mail, with /tmp/virus it refuses the mail, and with /tmp/silent it never
+// doubtful mail, with /tmp/stay the one of mail that may not be forwarded, with /tmp/virus it refuses the mail, and with /tmp/silent it never
 // answers, as the edge gate while it looks for a filter gate.
 func milter(ctx context.Context, address string) error {
 	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
@@ -70,6 +70,9 @@ func milterSession(c io.ReadWriter) {
 			}
 			if there("/tmp/mark") {
 				say('h', "X-Nuntius-Junk\x00yes\x00")
+			}
+			if there("/tmp/stay") {
+				say('h', "X-Nuntius-Stay\x00own address not confirmed\x00")
 			}
 			say('c', "")
 		default:

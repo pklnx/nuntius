@@ -58,8 +58,8 @@ func talk(ctx context.Context, address, ca, sessions string, parallel bool) erro
 
 // talkSession runs one session and returns the replies, the greeting first; a
 // reply is "code text", lines joined by "|". A command "=<n>" writes n bytes of
-// text without reading a reply, "=." ends the text, but only if the last reply
-// asked for one, "!<file>" makes the file, "?<file>" waits until the file is
+// text without reading a reply, "+<text>" that text as it is, "=." ends the text, but
+// only if the last reply asked for one, "!<file>" makes the file, "?<file>" waits until the file is
 // there, and "<" only reads one more reply. A closed connection ends a session
 // with the reply "closed". After STARTTLS, and before the greeting of port 465,
 // there is one more reply, "tls <serial number>" of the server's certificate, or
@@ -106,6 +106,10 @@ func talkSession(ctx context.Context, address, ca string, commands []string) (ou
 		var n int
 		if _, err := fmt.Sscanf(line, "=%d", &n); err == nil {
 			_, _ = io.WriteString(c, "Subject: test\r\n\r\n"+strings.Repeat(strings.Repeat("x", 70)+"\r\n", n/72+1))
+			continue
+		}
+		if text, raw := strings.CutPrefix(line, "+"); raw {
+			_, _ = io.WriteString(c, text)
 			continue
 		}
 		if line == "=." {
@@ -193,7 +197,8 @@ func hold(address, ca string, n int, wait time.Duration, secure bool) error {
 // /tmp/answer, when it is there, is the answer to every RCPT; while /tmp/hold is
 // there, the answer to a mail waits; with /tmp/slow it takes 100 ms. /tmp/last has
 // the first 64 KiB of the last mail, with "\n" as the line end, and /tmp/notices all mails
-// with an empty sender, each after a line "=== <recipient>".
+// with an empty sender, each after a line "=== <recipient>". As LMTP server it keeps the
+// sender of each mail in /tmp/senders.
 //
 // With out it stands in for a mail server outside, with SMTP and STARTTLS. Then the
 // first line about each mail is "from <sender> <address of the client> <tls or plain>",
@@ -331,6 +336,10 @@ func lmtpSession(c net.Conn, identity *tls.Config, begin, end func()) {
 				return
 			}
 			n += int64(last.Len())
+			if identity == nil && keep("/tmp/senders", cmp.Or(sender, "-")+"\n") != nil {
+				end()
+				return
+			}
 			if sender == "" && keep("/tmp/notices", "=== "+to[0]+"\n"+last.String()) != nil {
 				end()
 				return
