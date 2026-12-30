@@ -272,7 +272,7 @@ part_keep() {
 	for job in bad image full full_proof silent silent_proof steps_proof "step 2 old" "step 3 old" "step 4 old" "step 4_half old" \
 		"step 5 old" "step 6 old" "step 7 old" "step 8 new" "step 9 new"; do
 		n=${job//[ _]/-}
-		{ set -- $job; "keep_$1" "${2/_/ }" "${3:-}"; } >"$tmp/log.$n" 2>&1 &
+		{ set -- $job "" ""; "keep_$1" "${2/_/ }" "$3"; } >"$tmp/log.$n" 2>&1 &
 		jobs+=("$n:$!")
 	done
 	at_step steps none "" ""
