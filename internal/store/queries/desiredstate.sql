@@ -22,6 +22,13 @@ UPDATE server_desired_config c SET filter_gate_ipv4=NULL,filter_gate_ipv6=NULL W
 -- name: FilterGate :one
 SELECT c.filter_gate_ipv4,c.filter_gate_ipv6 FROM server_desired_config c WHERE c.server_id=sqlc.arg(server_id);
 
+-- Whether an edge has joined and no filter gate that it could use.
+-- name: EdgeWithoutFilter :one
+SELECT (EXISTS (SELECT 1 FROM servers s WHERE 'edge'=ANY(s.roles) AND s.joined_at IS NOT NULL AND s.removed_at IS NULL)
+	AND NOT EXISTS (SELECT 1 FROM servers s JOIN server_desired_config c ON c.server_id=s.id
+		WHERE 'filter'=ANY(s.roles) AND s.joined_at IS NOT NULL AND s.removed_at IS NULL
+			AND (c.filter_gate_ipv4 IS NOT NULL OR c.filter_gate_ipv6 IS NOT NULL)))::boolean AS waits;
+
 -- Whether another gate, also one of the same server, has the address.
 -- name: ConflictingFilterAddress :one
 SELECT (EXISTS (SELECT 1 FROM stores s WHERE s.gate_ipv4=sqlc.arg(address)::inet OR s.gate_ipv6=sqlc.arg(address)::inet)

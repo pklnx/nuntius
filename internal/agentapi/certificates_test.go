@@ -19,10 +19,11 @@ import (
 	"github.com/pklnx/nuntius/internal/pki/pkitest"
 )
 
-// purposes are what a server with the roles edge and store asks for, with the
-// anchor whose list names them.
+// purposes are what a server with the roles edge, store and filter asks for, with
+// the anchor whose list names them.
 var purposes = []struct{ purpose, role, anchor string }{
 	{"agent", "agent", "agent"}, {"gate", "store", "service"}, {"edge-dovecot", "edge-dovecot", "store-client"},
+	{"edge", "edge-gate", "service"}, {"gate", "filter", "service"},
 }
 
 func certificateBody(t *testing.T, purpose, role string) string {
@@ -73,9 +74,16 @@ func (f *fixture) publish(t *testing.T) {
 }
 
 // The most that one server can collect within the lifetime of a certificate is
-// MaxServerCertificates for each purpose. Its removal can then be published.
+// MaxServerCertificates for each purpose and gate: neither gate of the server uses
+// up the other's. Its removal can then be published.
 func TestCertificatesOfOneServerAreBounded(t *testing.T) {
 	f := newFixture(t)
+	must(t, f.st.SetServerRoles(context.Background(), "edge-one", []string{"edge", "store", "filter"}))
+	f.publish(t)
+	entries := map[string]int{}
+	for _, p := range purposes {
+		entries[p.anchor] += pki.MaxServerCertificates
+	}
 	leaf := f.leaf
 	step := pki.RenewAfter - pki.LeafBackdate
 	for period := range 4 {
@@ -102,17 +110,31 @@ func TestCertificatesOfOneServerAreBounded(t *testing.T) {
 	f.publish(t)
 	lists, err := f.st.ListCRLs(context.Background())
 	must(t, err)
-	for _, p := range purposes {
-		for _, l := range lists {
-			if l.Anchor != p.anchor {
-				continue
-			}
-			rl, err := x509.ParseRevocationList(l.DER)
-			must(t, err)
-			if n := len(rl.RevokedCertificateEntries); n != pki.MaxServerCertificates {
-				t.Errorf("the removal put %d entries on the list of %s, want %d", n, p.anchor, pki.MaxServerCertificates)
-			}
+	for _, l := range lists {
+		rl, err := x509.ParseRevocationList(l.DER)
+		must(t, err)
+		if n := len(rl.RevokedCertificateEntries); n != entries[l.Anchor] {
+			t.Errorf("the removal put %d entries on the list of %s, want %d", n, l.Anchor, entries[l.Anchor])
 		}
+	}
+}
+
+// Only the right role gets the certificates of the way to the filter, and the name
+// of the role must fit the purpose.
+func TestCertificatesOfTheWayToTheFilter(t *testing.T) {
+	f := newFixture(t) // edge and store
+	ask := func(purpose, role string, want int) {
+		t.Helper()
+		r, b := f.dial(t, true, f.leaf).request("POST", "/agent/v1/certificates", certificateBody(t, purpose, role), "")
+		status(t, r, want, b)
+	}
+	ask("edge", "edge-gate", 200)
+	ask("gate", "filter", 403)
+	must(t, f.st.SetServerRoles(context.Background(), "edge-one", []string{"store", "filter"}))
+	ask("edge", "edge-gate", 403)
+	ask("gate", "filter", 200)
+	for _, no := range [][2]string{{"edge", "edge"}, {"gate", "edge"}, {"gate", "edge-gate"}, {"filter", "filter"}} {
+		ask(no[0], no[1], 403)
 	}
 }
 
@@ -136,7 +158,7 @@ func TestCertificateLimitKeepsRecovery(t *testing.T) {
 	if f.counts(t) != before {
 		t.Fatal("a refused or repeated request changed something")
 	}
-	if n := strings.Count(log.String(), "asks for more certificates"); n != 1 || !strings.Contains(log.String(), "server=edge-one purpose=gate") {
+	if n := strings.Count(log.String(), "asks for more certificates"); n != 1 || !strings.Contains(log.String(), "server=edge-one purpose=gate role=store") {
 		t.Fatalf("%d warnings: %s", n, log.String())
 	}
 	if f.certificate(t, f.leaf, certificateBody(t, "edge-dovecot", "edge-dovecot")) == nil {

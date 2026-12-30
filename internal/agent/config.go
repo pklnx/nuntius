@@ -77,7 +77,7 @@ func ParseFlags(args []string, release string) (Config, error) {
 	c.DovecotAPI = map[Volume]string{}
 	c.DovecotIMAP = map[Volume]netip.Addr{}
 	f.StringVar(&c.Name, "name", "", "local server name")
-	roles := f.String("roles", "", "the server's profiles; control, edge and store count, acme, filter and groupware are ignored; empty: the agent waits")
+	roles := f.String("roles", "", "the server's profiles; control, edge, store and filter count, acme and groupware are ignored; empty: the agent waits")
 	gates := f.String("gates", "", "private IP literal of each role's own gate, as role=address,...; those of the roles that apply are used")
 	private := f.String("private-net", "", "local role private CIDRs")
 	mesh := f.String("mesh-net", "", "store mesh CIDRs for route validation only")
@@ -89,10 +89,10 @@ func ParseFlags(args []string, release string) (Config, error) {
 	f.StringVar(&c.HealthListen, "health-listen", DefaultHealthListen, "loopback address of /healthz")
 	paths := map[Volume]*string{}
 	status := map[Volume]*string{}
-	for _, v := range []Volume{StoreGate, EdgeGate, EdgeReplica, EdgeDovecot, Postfix, EdgeACME, StoreDovecot} {
+	for _, v := range []Volume{StoreGate, EdgeGate, EdgeReplica, EdgeDovecot, Postfix, EdgeACME, StoreDovecot, FilterGate, FilterData} {
 		paths[v] = f.String(string(v)+"-dir", "/var/lib/nuntius/"+string(v), "fixed role output directory")
 	}
-	for _, v := range []Volume{StoreGate, EdgeGate} {
+	for _, v := range []Volume{StoreGate, EdgeGate, FilterGate} {
 		status[v] = f.String(string(v)+"-status-dir", "/var/lib/nuntius/"+string(v)+"-status", "private gate status directory")
 	}
 	status[EdgeReplica] = f.String("edge-replica-status-dir", "/run/nuntius-edge-status", "private nuntius-edge status directory")
@@ -163,7 +163,7 @@ func ParseFlags(args []string, release string) (Config, error) {
 
 // agentRoles are the roles with work for the agent, in the order the agent
 // always uses: another order in COMPOSE_PROFILES is no change.
-var agentRoles = []string{"control", "edge", "store"}
+var agentRoles = []string{"control", "edge", "store", roleFilter}
 
 // parseRoles reads the list of Compose profiles. The other roles of the
 // template have no work here; a name that is none of them is returned apart.
@@ -214,7 +214,7 @@ func (c Config) Check() error {
 		}
 	}
 	for _, v := range c.requiredVolumes() {
-		if c.Volumes[v] == "" || (v == StoreGate || v == EdgeGate) && c.Status[v] == "" {
+		if c.Volumes[v] == "" || (v == StoreGate || v == EdgeGate || v == FilterGate) && c.Status[v] == "" {
 			return ErrConfig
 		}
 	}
@@ -306,6 +306,9 @@ func (c Config) requiredVolumes() []Volume {
 	}
 	if slices.Contains(c.Roles, "store") {
 		v = append(v, StoreGate, StoreDovecot)
+	}
+	if slices.Contains(c.Roles, roleFilter) {
+		v = append(v, FilterGate, FilterData)
 	}
 	return v
 }

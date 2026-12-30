@@ -261,13 +261,13 @@ services:
   # mounts what it writes read-only. Its networks do not depend on the profiles.
   agent:
     <<: *service
-    profiles: [control, edge, store]
+    profiles: [control, edge, store, filter]
     image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
     build: .
     user: "65532:65532"
     # 61143: the files for both Dovecots and the store's doveadm socket;
-    # 2528: the edge's doveadm socket.
-    group_add: ["61143", "2528"]
+    # 2528: the edge's doveadm socket; 11333: the files for rspamd.
+    group_add: ["61143", "2528", "11333"]
     read_only: true
     # The peak with 20,000 mailboxes is 57 MB (scripts/agent-resource-test.sh).
     mem_limit: 96m
@@ -277,8 +277,8 @@ services:
     environment:
       GOMEMLIMIT: 24MiB
       GOMAXPROCS: "1"
-    # The roles are this server's profiles; the agent ignores acme, filter
-    # and groupware. They come from .env or the shell: with
+    # The roles are this server's profiles; the agent ignores acme and
+    # groupware. They come from .env or the shell: with
     # `docker compose --profile` alone the list is empty.
     command:
       - agent
@@ -287,9 +287,9 @@ services:
       - --roles
       - "${COMPOSE_PROFILES:-}"
       - --gates
-      - control=${NUNTIUS_SUBNET4:-172.29}.1.20,edge=${NUNTIUS_SUBNET4:-172.29}.2.20,store=${NUNTIUS_SUBNET4:-172.29}.4.20
+      - control=${NUNTIUS_SUBNET4:-172.29}.1.20,edge=${NUNTIUS_SUBNET4:-172.29}.2.20,store=${NUNTIUS_SUBNET4:-172.29}.4.20,filter=${NUNTIUS_SUBNET4:-172.29}.5.20
       - --private-net
-      - ${NUNTIUS_SUBNET4:-172.29}.1.0/24,${NUNTIUS_SUBNET4:-172.29}.2.0/24,${NUNTIUS_SUBNET4:-172.29}.4.0/24
+      - ${NUNTIUS_SUBNET4:-172.29}.1.0/24,${NUNTIUS_SUBNET4:-172.29}.2.0/24,${NUNTIUS_SUBNET4:-172.29}.4.0/24,${NUNTIUS_SUBNET4:-172.29}.5.0/24
       - --mesh-net
       - ${NUNTIUS_SUBNET4:-172.29}.8.0/24,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::/64
       - --edge-gate-ipv4
@@ -317,11 +317,16 @@ services:
       - edge-acme:/var/lib/nuntius/edge-acme
       - store-gate-pki:/var/lib/nuntius/store-gate
       - store-dovecot:/var/lib/nuntius/store-dovecot
+      - filter-gate-pki:/var/lib/nuntius/filter-gate
+      # The domains and their DKIM keys for rspamd. No other service mounts it
+      # yet (pklnx/nuntius#163).
+      - filter-data:/var/lib/nuntius/filter-data
       # What it asks: status sockets, and doveadm of both Dovecots.
       - edge-status:/run/nuntius-edge-status:ro
       - edge-gate-status:/var/lib/nuntius/edge-gate-status:ro
       - edge-acme-status:/run/nuntius-acme-status:ro
       - store-gate-status:/var/lib/nuntius/store-gate-status:ro
+      - filter-gate-status:/var/lib/nuntius/filter-gate-status:ro
       - edge-dovecot-api:/run/nuntius/edge-dovecot-api
       - store-dovecot-api:/run/nuntius/store-dovecot-api
     healthcheck:
@@ -338,6 +343,9 @@ services:
       store-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.4.30
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:4::30
+      filter-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.30
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:5::30
 
   # ---- edge (networks 2: edge-private, 3: edge-public) ----
 
@@ -998,8 +1006,8 @@ services:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.8.40
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::40
 
-  # Mail comes in only while rspamd refuses a test virus (pklnx/nuntius#160). Nobody
-  # writes its certificate yet, so it waits for it; the agent will.
+  # Mail comes in only while rspamd refuses a test virus (pklnx/nuntius#160). The agent
+  # writes its certificate; until then it waits.
   filter-gate:
     <<: *service
     profiles: [filter]
@@ -1146,6 +1154,7 @@ volumes:
   store-gate-pki:
   edge-gate-pki:
   filter-gate-pki:
+  filter-data:
   nuntius-kek:
   control-gate-pki:
   postgres-data:

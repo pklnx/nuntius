@@ -36,6 +36,8 @@ var expectedComponents = map[string][]string{
 	"edge":         {"edge-gate", "edge", "postfix"},
 	"edge-dovecot": {"dovecot"},
 	"store":        {"store-gate", "dovecot"},
+	// edge-gate has no report of its own: the edge's names the gate.
+	agentprotocol.KindFilter: {string(FilterGate)},
 }
 
 // component is one report row in the making.
@@ -106,6 +108,9 @@ func (a *Agent) report(ctx context.Context, c *candidate) error {
 	g, healthy := c.manifest.Generation, true
 	var failed error
 	for _, b := range c.manifest.Bundles {
+		if len(roles[b.Kind]) == 0 {
+			continue // nothing of this bundle is reported here
+		}
 		mem := a.reports[b.Kind]
 		if mem == nil {
 			mem = &roleMemory{}
@@ -215,6 +220,10 @@ func (a *Agent) collect(ctx context.Context, c *candidate) (map[string][]compone
 			list = []component{a.dovecotRow(ctx, c, s, EdgeDovecot, b.Kind)}
 		case "store":
 			list = []component{gateRow(c, s, StoreGate, c.materialDigest), a.dovecotRow(ctx, c, s, StoreDovecot, b.Kind)}
+		case agentprotocol.KindFilter:
+			if slices.Contains(a.cfg.Roles, roleFilter) {
+				list = []component{filterRow(c, s)}
+			}
 		}
 		for i := range list {
 			key := b.Kind + "/" + list[i].name
