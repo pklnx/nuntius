@@ -1,0 +1,119 @@
+#!/bin/bash
+# The start command of filter-clamd (pklnx/nuntius#165): clamd with the newest signatures
+# that load, and a copy of the last ones that did.
+#
+#   /signatures       what freshclam has fetched, read-only here
+#   /var/log/clamav   this container's own volume, with the copy: `last` is a link to
+#                     the folder a or b. A new volume belongs to clamd's user only at a
+#                     place that belongs to that user in the image; this is the one
+#                     besides the next.
+#   /var/lib/clamav   the signatures of the image
+#
+# It looks for new files once a minute. A damaged set changes nothing: clamd keeps what it
+# has, and a start falls back to the copy, then to the image.
+set -u
+fetched=/signatures kept=/var/log/clamav image=/var/lib/clamav
+conf=/etc/nuntius/clamd.conf
+socket=/tmp/clamd.sock used=/tmp/signatures # both are in clamd.conf; `used` is a link
+look=${NUNTIUS_LOOK_SECONDS:-60}            # the tests look more often
+longest=${NUNTIUS_RELOAD_SECONDS:-600}      # and wait less for clamd's answer
+
+say() { echo "nuntius-clamd: $*"; }
+# The signature files in a folder; freshclam.dat is freshclam's own.
+files() { (cd "$1" 2>/dev/null && for f in *; do [ ! -f "$f" ] || [ "$f" = freshclam.dat ] || echo "$f"; done); }
+# Their names, sizes and times: another text means other files.
+stamp() { (cd "$1" 2>/dev/null && files . | xargs -r -d '\n' stat -c '%n %s %.9Y' -- 2>/dev/null); }
+
+# keep <stamp>: copies the files with that stamp, which clamd has just loaded. The new
+# copy is made beside the old one, and `last` moves to it in one step. So whenever this
+# stops, and also when the disk is full, `last` is a whole copy: the old or the new one.
+keep() {
+	local old new=a list
+	[ "$(stamp "$kept/last")" != "$1" ] || return 0
+	old=$(readlink "$kept/last")
+	[ "$old" != a ] || new=b
+	mapfile -t list < <(files "$fetched")
+	if rm -rf "${kept:?}/$new" && mkdir "$kept/$new" &&
+		(cd "$fetched" && cp -p -- "${list[@]}" "$kept/$new/") &&
+		(cd "$kept/$new" && sync -- "${list[@]}" .); then
+		if [ "$(stamp "$kept/$new")" != "$1" ]; then
+			say "newer signatures came meanwhile: the copy waits for them"
+		elif ln -sfn "$new" "$kept/next" && mv -T "$kept/next" "$kept/last" && sync "$kept"; then
+			say "kept a copy of these signatures"
+			[ -z "$old" ] || rm -rf "${kept:?}/$old"
+			return
+		fi
+	fi
+	[ "$(readlink "$kept/last")" = "$new" ] || rm -rf "${kept:?}/$new"
+	[ "$(stamp "$fetched")" != "$1" ] || say "WARN could not keep a copy of these signatures, is the disk full? The copy from before, if there was one, stays"
+}
+
+# hear <seconds>: passes on what clamd writes, for that long. False when clamd has ended.
+pid= log= part= answer=
+hear() {
+	local end=$((SECONDS + $1)) line
+	while [ "$SECONDS" -lt "$end" ]; do
+		if IFS= read -r -t $((end - SECONDS)) -u "$log" line; then
+			line=$part$line part=
+			printf '%s\n' "$line"
+			case $line in
+			*'Database correctly reloaded'*) answer=loaded ;;
+			*'Database reload failed'* | *'Database reload setup failed'*) answer=failed ;;
+			esac
+		elif [ $? -gt 128 ]; then
+			part+=$line
+		else
+			return 1
+		fi
+	done
+}
+tell() { printf 'z%s\0' "$1" | nc -U -q 1 -w 3 "$socket" 2>/dev/null | tr -d '\0'; }
+# start <folder>: clamd with these signatures. True when it answers, false when it ends.
+start() {
+	ln -sfn "$1" "$used"
+	exec {log}< <(exec clamd --foreground --config-file="$conf" 2>&1)
+	pid=$!
+	until [ "$(tell PING)" = PONG ]; do
+		hear 1 || { exec {log}<&-; return 1; }
+	done
+}
+trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; trap "" TERM INT; stopped=1' TERM INT
+stopped=
+
+seen=$(stamp "$fetched")
+if [ -n "$seen" ] && start "$fetched"; then
+	keep "$seen"
+elif [ -z "$stopped" ] && [ -n "$(stamp "$kept/last")" ] && start "$kept/last"; then
+	say "WARN the newest signatures do not load: started with the last ones that did"
+elif [ -z "$stopped" ] && start "$image"; then
+	say "started with the signatures of the image: no newer ones load"
+else
+	[ -n "$stopped" ] || say "no signatures load"
+	exit 1
+fi
+
+while hear "$look"; do
+	now=$(stamp "$fetched")
+	[ -n "$now" ] && [ "$now" != "$seen" ] || continue
+	seen=$now answer=
+	ln -sfn "$fetched" "$used"
+	tell RELOAD >/dev/null
+	end=$((SECONDS + longest))
+	# clamd says some of it only when somebody asks it something.
+	while [ -z "$answer" ] && [ "$SECONDS" -lt "$end" ]; do
+		tell PING >/dev/null
+		hear 1 || break 2
+	done
+	case $answer in
+	loaded)
+		say "new signatures are in use"
+		keep "$now" ;;
+	failed) say "WARN the newest signatures do not load: the ones from before stay in use" ;;
+	*) say "WARN clamd did not say within $longest s whether it has loaded the newest signatures, so no copy of them is kept. The next ones are tried all the same" ;;
+	esac
+done
+wait "$pid"
+code=$?
+[ -z "$stopped" ] || exit 0
+say "clamd has ended ($code)"
+exit 1

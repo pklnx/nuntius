@@ -313,7 +313,7 @@ no account of the host, also none from a directory such as LDAP, one of these nu
 | 65532 | the agent, control, the gates, `nuntius-edge` | keys, the database password |
 | 999 | `postgres`, `valkey` | the database: addresses and password hashes |
 | 10025, 2527 | `edge-postfix`, the login processes of `edge-dovecot` | mail that waits, passwords while people log in |
-| 11333, 10055, 1000 | `filter-rspamd`, `filter-olefy`, `filter-clamd` | every mail while the filter checks it; 11333 also the private DKIM keys. It could let a virus pass |
+| 11333, 10055, 1000 | `filter-rspamd`, `filter-olefy`, `filter-clamd` and `filter-freshclam` | every mail while the filter checks it; 11333 also the private DKIM keys. It could let a virus pass |
 | 10053, 10060, 11211 | the resolvers and the role groupware | no mail |
 | 65534 | the address check and the health check of `edge-dovecot`, each for a moment | no mail and no keys; three internal sockets of edge Dovecot and its `/tmp` |
 

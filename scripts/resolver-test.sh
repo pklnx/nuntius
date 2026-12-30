@@ -14,7 +14,7 @@
 #
 # Shown for each resolver:
 #   - who may not ask gets REFUSED, for the health zone too. On the edge that is
-#     everybody but Postfix, on the filter everybody but rspamd. Up to here the resolver has
+#     everybody but Postfix, on the filter everybody but rspamd and freshclam. Up to here the resolver has
 #     sent nothing but these answers, unbound-control dump_infra is empty and
 #     total.num.queries is 0; after a question all three show it. So the same
 #     two signs in test 26 (scripts/compose-egress-test.sh) mean something;
@@ -56,7 +56,7 @@ cleanup() {
 			docker logs "$p-$c" 2>&1 | tail -n 25
 		done
 	fi
-	for c in recorder resolver holder authority asker-10 asker-11; do docker rm -f -v "$p-$c" >/dev/null 2>&1; done
+	for c in recorder resolver holder authority asker-10 asker-11 asker-12; do docker rm -f -v "$p-$c" >/dev/null 2>&1; done
 	for c in "${networks[@]}"; do docker network rm "$c" >/dev/null || rc=1; done
 	rm -r "$tmp" || rc=1
 	exit "$rc"
@@ -130,14 +130,14 @@ docker run -d --name "$p-authority" "${locked[@]}" --network "$p-zones" --ip $au
 	"$image" unbound -d -p -c /z/authority.conf >/dev/null
 wait_log authority 'start of service'
 
-# role <service> <private network>: its network and the askers at .10 and .11.
+# role <service> <private network>: its network and the askers at .10, .11 and .12.
 role() {
 	local i
 	service=$1
 	address=$(jq -er --arg s "$1" --arg n "$2" '.services[$s].networks[$n].ipv4_address' <<<"$config")
 	private=$p-$2
 	network "$2" --subnet "${address%.*}.0/24"
-	for i in 10 11; do
+	for i in 10 11 12; do
 		docker rm -f -v "$p-asker-$i" >/dev/null 2>&1 || :
 		docker run -d --name "$p-asker-$i" "${locked[@]}" --read-only --network "$private" --ip "${address%.*}.$i" \
 			-v "$tmp/bin:/probe:ro" --entrypoint sleep "$image" infinity >/dev/null
@@ -217,7 +217,7 @@ role edge-unbound edge-private
 prepare 'as shipped'
 start
 may_ask "${address%.*}.10/32 allow"
-refused 11
+refused 11 12
 resolves
 answers SERVFAIL 10 "forged.$issuer"
 filtered
@@ -252,10 +252,11 @@ echo "PASS counter-proof: $run: the forged address comes, Dovecot gets answers, 
 role filter-unbound filter-private
 prepare 'as shipped'
 start
-may_ask "${address%.*}.10/32 allow"
+may_ask "${address%.*}.10/32 allow" "${address%.*}.12/32 allow"
 refused 11
 resolves
+answers 'NOERROR 203.0.113.10' 12 "$good"
 answers SERVFAIL 10 "forged.$issuer"
 filtered
 inside
-echo "PASS $run: only rspamd gets answers, with checked signatures and without private addresses; nobody is asked before (${SECONDS}s)"
+echo "PASS $run: only rspamd and freshclam get answers, with checked signatures and without private addresses; nobody is asked before (${SECONDS}s)"

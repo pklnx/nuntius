@@ -184,6 +184,7 @@ if [ "$half" = half ]; then
 else
 	documented mail.md './nuntius server roles mail-one --add filter'
 	documented mail.md './nuntius server configure mail-one --filter-gate-ipv4 172.29.8.50'
+	sh "$repo/scripts/no-signature-update.sh"
 	documented mail.md 'docker compose up -d --no-build'
 	may_pass() { [ -n "$(documented mail.md "docker compose logs filter-gate | grep 'mail may pass'" 2>/dev/null)" ]; }
 	until_ok 300 "the filter lets mail pass" may_pass

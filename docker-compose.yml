@@ -39,7 +39,8 @@
 # ports (Postfix 25, 465 and 587, edge Dovecot 993 and 995, the ACME
 # responder 443) and edge-unbound asks name servers; control-egress, where
 # nuntius gets the mail certificate (docs/operations/tls.md); and
-# filter-egress, where filter-unbound asks name servers. On the last two
+# filter-egress, where filter-unbound asks name servers and filter-freshclam fetches
+# the virus signatures. On the last two
 # nothing is published and nothing listens. The internal networks use the gateway mode
 # isolated: their bridge has no address on the host, so host processes
 # cannot reach memcached, olefy, clamd or rspamd, which have no
@@ -48,7 +49,7 @@
 # the gates carry authenticated inter-role traffic. Each unbound answers only its
 # own role: control's knows one name, the ACME issuer's; the edge's and the
 # filter's know every name (deploy/resolver/unbound.conf), but the edge's answers
-# only Postfix and the filter's only rspamd. nuntius-edge has no
+# only Postfix and the filter's only rspamd and freshclam. nuntius-edge has no
 # network at all (network_mode: none): it is reached only over its private
 # sockets in the volumes edge-auth-http, edge-socketmaps and edge-status.
 #
@@ -792,14 +793,22 @@ services:
     profiles: [filter]
     image: clamav/clamav-debian:1.4.7@sha256:72cf8d43f4479f38c30bc76010e6d2659ef627df23e578948169f3498f60ef29
     user: "1000:1000"
-    # clamd itself, not the image's root /init (#5 plan, C3); the
-    # signatures are in the image, freshclam comes with 0.3.0.
-    entrypoint: ["clamd", "--foreground", "--config-file=/etc/nuntius/clamd.conf"]
+    # Our start script, not the image's root /init (#5 plan, C3). It starts clamd with
+    # the newest signatures that load, and tells it when there are newer ones.
+    entrypoint: ["bash", "/etc/nuntius/nuntius-clamd"]
+    # A reload beside costly mails needs most of it (architecture, "Fresh virus signatures").
     mem_limit: 2944m
     pids_limit: 128
     configs:
       - source: filter-clamd
         target: /etc/nuntius/clamd.conf
+      - source: filter-clamd-start
+        target: /etc/nuntius/nuntius-clamd
+    volumes:
+      # What filter-freshclam has fetched.
+      - clamav-signatures:/signatures:ro
+      # The last ones that loaded. nuntius-clamd says why at this place.
+      - clamav-kept:/var/log/clamav
     healthcheck:
       <<: *health
       # The raw zPING must get PONG; clamdscan --ping printed PONG while
@@ -811,6 +820,46 @@ services:
       filter-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.11
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:5::11
+
+  # Fetches the virus signatures from ClamAV's server (pklnx/nuntius#165). It never sees
+  # a mail, and clamd, which does, has no way out.
+  filter-freshclam:
+    <<: *service
+    profiles: [filter]
+    image: clamav/clamav-debian:1.4.7@sha256:72cf8d43f4479f38c30bc76010e6d2659ef627df23e578948169f3498f60ef29
+    user: "1000:1000"
+    read_only: true
+    entrypoint: ["bash", "/etc/nuntius/nuntius-freshclam"]
+    # Enough only without freshclam's own test of the files (freshclam.conf).
+    mem_limit: 128m
+    pids_limit: 32
+    configs:
+      - source: filter-freshclam
+        target: /etc/nuntius/freshclam.conf
+      - source: filter-freshclam-start
+        target: /etc/nuntius/nuntius-freshclam
+    volumes:
+      # A new volume gets the signatures of the image, so only the difference is fetched.
+      - clamav-signatures:/var/lib/clamav
+    # Without the resolver the first check would fail, and the next is two hours later.
+    depends_on:
+      filter-unbound:
+        condition: service_healthy
+    healthcheck:
+      <<: *health
+      # It serves nobody. The time of the next check must lie ahead: then the script
+      # runs and can write. A check that failed does not count here, its reason is in
+      # the log.
+      test: ["CMD-SHELL", "test \"$$(stat -c %Y /var/lib/clamav/.next-check)\" -gt \"$$(date +%s)\""]
+    dns: ["${NUNTIUS_SUBNET4:-172.29}.5.53"]
+    networks:
+      filter-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.12
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:5::12
+      # The way to ClamAV's server.
+      filter-egress:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.10.12
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:10::12
 
   filter-olefy:
     <<: *service
@@ -1077,8 +1126,8 @@ networks:
       config:
         - subnet: ${NUNTIUS_SUBNET4:-172.29}.3.0/24
         - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::/64
-  # The filter's way out, for filter-unbound only, as control-egress: the fixed
-  # bridge name is for deploy/filter/egress.nft on the host.
+  # The filter's way out, for filter-unbound and filter-freshclam only, as
+  # control-egress: the fixed bridge name is for deploy/filter/egress.nft on the host.
   filter-egress:
     enable_ipv6: true
     driver_opts:
@@ -1179,6 +1228,8 @@ volumes:
   store-index:
   store-dovecot:
   rspamd-data:
+  clamav-signatures:
+  clamav-kept:
   sogo-spool:
 
 configs:
@@ -1214,10 +1265,10 @@ configs:
       server:
         # IPv4 only, as in edge-unbound.
         interface: ${NUNTIUS_SUBNET4:-172.29}.5.53
-        # rspamd alone. Its configuration has it ask no third party
-        # (deploy/filter/rspamd/rspamd.conf). freshclam (pklnx/nuntius#165) gets
-        # .5.12 here and .10.12 on filter-egress.
+        # rspamd, whose configuration has it ask no third party
+        # (deploy/filter/rspamd/rspamd.conf), and freshclam.
         access-control: ${NUNTIUS_SUBNET4:-172.29}.5.10/32 allow
+        access-control: ${NUNTIUS_SUBNET4:-172.29}.5.12/32 allow
 
   # Postfix reads no environment and has no include, so main.cf is here
   # whole. It replaces the image's, whose inet_interfaces is loopback-only
@@ -1383,7 +1434,9 @@ configs:
   filter-clamd:
     content: |
       Foreground yes
-      DatabaseDirectory /var/lib/clamav
+      # A link that nuntius-clamd sets. Only that script says when to load again.
+      DatabaseDirectory /tmp/signatures
+      SelfCheck 0
       TCPSocket 3310
       TCPAddr ${NUNTIUS_SUBNET4:-172.29}.5.11
       LocalSocket /tmp/clamd.sock
@@ -1401,3 +1454,9 @@ configs:
       AlertExceedsMax yes
       AlertOLE2Macros yes
       HeuristicScanPrecedence no
+  filter-clamd-start:
+    file: ./deploy/filter/clamav/nuntius-clamd
+  filter-freshclam:
+    file: ./deploy/filter/clamav/freshclam.conf
+  filter-freshclam-start:
+    file: ./deploy/filter/clamav/nuntius-freshclam

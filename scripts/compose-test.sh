@@ -124,12 +124,12 @@ die() {
 	exit 1
 }
 
-# The planned services: the 21 containers of the five roles, including four gates and the agent.
+# The planned services: the 22 containers of the five roles, including four gates and the agent.
 expected_services=(
 	nuntius control-gate postgres valkey control-unbound
 	nuntius-edge edge-postfix edge-dovecot edge-unbound edge-gate edge-acme
 	store-dovecot store-gate
-	filter-rspamd filter-clamd filter-olefy filter-unbound filter-gate
+	filter-rspamd filter-clamd filter-freshclam filter-olefy filter-unbound filter-gate
 	groupware-sogo groupware-memcached
 	agent
 )
@@ -159,6 +159,7 @@ declare -A want_networks=(
 	[store-dovecot]="store-private"
 	[filter-rspamd]="filter-olefy filter-private"
 	[filter-clamd]="filter-private"
+	[filter-freshclam]="filter-egress filter-private"
 	[filter-olefy]="filter-olefy"
 	[filter-unbound]="filter-egress filter-private"
 	[groupware-sogo]="groupware-private"
@@ -330,6 +331,7 @@ imap_login() {
 # until then: start without waiting, run test 12, provision it (test-only),
 # then wait for every service.
 echo "---- start: project $project"
+sh scripts/no-signature-update.sh || fail "start: the check for new signatures is not put off"
 docker compose up -d --no-build --pull never || fail "start: up -d failed"
 edge_unprovisioned
 up_rc=0
