@@ -124,7 +124,11 @@ func (a *Agent) sendMailStatus(ctx context.Context, req agentprotocol.MailStatus
 	return nil
 }
 
-func secondsSince(t, now time.Time) int64 { return max(0, int64(now.Sub(t)/time.Second)) }
+// secondsSince is an age as a report can have it. The clock can have been wrong, and one
+// mail that seems to be of 1970 must not stop all figures.
+func secondsSince(t, now time.Time) int64 {
+	return min(max(0, int64(now.Sub(t)/time.Second)), agentprotocol.MaxMailAge)
+}
 
 // readQueue reads the figures of Postfix. None without a file: Postfix has not
 // counted yet. Without ok there is one, but it cannot be right.

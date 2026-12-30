@@ -182,7 +182,7 @@ func TestMailStatusNumbers(t *testing.T) {
 		"another version":           {func(r *MailStatusRequest) { r.Version = 2 }, false},
 		"data of the future":        {func(r *MailStatusRequest) { *r.DataAge = -1 }, false},
 		"count of the future":       {func(r *MailStatusRequest) { r.Queue.Age = -1 }, false},
-		"older than ten years":      {func(r *MailStatusRequest) { r.Queue.Here.Oldest = maxMailAge + 1 }, false},
+		"older than ten years":      {func(r *MailStatusRequest) { r.Queue.Here.Oldest = MaxMailAge + 1 }, false},
 		"fewer than none":           {func(r *MailStatusRequest) { r.Queue.Untried.Mails = -1 }, false},
 		"too many":                  {func(r *MailStatusRequest) { r.Queue.Here.Mails = maxMails + 1 }, false},
 		"an age without mail":       {func(r *MailStatusRequest) { r.Queue.Untried.Oldest = 1 }, false},

@@ -441,13 +441,14 @@ type MailStatusResponse struct {
 
 // Far above what can be, but every sum with it still fits.
 const (
-	maxMails   = 100_000_000
-	maxMailAge = 10 * 365 * 24 * 60 * 60 // seconds
+	maxMails = 100_000_000
+	// MaxMailAge is the highest age in a report, in seconds: 10 years.
+	MaxMailAge = 10 * 365 * 24 * 60 * 60
 )
 
 // ValidateMailStatus checks a report on the mail of a server.
 func ValidateMailStatus(r MailStatusRequest) error {
-	age := func(n int64) bool { return n >= 0 && n <= maxMailAge }
+	age := func(n int64) bool { return n >= 0 && n <= MaxMailAge }
 	if r.Version != Version || r.DataAge != nil && !age(*r.DataAge) {
 		return ErrInvalid
 	}
