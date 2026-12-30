@@ -1830,8 +1830,10 @@ answer with all changes. Mail with a login gets no points.
   above it if somebody can own that. The rule looks at the sender and at every address in every
   `From` line. The strict reader of `sender.lua` takes a line that has only one meaning; there a name in
   quotes, in a comment or encoded does not count, because much ordinary mail has an address in it. In
-  any other line every name behind an `@` counts, also in names: rather too many than too few. A line of more than
-  4,096 bytes, or more than 1 MiB of header lines, counts as ours without a proof. The proof is SPF or
+  any other line every name behind an `@` counts, also in names: rather too many than too few. There an
+  `@` must be plain: a name of letters, digits, dots and hyphens behind it, and a plain end. If one is not, the
+  line counts as ours without a proof, and so does a line of more than 4,096 bytes, or more than
+  1 MiB of header lines. The proof is SPF or
   DKIM of the same domain under any of its names, or a trusted sender. To an alias that leads outside such a
   mail is refused: Junk is only here. If the DNS record for the proof gets an error or no answer, it
   waits there (`451`), and a second try can succeed; a local mailbox gets it in Junk.

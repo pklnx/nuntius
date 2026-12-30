@@ -622,14 +622,13 @@ part_spam() {
 	changed_spam spam 's/^    if id and not sender.proved(state, id) then .*$//' "without the rule for our addresses" "From: plain: inbox" rules "From: plain" "to an alias outside"
 	changed_spam spam 's/^      if sender.outside_alias(r) then$/      if false then/' "without the rule for aliases" "to an alias outside: junk" rules "to an alias outside"
 	changed_spam spam 's/^  reply.remove_headers\[JUNK\], .*$//' "without removing the marks from outside" "with marks from outside" rules "to an alias outside, from others"
-	changed_spam spam 's/^      add_all_domains(task, line, all)$//' "without a look at the whole odd line" "odd line 27: inbox" rules "From: odd line 27"
-	changed_spam spam 's/^      add_all_domains(task, header.decoded.*$//' "without the decoded line" "odd line 12: inbox" rules "From: odd line 12"
+	changed_spam spam 's/^      if not add_domains(task, line, all).*$//' "without a look at the whole odd line" "odd line 27: inbox" rules "From: odd line 27"
+	changed_spam spam 's/^      if not add_domains(task, header.decoded.*$//' "without the decoded line" "odd line 12: inbox" rules "From: odd line 12"
 	changed_spam spam "s/:gsub('\[.r.n\](\[ .t\])', '%1')$//" "without joining a line in two parts" "odd line 28: inbox" rules "From: odd line 28"
-	changed_spam spam 's/^  if too_long then .*$//' "without the rule for a line that is too long" "odd line 25: inbox" rules "From: odd line 25"
+	changed_spam spam 's/^  if hides then .*$//' "without the rule for a line that can hide an address" "odd line 29: inbox" rules "From: odd line 25" "From: odd line 29"
+	changed_spam spam "s/^      elseif sign == '.' or /      elseif /" "without a look at what follows a name" "odd line 40: junk, looks like spam" rules "From: odd line 40"
 	changed_spam spam 's/^  if #head > sender.most_head then .*$//' "without the rule for very long header lines" "very long header lines: inbox" rules "very long header lines"
-	changed_spam spam "s/^  if not name:find('\[.128-.255\]') then return name end$/  if true then return name end/" "without the names of the DNS" "special letters: inbox" rules "From: special letters"
-	changed_spam spam "s/^      add(name:match('^\[%w._-\]+'))$//" "without the beginning of a name that is none" "odd line 26: inbox" rules "From: odd line 26"
-	changed_spam spam "s/cut(name, '^\[.128-.255\]')/name/" "without its end cut off" "odd line 22: inbox" rules "From: odd line 22"
+	changed_spam spam "s/^    name = tostring(task:get_resolver():idna.*$//" "without the names of the DNS" "Müller <kasse" ordinary-places "From: Kasse @ Fa. Müller <kasse@club.example.test>"
 	changed_spam spam "s/^        if unproved == 'later' then .*$//" "without a wait for the DNS" "gets an error: 554" rules "to an alias outside, signed, but our key gets an error"
 	spam
 	broken "s/ or s.trusted\[own(s.domain) or ''\])$/)/" sender
@@ -645,11 +644,11 @@ part_spam() {
 	changed_spam spam "s/^  while e > 0 and text:find(pattern, e) do .*$/  text = text:gsub(pattern:sub(2) .. '+$', ''); e = #text/" "with a pattern in place of cut" "names in a ZIP, spaces: " slow-small "names in a ZIP, spaces" "the name of a file, dots"
 	spam
 	broken 's/^  if #line > MOST_FROM then return end$//' sender
-	broken "s/^    text, found = text:gsub('%(\[^()\]\*%)', '')$/    text, found = text:gsub('%b()', '')/" spam
+	broken "s/^  while e > 0 and text:find(pattern, e) do .*$/  text = text:gsub(pattern:sub(2) .. '+$', ''); e = #text/" spam
 	got=$(sed 's/^    if #line > sender.most_from then .*$//' "$tmp/spam.lua")
 	cat <<<"$got" >"$tmp/spam.lua"
 	rspamd
-	places_fail "with a pattern for whole brackets and no limit for the line" "From, round brackets: " slow-small "From, round brackets"
+	places_fail "with a pattern in place of cut and no limit for the line" "From, dots behind an at sign: " slow-small "From, dots behind an at sign"
 	sender
 	changed_spam points 's/^    other_link = 1,/    other_link = 6,/' "as many points for a link as for a forgery" "a mailing list that broke the signature: junk" ordinary-places
 	# The next two show themselves in the points.

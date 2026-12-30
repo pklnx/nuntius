@@ -148,13 +148,17 @@ def points_cases():
 # Lines that programs read in different ways. All of them can show our address.
 OTHER = "kim@partner.example.test"
 ODD = {f"odd line {i}": line for i, line in enumerate((
-    f'(") {ANNA} (") <@y.test>', f'(") {ANNA} (") , {OTHER}', f'(a " b) <{ANNA}> (c " d), {OTHER}', f'(") {ANNA} (") , hidden:x@y.test;', f'(") <{ANNA}> (") {OTHER}',
+    f'(") {ANNA} (") <@y.example.test>', f'(") {ANNA} (") , {OTHER}', f'(a " b) <{ANNA}> (c " d), {OTHER}', f'(") {ANNA} (") , hidden:x@y.example.test;', f'(") <{ANNA}> (") {OTHER}',
     f"=?utf-8?q? <{ANNA}>, ?= <{OTHER}>", f"=?utf-8?q?<{ANNA}>?= , {OTHER}", f"anna\\@on.example.test, {OTHER}", "anna@on\\.example.test", "anna@on.exampl\\e.test",
     f"anna@=?utf-8?Q?on.example.test?=, {OTHER}", f"=?utf-8?B?YW5uYUBvbi5leGFtcGxlLnRlc3Q=?=, {OTHER}", f'<anna@"on.example.test">, {OTHER}',
     "anna@on(x).example.test", f"anna@on(x(y)z).example.test, {OTHER}", f"anna@on .example.test, {OTHER}", "anna@on.\n example.test", f"{OTHER},\n {ANNA}",
     f"{ANNA}\u00a0", f"<{ANNA}\u00a0>", f"Anna <{ANNA}\u00a0>, {OTHER}", "anna@bücher.example.test\u00a0", f"{ANNA}\udcff", f"<{ANNA}\udca0>",
     f"{'x' * 5000} <{OTHER}>", f"{ANNA}\u00a0x, {OTHER}",
-    f"=?utf-8?B? <{ANNA}> ?= , {OTHER}", f"=?utf-8?B?\n <{ANNA}> ?= , {OTHER}"), 1)}
+    f"=?utf-8?B? <{ANNA}> ?= , {OTHER}", f"=?utf-8?B?\n <{ANNA}> ?= , {OTHER}",
+    f"anna@{'(' * 12}x{')' * 12}on.example.test", f"Anna <anna@on.{'(' * 12}x{')' * 12}example.test>", "anna@(\\))on.example.test", "anna@(\\()on.example.test",
+    "Anna <anna@(\\))on.example.test>", "x:anna@(\\))on.example.test;", "<@a.example.test,@b.example.test:anna@(\\))on.example.test>", f"anna@(a\\)b)on.example.test, {OTHER}",
+    "anna@=?utf-8?q??=on.example.test", "anna@on (x).example.test", f"anna@on.example (x).test, {OTHER}", 'anna@on".example.test"', "anna@on. example. test", "anna@[on.example.test]",
+    "anna@\u00a0on.example.test", "anna@\udcffon.example.test", "anna@\von.example.test", "anna@on\f.example.test", f"{OTHER}\r, {ANNA}"), 1)}
 
 
 def rules_cases():
@@ -183,6 +187,7 @@ def rules_cases():
         "a second From line in small letters with a space": (PARTNER, GOOD.replace(b"\r\nTo:", f"\r\nfrom : {ANNA}\r\nTo:".encode(), 1), OWN),
         "a second From line behind a single CR": (PARTNER, GOOD.replace(b"\r\nTo:", f"\r\nX-A: a\rFrom: {ANNA}\r\nTo:".encode(), 1), OWN),
         "a second From line behind a single CR, in two lines": (PARTNER, GOOD.replace(b"\r\nTo:", f"\r\nX-A: a\rFrom: {KIM},\r\n {ANNA}\r\nTo:".encode(), 1), OWN),
+        "a line end with a CR too many": (PARTNER, GOOD.replace(b"\r\nTo:", b"\r\r\nTo:", 1), "inbox"),
         "the sender alone": (ours(ANNA), GOOD, OWN),
         "the sender alone, in capitals with a word": (ours("Anna+x@ON-Alias.example.test"), GOOD, OWN),
         "an empty sender": (ours(""), forged, OWN),
@@ -251,7 +256,7 @@ def slow(only, few):
     def zipped(name):
         return attached(("a.zip", mails.pack(*[(f"{i}{name}", b"") for i in range(names)]), "application/zip"))
 
-    wide, long = 60000, 90000
+    wide, long = 60000, 30000 if few else 90000
     shapes = {f"names in a ZIP, {n}": (zipped(sign * wide + "x"), zipped("y" * wide + "x")) for n, sign in (("spaces", " "), ("dots", "."))}
     shapes["names in a ZIP, both"] = (zipped(" ." * (wide // 2) + "x"), shapes["names in a ZIP, dots"][1])
     for n, sign in (("spaces", " "), ("dots", ".")):

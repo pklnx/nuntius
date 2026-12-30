@@ -80,6 +80,15 @@ WORD = ('<html xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta nam
         '<body lang="DE"><p class="MsoNormal">anbei der Vertrag.<o:p></o:p></p><p><a href="http://www.big.example.test/">www.big.example.test</a></p></body></html>\n')
 OFFICE = "<p>Die Sicherung ist fertig.</p><a href=\"http://192.168.178.20:5000/\">DiskStation</a>"
 
+# Forms of names in From, many of them not quite as the standard wants.
+NAMES = (
+    "Mueller, Hans <@>", "Fahrradladen, Inh. Meier <@>", "Firma: Vertrieb <@>", "@ <@>", "Hans [Firma] <@>", "Hans Müller <@>", '"Hans" Müller <@>', "Dr. Hans Müller <@>",
+    "Hans Müller <@>;", "Hans Müller<@>", "Hans Müller <@> (Kasse)", "Müller & Söhne <@>", "Max O'Brien <@>", "Info | Firma <@>", "Firma.de Kundenservice <@>", "Hans Müller <@>,",
+    "<@>", "@", '"Müller, Hans" <@>', "Hans (Müller, Kasse) <@>", 'Hans "der Kassierer" Müller <@>', "Verein e.V. <@>", "Hans Müller < @ >", "Hans Müller <@ >", "Kasse(at)Club <@>",
+    "noreply via Dienst <@>", "=?utf-8?Q?M=C3=BCller=2C_Hans?= <@>", "=?iso-8859-1?Q?M=FCller?=, Hans <@>", "Hans =?utf-8?Q?M=C3=BCller?= <@>", '"Hans Müller"<@>', "undisclosed-recipients:;",
+    "'@' <@>", "'@' via Seminar <@>", "Hans [@] <@>", "Hans (@), Kasse <@>")
+FORMS = {f"From: {n}": n.replace("@", "kasse@club.example.test") for n in NAMES} | {f"From: {n}": n for n in ("Kasse@Club <kasse@club.example.test>", "Kasse @ Fa. Müller <kasse@club.example.test>")}
+
 MAILS = {
     # People.
     "Thunderbird": (PARTNER, mail("=?UTF-8?Q?Kim_M=C3=BCller?= <kim@partner.example.test>", "=?UTF-8?Q?Angebot_T=C3=BCranlage?=", head="User-Agent: Mozilla Thunderbird\n"), 0),
@@ -104,6 +113,7 @@ MAILS = {
     "a name with an at sign": (PARTNER, mail("Kim @ Partner <kim@partner.example.test>", "Protokoll"), 0),
     "an encoded name with an at sign": (PARTNER, mail("=?utf-8?Q?Kim_=40_M=C3=BCller?= <kim@partner.example.test>", "Protokoll"), 0),
     "two people of one office": (PARTNER, mail("Kim <kim@partner.example.test>, Toni <toni@partner.example.test>", "Protokoll"), 0),
+    **{what: (CLUB, mail(line, "Protokoll", ident="kasse"), 0) for what, line in FORMS.items()},
     # Devices, services and web servers.
     "a scanner of another office": (DEVICE, scan("mfp@office.example.test"), 3),
     "our scanner, a trusted sender": (TRUSTED | {"helo": "localhost", "sender": "scanner@on.example.test"}, scan("scanner@on.example.test"), 0),

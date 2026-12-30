@@ -124,48 +124,64 @@ local function check_domain(task, s, guard, domain)
   ask(1)
 end
 
--- A name as in the DNS, or nil if it cannot be one: the conversion leaves some signs in it.
+-- A name as in the DNS, or nil if it is none: the conversion leaves some signs in it.
 local function in_dns(task, name)
-  if not name:find('[\128-\255]') then return name end
-  return tostring(task:get_resolver():idna_convert_utf8(name) or ''):match('^[%w._-]+$')
+  if name:find('[\128-\255]') then
+    if not util.is_valid_utf8(name) then return end
+    name = tostring(task:get_resolver():idna_convert_utf8(name) or '')
+  end
+  name = cut(name:lower(), '^%.')
+  return name:match('^[%w._-]+$')
 end
 
--- Every name behind an @ in a text, in small letters and as in the DNS.
+-- Looks at every @ in a text and adds the name behind it, in small letters and as in the
+-- DNS. Returns whether each was plain: a name directly behind the @ or after blanks, with a
+-- plain end. Programs read all else in different ways, so nothing is removed or repaired here.
 local function add_domains(task, text, all)
-  local function add(name) if name and name ~= '' then all[cut(name:lower(), '^%.')] = true end end
-  for name in text:gmatch('@[ \t]*([%w._\128-\255-]+)') do
-    local real = in_dns(task, name)
-    add(real)
-    if not real then
-      -- A program can stop at the sign that does not belong there.
-      add(name:match('^[%w._-]+'))
-      add(in_dns(task, cut(name, '^[\128-\255]')))
+  local plain = true
+  local function add(name)
+    name = in_dns(task, name)
+    if name then all[name] = true else plain = false end
+  end
+  for i in text:gmatch('@()') do
+    local name, e = text:match('^[ \t]*([%w._\128-\255-]+)()', i)
+    if name then
+      add(name)
+      -- Blanks beside a dot can belong to the name. Without a dot there it has ended.
+      for n = 1, 10 do
+        local more, after = text:match('^[ \t]+([%w._\128-\255-]+)()', e)
+        if not more or not (name:find('%.$') or more:find('^%.')) then break end
+        name, e = name .. more, after
+        add(name)
+        if n == 10 then plain = false end
+      end
+      local ends, after = text:match('^([ \t>,;"\'%)%]]+)()', e)
+      local sign = after and text:sub(after, after) or ''
+      if not ends then
+        plain = plain and e > #text
+      elseif sign == '.' or not ends:find('[>,;]') and sign:find('^[(\\]')
+        or not ends:find('[ \t>,;]') and sign:find('^[%w_\128-\255-]') then
+        plain = false
+      end
+    else
+      plain = false
     end
   end
-end
-
--- The same, and once more without what can stand inside an address: spaces, comments,
--- quotes and backslashes.
-local function add_all_domains(task, text, all)
-  add_domains(task, text, all)
-  for _ = 1, 10 do -- a comment can have comments in it
-    local found
-    text, found = text:gsub('%([^()]*%)', '')
-    if found == 0 then break end
-  end
-  add_domains(task, (text:gsub('[%s"\\]', '')), all)
+  return plain
 end
 
 -- The domains of all From lines. sender.lua reads a line that has only one meaning. Programs
 -- read others in different ways, so then every name behind an @ counts, also in the names of
 -- people: too many rather than too few. Returns whether every line had one meaning, and
--- whether something is too long to be read.
+-- whether one can hide an address: it is too long, has a single CR in it, or an @ that is
+-- not plain.
 local function from_domains(task, sender, all)
   local head = task:get_raw_headers()
   if #head > sender.most_head then return false, true end
   head = ('\n' .. tostring(head)):gsub('\r\n', '\n'):gsub('[\r\n]([ \t])', '%1')
-  local lines, odd = 0, false
-  for line in head:gmatch('[\r\n]([Ff][Rr][Oo][Mm][ \t]*:[^\r\n]*)') do
+  local lines, odd, hides = 0, false, false
+  for line, e in head:gmatch('[\r\n]([Ff][Rr][Oo][Mm][ \t]*:[^\r\n]*)()') do
+    if head:find('^\r+[^\r\n]', e) then hides = true end
     if #line > sender.most_from then return false, true end
     lines = lines + 1
     local domain = sender.from_domain(line)
@@ -173,15 +189,15 @@ local function from_domains(task, sender, all)
       all[cut(domain, '^%.')] = true
     else
       odd = true
-      add_all_domains(task, line, all)
+      if not add_domains(task, line, all) then hides = true end
     end
   end
   if odd then
     for _, header in ipairs(task:get_header_full('From') or {}) do
-      add_all_domains(task, header.decoded or header.value or '', all)
+      if not add_domains(task, header.decoded or header.value or '', all) then hides = true end
     end
   end
-  return not odd and lines == 1, false
+  return not odd and lines == 1, hides
 end
 
 -- rspamd asks for the DMARC record only if it reads exactly one address in From. If there are
@@ -199,8 +215,8 @@ end
 -- it. And whether one comes from a trusted sender.
 local function own_addresses(task, sender, state, s)
   local all, wrong, trusted, waits = {}, nil, false, {}
-  local clear, too_long = from_domains(task, sender, all)
-  if too_long then wrong = 'unproved' end
+  local clear, hides = from_domains(task, sender, all)
+  if hides then wrong = 'unproved' end
   if not clear and several_from(task, state, all) then find(s, 'several_from') end
   if state.domain then all[state.domain] = true else add_domains(task, state.shown or '', all) end
   for domain in pairs(state.temporary) do waits[sender.own(domain) or ''] = true end
