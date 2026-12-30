@@ -2,16 +2,19 @@
 # The way in for refused mail (pklnx/nuntius#164), through the real control gate:
 #
 #   check        a filter brings mail over IPv4 and IPv6, and nobody else does
+#   through      the same through a real filter gate, as rspamd sends it; with a
+#                certificate of the purpose edge the filter gate takes nothing
 #   load         eight senders of the largest mails for a minute, 40 agents and joins,
 #                `secrets export` beside them: memory
 #   interrupted  the database stops in the middle of an upload
 #   locked       without the key-encryption key nobody listens
 #   broken       uploads that break off for a minute do not fill the disk
 #
-# It starts nuntius, control-gate and postgres of docker-compose.yml (their images,
-# addresses and limits) with scripts/testdata/quarantine/compose.yml on top. Control
-# issues no certificate to a filter before pklnx/nuntius#167, so tools/quarantine-probe
-# signs its own. For `broken` it also stands in for nuntius, with a smaller limit.
+# It starts nuntius, control-gate, filter-gate and postgres of docker-compose.yml (their
+# images, addresses and limits) with scripts/testdata/quarantine/compose.yml on top.
+# tools/quarantine-probe is the filters. For `broken` it also stands in for nuntius, with a
+# smaller limit. scripts/filter-way-test.sh has the way from the mail on, with the agent
+# and rspamd.
 #
 #   NUNTIUS_IMAGE            verified image ID
 #   QUARANTINE_TEST_PROJECT  prefix of what it creates and removes (nuntius-quarantine-test)
@@ -42,7 +45,7 @@ cleanup() {
 	rm -f "$tmp/beside"
 	for pid in $beside; do wait "$pid" || true; done
 	if [ "$rc" != 0 ]; then
-		for s in nuntius control-gate postgres test-intake; do
+		for s in nuntius control-gate filter-gate postgres test-intake; do
 			echo "---- log of $s"
 			compose logs --no-log-prefix --tail 40 "$s" 2>&1 | cut -c1-300 || true
 		done
@@ -95,6 +98,32 @@ healthy control-gate
 
 echo "---- check"
 probe -mode check
+
+echo "---- through"
+# with_files <purpose>: a filter gate with a client certificate of that purpose.
+with_files() {
+	compose rm -sf filter-gate >/dev/null 2>&1 || true
+	docker volume rm "${project}_filter-gate-pki" >/dev/null 2>&1 || true
+	probe -mode files -purpose "$1"
+	start filter-gate
+	gate_log=
+	for _ in $(seq 60); do
+		gate_log=$(docker logs "$(id filter-gate)" 2>&1)
+		[[ $gate_log != *'msg="applied generation 1"'* ]] || return 0
+		sleep 0.5
+	done
+	fail "the filter gate has no files: $gate_log"
+}
+with_files edge
+[[ $gate_log == *'refused mail leaves no copy: the way to control is closed'* ]] || fail "the filter gate takes a certificate of the purpose edge: $gate_log"
+if probe -mode through -gate "$NUNTIUS_SUBNET4.5.20" >"$tmp/through" 2>&1; then fail "a mail went through with a certificate of the purpose edge"; fi
+grep -q 'connection refused' "$tmp/through" || fail "$(cat "$tmp/through")"
+pass "with a certificate of the purpose edge the filter gate takes nothing"
+with_files filter
+before=$(nuntius quarantine list | grep -c 'virus' || true)
+probe -mode through -gate "$NUNTIUS_SUBNET4.5.20"
+[ "$(nuntius quarantine list | grep -c 'virus' || true)" -gt "$before" ] || fail "the mail is not in the list"
+compose rm -sf filter-gate >/dev/null 2>&1
 
 echo "---- load"
 : >"$tmp/beside"

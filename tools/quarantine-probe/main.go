@@ -1,7 +1,7 @@
 // Command quarantine-probe plays the filters that bring refused mail to control
-// (scripts/quarantine-test.sh). Control issues no certificate for them before
-// pklnx/nuntius#167, so the probe signs its own: it has control's database and its
-// key-encryption key. It is never part of an image.
+// (scripts/quarantine-test.sh). It has control's database and its key-encryption key, so
+// it gets the certificate of a filter from control's own code, without an agent, and
+// signs the wrong ones itself. It is never part of an image.
 package main
 
 import (
@@ -35,6 +35,7 @@ import (
 
 	"github.com/pklnx/nuntius/internal/agentprotocol"
 	"github.com/pklnx/nuntius/internal/config"
+	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/join"
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/quarantine"
@@ -46,6 +47,8 @@ const (
 	agentPort      = "7400"
 	joinPort       = "7401"
 	quarantinePort = "7402"
+	// filterGate is the volume of the filter gate, as the agent has it.
+	filterGate = "/var/lib/nuntius/filter-gate"
 )
 
 type probe struct {
@@ -56,27 +59,32 @@ type probe struct {
 	roots  *x509.CertPool
 	agent  *tls.Certificate // of the filter's server
 	newest int64            // the server that joined last
+	name   string           // of the same
 	mail   []byte           // of the largest size that is kept
 }
 
 func main() {
-	mode := flag.String("mode", "", "check, load, broken, interrupted, one, locked, intake")
+	mode := flag.String("mode", "", "check, load, broken, interrupted, one, locked, intake, files, through")
 	gates := flag.String("gate", "", "the control gate's addresses in the mesh, comma-separated")
 	span := flag.Duration("for", time.Minute, "how long load and broken go on")
 	total := flag.Int64("total", 320<<20, "broken, intake: the limit for all copies")
+	purpose := flag.String("purpose", string(pki.PurposeFilter), "files: the purpose of the client certificate")
 	senders := flag.Int("senders", 8, "load: how many send mail; 0 to compare")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *mode, strings.Split(*gates, ","), *span, *total, *senders); err != nil {
+	if err := run(ctx, *mode, strings.Split(*gates, ","), *span, *total, *senders, pki.Purpose(*purpose)); err != nil {
 		fmt.Println("FAIL", err)
 		stop()
 		os.Exit(1) //nolint:gocritic // stop has run
 	}
 }
 
-func run(ctx context.Context, mode string, gates []string, span time.Duration, total int64, senders int) error {
+func run(ctx context.Context, mode string, gates []string, span time.Duration, total int64, senders int, purpose pki.Purpose) error {
 	p := &probe{cfg: config.Load(os.Getenv), gates: gates}
+	if mode == "through" {
+		return p.through(ctx)
+	}
 	if mode == "locked" {
 		return p.locked(ctx)
 	}
@@ -97,6 +105,9 @@ func run(ctx context.Context, mode string, gates []string, span time.Duration, t
 	p.roots.AddCert(p.keys.Anchor(pki.AnchorService).Cert)
 	if mode == "intake" {
 		return p.intake(ctx, total)
+	}
+	if mode == "files" {
+		return p.files(ctx, purpose)
 	}
 	p.mail = make([]byte, quarantine.Limits.Copy)
 	_, _ = rand.Read(p.mail)
@@ -125,7 +136,8 @@ func (p *probe) server(ctx context.Context, role string) (*tls.Certificate, erro
 	name := make([]byte, 6)
 	_, _ = rand.Read(name)
 	now := time.Now()
-	token, err := join.AddServer(ctx, p.st, p.keys.Anchor(pki.AnchorService).Cert, "probe-"+hex.EncodeToString(name), []string{role}, join.DefaultTTL, now)
+	p.name = "probe-" + hex.EncodeToString(name)
+	token, err := join.AddServer(ctx, p.st, p.keys.Anchor(pki.AnchorService).Cert, p.name, []string{role}, join.DefaultTTL, now)
 	if err != nil {
 		return nil, err
 	}
@@ -144,9 +156,84 @@ func (p *probe) server(ctx context.Context, role string) (*tls.Certificate, erro
 	p.newest = res.ServerID
 	if role == pki.RoleFilter {
 		p.agent = &tls.Certificate{Certificate: [][]byte{res.AgentCert}, PrivateKey: key}
-		return p.sign(pki.PurposeFilter, res.ServerID)
+		if key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
+			return nil, err
+		}
+		c, err := pki.IssueForServer(ctx, p.st, p.keys, p.name, pki.PurposeFilter, role, key.Public(), now)
+		if err != nil {
+			return nil, err
+		}
+		return &tls.Certificate{Certificate: [][]byte{c.Raw}, PrivateKey: key}, nil
 	}
 	return &tls.Certificate{Certificate: [][]byte{res.AgentCert}, PrivateKey: key}, nil
+}
+
+// files writes what the agent writes for a filter gate, with a client certificate of
+// this purpose.
+func (p *probe) files(ctx context.Context, purpose pki.Purpose) error {
+	client, err := p.server(ctx, pki.RoleFilter)
+	if err != nil {
+		return err
+	}
+	if purpose != pki.PurposeFilter {
+		if client, err = p.sign(purpose, p.newest); err != nil {
+			return err
+		}
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	gate, err := pki.IssueForServer(ctx, p.st, p.keys, p.name, pki.PurposeGate, pki.RoleFilter, key.Public(), time.Now())
+	if err != nil {
+		return err
+	}
+	leaf, err := x509.ParseCertificate(client.Certificate[0])
+	if err != nil {
+		return err
+	}
+	rows, err := p.st.ListCRLs(ctx)
+	if err != nil {
+		return err
+	}
+	service, lists := p.keys.Anchor(pki.AnchorService).Cert, map[pki.AnchorName][]byte{}
+	for _, r := range rows {
+		if r.Anchor == string(pki.AnchorService) {
+			lists[pki.AnchorService] = r.DER
+		}
+	}
+	bundle := func(leaf *x509.Certificate, key any) *gatebundle.Bundle {
+		return &gatebundle.Bundle{Chain: []*x509.Certificate{leaf, service}, Key: key.(*ecdsa.PrivateKey),
+			Anchors: map[pki.AnchorName]*x509.Certificate{pki.AnchorService: service}, Lists: lists}
+	}
+	_, err = gatebundle.WriteFilterWithFloorState(filterGate, bundle(gate, key), bundle(leaf, client.PrivateKey), 0, false, 1, func(uint64) error { return nil })
+	return err
+}
+
+// through: a mail goes as rspamd sends it, in plain HTTP to the filter gate.
+func (p *probe) through(ctx context.Context) error {
+	p.mail = make([]byte, quarantine.Limits.Copy)
+	_, _ = rand.Read(p.mail)
+	for _, gate := range p.gates {
+		c, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(gate, quarantinePort))
+		if err != nil {
+			return err
+		}
+		_ = c.SetDeadline(time.Now().Add(100 * time.Second))
+		if err = begin(c, len(p.mail)); err == nil {
+			_, err = c.Write(p.mail)
+		}
+		status, word := 0, ""
+		if err == nil {
+			status, word, err = answer(c)
+		}
+		_ = c.Close()
+		if err != nil || status != http.StatusOK || word != store.CopyKept {
+			return fmt.Errorf("through %s: %d %q (%w)", gate, status, word, err)
+		}
+	}
+	fmt.Println("ok   the largest mail goes through the filter gate and the control gate to nuntius")
+	return nil
 }
 
 func (p *probe) sign(purpose pki.Purpose, server int64) (*tls.Certificate, error) {
