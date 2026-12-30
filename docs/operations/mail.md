@@ -91,8 +91,8 @@ or of the source.
 - A large mail with many files can take up to three minutes until the sender gets the answer.
 - **The filter reads every mail in plain text.** For the time of the check ClamAV also keeps
   it in temporary files on the disk of that server, so encrypt that disk too. The log
-  of `filter-rspamd` has the message ID, sender, recipients and login name of each mail, and the
-  name of a virus. It does not have the text or the subject.
+  of `filter-rspamd` has the message ID, sender, recipients and login name of each mail, the IP
+  address that it came from, and the name of a virus. It does not have the text or the subject.
 
 ### When mail waits for the filter
 
@@ -106,12 +106,17 @@ them for some days. A mail program keeps the mail that it could not send.
 
    ```sh
    docker compose ps filter-gate filter-rspamd filter-clamd filter-olefy
-   docker compose logs --since 10m filter-gate
+   docker compose logs filter-gate | grep -E 'mail may pass|stopped listening' | tail -n 1
    ```
 
-   All four must be `healthy`. `filter-gate` sends a test virus through the filter every 30
-   seconds and lets mail in only while that is refused. `the filter refused the test virus:
-   mail may pass` in its log is good. If it is not healthy and the other three are, read the
+   All four must be `healthy`. If the table is empty, `COMPOSE_PROFILES` in `.env` does not name
+   `filter`, or somebody stopped the filter: correct that and run `docker compose up -d
+   --no-build`.
+
+   `filter-gate` sends a test virus through the filter every 30 seconds and lets mail in only while
+   that is refused. It writes a line only when this changes, so the last one counts, also an old
+   one: `the filter refused the test virus: mail may pass` is good. No line, or `stopped
+   listening`: no mail passes. If `filter-gate` is not healthy and the other three are, read the
    log of `filter-rspamd`. After a start ClamAV first loads its signatures, which can take a
    minute. If only `filter-olefy` is away, only mails with Office files wait.
 3. On the edge: `docker compose logs --since 10m edge-gate`. A line `mail waits: …` names the reason
@@ -299,7 +304,10 @@ file limits it. So put both files in place **before** `docker compose up`:
 
 From 0.3.0 on **every mail goes through [the filter](#the-filter), and without one all mail
 waits**. So one server needs the role filter, and control must know it: that is step 8. If you
-have several servers, begin with [their order](agent.md#update-of-several-servers).
+have several servers, begin with [their order](agent.md#update-of-several-servers). Steps 7 and 8
+are then only for the server with control, and step 10 only for the one with the role filter.
+**Run `./nuntius` only on the server with control:** on another one it starts a second database
+and a second control.
 
 1. **Which server gets the role filter?** If you have one server, it is this one. The role needs
    about 5 GiB of memory; a server with all roles has 12 GiB. On that server
@@ -321,8 +329,15 @@ have several servers, begin with [their order](agent.md#update-of-several-server
    tar -xzOf ../nuntius-0.2.0.tar.gz nuntius/deploy/edge/egress.nft |
      diff - /etc/nuntius-edge-firewall.nft
    ```
-3. Make your backup, unpack the new release and run `docker compose pull`, as its `README.txt`
-   says.
+3. **Back up the database**, on the server with control, in the directory `nuntius`. Without this
+   file there is no way back to 0.2.0:
+
+   ```sh
+   (umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-0.2.0.dump)
+   ```
+
+   It must print nothing. Keep a copy on another machine. Then unpack the new release and run
+   `docker compose pull`, as its `README.txt` says.
 4. Copy the new file over the old one and put your own changes in again:
 
    ```sh

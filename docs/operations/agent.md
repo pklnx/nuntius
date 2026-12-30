@@ -464,9 +464,10 @@ enforce its original signed deadline independently of agent/control health.
 Version 0.3.0 works only with itself. **Update all servers on the same day,** control
 first:
 
-1. **Make an export and a backup.** Run `./nuntius secrets export` and back up the
-   database on control. **You can go back to 0.2.0 only with this backup:** 0.2.0 does not start with the
-   keys that 0.3.0 stores.
+1. **Make an export and a backup.** On control run `./nuntius secrets export`, and back up the
+   database with the command in step 3 of [Update from 0.2.0](mail.md#update-from-020). **You can
+   [go back to 0.2.0](#back-to-020) only with this backup:** 0.2.0 does not start with the keys that
+   0.3.0 stores.
 2. **Update control.** If it is on a server with other roles too, update only control:
    `./nuntius migrate`.
 3. **Give one server the role filter.** From 0.3.0 on an edge takes no mail without a filter:
@@ -500,40 +501,56 @@ has the update.
 
 ### Back to 0.2.0
 
-0.2.0 cannot read the files that 0.3.0 wrote on an edge (pklnx/nuntius#160). **From step 1 until
-an edge has joined again, its mail waits and nobody can send there; from step 3 on nobody can
-log in either.** Nothing is lost, but do the steps without a pause. You need the backup of the
-database from before the update. What you changed on control since then is gone, also new
-passwords. Delete only the volumes that step 3 names: the others have your mail, also what
-arrived since then.
+0.2.0 cannot read the files that 0.3.0 wrote on an edge (pklnx/nuntius#160). So an older release
+over the new one is not enough: every server needs these steps, also if the update stopped
+halfway. You need the backup of the database from
+[before the update](mail.md#update-from-020). **From step 2 until an edge has joined again, its
+mail waits and nobody can send or log in there**, so do the steps without a pause. Mail that has
+arrived stays, and mail that waits comes later.
 
-1. On control, take the role filter away from every server that has it:
+**What you changed on control since the backup is gone**, also new passwords. 0.2.0 does not know
+a mailbox or a domain that you made after it: new mail to it is refused for good, and nobody can
+read its mail. Make it again with the same address, on the same store, and its mail is there
+again.
 
-   ```sh
-   ./nuntius server roles mail-one --remove filter
-   ```
-
-   Wait until the last `applied generation` in the log of every `edge-gate` ends with
-   `filter="no filter"`:
+1. **On control, restore the backup**, in the directory `nuntius`:
 
    ```sh
-   docker compose logs edge-gate | grep 'applied generation' | tail -n 1
+   docker compose stop nuntius
+   docker compose exec -T postgres pg_restore --list < nuntius-0.2.0.dump > /dev/null
    ```
-2. On control, stop the service `nuntius` and restore the backup of the database.
-3. On every server, control first: remove the containers and the volumes of the gates. These
+
+   If the second command prints an error, the backup is no good: stop here. Otherwise go on:
+
+   ```sh
+   docker compose exec -T postgres psql -U nuntius -d nuntius -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'
+   docker compose exec -T postgres pg_restore -U nuntius -d nuntius --exit-on-error < nuntius-0.2.0.dump
+   ```
+
+   The first of these deletes the whole database of 0.3.0, because a restore over it leaves a mix
+   of both. Its `NOTICE: drop cascades to …` is no error. The second must print nothing. If it
+   prints an error, do not go on: run both again.
+2. **On every server, control first**, remove the containers and the volumes of the gates. These
    volumes hold only certificates and lists, which the agent and control write again. With the lists
    from after the backup in them, the gates would refuse the older ones of the restored
-   control. An error for a volume that the server does not have is harmless:
+   control. **Delete no other volume**: the others have your mail.
 
    ```sh
    docker compose down
    docker volume rm nuntius_control-gate-pki nuntius_edge-gate-pki nuntius_store-gate-pki nuntius_filter-gate-pki
    ```
 
-   The part before `_` is the name of the Compose project, normally `nuntius`. Then unpack the
-   bundle of 0.2.0 over this one, as for an update. In `.env` nothing changes. Start it:
-   `docker compose up -d --no-build`.
-4. [Rejoin](#rejoin-a-server) every server at once, the edges first.
+   The part before `_` is the name of the Compose project, normally `nuntius`. `no such volume` is
+   harmless for a volume that the server does not have. If it comes for all four, the name of the
+   project is wrong: this command lists the right ones.
+
+   ```sh
+   docker volume ls --quiet --filter name=gate-pki
+   ```
+
+   Then unpack the bundle of 0.2.0 over this one, as for an update. In `.env` nothing changes.
+   Start it: `docker compose up -d --no-build`.
+3. [Rejoin](#rejoin-a-server) every server at once, the edges first.
 
 ## Store addresses
 
