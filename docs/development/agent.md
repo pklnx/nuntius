@@ -209,6 +209,7 @@ no secret: the socket's directory is the boundary, and only the agent mounts it.
 | ACME status | The responder's `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-acme-status` (`--edge-acme-status-dir`); agent RO |
 | Gate status | Gate-owned socket0600 in separate0700 volume; agent RO |
 | Edge status | `nuntius-edge`'s `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-edge-status` (`--edge-replica-status-dir`); agent RO |
+| Edge queue | `queue.json`0644 of root, numbers without addresses, at `/run/nuntius-queue` (`--edge-queue-dir`); Postfix RW, only agent RO |
 
 The replica identity file is exactly `{deployment_id,edge_server_id}`. This is the
 explicit #129/#137 file handoff; #129's actual file consumer is still unmerged and
@@ -924,6 +925,23 @@ stored on disk.
 | Control gives no answer, or one that cannot be right | nuntius-edge keeps the list it has |
 
 Each cause is logged once (WARN `bans: …`), and once when it is over.
+
+## Mail status (pklnx/nuntius#163)
+
+At the end of a pass, whatever became of it, the agent of an edge or a filter tells control how
+mail goes there (`internal/agent/mailstatus.go`, `POST /agent/v1/mail-status`
+[Agent API](agent-api.md#mail-status)): once a minute, and at once when the way to the filter opens
+or closes. It has five seconds, never fails the pass, and stores nothing on disk.
+
+- **The numbers of waiting mail** are in `queue.json` in the volume `edge-queue`, written by the
+  health check of `edge-postfix` ([Architecture](architecture.md), "How much mail waits"). Without
+  the file the report has no numbers. A file that cannot be right counts as none and is logged.
+- **The age of the edge's data** comes from `store_deadline` in the status of nuntius-edge.
+- **The filter** is open if the gate of each role here answers, is ready and says `ready` in `mail`.
+- If control does not take the report, the next try is a minute later. `nuntius status` warns when
+  a report is older than 10 minutes.
+
+Each cause is logged once (WARN `mail status: …`), and once when it is over.
 
 ## Public TLS (pklnx/nuntius#100)
 

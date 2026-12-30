@@ -35,7 +35,7 @@ func TestMailWarnings(t *testing.T) {
 		"all is well":  {func(*store.ServerMailStatus) {}, nil},
 		"nothing here": {func(s *store.ServerMailStatus) { s.Status.Queue = &store.MailQueue{Counted: now} }, nil},
 		"mail here for more than 5 days": {func(s *store.ServerMailStatus) { s.Status.Queue.Here = group(1, 5*day+time.Minute) },
-			[]string{`mail for mailboxes here waits for 5 d 0 h; after 7 days its senders get it back: see "Mail that waits"`}},
+			[]string{`mail for mailboxes here waits for 5 d 0 h; after 7 days it is deleted, and a sender at another server is not told: see "Mail that waits"`}},
 		"no connection for more than an hour": {func(s *store.ServerMailStatus) { s.Status.Queue.Outside = group(3, 61*time.Minute) },
 			[]string{"no mail gets out: there is no connection to 2 other servers, and the oldest mail waits for 1 h 1 min. The usual reasons: the provider has closed port 25 for outgoing mail, or the firewall file of this server is an old one."}},
 		"to one server": {func(s *store.ServerMailStatus) {

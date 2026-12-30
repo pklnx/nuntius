@@ -159,7 +159,8 @@ func (q *queueTools) numbers(mails ...queued) queueNumbers {
 	return n
 }
 
-// The reasons as Postfix 3.10 writes them. TestQueue has those of the real one.
+// The reasons as Postfix 3.10 writes them. TestWaitingMail has those of the real one
+// that can come while sending is off.
 const (
 	reasonDovecot = "host 172.29.2.11[172.29.2.11] said: 451 4.3.0 the store is away (in reply to end of DATA command)"
 	reasonOff     = "sending to other servers is off for this domain"
@@ -346,5 +347,95 @@ cat "$Q/mails/$2"`)
 		if out, stderr, code := q.run("one@example.test", "--delete"); code == 0 || out != "" || stderr == "" {
 			t.Errorf("%s: exit %d, %q %q", name, code, out, stderr)
 		}
+	}
+}
+
+// TestWaitingMail: nuntius-queue and the count of the health check with the real
+// Postfix (pklnx/nuntius#163).
+func TestWaitingMail(t *testing.T) {
+	r := newReceiving(t)
+	r.publish("1")
+	r.certificate(1)
+	const user = "one@example.test"
+	submission := r.net4 + ".3.10:587"
+	r.must("exec", r.dove, "sh", "-c", "echo '451 4.3.0 the store is away' >/tmp/answer")
+	r.must("exec", r.post, "mkdir", "/run/nuntius-queue")
+
+	// With the password of one: as itself, with an empty sender, and as another address
+	// that it may use. Then a mail without a login, and one of somebody else.
+	var own []string
+	for _, sender := range []string{user, "", "send@example.test"} {
+		got := last(r.talk(r.client, submission, login(submission, "PLAIN", user, "short", append(from(sender, user), "DATA", "=1000", ".")...))[0])
+		id, ok := strings.CutPrefix(got, "250 2.0.0 Ok: queued as ")
+		if !ok {
+			t.Fatalf("mail from <%s>: %q", sender, got)
+		}
+		own = append(own, id)
+	}
+	other := r.send(user, 1000)
+	r.must("exec", r.post, "sh", "-c", "echo text | sendmail -f "+user+" someone@foreign.test")
+	var all []waiting
+	r.until("five mails wait with a reason", func() bool {
+		all = r.waiting()
+		return len(all) == 5 && !slices.ContainsFunc(all, func(w waiting) bool { return slices.Contains(w.reasons(), "") })
+	})
+
+	numbers := func(what string) (n queueNumbers) {
+		t.Helper()
+		if out := r.must("exec", r.post, "nuntius-health"); !strings.HasPrefix(out, "220 ") {
+			t.Errorf("%s: the health check says %q", what, out)
+		}
+		raw := r.must("exec", r.post, "cat", "/run/nuntius-queue/queue.json")
+		if strings.Contains(raw, "@") || strings.Contains(raw, "test") {
+			t.Errorf("%s: an address is in the numbers: %s", what, raw)
+		}
+		if err := json.Unmarshal([]byte(raw), &n); err != nil {
+			t.Fatalf("%s: %v: %s", what, err, raw)
+		}
+		return n
+	}
+	if queue := r.queue(); !strings.Contains(queue, "someone@foreign.test") || !strings.Contains(queue, user) {
+		t.Fatalf("the queue has no addresses, so their absence below says nothing: %s", queue)
+	}
+	if n := numbers("five mails"); n.Here.Mails != 4 || n.Outside.Mails != 1 || n.Untried.Mails != 0 || n.NoConnection != 0 {
+		t.Errorf("%+v, want 4 for here and 1 for other servers", n)
+	}
+
+	// Only the greeting decides, whatever becomes of the count.
+	for name, stub := range map[string]string{"fails": "exit 1", "hangs": "trap '' TERM; while :; do sleep 0.1; done"} {
+		start := time.Now()
+		out, code := docker(t, "exec", r.post, "bash", "-c", `mkdir -p /tmp/bin && printf '#!/bin/bash\n%s\n' "$1" >/tmp/bin/nuntius-queue && chmod 755 /tmp/bin/nuntius-queue && PATH=/tmp/bin:$PATH exec nuntius-health`, "bash", stub)
+		if took := time.Since(start); code != 0 || !strings.HasPrefix(out, "220 ") || took > 5*time.Second {
+			t.Errorf("a count that %s: exit %d after %v, %q", name, code, took, out)
+		}
+	}
+	if out, code := docker(t, "exec", "-e", "NUNTIUS_HEALTH_ADDR=192.0.2.1", r.post, "nuntius-health"); code == 0 {
+		t.Errorf("no Postfix at this address, but healthy: %q", out)
+	}
+
+	// The stolen password.
+	show := r.must("exec", r.post, "nuntius-queue", user)
+	for _, id := range own {
+		if !strings.Contains(show, "\n"+id+"  waits ") {
+			t.Errorf("%s is not shown", id)
+		}
+	}
+	if !strings.HasPrefix(show, "Waiting mail of "+user+": 4\n") || strings.Contains(show, other) || !strings.Contains(show, " (no login), to someone@foreign.test\n") {
+		t.Errorf("shown:\n%s", show)
+	}
+	if got := ids(r.waiting()); !slices.Equal(got, ids(all)) {
+		t.Fatalf("showing changed the queue: %v, before %v", got, ids(all))
+	}
+	if out := r.must("exec", r.post, "nuntius-queue", user, "--delete"); !strings.HasSuffix(out, "\nDeleted, or gone in the meantime: 4") {
+		t.Errorf("deleted:\n%s", out)
+	}
+	if got := ids(r.waiting()); !slices.Equal(got, []string{other}) {
+		t.Errorf("left %v, want only %s", got, other)
+	}
+	if n := numbers("one mail"); n.Here.Mails != 1 || n.Outside.Mails != 0 {
+		t.Errorf("after the deletion: %+v", n)
+	}
+	if logs := r.must("logs", r.post); strings.Contains(logs, "nuntius-queue") {
+		t.Errorf("the count or the script is in the log:\n%s", logs)
 	}
 }

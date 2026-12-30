@@ -17,7 +17,7 @@ import (
 const (
 	// The agents report once a minute.
 	statusOld = 10 * time.Minute
-	// Postfix gives mail back after 7 days (maximal_queue_lifetime).
+	// Postfix deletes mail after 7 days (maximal_queue_lifetime).
 	statusWaitsLong = 5 * 24 * time.Hour
 	// One server that is away is normal, and Postfix tries the first times within
 	// minutes.
@@ -165,7 +165,7 @@ func mailWarnings(sv store.ServerMailStatus, now time.Time) (out []string) {
 		return out
 	}
 	if o := q.Here.Oldest; o != nil && now.Sub(*o) > statusWaitsLong {
-		warn("mail for mailboxes here waits for %s; after 7 days its senders get it back: see \"Mail that waits\" in docs/operations/mail.md", waited(now.Sub(*o)))
+		warn("mail for mailboxes here waits for %s; after 7 days it is deleted, and a sender at another server is not told: see \"Mail that waits\" in docs/operations/mail.md", waited(now.Sub(*o)))
 	}
 	if o := q.Outside.Oldest; o != nil && q.NoConnection == q.Outside.Mails && now.Sub(*o) > statusNoConnection {
 		servers := fmt.Sprintf("%d other servers", q.Servers)

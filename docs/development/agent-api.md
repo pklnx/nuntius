@@ -56,6 +56,7 @@ codes and never quote a decoder error, CSR, token, database URL or supplied text
 | 8081 | GET `/agent/v1/tls` | Edges only. The envelope of [public TLS](public-tls.md) with one of its four states, at most 128 KiB. ETag is `"<tls_sequence>-<content_id>"`; it never bypasses authorization. State that does not verify gives 503, never `none`. |
 | 8081 | POST `/agent/v1/tls-status` | Edges only. `{version,tls_sequence,content_id,state,conflict,challenge,challenge_epoch,challenge_id,postfix_version,dovecot_version}`; observation only. Response `{version}`. |
 | 8081 | POST `/agent/v1/bans` | Edges only. `{version,reports}` with 0 to 100 bans of this edge. Response `{version,taken,bans}` with the bans of all edges ([Bans](#bans)). |
+| 8081 | POST `/agent/v1/mail-status` | Edges and filters only. `{version,queue,data_age_seconds,filter_open}`, numbers only. Response `{version}` ([Mail status](#mail-status)). |
 
 The envelope's `dropped_sequence` is the T of the drop with `dropped`, else 0.
 The two public TLS routes are independent of G: they answer while the core
@@ -119,6 +120,23 @@ last known generations, counter and digest; omission cannot reset that history.
 What each row is evidence of is in
 [agent](agent.md#reports-pklnxnuntius41); `configuration_incomplete` stays in the
 schema, but the agent no longer reports it.
+
+## Mail status
+
+What `./nuntius status` shows (`internal/agentapi/mailstatus.go`, `internal/store/mailstatus.go`,
+pklnx/nuntius#163). Control keeps the last report of each server in the table `mail_status`: no
+new generation, no audit row.
+
+- `queue` is null at a server without the role edge, or while there are no numbers. Else it is
+  `{age_seconds,here,outside,untried,no_connection,servers}`. Each of the three groups is
+  `{mails,oldest_age_seconds}`, the age at the count. `no_connection` is how many mails of
+  `outside` got no connection at all, `servers` to how many different servers there was none.
+- `data_age_seconds` is the age of the signed data that the edge works with, null if not known.
+- `filter_open`: at an edge that its gate has a way to a filter gate, at a filter that its own gate
+  is open. A server with both roles says yes only if both are. Control notes since when it is so.
+- All times are ages, so a wrong clock of a server does no harm. There is no field for an
+  address, and an unknown field refuses the request (400). A server with neither role gets 403,
+  and so does one without the role edge that sends `queue` or `data_age_seconds`.
 
 ## Bans
 

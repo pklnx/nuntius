@@ -998,7 +998,7 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   `edge-replica`, `edge-gate-pki`, `edge-dovecot`, `postfix-config`,
   `store-gate-pki`, `filter-gate-pki` and `filter-data` (all read-only in that service). `edge-status`,
   `edge-gate-status`, `store-gate-status` and `edge-acme-status` hold status
-  sockets, `edge-auth-http` and `edge-socketmaps` those of `nuntius-edge`, and
+  sockets, `edge-queue` Postfix's numbers of waiting mail (read-only in the agent), `edge-auth-http` and `edge-socketmaps` those of `nuntius-edge`, and
   `edge-acme` the challenge. A new volume gets its owner from the first
   container created with it, so the services whose own image does not have the
   mount point (both Dovecots, Postfix and rspamd) depend on `agent` with

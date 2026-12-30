@@ -606,6 +606,24 @@ the settings.
   changes no other mail. In particular it does not make waiting mail due at once: the
   store is often not ready yet when Postfix starts, and mail older than 7 days would end at
   that one try.
+- **How much mail waits, `nuntius-queue --count` writes once a minute** (`images/postfix`,
+  pklnx/nuntius#163), called by the health check, into the volume `edge-queue`; the agent reads it
+  for `nuntius status`. Only numbers and times. The health check has 5 s in all: the count comes
+  after the greeting, only if that was quick, has 2.5 s of its own, and its result changes nothing.
+  - **It tells three groups apart by the reasons in the queue**, because Postfix gives nothing else:
+    for other servers, for mailboxes here (every other reason), and without a reason yet. A mail
+    to recipients of both kinds counts in both. A mail without any recipient left, whose notice
+    could not be written, is in the third.
+  - **"For other servers" is known by these texts:** the one of `default_transport`, `the other
+    server said: ` at the start, `connect to <name>[<address>]:25: `, `Host or domain name not
+    found`, and `host`, `lost connection with` or `conversation with` a server whose name is not
+    just its address. Edge Dovecot is always named by its address. Whoever changes a text of
+    `main.cf` or adds a filter for the reasons changes `nuntius-queue` too.
+- **`nuntius-queue <address>` shows the waiting mail of a mailbox, and with `--delete` deletes it.**
+  It goes by the login that Postfix keeps in the queue file (`sasl_username`, after the prefix of
+  nuntius-edge), not by the sender: with a stolen password one can send with an empty sender or
+  as another address of the mailbox. Only mail without a login goes by its sender. Addresses are
+  compared whole, never as patterns. `TestWaitingMail` shows it with the real Postfix.
 - **`name+word@` arrives at `name@`** (maintainer, 2026-12-24).
 - **8 deliveries at once.** Edge Dovecot has 12 LMTP places; the agent and the health
   check need one each, and up to two are just closing.
@@ -2564,6 +2582,7 @@ mailbox of an inactive domain (R-DISABLED-AS-UNKNOWN).
 | `secret_keyring`, `control_secrets`, `certificates`, `anchor_crls`, `join_tokens` | The KEK id and the sealed secrets (section 5), the issued certificates, the newest revocation list per anchor, and join tokens, which are stored only as hashes (#96). |
 | `public_tls_profile`, `public_tls_edge`, `public_tls_certificate`, `public_tls_status`, `acme_account`, `acme_order` | Single local public-mail-TLS profile, assigned edges, immutable public certificate/selected sealed-key references, stored drops, one bounded report per edge and local account/order state. Independent T/epoch; no ACME worker yet. |
 | `admins`, `admin_totp`, `admin_passkeys` | Operator admins with TOTP and WebAuthn credentials (no domain admins in 1.0). |
+| `mail_status` | One row for each server with the role edge or filter: how much mail waits and since when, in three groups, whether the filter takes mail and since when, the age of the edge's data. No address. |
 | `refused_mails`, `refused_mail_pieces` | A mail that the filter refused: time, size, kind of reason, server and the state of its copy; sender, recipients, subject, client and finding sealed. The copy in sealed pieces of 1 MiB. Deleted after `mail_settings.refused_mail_days`. |
 | `audit_log` | As in pklnx/archivum, kept at most 30 days. |
 
