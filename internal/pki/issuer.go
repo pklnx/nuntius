@@ -53,8 +53,8 @@ const MaxNewCertificates = 4
 // MaxServerCertificates is what follows for the unrevoked, unexpired
 // certificates of one server and purpose or gate: LeafLifetime (30 days) touches
 // at most four periods of RenewAfter less LeafBackdate. One removal or rejoin adds
-// at most that to the lists of agent and store-client, and three times that to the
-// list of service, which has both gates and the purpose edge.
+// at most that to the lists of agent and store-client, and four times that to the
+// list of service, which has both gates and the purposes edge and filter.
 const MaxServerCertificates = 4 * MaxNewCertificates
 
 // Purpose names in the certificates table: a Purpose, or this one for the

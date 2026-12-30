@@ -33,9 +33,11 @@ const (
 	// PurposeEdge is the edge gate's client certificate towards the filter
 	// gates (service anchor; issued since 0.3.0).
 	PurposeEdge Purpose = "edge"
-	// PurposeFilter, PurposeStore, PurposeControl and PurposeGroupware are
-	// the other service client certificates (service anchor).
-	PurposeFilter    Purpose = "filter"
+	// PurposeFilter is the filter gate's client certificate towards the control
+	// gate, for the copies of refused mail (service anchor; issued since 0.3.0).
+	PurposeFilter Purpose = "filter"
+	// PurposeStore, PurposeControl and PurposeGroupware are the other service
+	// client certificates (service anchor).
 	PurposeStore     Purpose = "store"
 	PurposeControl   Purpose = "control"
 	PurposeGroupware Purpose = "groupware"
@@ -56,7 +58,7 @@ var profiles = map[Purpose]profile{
 	PurposeAgent:       {anchor: AnchorAgent, issuedNow: true},
 	PurposeGate:        {anchor: AnchorService, server: true, issuedNow: true},
 	PurposeEdge:        {anchor: AnchorService, issuedNow: true},
-	PurposeFilter:      {anchor: AnchorService},
+	PurposeFilter:      {anchor: AnchorService, issuedNow: true},
 	PurposeStore:       {anchor: AnchorService},
 	PurposeControl:     {anchor: AnchorService},
 	PurposeGroupware:   {anchor: AnchorService},
@@ -187,6 +189,7 @@ var ErrPolicy = errors.New("not allowed by the issuance policy")
 // a server whose roles include it:
 //
 //   - edge-dovecot and edge to an edge server;
+//   - filter to a filter server;
 //   - a gate server certificate to a store server, for its store gate, and to a
 //     filter server, for its filter gate;
 //   - an agent certificate to every server.
@@ -209,6 +212,11 @@ func CheckPolicy(l Leaf, roles []string) error {
 			return nil
 		}
 		return fmt.Errorf("%w: %s needs the role edge", ErrPolicy, l.Purpose)
+	case PurposeFilter:
+		if slices.Contains(roles, RoleFilter) {
+			return nil
+		}
+		return fmt.Errorf("%w: %s needs the role filter", ErrPolicy, l.Purpose)
 	case PurposeGate:
 		if l.controlGate || l.Role == RoleControl || strings.EqualFold(l.DNSName, ControlGateName) {
 			return fmt.Errorf("%w: the control gate's certificate is issued by serve, never to a server", ErrPolicy)
