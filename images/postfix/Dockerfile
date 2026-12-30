@@ -48,6 +48,7 @@ COPY --chmod=u=rwX,go=rX common/LICENSE common/NOTICE /usr/share/doc/nuntius/
 COPY --chmod=0755 common/nuntius-watch-reload /usr/local/bin/nuntius-watch-reload
 COPY --chmod=0755 postfix/nuntius-health /usr/local/bin/nuntius-health
 COPY --chmod=0755 postfix/nuntius-reload-ready /usr/local/bin/nuntius-reload-ready
+COPY --chmod=0755 postfix/nuntius-queue /usr/local/bin/nuntius-queue
 COPY --chmod=0755 postfix/nuntius-queue-start /usr/local/bin/nuntius-queue-start
 COPY --chmod=0755 postfix/nuntius-postfix-start /usr/local/bin/nuntius-postfix-start
 

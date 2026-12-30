@@ -146,6 +146,10 @@ func (g *Gate) applyFilter(m *material, now time.Time) {
 		return
 	}
 	g.open(g.filter, lns)
+	select {
+	case g.wayOpened <- struct{}{}:
+	default:
+	}
 }
 
 // failures remembers the filter gates that did not answer.

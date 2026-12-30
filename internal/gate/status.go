@@ -102,8 +102,12 @@ func (g *Gate) observeLocked() {
 		} else {
 			s.RoutesSHA256 = RouteDigest(m.routes)
 		}
-		if m.filter != nil && g.filter.lns == nil {
+		switch {
+		case m.filter == nil:
+		case g.filter.lns == nil:
 			s.Mail = "the listener for the filter is not open"
+		case g.wayLost:
+			s.Mail = NoFilterAnswers
 		}
 		for _, grp := range g.allGroups() {
 			if grp == g.filter {

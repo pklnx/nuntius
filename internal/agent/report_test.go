@@ -221,8 +221,8 @@ func TestReportFlags(t *testing.T) {
 	base := []string{"--name", "mail-one", "--roles", "edge", "--gates", "edge=172.29.2.20", "--private-net", "172.29.1.0/24,172.29.2.0/24", "--mesh-net", "172.29.8.0/24", "--edge-gate-ipv4", "172.29.2.20"}
 	c, e := ParseFlags(base, "dev")
 	must(t, e)
-	if c.Status[EdgeReplica] != "/run/nuntius-edge-status" || c.PostfixSMTP.IsValid() {
-		t.Fatalf("defaults: %v %v", c.Status, c.PostfixSMTP)
+	if c.Status[EdgeReplica] != "/run/nuntius-edge-status" || c.PostfixSMTP.IsValid() || c.QueueDir != "/run/nuntius-queue" {
+		t.Fatalf("defaults: %v %v %v", c.Status, c.PostfixSMTP, c.QueueDir)
 	}
 	c, e = ParseFlags(append(slices.Clone(base), "--edge-replica-status-dir", "/run/x", "--edge-postfix-smtp", "172.29.1.25"), "dev")
 	must(t, e)
@@ -233,6 +233,7 @@ func TestReportFlags(t *testing.T) {
 		{"--edge-postfix-smtp", "192.0.2.1"}, {"--edge-postfix-smtp", "172.29.8.5"}, {"--edge-postfix-smtp", "10.9.9.9"},
 		{"--edge-postfix-smtp", "postfix.internal"}, {"--edge-postfix-smtp", "172.29.1.25:25"}, {"--edge-postfix-smtp", "::ffff:172.29.1.25"},
 		{"--edge-replica-status-dir", "relative"}, {"--edge-replica-status-dir", "/"}, {"--edge-replica-status-dir", "/var/lib/nuntius/edge-replica"}, {"--edge-replica-status-dir", "/var/lib/nuntius/agent-journal/x"},
+		{"--edge-queue-dir", "relative"}, {"--edge-queue-dir", "/run/nuntius-edge-status"},
 	} {
 		if _, e := ParseFlags(append(slices.Clone(base), bad...), "dev"); !errors.Is(e, ErrConfig) {
 			t.Errorf("%v accepted: %v", bad, e)

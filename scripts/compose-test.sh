@@ -825,12 +825,13 @@ for s in "${expected_services[@]}"; do
 	fi
 	# Every process's uid, read on the host. Only Postfix's master (and
 	# tini, the scripts that start it and their inotifywait on the agent's
-	# volume) runs as root, and its health probe, which Docker runs as the image's user.
+	# volume) runs as root, and its health probe, which Docker runs as the image's user
+	# and which counts the waiting mail.
 	procs=$(docker top "$c" -eo pid,uid,comm | awk 'NR > 1 { print $2, $3 }')
 	root=$(awk '$1 == 0 { print $2 }' <<<"$procs" | sort -u | xargs)
 	if [ "$s" = edge-postfix ]; then
 		# shellcheck disable=SC2086 # one name per word
-		extra=$(printf '%s\n' $root | grep -vxE 'tini|nuntius-watch-r|inotifywait|nuntius-postfix|postfix-script|master|nuntius-health' | xargs || true)
+		extra=$(printf '%s\n' $root | grep -vxE 'tini|nuntius-watch-r|inotifywait|nuntius-postfix|postfix-script|master|nuntius-health|timeout|nuntius-queue|postqueue' | xargs || true)
 		[[ " $root " == *" master "* ]] || {
 			fail "test 10: edge-postfix runs no master as root (root: [$root])"
 			ok=false

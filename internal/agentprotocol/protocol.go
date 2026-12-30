@@ -401,3 +401,68 @@ func ValidateStatus(r StatusRequest) error {
 	}
 	return nil
 }
+
+// MailGroup is one group of the waiting mail of an edge.
+type MailGroup struct {
+	Mails  int   `json:"mails"`
+	Oldest int64 `json:"oldest_age_seconds"` // at the count; 0 without mail
+}
+
+// MailQueue is what the health check of the edge's Postfix counted
+// (images/postfix/nuntius-queue). A mail to recipients of both kinds is in both
+// groups.
+type MailQueue struct {
+	Age     int64     `json:"age_seconds"` // of the count
+	Here    MailGroup `json:"here"`        // for mailboxes of this installation
+	Outside MailGroup `json:"outside"`     // for other servers
+	Untried MailGroup `json:"untried"`     // no reason yet why it waits
+	// NoConnection is how many of Outside got no connection at all, and Servers to
+	// how many different servers there was none.
+	NoConnection int `json:"no_connection"`
+	Servers      int `json:"servers"`
+}
+
+// MailStatusRequest says how mail goes at a server with the role edge or filter:
+// numbers and times, never an address. Queue and DataAge are null without the role
+// edge, or when they are not known.
+type MailStatusRequest struct {
+	Version int        `json:"version"`
+	Queue   *MailQueue `json:"queue"`
+	// DataAge is the age of the signed data that the edge works with.
+	DataAge *int64 `json:"data_age_seconds"`
+	// FilterOpen: the way of mail to the filter, and the own filter gate.
+	FilterOpen bool `json:"filter_open"`
+}
+
+// MailStatusResponse acknowledges the report.
+type MailStatusResponse struct {
+	Version int `json:"version"`
+}
+
+// Far above what can be, but every sum with it still fits.
+const (
+	maxMails = 100_000_000
+	// MaxMailAge is the highest age in a report, in seconds: 10 years.
+	MaxMailAge = 10 * 365 * 24 * 60 * 60
+)
+
+// ValidateMailStatus checks a report on the mail of a server.
+func ValidateMailStatus(r MailStatusRequest) error {
+	age := func(n int64) bool { return n >= 0 && n <= MaxMailAge }
+	if r.Version != Version || r.DataAge != nil && !age(*r.DataAge) {
+		return ErrInvalid
+	}
+	q := r.Queue
+	if q == nil {
+		return nil
+	}
+	for _, g := range []MailGroup{q.Here, q.Outside, q.Untried} {
+		if g.Mails < 0 || g.Mails > maxMails || !age(g.Oldest) || g.Mails == 0 && g.Oldest != 0 {
+			return ErrInvalid
+		}
+	}
+	if !age(q.Age) || q.NoConnection < 0 || q.NoConnection > q.Outside.Mails || q.Servers < 0 || q.Servers > maxMails || q.NoConnection > 0 && q.Servers == 0 {
+		return ErrInvalid
+	}
+	return nil
+}

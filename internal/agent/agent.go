@@ -92,6 +92,7 @@ type Agent struct {
 	askAgain      map[string]time.Time
 	// bansWarned is the last logged cause that stops the exchange of bans.
 	bansWarned string
+	mailStatus mailStatusMemory
 	// hook is the unexported crash hook of the writers, the Dovecot apply and
 	// the report; nil in production.
 	hook func(Volume, string) error
@@ -251,6 +252,8 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 		}
 		a.log().Info("enrolled", "server_id", a.id.state.ServerID)
 	}
+	// After everything else, whatever the pass came to, and without a word in it.
+	defer a.mailStatusPass(ctx)
 	// Before anything that needs control: revoked sessions end without it.
 	if e := a.kickPass(ctx); e != nil {
 		return e

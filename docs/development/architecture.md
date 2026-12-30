@@ -606,6 +606,35 @@ the settings.
   changes no other mail. In particular it does not make waiting mail due at once: the
   store is often not ready yet when Postfix starts, and mail older than 7 days would end at
   that one try.
+- **How much mail waits, `nuntius-queue --count` writes once a minute** (`images/postfix`,
+  pklnx/nuntius#163), called by the health check, into the volume `edge-queue`; the agent reads it
+  for `nuntius status`. Only numbers and times. The health check has 5 s in all: the count comes
+  after the greeting, only if that was quick, has 2.5 s of its own, and its result changes nothing.
+  - **It tells three groups apart by the reasons in the queue**, because Postfix gives nothing else:
+    for other servers, for mailboxes here (every other reason), and without a reason yet. A mail
+    to recipients of both kinds counts in both. A mail without any recipient left, whose notice
+    could not be written, is in the third.
+  - **"For other servers" is known by these texts:** the one of `default_transport`, `the other
+    server said: ` at the start, `connect to <name>[<address>]:25: `, `Host or domain name not
+    found`, and `host`, `lost connection with` or `conversation with` a server whose name is not
+    just its address. Edge Dovecot is always named by its address. Whoever changes a text of
+    `main.cf` or adds a filter for the reasons changes `nuntius-queue` too.
+- **Whether a filter gate answers, the edge gate finds out by itself** (`internal/gate/filterway.go`,
+  pklnx/nuntius#163), so that also a server without mail knows it. It connects to all filter gates
+  of its list at once, with the certificates, waits for the filter's first answer, and ends the
+  connection before any mail. One answer is enough. It tries when the listener for the filter opens,
+  then every 60 s, and every 30 s after a try without an answer.
+  - **After two such tries in a row** its status says `no filter gate answers`, so one failure alone
+    changes nothing. Only the first try after the listener opened counts alone. One answer ends it.
+  - **It changes only what the gate says.** The listener stays open, and each mail still tries
+    every filter gate.
+  - The handshake alone would not do: in TLS 1.3 it ends at the edge before the filter gate has
+    checked the edge's certificate.
+- **`nuntius-queue <address>` shows the waiting mail of a mailbox, and with `--delete` deletes it.**
+  It goes by the login that Postfix keeps in the queue file (`sasl_username`, after the prefix of
+  nuntius-edge, before the line with the sender), not by the sender: with a stolen password one can send with an empty sender or
+  as another address of the mailbox. Only mail without a login goes by its sender. Addresses are
+  compared whole, never as patterns. `TestWaitingMail` shows it with the real Postfix.
 - **`name+word@` arrives at `name@`** (maintainer, 2026-12-24).
 - **8 deliveries at once.** Edge Dovecot has 12 LMTP places; the agent and the health
   check need one each, and up to two are just closing.
@@ -2446,6 +2475,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Edge and store gate: connections kept for mail | 36 | `deliveryReserve`, `internal/gate/limit.go` | IMAP and POP3 cannot take them, so logins never keep mail out |
 | Filter gate: connections | 128 | `DefaultMaxConns`, `internal/gate/config.go` | Closed at once: the mail waits (`451`) |
 | Edge gate: connections for the filter | 72 | `filterConns`, `internal/gate/limit.go` | As above. Postfix has 70 places for mail |
+| Edge gate: seconds between two tries of the filter | 60 | `wayOpen`, `internal/gate/filterway.go` | The longest time until the first try without an answer; 30 after one (`wayClosed`), and the second in a row counts |
 | Filter gate: connections of one edge | 80 | `filterServerConns`, same file | As above. More than the edge gate has, which gives a place on earlier |
 | Filter gate: size of a medium mail | 1 MiB | `mediumMail`, `internal/gate/large.go` | [Large mails](#large-mails) |
 | Filter gate: size of a large mail | 8 MiB | `largeMail`, same file | As above |
@@ -2564,6 +2594,7 @@ mailbox of an inactive domain (R-DISABLED-AS-UNKNOWN).
 | `secret_keyring`, `control_secrets`, `certificates`, `anchor_crls`, `join_tokens` | The KEK id and the sealed secrets (section 5), the issued certificates, the newest revocation list per anchor, and join tokens, which are stored only as hashes (#96). |
 | `public_tls_profile`, `public_tls_edge`, `public_tls_certificate`, `public_tls_status`, `acme_account`, `acme_order` | Single local public-mail-TLS profile, assigned edges, immutable public certificate/selected sealed-key references, stored drops, one bounded report per edge and local account/order state. Independent T/epoch; no ACME worker yet. |
 | `admins`, `admin_totp`, `admin_passkeys` | Operator admins with TOTP and WebAuthn credentials (no domain admins in 1.0). |
+| `mail_status` | One row for each server with the role edge or filter: how much mail waits and since when, in three groups, whether the filter takes mail and since when, the age of the edge's data. No address. |
 | `refused_mails`, `refused_mail_pieces` | A mail that the filter refused: time, size, kind of reason, server and the state of its copy; sender, recipients, subject, client and finding sealed. The copy in sealed pieces of 1 MiB. Deleted after `mail_settings.refused_mail_days`. |
 | `audit_log` | As in pklnx/archivum, kept at most 30 days. |
 

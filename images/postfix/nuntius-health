@@ -9,6 +9,12 @@
 # Measured red (#5 plan, M14/M15): Debian's master.cf with chroot = y,
 # where every smtpd dies while `postfix status` still says running, and a
 # master stopped with SIGSTOP.
+#
+# After the greeting it counts the waiting mail for `nuntius status`, if there is a
+# volume for the numbers (docker-compose.yml, edge-queue). Only the greeting decides
+# whether Postfix is healthy: the count has a time limit of its own, comes only when
+# the greeting was quick, and its failure changes nothing. Docker gives both 5 s. The
+# numbers then get old, and `nuntius status` says so.
 set -u
 
 addr=${NUNTIUS_HEALTH_ADDR:-127.0.0.1}
@@ -32,3 +38,8 @@ case $line in
 esac
 printf 'QUIT\r\n' >&3
 echo "$line"
+numbers=/run/nuntius-queue
+if [ -d "$numbers" ] && [ "$SECONDS" -le 1 ]; then
+	timeout -k 0.5 2 nuntius-queue --count "$numbers" >/dev/null 2>&1
+fi
+exit 0

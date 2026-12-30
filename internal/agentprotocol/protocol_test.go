@@ -167,3 +167,33 @@ func TestStatusComponents(t *testing.T) {
 		t.Fatal("agent accepted null applied")
 	}
 }
+
+func TestMailStatusNumbers(t *testing.T) {
+	good := func() MailStatusRequest {
+		return MailStatusRequest{Version: 1, DataAge: new(int64(5)), FilterOpen: true, Queue: &MailQueue{Age: 1, Here: MailGroup{1, 9}, Outside: MailGroup{2, 0}, Untried: MailGroup{}, NoConnection: 2, Servers: 1}}
+	}
+	for name, c := range map[string]struct {
+		change func(*MailStatusRequest)
+		ok     bool
+	}{
+		"good":                      {func(*MailStatusRequest) {}, true},
+		"no figures":                {func(r *MailStatusRequest) { r.Queue, r.DataAge = nil, nil }, true},
+		"nothing waits":             {func(r *MailStatusRequest) { r.Queue = &MailQueue{} }, true},
+		"another version":           {func(r *MailStatusRequest) { r.Version = 2 }, false},
+		"data of the future":        {func(r *MailStatusRequest) { *r.DataAge = -1 }, false},
+		"count of the future":       {func(r *MailStatusRequest) { r.Queue.Age = -1 }, false},
+		"older than ten years":      {func(r *MailStatusRequest) { r.Queue.Here.Oldest = MaxMailAge + 1 }, false},
+		"fewer than none":           {func(r *MailStatusRequest) { r.Queue.Untried.Mails = -1 }, false},
+		"too many":                  {func(r *MailStatusRequest) { r.Queue.Here.Mails = maxMails + 1 }, false},
+		"an age without mail":       {func(r *MailStatusRequest) { r.Queue.Untried.Oldest = 1 }, false},
+		"more than there are":       {func(r *MailStatusRequest) { r.Queue.NoConnection = 3 }, false},
+		"no connection to nobody":   {func(r *MailStatusRequest) { r.Queue.Servers = 0 }, false},
+		"a server beside one other": {func(r *MailStatusRequest) { r.Queue.NoConnection = 0 }, true},
+	} {
+		r := good()
+		c.change(&r)
+		if err := ValidateMailStatus(r); (err == nil) != c.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

@@ -42,7 +42,24 @@ If a mailbox is full or its store is away, the mail waits on the edge, in the vo
 `postfix-spool`. Nuntius tries again after 5 minutes, later about every hour, for
 **7 days**. Then the mail is deleted, and the log of `edge-postfix` says `status=expired`. A
 sender with a mailbox here gets a notice if the mail was sent with a login. **A sender at
-another server is not told**, so look at the queue when something was away:
+another server is not told**, so look at the queue when something was away.
+
+**`./nuntius status` on control** shows for each server how much mail waits and since when, for
+mailboxes here and for other servers, and whether the filter takes mail. The numbers come once a
+minute. A line `warning:` tells you when you must do something:
+
+| The warning says | What to do |
+|---|---|
+| `mail for mailboxes here waits for …` | It has waited for more than 5 days. Look at the queue with the commands below: the reason names the mailbox or the store. Repair that before the 7 days are over |
+| `no mail gets out: there is no connection to … other servers` | No mail for other servers has found a connection for more than an hour. If the warning names several servers, the fault is most likely on your side: ask your provider to open port 25 for outgoing mail, and [load the firewall file](#load-the-firewall-file) of this version again. If it names one server, that one may just be away |
+| `the filter gate is closed since …`, `the way to the filter gate is closed since …` or `the filter gate or the way to it is closed since …` | [When mail waits for the filter](#when-mail-waits-for-the-filter). If another server has a filter too, mail can still go through that one |
+| `the waiting mail was last counted … ago` or `the waiting mail is not counted` | On that server: `docker compose ps edge-postfix`. It must be `healthy` |
+| `the last report is … old` or `no report about mail yet` | On that server: `docker compose logs agent` ([Agent](agent.md)) |
+
+Mail for other servers is only there if your version can send it; before that its number is
+nearly always 0.
+
+On the server with the role edge you see each mail:
 
 ```sh
 docker compose exec edge-postfix postqueue -p          # all waiting mail, with size and reason
@@ -718,6 +735,40 @@ Mail to mailboxes on this installation arrives. **Mail to other servers cannot b
 yet:** the server answers `450` for such a recipient, and the mail program keeps the
 mail and shows an error. Nothing is lost, and nothing waits on the server.
 
+### A password was stolen
+
+Somebody else sends mail with the password of one of your users. Do these steps in this order.
+The address is the one that the person logs in with.
+
+1. **On control, set a new password:**
+
+   ```sh
+   ./nuntius mailbox set <address> --password-stdin
+   ```
+
+   It asks for the new password twice and does not show what you type; use at least 12 characters.
+   Within seconds the old password no longer works, and
+   [open connections end](#when-you-disable-a-mailbox-or-change-a-password). Mail to this person
+   still arrives.
+2. **On every server with the role edge, look at what still waits:**
+
+   ```sh
+   docker compose exec edge-postfix nuntius-queue <address>
+   ```
+
+   It shows every waiting mail that was sent with this login, also with another sender or with
+   none, and how long it waits and to whom it goes. A mail without a login is shown too if it
+   has this sender; it says `(no login)`.
+3. **Delete it:** the same command with `--delete` at the end. This cannot be undone, and it also
+   deletes what the user wrote and what still waits. The command says how many mails are gone.
+   To delete only some of them, use `docker compose exec edge-postfix postsuper -d <ID>`.
+4. **Tell the person the new password** in a safe way, for example by phone, not by mail.
+
+To lock the mailbox at once instead, run `./nuntius mailbox set <address> --state disabled`: nobody
+can log in, but mail to this mailbox is refused until you run the same with `--state active`.
+
+Mail that has left the queue cannot be called back.
+
 ### After the theft of a key
 
 A server with the role filter has the private DKIM keys. If somebody could read them
@@ -857,7 +908,7 @@ so for more than 1,000 in an hour raise that too:
 
 **When a limit is reached, the log of `nuntius-edge` says `sending limit reached`** with the
 mailbox, at most once an hour for each. Ask the user. If it was not the user, somebody else
-has the password: [change it](#when-you-disable-a-mailbox-or-change-a-password). That also
+has the password: [set a new password and delete what waits](#a-password-was-stolen). That also
 ends the open connections. `limit=edge` means that all mailboxes together reached the limit.
 
 ### When you disable a mailbox or change a password
@@ -868,7 +919,8 @@ edge, usually within seconds:
 - The next recipient, the next mail and also a mail whose text is still being sent get
   `421 … Please log in again`, and the connection closes. An idle connection can stay open
   for some minutes, but nobody can send with it.
-- Mail that the server had already accepted is still delivered.
+- Mail that the server had already accepted is still delivered. To stop it too:
+  [A password was stolen](#a-password-was-stolen).
 - After a new password the mail program connects again and asks for it.
 - **When `nuntius-edge` starts again**, for example with an update, all open connections for
   sending get the same `421` once. The passwords stay valid: the mail program connects

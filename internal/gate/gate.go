@@ -115,6 +115,10 @@ type Gate struct {
 	large, medium chan struct{}
 	// tried are the filter gates that did not answer, and when (encrypt.go).
 	tried failures
+	// wayLost tells that no filter gate answers (filterway.go; under mu).
+	wayLost bool
+	// wayOpened gets a value when the listener for the filter opens.
+	wayOpened chan struct{}
 
 	wg sync.WaitGroup
 
@@ -140,6 +144,10 @@ type Gate struct {
 		largeWaits func()
 		// probed runs after each test virus, with the time until the next.
 		probed func(next time.Duration)
+		// wayTried runs after each of the gate's own tries of the filter gates, with
+		// the time until the next. noWay turns them off.
+		wayTried func(next time.Duration)
+		noWay    bool
 	}
 }
 
@@ -226,6 +234,8 @@ func New(cfg Config, opt Options) (*Gate, error) {
 		ctx:    context.Background(),
 		large:  make(chan struct{}, largePlaces),
 		medium: make(chan struct{}, mediumPlaces),
+
+		wayOpened: make(chan struct{}, 1),
 	}
 	if cfg.Role == RoleEdge {
 		g.filter = &group{spec: filterSpec, conns: map[*proxied]struct{}{}}
@@ -298,6 +308,10 @@ func (g *Gate) Run(ctx context.Context) error {
 		if g.cfg.Role == RoleFilter {
 			g.wg.Add(1)
 			go g.proveFilter(ctx)
+		}
+		if g.cfg.Role == RoleEdge && !g.hooks.noWay {
+			g.wg.Add(1)
+			go g.watchWay(ctx)
 		}
 		err = g.watch(ctx)
 	}
@@ -654,7 +668,7 @@ func (g *Gate) Health() (int, string) {
 	if g.cfg.Role == RoleFilter && !passed {
 		return http.StatusServiceUnavailable, "the filter has not refused the test virus"
 	}
-	if s := m.filter.state(g.clock.Now()); m.filter != nil && s != MailReady {
+	if s := g.Status().Mail; g.cfg.Role == RoleEdge && s != MailReady && s != "" {
 		// Everything else works, so the gate is healthy.
 		return http.StatusOK, "ready, but mail waits: " + s
 	}

@@ -326,6 +326,8 @@ services:
       - edge-status:/run/nuntius-edge-status:ro
       - edge-gate-status:/var/lib/nuntius/edge-gate-status:ro
       - edge-acme-status:/run/nuntius-acme-status:ro
+      # Postfix's numbers of waiting mail, for `nuntius status`.
+      - edge-queue:/run/nuntius-queue:ro
       - store-gate-status:/var/lib/nuntius/store-gate-status:ro
       - filter-gate-status:/var/lib/nuntius/filter-gate-status:ro
       - edge-dovecot-api:/run/nuntius/edge-dovecot-api
@@ -427,6 +429,8 @@ services:
       # parent); Postfix's user is in group 2525 (images/postfix/Dockerfile).
       - edge-socketmaps:/run/nuntius-edge-maps:ro
       - postfix-config:/var/lib/nuntius/postfix:ro
+      # How much mail waits, without addresses. The health check writes it.
+      - edge-queue:/run/nuntius-queue
     # Only to the edge addresses. Unset, they are documentation addresses
     # (RFC 5737, RFC 3849) that no host has, so nothing is published by
     # accident. A wildcard is refused on `up` by edge-addresses before
@@ -1230,6 +1234,7 @@ volumes:
   postgres-data:
   valkey-data:
   postfix-spool:
+  edge-queue:
   edge-vmail:
   edge-lmtp-temp:
   # The doveadm sockets, one volume per Dovecot, for that Dovecot and the
@@ -1353,7 +1358,8 @@ configs:
       # this server's IP address has no mailbox; other servers wait for 0.3.0.
       virtual_transport = lmtp:inet:[${NUNTIUS_SUBNET4:-172.29}.2.11]:24
       local_transport = error:5.1.1 no such mailbox
-      # Never the text of 0.2.0, "mail to other servers is not available yet":
+      # nuntius-queue (images/postfix) knows this text too: it tells mail for other
+      # servers by it. Never the text of 0.2.0, "mail to other servers is not available yet":
       # nuntius-queue-start (images/postfix) deletes notices that have it.
       default_transport = retry:4.7.1 sending to other servers is off for this domain
       relay_transport = $$default_transport
