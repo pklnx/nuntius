@@ -175,6 +175,8 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request, agent bool) {
 			s.publicTLSStatus(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/agent/v1/bans" && r.URL.RawQuery == "":
 			s.bans(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/agent/v1/mail-status" && r.URL.RawQuery == "":
+			s.mailStatus(w, r)
 		default:
 			fixed(w, 404, "not_found")
 		}

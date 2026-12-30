@@ -227,6 +227,23 @@ type MailSetting struct {
 	RefusedMailDays int32
 }
 
+type MailStatus struct {
+	ServerID         int64
+	ReportedAt       pgtype.Timestamptz
+	FilterOpen       bool
+	FilterSince      pgtype.Timestamptz
+	DataAt           pgtype.Timestamptz
+	CountedAt        pgtype.Timestamptz
+	HereMails        int32
+	HereOldest       pgtype.Timestamptz
+	OutsideMails     int32
+	OutsideOldest    pgtype.Timestamptz
+	UntriedMails     int32
+	UntriedOldest    pgtype.Timestamptz
+	NoConnection     int32
+	UnreachedServers int32
+}
+
 type Mailbox struct {
 	ID           int64
 	DomainID     int64

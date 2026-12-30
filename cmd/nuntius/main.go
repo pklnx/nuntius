@@ -77,6 +77,7 @@ func newRootCmd(o options) *cobra.Command {
 		newServeCmd(o),
 		newMigrateCmd(o),
 		newHealthcheckCmd(),
+		newStatusCmd(o),
 		newGroupCmd(o),
 		newDomainCmd(o),
 		newAliasDomainCmd(o),

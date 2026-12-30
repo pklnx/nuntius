@@ -114,6 +114,7 @@ func TestAgentRequestHoldsNoPlaceWhileItIsRead(t *testing.T) {
 		"/agent/v1/certificates": {certificateBody(t, "agent", "agent"), f.s.certificate},
 		"/agent/v1/status":       {"{}", f.s.status},
 		"/agent/v1/tls-status":   {"{}", f.s.publicTLSStatus},
+		"/agent/v1/mail-status":  {"{}", f.s.mailStatus},
 	} {
 		calls := 0
 		p := &probe{Reader: strings.NewReader(h.body), ResponseRecorder: httptest.NewRecorder()}
