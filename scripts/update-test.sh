@@ -10,9 +10,11 @@
 #  2. After the update every mail has arrived, none twice, none was refused for good, the
 #     mail from before is there, and the test virus is refused.
 #  3. The same after the way back, and again the virus arrives, which shows that 0.2.0
-#     runs.
+#     runs. A mailbox from after the backup is unknown then; made again, it has its mail.
 #
-# Usage: scripts/update-test.sh OLD.tar.gz NEW.tar.gz
+# With `half` the update stops after `./nuntius migrate`, and the way back starts there.
+#
+# Usage: scripts/update-test.sh OLD.tar.gz NEW.tar.gz [half]
 #   OLD.tar.gz  the bundle nuntius-0.2.0.tar.gz of the release
 #   NEW.tar.gz  a bundle of this tree (scripts/release-bundle.sh)
 # Environment: NUNTIUS_IMAGE, NUNTIUS_POSTFIX_IMAGE, NUNTIUS_UNBOUND_IMAGE,
@@ -25,6 +27,8 @@
 set -euo pipefail
 
 old=$(realpath "${1:?the bundle of 0.2.0}") new=$(realpath "${2:?the bundle of this tree}")
+half=${3:-}
+[[ $half == "" || $half == half ]] || { echo "the third argument is half or nothing" >&2 && exit 2; }
 repo=$(cd "$(dirname "$0")/.." && pwd)
 export COMPOSE_PROJECT_NAME=nuntius
 SECONDS=0
@@ -69,8 +73,9 @@ release() {
 	done
 }
 # documented <page> <command>: runs a command of the docs, which must stand there.
+stands() { grep -qF -- "$2" "$repo/docs/operations/$1" || die "not in docs/operations/$1: $2"; }
 documented() {
-	grep -qF -- "$2" "$repo/docs/operations/$1" || die "not in docs/operations/$1: $2"
+	stands "$@"
 	eval "$2" || die "$2"
 }
 until_ok() { # <seconds> <what> <command...>
@@ -82,11 +87,8 @@ until_ok() { # <seconds> <what> <command...>
 	done
 	pass "$what"
 }
-pg() { # <psql, pg_dump or pg_restore> <argument>...
-	docker compose exec -T postgres sh -c 'PGPASSWORD=$POSTGRES_PASSWORD exec "$@" -h /var/run/postgresql -U nuntius -d nuntius' _ "$@"
-}
-sql() { pg psql -Atqc "$1"; }
-to=alice@example.test
+sql() { docker compose exec -T postgres psql -U nuntius -d nuntius -Atqc "$1"; }
+to=alice@example.test later=later@example.test
 password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 client() { # <arguments of docker run>... -- <arguments of send.py>...
 	local more=()
@@ -143,40 +145,52 @@ until_ok 120 "0.2.0 takes mail" takes text before
 until_ok 60 "0.2.0 stores it" has before
 takes eicar virus-old || die "0.2.0 does not take the test virus: $(once eicar virus-old)"
 old_version=$(running nuntius)
-pg pg_dump -Fc >"$tmp/backup"
 
 echo "---- update: to this tree"
 stream up
+documented mail.md '(umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-0.2.0.dump)'
 release NEW
 documented mail.md './nuntius migrate' 2>&1 | tee "$tmp/migrate"
 grep -q 'so mail waits' "$tmp/migrate" || die "migrate does not warn"
 [ "$(running nuntius)" != "$old_version" ] && [ "$(running agent)" = "$old_version" ] || die "control runs $(running nuntius), the agent $(running agent)"
 takes text between || die "the edge of 0.2.0 takes no mail any more: $(once text between)"
 pass "control is new, and the edge of 0.2.0 still takes mail"
-documented mail.md './nuntius server roles mail-one --add filter'
-documented mail.md './nuntius server configure mail-one --filter-gate-ipv4 172.29.8.50'
-documented mail.md 'docker compose up -d --no-build'
-may_pass() { [ -n "$(documented mail.md "docker compose logs filter-gate | grep 'mail may pass'" 2>/dev/null)" ]; }
-until_ok 300 "the filter lets mail pass" may_pass
-until_ok 180 "a mail passes" takes text after
-settled up
-until_ok 240 "every role is healthy" healthy_roles 5
-[ "$(once eicar virus-new)" = "554 5.7.1 this mail contains a virus" ] || die "the test virus gets [$(once eicar virus-new)]"
-got=$(./nuntius server list 2>&1)
-[[ $got != *"so mail waits"* && $got != *"needs the update"* ]] || die "server list: $got"
-for m in before between after; do has "$m" || die "the mail $m is not there"; done
-pass "the update is done"
+if [ "$half" = half ]; then
+	name=up # the same stream goes on
+	pass "the update stops here"
+else
+	documented mail.md './nuntius server roles mail-one --add filter'
+	documented mail.md './nuntius server configure mail-one --filter-gate-ipv4 172.29.8.50'
+	documented mail.md 'docker compose up -d --no-build'
+	may_pass() { [ -n "$(documented mail.md "docker compose logs filter-gate | grep 'mail may pass'" 2>/dev/null)" ]; }
+	until_ok 300 "the filter lets mail pass" may_pass
+	until_ok 180 "a mail passes" takes text after
+	settled up
+	until_ok 240 "every role is healthy" healthy_roles 5
+	got=$(documented mail.md "docker compose logs filter-gate | grep -E 'mail may pass|stopped listening' | tail -n 1")
+	[[ $got == *"mail may pass"* ]] || die "the filter gate's last line is [$got]"
+	[ "$(once eicar virus-new)" = "554 5.7.1 this mail contains a virus" ] || die "the test virus gets [$(once eicar virus-new)]"
+	got=$(./nuntius server list 2>&1)
+	[[ $got != *"so mail waits"* && $got != *"needs the update"* ]] || die "server list: $got"
+	for m in before between after; do has "$m" || die "the mail $m is not there"; done
+	./nuntius mailbox add "$later" --quota 1GiB --password-stdin <<<"$password"
+	to=$later until_ok 120 "a new mailbox gets mail" takes text later
+	to=$later until_ok 60 "its mail is there" has later
+	pass "the update is done"
+fi
 
 echo "---- update: back to 0.2.0"
-stream back
-documented agent.md './nuntius server roles mail-one --remove filter'
-no_filter() { [[ $(documented agent.md "docker compose logs edge-gate | grep 'applied generation' | tail -n 1") == *'filter="no filter"'* ]]; }
-until_ok 150 "the edge has no filter" no_filter
-docker compose stop nuntius
-pg psql -qc 'DROP SCHEMA public CASCADE; CREATE SCHEMA public' 2>/dev/null
-pg pg_restore --exit-on-error <"$tmp/backup"
+[ "$half" = half ] || { name=back && stream back; }
+documented agent.md 'docker compose stop nuntius'
+documented agent.md 'docker compose exec -T postgres pg_restore --list < nuntius-0.2.0.dump > /dev/null'
+documented agent.md "docker compose exec -T postgres psql -U nuntius -d nuntius -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'"
+documented agent.md 'docker compose exec -T postgres pg_restore -U nuntius -d nuntius --exit-on-error < nuntius-0.2.0.dump'
 documented agent.md 'docker compose down'
-documented agent.md 'docker volume rm nuntius_control-gate-pki nuntius_edge-gate-pki nuntius_store-gate-pki nuntius_filter-gate-pki'
+# After half an update there is no volume of the filter gate: an error, as the guide says.
+gates='docker volume rm nuntius_control-gate-pki nuntius_edge-gate-pki nuntius_store-gate-pki nuntius_filter-gate-pki'
+stands agent.md "$gates"
+eval "$gates" || [ "$half" = half ] || die "$gates"
+[ -z "$(documented agent.md 'docker volume ls --quiet --filter name=gate-pki')" ] || die "a volume of a gate is left"
 release OLD
 documented agent.md 'docker compose up -d --no-build'
 documented agent.md 'docker compose rm --stop --force agent'
@@ -186,8 +200,25 @@ until_ok 120 "control of 0.2.0 answers" ./nuntius server list
 documented agent.md '(umask 077; ./nuntius server token mail-one --rejoin > token)'
 documented agent.md 'docker compose exec -T agent nuntius agent token < token && rm token'
 until_ok 300 "0.2.0 takes mail again" takes text back
-settled back
-for m in before between after; do has "$m" || die "the mail $m is not there"; done
+if [ "$half" = half ]; then
+	# The edge has its old files here and takes mail before it has joined again. Postfix
+	# keeps that mail and tries again after 5 minutes or more: here at once.
+	ready() { [ -n "$(docker compose logs --no-log-prefix agent | grep -x 'agent: ready')" ]; }
+	until_ok 120 "the agent is ready" ready
+	docker compose exec -T edge-postfix postqueue -f
+fi
+settled "$name"
+marks=(before between back)
+[ "$half" = half ] || marks+=(after)
+for m in "${marks[@]}"; do has "$m" || die "the mail $m is not there"; done
 takes eicar virus-back || die "this is not 0.2.0"
 [ "$(running agent)" = "$old_version" ] || die "the agent is $(running agent)"
+if [ "$half" != half ]; then
+	got=$(to=$later once text unknown)
+	[[ $got == "550 "* ]] || die "a mailbox from after the backup gets [$got]"
+	./nuntius mailbox add "$later" --quota 1GiB --password-stdin <<<"$password"
+	to=$later until_ok 120 "made again, it gets mail" takes text again
+	to=$later has later || die "its old mail is not there"
+	pass "and its old mail is there"
+fi
 pass "0.2.0 runs again with all mail"

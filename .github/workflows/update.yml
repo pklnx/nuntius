@@ -85,4 +85,7 @@ jobs:
           NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
           NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
           NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
-        run: bash scripts/update-test.sh "$RUNNER_TEMP/nuntius-0.2.0.tar.gz" "$RUNNER_TEMP/bundle/nuntius-99.0.0.tar.gz"
+        run: |
+          bash scripts/update-test.sh "$RUNNER_TEMP/nuntius-0.2.0.tar.gz" "$RUNNER_TEMP/bundle/nuntius-99.0.0.tar.gz"
+          # The way back from an update that stopped after control.
+          bash scripts/update-test.sh "$RUNNER_TEMP/nuntius-0.2.0.tar.gz" "$RUNNER_TEMP/bundle/nuntius-99.0.0.tar.gz" half
