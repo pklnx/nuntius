@@ -1,4 +1,4 @@
-package agentapi
+package gatehttp
 
 import (
 	"context"
@@ -7,16 +7,17 @@ import (
 	"net/netip"
 )
 
-// Start binds every exact private address before reporting readiness. All four
-// IPv4/IPv6 listeners share the same connection and operation budgets. A bind or
-// serve failure closes the entire set, with no partially available API.
-func (s *Service) Start(ctx context.Context, bind, peers []netip.Addr) (<-chan error, error) {
+// Start serves the API of each port on every address of bind, which must be exact
+// private ones, for the gate at peers. It binds all of them before it returns. If
+// one cannot be bound, or fails later, all of them close. The channel gives the
+// first error, or nil after ctx has ended, when every connection is done.
+func Start(ctx context.Context, bind, peers []netip.Addr, apis map[uint16]*Server) (<-chan error, error) {
 	if len(bind) == 0 || len(bind) > 2 || len(peers) == 0 || len(peers) > 2 {
-		return nil, errors.New("agent API addresses required")
+		return nil, errors.New("private addresses for the listeners behind the gate required")
 	}
 	type endpoint struct {
-		ln    net.Listener
-		agent bool
+		ln  net.Listener
+		api *Server
 	}
 	var endpoints []endpoint
 	closeAll := func() {
@@ -28,22 +29,22 @@ func (s *Service) Start(ctx context.Context, bind, peers []netip.Addr) (<-chan e
 	for _, ip := range bind {
 		if !ip.IsPrivate() || ip.Is4In6() || ip.Zone() != "" {
 			closeAll()
-			return nil, errors.New("agent API binds must be private IP literals")
+			return nil, errors.New("listeners behind the gate must have private IP literals")
 		}
-		for _, port := range []uint16{8081, 8082} {
+		for port, api := range apis {
 			ln, err := lc.Listen(ctx, "tcp", netip.AddrPortFrom(ip, port).String())
 			if err != nil {
 				closeAll()
-				return nil, errors.New("agent API private listener unavailable")
+				return nil, errors.New("private listener unavailable")
 			}
-			endpoints = append(endpoints, endpoint{ln, port == 8081})
+			endpoints = append(endpoints, endpoint{ln, api})
 		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	results := make(chan error, len(endpoints))
 	done := make(chan error, 1)
 	for _, e := range endpoints {
-		go func() { results <- s.Serve(ctx, e.ln, peers, e.agent) }()
+		go func() { results <- e.api.Serve(ctx, e.ln, peers) }()
 	}
 	go func() {
 		defer cancel()

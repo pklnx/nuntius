@@ -49,7 +49,7 @@ var fixtureGate = netip.MustParseAddr("10.2.0.20")
 
 func configFixture(t testing.TB, roles []string) Config {
 	t.Helper()
-	c := Config{Name: "server-one", Roles: roles, Gates: map[string]netip.Addr{"control": fixtureGate, "edge": fixtureGate, "store": fixtureGate}, Private: []netip.Prefix{netip.MustParsePrefix("10.2.0.0/24")}, Mesh: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/24")}, EdgeGateIP: "10.2.0.20", IdentityDir: ownDir(t), JournalDir: ownDir(t), StagingDir: ownDir(t), Volumes: map[Volume]string{}, Status: map[Volume]string{}, Release: "dev"}
+	c := Config{Name: "server-one", Roles: roles, Gates: map[string]netip.Addr{"control": fixtureGate, "edge": fixtureGate, "store": fixtureGate, "filter": fixtureGate}, Private: []netip.Prefix{netip.MustParsePrefix("10.2.0.0/24")}, Mesh: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/24")}, EdgeGateIP: "10.2.0.20", IdentityDir: ownDir(t), JournalDir: ownDir(t), StagingDir: ownDir(t), Volumes: map[Volume]string{}, Status: map[Volume]string{}, Release: "dev"}
 	for _, v := range c.requiredVolumes() {
 		p := ownDir(t)
 		if v == EdgeDovecot || v == StoreDovecot {
@@ -57,10 +57,14 @@ func configFixture(t testing.TB, roles []string) Config {
 			must(t, os.Chown(p, -1, vmail.ID))
 			must(t, os.Chmod(p, 0750))
 		}
+		if v == FilterData {
+			must(t, os.Chmod(p, 0750))
+		}
 		c.Volumes[v] = p
 	}
 	c.Status[StoreGate] = ownDir(t)
 	c.Status[EdgeGate] = ownDir(t)
+	c.Status[FilterGate] = ownDir(t)
 	return c
 }
 
@@ -107,6 +111,8 @@ type producerFixture struct {
 	// dc are the fake Dovecots (pklnx/nuntius#40); not started, they are
 	// unreachable and every set stays pending.
 	dc map[Volume]*fakeDovecot
+	// filterGate answers for the filter gate; nil: it gives no answer.
+	filterGate func() (gate.Status, error)
 }
 
 func loopback(t testing.TB) netip.Addr {
@@ -295,6 +301,12 @@ func (f *producerFixture) waitGate(v Volume, ready bool) {
 func (f *producerFixture) waitStatus(ctx context.Context, path string) (gate.Status, error) {
 	deadline := time.NewTimer(testwait.Limit(f.t))
 	defer deadline.Stop()
+	if path == f.cfg.Status[FilterGate] {
+		if f.filterGate == nil {
+			return gate.Status{}, ErrNotReady
+		}
+		return f.filterGate()
+	}
 	v := EdgeGate
 	if path == f.cfg.Status[StoreGate] {
 		v = StoreGate

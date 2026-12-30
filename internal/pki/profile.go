@@ -14,25 +14,27 @@ import (
 // of a client certificate's URI SAN, nuntius:<purpose>:<server-id>.
 type Purpose string
 
-// The purposes of CD13. Only those marked "issued in 0.2.0" may be issued
+// The purposes of CD13. Only those marked "issued since" may be issued
 // now (CheckPolicy); later milestones open their own.
 const (
 	// PurposeEdgeDovecot is the edge Dovecot's client certificate towards
-	// the store gates (store-client anchor; issued in 0.2.0).
+	// the store gates (store-client anchor; issued since 0.2.0).
 	PurposeEdgeDovecot Purpose = "edge-dovecot"
 	// PurposeNuntiusEdge is nuntius-edge's client certificate towards the
 	// groupware gate (groupware-client anchor; 0.5.0).
 	PurposeNuntiusEdge Purpose = "nuntius-edge"
 	// PurposeAgent is a server's agent certificate towards the control
-	// gate (agent anchor; issued at the join in 0.2.0).
+	// gate (agent anchor; issued at the join, since 0.2.0).
 	PurposeAgent Purpose = "agent"
 	// PurposeGate is a gate's server certificate (service anchor; issued
-	// in 0.2.0 for store gates and, by serve, the control gate).
+	// since 0.2.0 for store gates and, by serve, the control gate, since
+	// 0.3.0 for filter gates).
 	PurposeGate Purpose = "gate"
-	// PurposeEdge, PurposeFilter, PurposeStore, PurposeControl and
-	// PurposeGroupware are the service client certificates (service
-	// anchor; 0.3.0 on).
-	PurposeEdge      Purpose = "edge"
+	// PurposeEdge is the edge gate's client certificate towards the filter
+	// gates (service anchor; issued since 0.3.0).
+	PurposeEdge Purpose = "edge"
+	// PurposeFilter, PurposeStore, PurposeControl and PurposeGroupware are
+	// the other service client certificates (service anchor).
 	PurposeFilter    Purpose = "filter"
 	PurposeStore     Purpose = "store"
 	PurposeControl   Purpose = "control"
@@ -44,7 +46,7 @@ type profile struct {
 	// server: serverAuth with one DNS SAN; otherwise clientAuth with one
 	// URI SAN.
 	server bool
-	// issuedNow: may be issued in 0.2.0.
+	// issuedNow: may be issued in this release.
 	issuedNow bool
 }
 
@@ -53,7 +55,7 @@ var profiles = map[Purpose]profile{
 	PurposeNuntiusEdge: {anchor: AnchorGroupwareClient},
 	PurposeAgent:       {anchor: AnchorAgent, issuedNow: true},
 	PurposeGate:        {anchor: AnchorService, server: true, issuedNow: true},
-	PurposeEdge:        {anchor: AnchorService},
+	PurposeEdge:        {anchor: AnchorService, issuedNow: true},
 	PurposeFilter:      {anchor: AnchorService},
 	PurposeStore:       {anchor: AnchorService},
 	PurposeControl:     {anchor: AnchorService},
@@ -181,11 +183,12 @@ func ControlGateLeaf() Leaf {
 var ErrPolicy = errors.New("not allowed by the issuance policy")
 
 // CheckPolicy tells whether the leaf l may be issued to a server with the
-// given roles (CD13 with CD34): only purposes issued in 0.2.0, and only to
+// given roles (CD13 with CD34): only purposes issued in this release, and only to
 // a server whose roles include it:
 //
-//   - edge-dovecot to an edge server;
-//   - a gate server certificate to a store server, for its store gate;
+//   - edge-dovecot and edge to an edge server;
+//   - a gate server certificate to a store server, for its store gate, and to a
+//     filter server, for its filter gate;
 //   - an agent certificate to every server.
 //
 // The control gate's certificate is never issued to a server: serve issues
@@ -201,7 +204,7 @@ func CheckPolicy(l Leaf, roles []string) error {
 	switch l.Purpose {
 	case PurposeAgent:
 		return nil
-	case PurposeEdgeDovecot:
+	case PurposeEdgeDovecot, PurposeEdge:
 		if slices.Contains(roles, RoleEdge) {
 			return nil
 		}
@@ -210,10 +213,10 @@ func CheckPolicy(l Leaf, roles []string) error {
 		if l.controlGate || l.Role == RoleControl || strings.EqualFold(l.DNSName, ControlGateName) {
 			return fmt.Errorf("%w: the control gate's certificate is issued by serve, never to a server", ErrPolicy)
 		}
-		if l.Role == RoleStore && slices.Contains(roles, RoleStore) {
+		if (l.Role == RoleStore || l.Role == RoleFilter) && slices.Contains(roles, l.Role) {
 			return nil
 		}
-		return fmt.Errorf("%w: a gate certificate for the role %q needs a store server", ErrPolicy, l.Role)
+		return fmt.Errorf("%w: a gate certificate for the role %q needs a server with the role store or filter", ErrPolicy, l.Role)
 	}
 	return fmt.Errorf("%w: %s", ErrPolicy, l.Purpose)
 }

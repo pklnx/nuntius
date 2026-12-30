@@ -38,7 +38,7 @@ var places = []struct {
 	{"images/dovecot/check-install", `/run/dovecot\)" = '(\d+):(\d+) 755' \]`, 1},
 	{"images/dovecot/nuntius-dovecot-start", `(?m)^vmail=(\d+)$`, 1},
 	{"Dockerfile", `--chown=65532:(\d+) --chmod=0750 /out/dovecot /var/lib/nuntius`, 1},
-	{"docker-compose.yml", `group_add: \["(\d+)", "2528"\]`, 1},
+	{"docker-compose.yml", `group_add: \["(\d+)", "2528", "11333"\]`, 1},
 	{"docker-compose.yml", `o: nosuid,nodev,noexec,size=1m,uid=([1-9]\d*),gid=(\d+),mode=0750`, 1},
 	{".github/workflows/ci.yml", `--groups "\$\(id -G \| tr ' ' ','\),(\d+)"`, 1},
 }

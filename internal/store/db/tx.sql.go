@@ -23,6 +23,15 @@ func (q *Queries) AdvisoryXactLock(ctx context.Context, arg AdvisoryXactLockPara
 	return err
 }
 
+const commitWithoutWaiting = `-- name: CommitWithoutWaiting :exec
+SELECT set_config('synchronous_commit', 'off', true)
+`
+
+func (q *Queries) CommitWithoutWaiting(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, commitWithoutWaiting)
+	return err
+}
+
 const setLockTimeout = `-- name: SetLockTimeout :exec
 
 SELECT set_config('lock_timeout', $1::text, true)

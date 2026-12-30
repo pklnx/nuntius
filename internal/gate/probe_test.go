@@ -324,11 +324,17 @@ func TestFilterPurposes(t *testing.T) {
 	p.edge(1)
 }
 
-// One server cannot take the places of the others.
+// One server cannot take the places of the others. It gets all that its edge gate
+// opens, and some more: the edge gate has given a place to the next connection before
+// the filter gate sees the end of the last one.
 func TestFilterConnectionsOfOneServer(t *testing.T) {
 	p := newProof(t, virusAnswer)
 	p.wait()
-	for range filterServerConns {
+	const ending = 8
+	for range filterConns + ending {
+		p.edge(1)
+	}
+	for range filterServerConns - filterConns - ending {
 		p.edge(1)
 	}
 	c, err := p.dialTLS(p.port(), p.clientConfig(issue(t, p.f.service, clientLeaf(t, pki.PurposeEdge, 1), p.fc.Now()).tlsCert()))

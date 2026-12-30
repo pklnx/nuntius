@@ -170,6 +170,21 @@ func (q *Queries) DirtyDesiredState(ctx context.Context) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const edgeWithoutFilter = `-- name: EdgeWithoutFilter :one
+SELECT (EXISTS (SELECT 1 FROM servers s WHERE 'edge'=ANY(s.roles) AND s.joined_at IS NOT NULL AND s.removed_at IS NULL)
+	AND NOT EXISTS (SELECT 1 FROM servers s JOIN server_desired_config c ON c.server_id=s.id
+		WHERE 'filter'=ANY(s.roles) AND s.joined_at IS NOT NULL AND s.removed_at IS NULL
+			AND (c.filter_gate_ipv4 IS NOT NULL OR c.filter_gate_ipv6 IS NOT NULL)))::boolean AS waits
+`
+
+// Whether an edge has joined and no filter gate that it could use.
+func (q *Queries) EdgeWithoutFilter(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, edgeWithoutFilter)
+	var waits bool
+	err := row.Scan(&waits)
+	return waits, err
+}
+
 const filterGate = `-- name: FilterGate :one
 SELECT c.filter_gate_ipv4,c.filter_gate_ipv6 FROM server_desired_config c WHERE c.server_id=$1
 `

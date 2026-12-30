@@ -47,19 +47,27 @@ func (q *Queries) AgentCertificateExpiries(ctx context.Context) ([]AgentCertific
 const countServerCertificates = `-- name: CountServerCertificates :one
 SELECT count(*) FROM certificates
 WHERE server_id = $1 AND purpose = $2
-	AND revoked_at IS NULL AND not_before > $3
+	AND coalesce(dns_name, '') = $3::text
+	AND revoked_at IS NULL AND not_before > $4
 `
 
 type CountServerCertificatesParams struct {
 	ServerID *int64
 	Purpose  string
+	DnsName  string
 	Since    pgtype.Timestamptz
 }
 
 // The unrevoked certificates of a server and purpose issued after since: what
-// a new one is counted against (internal/pki, IssueInTx).
+// a new one is counted against (internal/pki, IssueInTx). The gates of two roles
+// of one server count apart.
 func (q *Queries) CountServerCertificates(ctx context.Context, arg CountServerCertificatesParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countServerCertificates, arg.ServerID, arg.Purpose, arg.Since)
+	row := q.db.QueryRow(ctx, countServerCertificates,
+		arg.ServerID,
+		arg.Purpose,
+		arg.DnsName,
+		arg.Since,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -309,6 +317,46 @@ func (q *Queries) NotifyCRL(ctx context.Context) error {
 	return err
 }
 
+const revokeFilterCertificates = `-- name: RevokeFilterCertificates :many
+UPDATE certificates SET revoked_at = $1, revocation_reason = $2::smallint
+WHERE server_id = $3 AND revoked_at IS NULL
+	AND (purpose = 'filter' OR purpose = 'gate' AND dns_name = $4::text)
+RETURNING serial
+`
+
+type RevokeFilterCertificatesParams struct {
+	RevokedAt pgtype.Timestamptz
+	Reason    int16
+	ServerID  *int64
+	GateName  string
+}
+
+// What server roles --remove filter revokes: the filter's own certificates.
+func (q *Queries) RevokeFilterCertificates(ctx context.Context, arg RevokeFilterCertificatesParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, revokeFilterCertificates,
+		arg.RevokedAt,
+		arg.Reason,
+		arg.ServerID,
+		arg.GateName,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var serial []byte
+		if err := rows.Scan(&serial); err != nil {
+			return nil, err
+		}
+		items = append(items, serial)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const revokeServerCertificates = `-- name: RevokeServerCertificates :many
 UPDATE certificates SET revoked_at = $1, revocation_reason = $2::smallint
 WHERE server_id = $3 AND revoked_at IS NULL
@@ -431,6 +479,26 @@ func (q *Queries) RevokedCertificatesLimit(ctx context.Context, arg RevokedCerti
 		return nil, err
 	}
 	return items, nil
+}
+
+const serverByID = `-- name: ServerByID :one
+SELECT id, name, roles, joined_at, removed_at, created_at
+FROM servers WHERE id = $1
+`
+
+// Without a lock: a transaction that only reads writes nothing to the disk.
+func (q *Queries) ServerByID(ctx context.Context, id int64) (Server, error) {
+	row := q.db.QueryRow(ctx, serverByID, id)
+	var i Server
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Roles,
+		&i.JoinedAt,
+		&i.RemovedAt,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const setServerJoined = `-- name: SetServerJoined :exec

@@ -50,12 +50,16 @@ func stageName(kind string) (string, bool) {
 		return "edge-dovecot.json", true
 	case "store":
 		return "store.json", true
+	case agentprotocol.KindEdgeGate:
+		return "edge-gate.json", true
+	case agentprotocol.KindFilter:
+		return "filter.json", true
 	}
 	return "", false
 }
 func stageNames() []string {
 	names := []string{}
-	for _, k := range []string{"agent", "edge", "edge-dovecot", "store"} {
+	for _, k := range agentprotocol.Kinds(pki.Roles) {
 		n, _ := stageName(k)
 		names = append(names, n, n+".tmp")
 	}
@@ -66,11 +70,21 @@ func stageNames() []string {
 }
 
 type candidate struct {
-	manifest       agentprotocol.Manifest
-	trust          []heldTrust
-	certificates   map[string][]byte
-	gateBundle     *gatebundle.Bundle
-	routes         []byte
+	manifest     agentprotocol.Manifest
+	trust        []heldTrust
+	certificates map[string][]byte
+	gateBundle   *gatebundle.Bundle
+	// routes is egress.json, built from stores, filters and edgeGate once every
+	// role is validated.
+	routes  []byte
+	stores  []edgereplica.Store
+	filters []edgereplica.Filter
+	// edgeGate is the edge gate's certificate for the filter, nil without one.
+	edgeGate *gatebundle.Bundle
+	// filter is the filter gate's bundle once this pass has validated it, and
+	// filterCause why the filter is not healthy.
+	filter         *gatebundle.Bundle
+	filterCause    string
 	routeDigest    string
 	materialDigest string
 	nonempty       bool
@@ -176,7 +190,7 @@ func (c *candidate) buildEdgeSet(now time.Time) error {
 
 func checkBundle(b agentprotocol.Bundle) error {
 	limit := agentprotocol.MaxRoleResponse
-	if b.Kind == "agent" || b.Kind == "edge-dovecot" {
+	if b.Kind == "agent" || b.Kind == "edge-dovecot" || b.Kind == agentprotocol.KindEdgeGate {
 		limit = desiredstate.MaxMetadataBytes
 	}
 	if b.Bytes <= 0 || b.Bytes > limit {
@@ -188,50 +202,29 @@ func checkBundle(b agentprotocol.Bundle) error {
 	return nil
 }
 
-// withoutFilter checks the bundle of the role filter like the others and takes
-// it out. This agent has no work for that role yet (pklnx/nuntius#160): with the
-// entry gone before anything else sees the list, the other roles go on, nothing
-// is fetched and the journal notes nothing that it would not know after a
-// restart.
-func withoutFilter(all []agentprotocol.Bundle) ([]agentprotocol.Bundle, error) {
-	out := make([]agentprotocol.Bundle, 0, len(all))
-	seen := false
-	for _, b := range all {
-		if b.Kind != agentprotocol.KindFilter {
-			out = append(out, b)
-			continue
-		}
-		if seen || checkBundle(b) != nil {
-			return nil, ErrPublication
-		}
-		seen = true
-	}
-	return out, nil
-}
-
 func (a *Agent) validateManifest(raw []byte) (agentprotocol.Manifest, error) {
 	var m agentprotocol.Manifest
 	if len(raw) > agentprotocol.MaxManifest || desiredstate.DecodeJSON(raw, &m) != nil || m.Version != 1 || m.DeploymentID != a.id.state.DeploymentID || m.ServerID != a.id.state.ServerID || m.Generation <= 0 || !agentprotocol.Supports(m.Release, a.cfg.Release, "1") || !slices.Equal(m.CompatibleReleases, agentprotocol.Compatible(m.Release)) {
 		return m, ErrPublication
 	}
-	var e error
-	if m.Bundles, e = withoutFilter(m.Bundles); e != nil {
-		return m, e
-	}
 	if a.kindsDiffer(m) {
 		return m, errRoles
 	}
-	receipts := make([]Receipt, 0, len(m.Bundles))
+	seen := map[string]bool{}
 	for _, b := range m.Bundles {
 		if e := checkBundle(b); e != nil {
 			return m, e
 		}
-		receipts = append(receipts, Receipt{b.Kind, b.SHA256})
+		if seen[b.Kind] {
+			return m, ErrPublication
+		}
+		seen[b.Kind] = true
 	}
 	s := a.journal.State()
-	if m.Generation < s.HighestGeneration || m.Generation == s.HighestGeneration && !slices.Equal(receipts, s.Digests) {
+	if m.Generation < s.HighestGeneration || m.Generation == s.HighestGeneration && !sameDigests(s.Digests, noted(s, m)) {
 		return m, a.journal.rejectRollback()
 	}
+	a.filterRole(seen[agentprotocol.KindFilter])
 	return m, nil
 }
 func (a *Agent) validateRole(c *candidate, b agentprotocol.Bundle, raw []byte) error {
@@ -240,7 +233,7 @@ func (a *Agent) validateRole(c *candidate, b agentprotocol.Bundle, raw []byte) e
 	}
 	dep, sid, g := a.id.state.DeploymentID, a.id.state.ServerID, c.manifest.Generation
 	switch b.Kind {
-	case "agent", "edge-dovecot":
+	case "agent", "edge-dovecot", agentprotocol.KindEdgeGate:
 		if desiredstate.ValidateTLS(raw, dep, sid, g, b.Kind, a.now()) != nil {
 			return ErrPublication
 		}
@@ -253,6 +246,10 @@ func (a *Agent) validateRole(c *candidate, b agentprotocol.Bundle, raw []byte) e
 			return e
 		}
 		kind := b.Kind
+		if kind == agentprotocol.KindEdgeGate {
+			a.acceptEdgeGate(c, p)
+			return nil
+		}
 		leaf, key, e := a.matchCertificate(kind, p.Certificates)
 		if e != nil {
 			return e
@@ -322,15 +319,7 @@ func (a *Agent) validateRole(c *candidate, b agentprotocol.Bundle, raw []byte) e
 			return e
 		}
 		a.warnRoutes(info.Stores)
-		c.routes, e = renderRoutes(info.Stores, a.cfg.Mesh)
-		if e != nil {
-			return e
-		}
-		routes, e := gate.ValidateEgress(c.routes, a.cfg.Mesh)
-		if e != nil {
-			return ErrPublication
-		}
-		c.routeDigest = gate.RouteDigest(routes)
+		c.stores, c.filters = info.Stores, info.Filters
 	default:
 		return ErrPublication
 	}
@@ -472,7 +461,20 @@ func materialDigest(b *gatebundle.Bundle) string {
 	}{sum(b.Leaf().Raw), tr})
 	return sum(raw)
 }
-func renderRoutes(stores []edgereplica.Store, mesh []netip.Prefix) ([]byte, error) {
+
+// egressFilter is the filter part of egress.json.
+type egressFilter struct {
+	Gates  []egressGate `json:"gates"`
+	Bundle string       `json:"bundle"`
+}
+type egressGate struct {
+	Name   string `json:"name"`
+	Remote string `json:"remote"`
+}
+
+// renderRoutes writes egress.json and returns the digest of its routes. Without a
+// filter it is version 1, which an edge gate of 0.2.0 reads too.
+func renderRoutes(stores []edgereplica.Store, filter *egressFilter, mesh []netip.Prefix) (raw []byte, digest string, _ error) {
 	type entry struct {
 		Port   int    `json:"port"`
 		Remote string `json:"remote"`
@@ -486,7 +488,7 @@ func renderRoutes(stores []edgereplica.Store, mesh []netip.Prefix) ([]byte, erro
 		}
 		active++
 		if active > 64 || s.EgressPort == nil || *s.EgressPort < 20000 || *s.EgressPort > 29996 || *s.EgressPort%4 != 0 {
-			return nil, ErrPublication
+			return nil, "", ErrPublication
 		}
 		var ip netip.Addr
 		for _, p := range []*string{s.GateIPv4, s.GateIPv6} {
@@ -494,7 +496,7 @@ func renderRoutes(stores []edgereplica.Store, mesh []netip.Prefix) ([]byte, erro
 				var e error
 				ip, e = netip.ParseAddr(*p)
 				if e != nil {
-					return nil, ErrPublication
+					return nil, "", ErrPublication
 				}
 			}
 		}
@@ -503,17 +505,23 @@ func renderRoutes(stores []edgereplica.Store, mesh []netip.Prefix) ([]byte, erro
 		}
 	}
 	slices.SortFunc(entries, func(a, b entry) int { return a.Port - b.Port })
+	version := 1
+	if filter != nil {
+		version = 2
+	}
 	raw, e := json.Marshal(struct {
-		Version   int     `json:"version"`
-		Listeners []entry `json:"listeners"`
-	}{1, entries})
+		Version   int           `json:"version"`
+		Listeners []entry       `json:"listeners"`
+		Filter    *egressFilter `json:"filter,omitempty"`
+	}{version, entries, filter})
 	if e != nil {
-		return nil, ErrPublication
+		return nil, "", ErrPublication
 	}
-	if _, e = gate.ValidateEgress(raw, mesh); e != nil {
-		return nil, ErrPublication
+	routes, e := gate.ValidateEgress(raw, mesh, decodeGateClient)
+	if e != nil {
+		return nil, "", ErrPublication
 	}
-	return raw, nil
+	return raw, gate.RouteDigest(routes), nil
 }
 func readStage(d *privatefile.Dir, kind string) ([]byte, error) {
 	n, ok := stageName(kind)

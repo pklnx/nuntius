@@ -20,7 +20,8 @@ any header is read. Agent connections must begin with the existing bounded
 PROXY v2 header containing exactly one verified-leaf TLV. Malformed or missing
 PROXY closes the socket before HTTP. Bootstrap accepts plain HTTP and never
 requires a client leaf or a fresh held list. Gate 7400 provides agent mTLS and
-PROXY; 7401 provides the separate bootstrap TLS route.
+PROXY; 7401 provides the separate bootstrap TLS route. What both listeners share with the
+one for [refused mail](architecture.md#the-way-in-for-refused-mail) is in `internal/gatehttp`.
 
 Each agent request verifies the immutable connection leaf against the current
 agent anchor and signed list, including expiry, purpose and revocation. The
@@ -72,7 +73,7 @@ or `certificate_kept` (only with `none`, `not_assigned` or `dropped`). `challeng
 The manifest's exact fields are `version`, `deployment_id`, `server_id`,
 `generation`, `release`, `compatible_releases` and `bundles`; each descriptor is
 `{kind,bytes,sha256}`. Every joined server may read `agent`; only an edge may read
-`edge` and `edge-dovecot`, only a store may read `store`, and only a server with the
+`edge`, `edge-dovecot` and `edge-gate`, only a store may read `store`, and only a server with the
 role filter may read `filter`, which has the private DKIM keys
 ([contents](desired-state-publication.md#bundle-of-the-role-filter)). Existing shared
 publication renderers and validators produce the role objects without a second
@@ -85,7 +86,8 @@ chain and matching local key before installation; agent-side durable installatio
 is part 4. Tokens occur only in the bounded body, never the URL or logs.
 
 Certificate purpose/role pairs are `agent`/`agent`,
-`edge-dovecot`/`edge-dovecot`, and `gate`/`store`. The existing PKI policy derives
+`edge-dovecot`/`edge-dovecot`, `gate`/`store`, `gate`/`filter` and `edge`/`edge-gate`
+(the edge gate's certificate for the filter gate, pklnx/nuntius#160). The existing PKI policy derives
 subject, SAN, anchor and server identity. A current same-SPKI/purpose leaf is
 reused before day ten, without audit or source invalidation; from day ten a new
 leaf is issued and publication becomes dirty. The response is exactly
@@ -251,7 +253,8 @@ line says `failed`; the next report then finds it active.
 
 A server gets at most four new certificates (`pki.MaxNewCertificates`) for each
 purpose within ten days (`pki.RenewAfter`), so it never has more than 16 valid ones for
-a purpose. All of them go onto a revocation list when the server is removed or joins
+a purpose. The store gate and the filter gate share the purpose `gate`, and each counts
+for itself (by the role in the DNS name): neither can use up the other's four. All of them go onto a revocation list when the server is removed or joins
 again, and that list must stay small enough to publish
 ([publication](desired-state-publication.md#durable-source-and-locking)). An honest server needs one in ten
 days. A repeated request with the same key gets the same certificate and does not count.

@@ -28,11 +28,13 @@ const kekPrefix = "nuntius-kek-v1 "
 // kekFileMax bounds what the loader reads of a KEK file.
 const kekFileMax = 128
 
-// HKDF labels of the KEK's uses (CD2, CD3). Every use gets its own;
-// nuntius/v1/quarantine is reserved for §12's derived quarantine key.
+// HKDF labels of the KEK's uses (CD2, CD3). Every use gets its own. The key
+// of nuntius/v1/quarantine is never stored, so a change of the KEK must encrypt
+// the kept refused mails again, or delete them (pklnx/nuntius#164).
 const (
-	labelKEKID   = "nuntius/v1/kek-id"
-	labelSecrets = "nuntius/v1/secrets" //nolint:gosec // G101: an HKDF label, not a credential
+	labelKEKID      = "nuntius/v1/kek-id"
+	labelSecrets    = "nuntius/v1/secrets" //nolint:gosec // G101: an HKDF label, not a credential
+	labelQuarantine = "nuntius/v1/quarantine"
 )
 
 // KEKID identifies a KEK without revealing it: 16 bytes of HKDF-SHA256 of

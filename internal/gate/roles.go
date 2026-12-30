@@ -72,9 +72,11 @@ type Spec struct {
 const (
 	PortAgentAPI = 7400
 	PortJoin     = 7401
-	PortIMAP     = 7143
-	PortPOP3     = 7110
-	PortLMTP     = 7024
+	// PortQuarantine takes the copies of refused mail from the filters.
+	PortQuarantine = 7402
+	PortIMAP       = 7143
+	PortPOP3       = 7110
+	PortLMTP       = 7024
 	// PortFilter is the filter gate's, and the edge gate's towards it.
 	PortFilter = 7332
 
@@ -97,6 +99,8 @@ var specs = map[Role][]Spec{
 		{Name: "agent-api", Port: PortAgentAPI, on: onMesh | onPrivate, Mode: Ingress,
 			Anchor: pki.AnchorAgent, Purposes: []pki.Purpose{pki.PurposeAgent}, TargetPort: 8081, Proxy: true},
 		{Name: "join", Port: PortJoin, on: onMesh | onPrivate, Mode: Ingress, TargetPort: 8082},
+		{Name: "quarantine", Port: PortQuarantine, on: onMesh, Mode: Ingress,
+			Anchor: pki.AnchorService, Purposes: []pki.Purpose{pki.PurposeFilter}, TargetPort: 8083, Proxy: true},
 	},
 	RoleStore: {
 		{Name: "imap", Port: PortIMAP, on: onMesh, Mode: Ingress,

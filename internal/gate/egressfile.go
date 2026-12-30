@@ -193,11 +193,22 @@ func jsonClass(err error) string {
 	return "not valid JSON"
 }
 
-// ValidateEgress is the producer/consumer route policy, including encoded size.
-func ValidateEgress(raw []byte, mesh []netip.Prefix) ([]Route, error) {
+// ValidateEgress is the producer/consumer policy of egress.json, including encoded
+// size. It is stricter than the gate: a fault in the filter part, which decode reads,
+// refuses the file.
+func ValidateEgress(raw []byte, mesh []netip.Prefix, decode func([]byte) (*Bundle, error)) ([]Route, error) {
 	if len(raw) > MaxEgressFile {
 		return nil, errors.New("egress.json: exceeds byte limit")
 	}
-	routes, _, err := parseEgress(raw, mesh)
-	return routes, err
+	routes, filter, err := parseEgress(raw, mesh)
+	if err != nil || filter == nil {
+		return routes, err
+	}
+	if decode == nil {
+		return nil, errors.New("egress.json: a filter part is not expected")
+	}
+	if _, _, err := parseFilter(filter, mesh, decode); err != nil {
+		return nil, fmt.Errorf("egress.json: the filter part: %w", err)
+	}
+	return routes, nil
 }

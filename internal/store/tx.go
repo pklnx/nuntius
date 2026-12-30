@@ -30,6 +30,16 @@ type audit struct {
 // days, then commits. A write that fails, also at the commit (T6), leaves
 // no audit row. Errors are mapped by mapError.
 func (s *Store) write(ctx context.Context, action string, fn func(ctx context.Context, q *db.Queries) (audit, error)) error {
+	return s.audited(ctx, action, true, fn)
+}
+
+// direct is write for data that no server gets, such as refused mails: it
+// takes no LockClassDesiredState and makes no new generation.
+func (s *Store) direct(ctx context.Context, action string, fn func(ctx context.Context, q *db.Queries) (audit, error)) error {
+	return s.audited(ctx, action, false, fn)
+}
+
+func (s *Store) audited(ctx context.Context, action string, source bool, fn func(ctx context.Context, q *db.Queries) (audit, error)) error {
 	tx, err := s.pool.BeginTx(ctx, readCommitted)
 	if err != nil {
 		return err
@@ -39,8 +49,10 @@ func (s *Store) write(ctx context.Context, action string, fn func(ctx context.Co
 	if err := q.SetLockTimeout(ctx, pgDuration(s.lockTimeout)); err != nil {
 		return mapError(err)
 	}
-	if err := lockDesiredState(ctx, q); err != nil {
-		return mapError(err)
+	if source {
+		if err := lockDesiredState(ctx, q); err != nil {
+			return mapError(err)
+		}
 	}
 	a, err := fn(ctx, q)
 	if errors.Is(err, errNoChange) {
@@ -62,8 +74,10 @@ func (s *Store) write(ctx context.Context, action string, fn func(ctx context.Co
 	if err := q.PurgeAudit(ctx); err != nil {
 		return mapError(err)
 	}
-	if err := dirtyDesiredState(ctx, q); err != nil {
-		return err
+	if source {
+		if err := dirtyDesiredState(ctx, q); err != nil {
+			return err
+		}
 	}
 	if h, ok := ctx.Value(beforeCommitKey{}).(func()); ok {
 		h()
