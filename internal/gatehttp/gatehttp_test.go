@@ -1,8 +1,12 @@
 package gatehttp
 
 import (
+	"context"
+	"io"
 	"net"
+	"net/http"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -99,4 +103,27 @@ func TestConnectionCapacityReservedBeforeAccept(t *testing.T) {
 	case <-time.After(testwait.Limit(t)):
 		t.Fatal("accept loop did not complete")
 	}
+}
+
+// Every request comes to the handler with its checks, also OPTIONS *, which net/http
+// would answer itself.
+func TestOptionsComesToTheHandler(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	must(t, err)
+	limit := testwait.Limit(t)
+	s := &Server{Handler: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }, Places: make(chan struct{}, 1), ReadTime: limit, Time: limit}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx, ln, []netip.Addr{netip.MustParseAddr("127.0.0.1")}) }()
+	c, err := net.DialTimeout("tcp", ln.Addr().String(), limit)
+	must(t, err)
+	defer func() { _ = c.Close() }()
+	must(t, c.SetDeadline(time.Now().Add(limit)))
+	_, err = io.WriteString(c, "OPTIONS * HTTP/1.1\r\nHost: control.nuntius.internal\r\n\r\n")
+	must(t, err)
+	if b, err := io.ReadAll(c); err != nil || !strings.HasPrefix(string(b), "HTTP/1.1 418 ") {
+		t.Errorf("%q (%v)", b, err)
+	}
+	cancel()
+	must(t, <-done)
 }

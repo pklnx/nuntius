@@ -211,8 +211,10 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, allowed []netip.Add
 	l := &listener{Listener: ln, allowed: slices.Clone(allowed), proxy: s.Proxy, maxBody: s.MaxBody, buffer: s.ReadBuffer, slots: s.Places, done: make(chan struct{})}
 	var sessions sync.WaitGroup
 	srv := &http.Server{
-		Handler:           http.HandlerFunc(s.handle),
-		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: s.ReadTime, IdleTimeout: 15 * time.Second, WriteTimeout: s.Time, MaxHeaderBytes: headerLimit,
+		Handler: http.HandlerFunc(s.handle),
+		// Else net/http answers OPTIONS * itself, before any check.
+		DisableGeneralOptionsHandler: true,
+		ReadHeaderTimeout:            2 * time.Second, ReadTimeout: s.ReadTime, IdleTimeout: 15 * time.Second, WriteTimeout: s.Time, MaxHeaderBytes: headerLimit,
 		ErrorLog: log.New(io.Discard, "", 0), // raw HTTP parser errors must not quote input
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			return context.WithValue(ctx, connectionKey{}, c.(*connection))
