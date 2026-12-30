@@ -7,6 +7,7 @@
   sender.py repeats <header>... says of each what a mail with two such lines and a login gets
   sender.py arrives             the same two through Postfix, as they arrive
   sender.py no-data             filter.json is not there
+  sender.py waits-for-key       our own resolver has the SPF record, but no way to the DKIM key
   sender.py waits-for-us        our own resolver is silent
 
 With names, only these. Each table says what it wants. dkim-probe judges the signatures."""
@@ -208,6 +209,11 @@ def signed_mail(domain="on", **more):
     return with_headers(whole, added)
 
 
+def other_key(signed):
+    """The signature says that its key is one that gets an error in the DNS."""
+    return signed.replace(b"d=on.example.test", b"d=fail.example.test").replace(b"s=one", b"s=broken")
+
+
 def outside_cases():
     good, plain = signed_mail(), mail()
     moved = lambda to: good.replace(b"d=on.example.test", b"d=" + to)
@@ -229,6 +235,7 @@ def outside_cases():
         "DKIM: the key of another domain": ("ann@other-key.example.test", moved(b"other-key.example.test"), "192.0.2.2", no),
         "DKIM: no key in DNS": ("ann@pass.example.test", moved(b"pass.example.test"), "192.0.2.2", no),
         "DKIM: a silent name server": ("ann@silent.example.test", moved(b"silent.example.test"), "192.0.2.2", no),
+        "DKIM: the key does not come, SPF does": ("ann@fail.example.test", other_key(good), CLIENT, no),
         "DKIM: another domain's name server is silent": ("ann@pass.example.test", moved(b"silent.example.test"), CLIENT, yes),
         "our own domain without a login, from the gateway": (A, plain, NET + ".1", no),
         "our own domain without a login, from 127.0.0.1": (A, plain, "127.0.0.1", no),
@@ -321,6 +328,8 @@ def main():
         expect("without filter.json, with a login", LATER, login=f"0a1b2c3d/{A}", sender=A)
         expect("without filter.json, with a login, an empty sender and an alias domain", LATER, login=f"0a1b2c3d/{A}", sender="", whole=mail("From: ann@on-alias.example.test"))
         expect("without filter.json, no login", "confirmed", sender="a@pass.example.test")
+    elif mode == "waits-for-key":
+        expect("our resolver gets no DKIM key", LATER, sender="ann@fail.example.test", client=CLIENT, whole=other_key(signed_mail()))
     elif mode == "waits-for-us":
         # Names that nobody asked for yet, so that no answer is known.
         expect("our resolver is silent, SPF", LATER, sender="a@later.example.test")

@@ -432,6 +432,13 @@ part_sender() {
 	start test-login
 	healthy test-login
 	who arrives
+	echo "---- our own resolver still knows the SPF record, but does not get the DKIM key"
+	touch "$tmp/keys/no-arpa"
+	who waits-for-key
+	changed_sender "s/^    elseif r.result == 'tempfail' and .*\$/    elseif false then/" "without the question after an error with the DKIM key" "not confirmed" waits-for-key
+	rm "$tmp/keys/no-arpa"
+	sender
+	rspamd
 	echo "---- our own resolver is silent, then gone"
 	docker pause "$(id test-dns)" >/dev/null
 	who waits-for-us

@@ -1,6 +1,7 @@
 """The name server of scripts/filter-test.sh. It knows the names of the senders in sender.py
 and no other, and writes down every question. The DKIM records are in /keys/records.json: name
-to text. A name with the label "broken" gets an error, one with "silent" no answer."""
+to text. A name with the label "broken" gets an error, one with "silent" no answer. With the
+file /keys/no-arpa the question for "arpa" gets an error, as from a resolver without a way out."""
 import json
 import pathlib
 import socket
@@ -42,7 +43,7 @@ def answer(question):
     if "silent" in labels:
         return None
     code, data = 3, None
-    if "broken" in labels:
+    if "broken" in labels or name == "arpa" and pathlib.Path("/keys/no-arpa").exists():
         code = 2
     elif name == "arpa" and kind == NS:
         code, data = 0, b"\1a\7example\4test\0"
