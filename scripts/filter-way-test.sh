@@ -1,34 +1,32 @@
 #!/bin/bash
-# Test 30 (pklnx/nuntius#160): the way of a mail from the edge to the filter, with
-# nothing but the operator's commands. Runs after scripts/agent-enrol-test.sh,
-# against its running project $1, in the same directory and environment
-# (NUNTIUS_OLEFY_IMAGE has the Python of the milter client).
+# Test 30 (pklnx/nuntius#160): no mail reaches a mailbox past the filter, on the whole
+# template with nothing but the operator's commands. Runs after
+# scripts/agent-enrol-test.sh, which has joined the server with the role filter, against
+# its running project $1, in the same directory and environment (NUNTIUS_OLEFY_IMAGE has
+# the Python of the client). Every mail comes from outside to a published port.
 #
-#  1. The server has joined without the role filter: with the profile alone the filter
-#     gate has no certificate and lets nothing in.
-#  2. `server roles --add filter` and `server configure --filter-gate-ipv4`: control
-#     issues both certificates, the agent writes them, the filter gate gets its proof
-#     and opens, and the edge gate opens 7332 on edge-private.
-#  3. A milter client on edge-private gets the filter's answer: 250 for a good mail,
-#     554 for the test virus. Control knows the filter as healthy.
-#  4. The DKIM key of a domain is in filter-data, for rspamd's group alone, and in no
+#  1. On 25, 465 and 587 a good mail arrives, and the test virus gets 554. Control knows
+#     the filter as healthy.
+#  2. The DKIM key of a domain is in filter-data, for rspamd's group alone, and in no
 #     other volume of the agent and no log.
-#  5. rspamd stops: the way closes, the filter is not healthy, and the edge and the
-#     store are.
-#  6. `server roles --remove filter`: the edge gate closes 7332, the filter gate's
-#     certificate is on the list, and the store gate's is not. Control forgets what
-#     the server reported for the role.
-#  7. The role comes back: the filter gate gets a new certificate and a mail goes
-#     through again. Then the role goes for good: scripts/store-only-test.sh runs next.
+#  3. Each of the five parts of the way is stopped: rspamd, clamd, olefy (then only Office
+#     files wait), the filter gate and the edge gate. No port takes a mail, none refuses
+#     one for good, and the rest of the server is healthy. After the start the mail that
+#     waited at its sender arrives, once.
+#  4. A start in the wrong order, Postfix first and ClamAV last: the mail waits until the
+#     last part is there.
+#  5. `server roles --remove filter`: mail waits, `server list` says so, and the filter
+#     gate's certificate is on the list, the store gate's is not. Control forgets what the
+#     server reported for the role.
+#  6. The role comes back. Without `server configure --filter-gate-ipv4` mail still waits
+#     and `server list` still says so; with it the mail arrives. The role stays:
+#     scripts/store-only-test.sh runs next.
 #
-# Postfix does not use the way yet. Only synthetic data under example.test; no mail
-# leaves the machine.
+# Only synthetic data under example.test; no mail leaves the machine.
 set -euo pipefail
 
 : "${1:?the Compose project of the enrolled server}"
 export COMPOSE_PROJECT_NAME=$1 NUNTIUS_SERVER_NAME=mail-one
-export COMPOSE_PROFILES=${COMPOSE_PROFILES:-control,edge,store}
-[[ ,$COMPOSE_PROFILES, == *,filter,* ]] || COMPOSE_PROFILES+=,filter
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/testdata/store-only/lib.sh"
 failed=0
@@ -49,8 +47,9 @@ config=$(docker compose --profile '*' config --format json)
 addr() { jq -r --arg s "$1" --arg n "$2" '.services[$s].networks[$n].ipv4_address' <<<"$config"; }
 helper_image=$(jq -r '.services["groupware-memcached"].image' <<<"$config")
 python_image=$(jq -r '.services["filter-olefy"].image' <<<"$config")
-edge=$(addr edge-gate edge-private)
-# Most waits. Longer: the signatures of clamd, and a report that the filter is not healthy.
+to=filtered@example.test
+password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+# Most waits. Longer: a report that the filter is not healthy.
 limit=150
 
 until_ok() { # <seconds> <what> <command...>
@@ -62,56 +61,77 @@ until_ok() { # <seconds> <what> <command...>
 	done
 	pass "$what (after $((SECONDS - from)) s)"
 }
-# milter <text|eicar>: the answer to that mail at the edge gate, or "down".
-milter() {
-	timeout 60 docker run --rm --pull never --network "${COMPOSE_PROJECT_NAME}_edge-private" --cap-drop ALL \
-		--security-opt no-new-privileges:true --user 65534:65534 --read-only --entrypoint python3 -e PYTHONDONTWRITEBYTECODE=1 \
-		-v "$here/testdata/filter:/test:ro" "$python_image" -c '
-import sys
-sys.path.insert(0, "/test")
-import mails, milter
-body = b"hello\r\n" if sys.argv[2] == "text" else b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR" + b"-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*\r\n"
-try:
-    print(milter.ask(sys.argv[1], mails.text(body), port=7332, timeout=50)[0])
-except (OSError, EOFError):
-    print("down")' "$edge" "$1" 2>&1 || true
+# client <arguments of send.py>: from the host's network to the published ports. The
+# password goes in over stdin.
+client() {
+	docker run --rm -i --pull never --network host --cap-drop ALL --security-opt no-new-privileges:true --user 65534:65534 \
+		--read-only --entrypoint python3 -e PYTHONDONTWRITEBYTECODE=1 -v "$here/testdata/filter:/test:ro" "$python_image" /test/send.py "$@" 2>&1
 }
-answers() { [[ $(milter "$1") == "$2"* ]]; }
+once() { client once "${EDGE_IPV4:?}" "$@" <<<"$to $password" || true; } # <port> <mail> <id>
+takes() { [[ $(once "$@") == "250 2.0.0 "* ]]; }
+# count <id>: how often the mailbox has that mail.
+count() {
+	docker compose exec -T -u 61143:61143 store-dovecot doveadm search -u "$to" mailbox '*' header message-id "<$1@probe.example.test>" 2>/dev/null | wc -l
+}
+arrived() { [ "$(count "$1")" -ge 1 ]; }
+queue_empty() { local q; q=$(docker compose exec -T edge-postfix postqueue -j) && [ -z "$q" ]; }
+arrives_once() { # <what> <id>
+	until_ok 60 "$1 arrives" arrived "$2" && until_ok 60 "nothing more is on its way" queue_empty || { fail "$1 does not arrive"; return; }
+	[ "$(count "$2")" -eq 1 ] && pass "$1 is there once" || fail "$1 is there $(count "$2") times"
+}
+# puts_off <when> <mail>: no port takes that mail, and none refuses it for good.
+puts_off() {
+	local port got
+	for port in 25 465 587; do
+		got=$(once "$port" "$2" "refused-$port")
+		# On the ports of mail programs the login, or TLS before it, can fail already.
+		if [[ $got == "451 4.7.1 "* || $port != 25 && $got == "454 4."* ]]; then
+			pass "$1, port $port: $got"
+		else
+			fail "$1, port $port answers [$got], want 451"
+		fi
+	done
+}
+# A sender with a queue keeps trying in the background: waiting <mail> <id>. taken waits
+# until Postfix has its mail.
+sender= tmp=$(mktemp -d)
+trap '[ -z "$sender" ] || kill "$sender" 2>/dev/null; rm -rf "$tmp"' EXIT
+waiting() {
+	client queue "$EDGE_IPV4" "$1" "$to" "$2" </dev/null >"$tmp/sender" &
+	sender=$!
+	until_ok 30 "$2 waits at its sender" grep -q ": 451 " "$tmp/sender" || die "$2 does not wait: $(<"$tmp/sender")"
+}
+taken() { # <what> <id>
+	until_ok "$limit" "$1 is taken" grep -q "^$2 " "$tmp/sender" || die "$1 is not taken: $(tail -n 3 "$tmp/sender")"
+	wait "$sender" || fail "the sender of $2 failed"
+	sender=
+	arrives_once "$1" "$2"
+}
+up() { docker compose up -d --no-build --pull never --no-deps "$@" || die "$* does not start"; }
 filter_is() { # <t|f>: healthy, in the generation that control wants
 	[ "$(control_sql "SELECT healthy AND a.generation = h.generation FROM desired_state_head h, agent_status a WHERE a.role = 'filter'")" = "$1" ]
-}
-# The log goes into a variable first: grep -q can end a pipe early (pipefail).
-says() { # <service> <pattern>
-	local log
-	log=$(docker compose logs --no-log-prefix "$1" 2>&1) && grep -q -- "$2" <<<"$log"
 }
 revoked() { # <role of the gate>: how many of its certificates are revoked
 	control_sql "SELECT count(*) FROM certificates WHERE purpose = 'gate' AND dns_name LIKE 'mail-one.$1.%' AND revoked_at IS NOT NULL"
 }
 warns() { [[ $(./nuntius server list 2>&1 >/dev/null) == *"so mail waits"* ]]; }
-rest_healthy() {
-	docker compose up -d --wait --wait-timeout 60 --no-build --pull never --no-deps edge-gate store-gate edge-postfix edge-dovecot store-dovecot agent &&
-		pass "the edge, the store and the agent are healthy" || fail "the edge, the store or the agent is not healthy"
+healthy() { # <service...>
+	docker compose up -d --wait --wait-timeout 90 --no-build --pull never --no-deps "$@" && pass "healthy: $*" || fail "one of these is not healthy: $*"
 }
 
-echo "---- 30: the profile alone"
-docker compose up -d --no-build --pull never || die "the profile filter does not start"
-until_ok "$limit" "the agent names both sides" says agent 'has the role filter, but control sends no bundle' || die "no message about the role"
-got=$(milter text)
-[ "$got" = down ] && pass "without the role on control there is no way" || fail "without the role a mail gets [$got]"
-
-echo "---- 30: the role on control"
+echo "---- 30: mail through the filter"
 ./nuntius dkim add example.test --selector one >/dev/null || die "dkim add"
 ./nuntius dkim activate example.test --selector one >/dev/null || die "dkim activate"
-./nuntius server roles mail-one --add filter || die "server roles --add"
-warns && pass "server list warns while the filter has no address" || fail "server list: $(./nuntius server list 2>&1)"
-./nuntius server configure mail-one --filter-gate-ipv4 "$(addr filter-gate mesh)" || die "server configure"
-until_ok 400 "the filter gate has its proof and listens" says filter-gate 'msg=listening listener=milter' || die "the filter gate does not listen"
-until_ok "$limit" "a mail from the edge gets the filter's answer" answers text 250 || die "a mail gets [$(milter text)]"
-got=$(milter eicar)
-[[ $got == 554* ]] && pass "the test virus gets $got" || fail "the test virus gets [$got], want 554"
+./nuntius mailbox add "$to" --quota 1GiB --password-stdin <<<"$password" || die "mailbox add"
+for port in 25 465 587; do
+	until_ok "$limit" "port $port takes a mail" takes "$port" text "good-$port" || die "port $port: $(once "$port" text again)"
+	arrives_once "the mail from port $port" "good-$port"
+	got=$(once "$port" eicar "virus-$port")
+	[ "$got" = "554 5.7.1 this mail contains a virus" ] && pass "the test virus on port $port: $got" || fail "the test virus on port $port gets [$got]"
+	arrived "virus-$port" && fail "the test virus is in the mailbox" || true
+done
 until_ok "$limit" "control knows the filter as healthy" filter_is t || fail "agent_status: $(control_sql "SELECT * FROM agent_status WHERE role = 'filter'")"
-warns && fail "server list still warns" || pass "server list does not warn any more"
+warns && fail "server list says that mail waits" || pass "server list says nothing about the filter"
 
 echo "---- 30: the keys"
 docker compose stop agent # so that no file changes while it is read
@@ -136,13 +156,36 @@ logs=$(docker compose logs --no-log-prefix 2>&1)
 grep -qF -e "$key" <<<"$logs" && fail "the key is in a log" || pass "no log has it"
 docker compose start agent
 
-echo "---- 30: rspamd stops"
-docker compose stop -t 2 filter-rspamd
-until_ok "$limit" "the way closes" answers text down || fail "without rspamd a mail gets [$(milter text)]"
-until_ok 240 "control knows the filter as not healthy" filter_is f || fail "the filter is healthy without rspamd"
-rest_healthy
-docker compose start filter-rspamd
-until_ok "$limit" "with rspamd the way opens again" answers text 250 || fail "a mail gets [$(milter text)]"
+rest=(edge-postfix edge-dovecot store-gate store-dovecot agent)
+for part in "filter-rspamd text" "filter-clamd text" "filter-olefy docx" "filter-gate text" "edge-gate text"; do
+	read -r part mail <<<"$part"
+	echo "---- 30: without $part"
+	docker compose stop -t 2 "$part"
+	puts_off "without $part" "$mail"
+	waiting "$mail" "away-$part"
+	case $part in
+	filter-olefy) takes 25 text no-office && arrives_once "a mail without an Office file" no-office || fail "without olefy a plain mail gets [$(once 25 text again)]" ;;
+	filter-rspamd) until_ok 240 "control knows the filter as not healthy" filter_is f || fail "the filter is healthy without rspamd" ;;
+	esac
+	if [ "$part" = edge-gate ]; then healthy "${rest[@]}"; else healthy edge-gate "${rest[@]}"; fi
+	docker compose start "$part"
+	taken "with $part again the mail that waited" "away-$part"
+done
+
+echo "---- 30: a start in the wrong order"
+parts=(edge-postfix edge-gate filter-gate filter-rspamd filter-olefy filter-clamd)
+docker compose stop -t 2 "${parts[@]}"
+up edge-postfix
+healthy edge-postfix
+puts_off "Postfix alone" text
+waiting docx order
+for part in "${parts[@]:1:4}"; do
+	up "$part"
+	got=$(once 25 text early)
+	[[ $got == "451 4.7.1 "* ]] && pass "also with $part: $got" || fail "with $part, but without ClamAV, a mail gets [$got]"
+done
+up filter-clamd
+taken "with the last part the mail that waited" order
 
 echo "---- 30: the role goes"
 before=$(revoked store) old=$(revoked filter)
@@ -151,18 +194,27 @@ before=$(revoked store) old=$(revoked filter)
 	fail "revoked: $(revoked filter) of the filter gate, $(revoked store) of the store gate, before $before"
 no_report() { [ "$(control_sql "SELECT count(*) FROM agent_status WHERE role = 'filter'")" = 0 ]; }
 no_report && pass "control has no report of the role any more" || fail "control still has a report of the role"
-until_ok "$limit" "the way closes" answers text down || fail "without the role a mail gets [$(milter text)]"
-rest_healthy
+no_filter() { [[ $(docker compose logs --no-log-prefix edge-gate 2>&1 | grep 'applied generation' | tail -n 1) == *'filter="no filter"'* ]]; }
+until_ok "$limit" "the edge gate has no filter" no_filter || fail "the edge gate still has a filter"
+warns && pass "server list says that mail waits" || fail "server list: $(./nuntius server list 2>&1)"
+puts_off "without the role" text
+waiting text role
+healthy edge-gate "${rest[@]}"
 
-echo "---- 30: the role comes back, and goes for good"
+echo "---- 30: the role comes back"
 ./nuntius server roles mail-one --add filter || die "server roles --add"
+in_force() {
+	[ "$(control_sql "SELECT h.published_revision = h.data_revision AND (SELECT bool_and(a.successful_generation = h.generation) FROM agent_status a)
+		FROM desired_state_head h")" = t ]
+}
+until_ok "$limit" "the server runs the publication with the role" in_force || fail "$(control_sql "SELECT * FROM agent_status")"
+warns && pass "without the address of its filter gate server list still says that mail waits" || fail "server list: $(./nuntius server list 2>&1)"
+puts_off "without the address of the filter gate" text
 ./nuntius server configure mail-one --filter-gate-ipv4 "$(addr filter-gate mesh)" || die "server configure"
-until_ok "$limit" "with a new certificate a mail gets the filter's answer again" answers text 250 || die "with the role again a mail gets [$(milter text)]"
+taken "with the address the mail that waited" role
 until_ok 240 "control knows the filter as healthy" filter_is t || fail "agent_status: $(control_sql "SELECT * FROM agent_status WHERE role = 'filter'")"
-./nuntius server roles mail-one --remove filter || die "server roles --remove"
-until_ok "$limit" "the way closes" answers text down || fail "without the role a mail gets [$(milter text)]"
-no_report && pass "control has no report of the role any more" || fail "control still has a report of the role"
-rest_healthy
+warns && fail "server list still says that mail waits" || pass "server list says nothing about the filter any more"
+healthy edge-gate filter-gate filter-rspamd filter-clamd filter-olefy "${rest[@]}"
 
 [ "$failed" = 0 ] && echo "30 passed"
 exit "$failed"

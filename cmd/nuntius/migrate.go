@@ -39,7 +39,7 @@ func newMigrateCmd(o options) *cobra.Command {
 			for _, m := range applied {
 				fmt.Fprintln(out, "applied", m)
 			}
-			return nil
+			return warnWithoutFilter(cmd.Context(), cmd.ErrOrStderr(), st)
 		},
 	}
 	cmd.AddCommand(newMigrateStatusCmd(o))

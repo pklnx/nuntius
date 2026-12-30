@@ -102,7 +102,7 @@ Prototype files are cited by their path in this repository's `prototypes/`.
 | Role | Containers | Purpose |
 |---|---|---|
 | **control** | `nuntius` (`nuntius serve`: API, admin UI, the internal anchors (section 5a), the key-encryption key and the sealed secrets (section 5), ACME client, desired-state API for agents), `postgres`, `valkey` | The only authoritative state. |
-| **edge** | `postfix` (MX 25, submission 587/465), `dovecot` (proxy only: IMAP, POP3, ManageSieve, LMTP proxy), `nuntius-edge` (`nuntius edge`: Postfix socketmap, Dovecot auth backend, bans, HTTPS front for autoconfig/autodiscover, MTA-STS, reverse proxy to admin UI and webmail), `edge-acme` (`nuntius acme-responder`: the ACME TLS-ALPN-01 challenge on 443, open only while there is one; pklnx/nuntius#99), `rspamd-proxy` (milter) | Internet-facing; stateless apart from the Postfix queue. |
+| **edge** | `postfix` (MX 25, submission 587/465), `dovecot` (proxy only: IMAP, POP3, ManageSieve, LMTP proxy), `nuntius-edge` (`nuntius edge`: Postfix socketmap, Dovecot auth backend, bans, HTTPS front for autoconfig/autodiscover, MTA-STS, reverse proxy to admin UI and webmail), `edge-acme` (`nuntius acme-responder`: the ACME TLS-ALPN-01 challenge on 443, open only while there is one; pklnx/nuntius#99) | Internet-facing; stateless apart from the Postfix queue. |
 | **store** | `dovecot` (mail storage, LMTP, Sieve/Pigeonhole, mail_crypt and mail_compress) | Holds the mailboxes placed on it. |
 | **filter** | `rspamd` (normal workers), `clamd` (with freshclam), `olefy` | Scanning, DKIM signing, Bayes, greylisting, rate limits. |
 | **groupware** | `sogo`, `memcached`, `groupware-web` (static files, in front of `sogod`) | Webmail, CalDAV/CardDAV, vacation and filters through ManageSieve. Reached only through the edge's HTTPS front, which authenticates (section 4a). |
@@ -136,7 +136,6 @@ flowchart LR
     edovecot["dovecot proxy"]
     kedge["nuntius-edge"]
     eacme["edge-acme"]
-    rproxy["rspamd-proxy"]
     egate["gate"]
   end
   subgraph store["store role (one or more)"]
@@ -168,11 +167,10 @@ flowchart LR
   internet -->|"443 (acme-tls/1)"| eacme
   postfix -->|"socketmap"| kedge
   edovecot -->|"Lua passdb"| kedge
-  postfix -->|"milter"| rproxy
+  postfix -->|"milter"| egate
   postfix -->|"LMTP"| edovecot
   edovecot -->|"IMAP, POP3, Sieve, LMTP (edge-dovecot key)"| egate
   egate --> sgate --> sdovecot
-  rproxy --> egate
   egate --> fgate --> rspamd
   rspamd --> clamd
   rspamd --> olefy
@@ -451,7 +449,7 @@ sequenceDiagram
   P->>K: socketmap: recipient, aliases, catch-all
   K-->>P: known, or 550 5.1.1 if unknown or disabled (at RCPT, R-RCPT-5XX-ONLY)
   S->>P: DATA
-  P->>F: milter through rspamd-proxy
+  P->>F: milter
   F-->>P: verdict (Valkey down: defer, section 6)
   P->>D: LMTP
   D->>K: Lua passdb lookup (protocol lmtp)
@@ -548,8 +546,8 @@ authentication over the Lua passdb part 2 (pklnx/nuntius#34); the Compose role
 (pklnx/nuntius#35), real agent publication (pklnx/nuntius#2) and the production
 Postfix, below (pklnx/nuntius#5).
 
-**Receiving mail** (pklnx/nuntius#5, part 2). Port 25 → Postfix → LMTP → edge
-Dovecot → the store. The configuration is `edge-postfix-main` in
+**Receiving mail** (pklnx/nuntius#5, part 2). Port 25 → Postfix, which asks the filter
+→ LMTP → edge Dovecot → the store. The configuration is `edge-postfix-main` in
 `docker-compose.yml` and `deploy/edge/postfix/master.cf`, with the reasons next to
 the settings.
 
@@ -581,6 +579,21 @@ the settings.
   - An empty `address_verify_sender` ends the special case for `double-bounce`. Postfix's
     own notices still use that address as their sender, and one that cannot be delivered
     is still dropped.
+- **No mail past the filter** (pklnx/nuntius#160), on 25, 465 and 587. `smtpd_milters` asks
+  the edge gate, [which finds a filter](#the-way-to-the-filter), before Postfix answers for a
+  mail. No setting turns it off.
+  - **Without an answer nothing is taken** (`milter_default_action = tempfail`), and nothing is
+    refused for good. Postfix asks at the start of a session, so everything in it fails for
+    now: `MAIL` gets `451`, and `STARTTLS` and `AUTH` get `454`. That is not the answer to a
+    wrong password, so `nuntius-edge` counts no guess.
+  - **The greeting waits for the filter too:** up to 30 s while no filter gate answers and in
+    the first minute after the edge gate went, later about 3 s while that is gone. The health
+    check and the agent want only the greeting, so for their two addresses
+    `smtpd_milter_maps` leaves the filter out, and `smtpd_client_restrictions` refuses every
+    recipient from them. A filter that is away therefore does not make the edge look broken.
+  - **Postfix's own notices** are made behind the filter and do not go through it.
+  - `TestFilter` (`tools/edge-postfix-probe`) shows this with the real Postfix, and
+    `scripts/filter-way-test.sh` with every real part.
 - **Postfix's own notices to other servers are dropped** while sending is off
   (`sender_dependent_default_transport_maps`, empty sender to `discard`), with a line in the
   log. Notices to mailboxes here arrive. A user's mail with an empty sender to another server,
@@ -1382,7 +1395,7 @@ refused.
 | control | Postgres | service | `groupware` only | 0.5.0 |
 | control | Valkey | service | `filter` | 0.3.0 |
 | control | quarantine intake | service | `filter` | 0.3.0 |
-| filter | rspamd workers for `rspamd-proxy` | service | `edge` | 0.3.0 |
+| filter | rspamd, for the edge gate | service | `edge` | 0.3.0 |
 | edge | internal submission | service | `store`, `control` | 0.4.0 |
 
 **Gate server certificates** (#96 CD13, CD14, CD29, CD34;
@@ -1451,9 +1464,9 @@ names. Control also binds 7400 and 7401 on control-private.
 | store | mesh | 7143 / 7110 / 7024 | verified edge-dovecot mTLS to store:143 / :110 / :24 |
 | store, edge | own private network | 7400 / 7401 | keyless passthrough to control mesh:7400 / :7401 |
 | edge | edge-private | P / P+1 / P+2 | keyless passthrough to store mesh:7143 / :7110 / :7024 |
-| filter | mesh | 7332 | verified edge mTLS to rspamd:11332, only with [the proof](#the-proof-of-the-filter) (0.3.0) |
+| filter | mesh | 7332 | verified edge mTLS to rspamd:11332, only with [the proof](#the-proof-of-the-filter) |
 | filter | filter-private | 7400 / 7401 | as store and edge |
-| edge | edge-private | 7332 | mTLS to filter mesh:7332 ([the way](#the-way-to-the-filter), 0.3.0) |
+| edge | edge-private | 7332 | mTLS to filter mesh:7332 ([the way](#the-way-to-the-filter)) |
 
 Store and edge Dovecot answer POP3 since pklnx/nuntius#5.
 The edge's routes are `egress.json`, published before `generation`. Its
@@ -1680,8 +1693,7 @@ second counter-proof in every run.
 
 `deploy/filter/rspamd/scan.lua` decides about a mail (pklnx/nuntius#160). rspamd reads
 only our `rspamd.conf`, not the image's, and loads nothing else. So it asks no map
-server, no fuzzy storage and no block list. No mail reaches the filter yet: that comes
-with Postfix's switch.
+server, no fuzzy storage and no block list.
 
 - **A mail passes only if every check that it needs has finished.** ClamAV gets the
   whole mail, and then the parts singly, also after a clean answer. olefy gets the
@@ -1705,8 +1717,8 @@ with Postfix's switch.
   certificate, and no way to the stores, to control's data or to the edge's keys. Like
   everything on filter-private it reaches control's agent and join port through
   `filter-gate` (7400, 7401), and those want a certificate or a join token.
-- **Its log has names from mails**: the message ID, sender, recipients, login name and
-  the name of a virus.
+- **Its log has names from mails**: the message ID, sender, recipients, login name, the
+  sender's IP address and the name of a virus.
 
 `scripts/filter-test.sh` shows all this with the real programs.
 
@@ -1777,8 +1789,8 @@ takes a place without a mail:
 ### Traffic between roles
 
 - **No plaintext mail between servers.** The milter protocol has no TLS, so
-  `rspamd-proxy` runs on the edge and reaches the filter's workers through
-  the filter's gate. Every hop between roles goes through a gate (section
+  Postfix speaks it only to the edge gate, which brings it to
+  the filter's gate over mTLS. Every hop between roles goes through a gate (section
   5a), also on one server; inside a role's private network traffic is
   plaintext.
 - **Internal submission relay rule** (security property 1): store Sieve
@@ -2044,9 +2056,8 @@ cached yet).
 | edge | dovecot proxy | measured idle 9.3 MiB (#26), 9.7–11.0 MiB (#3 F7), plus login processes per connection; 175 MiB with 1024 silent TLS connections on 993 and 995 (pklnx/nuntius#5); the limit with the login limits of section 5 (maintainer, 2026-12-06) | 384 MiB |
 | edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak; pklnx/nuntius#112 frees each array before its worker takes the next login ([Edge service](edge-service.md), "Throughput tuning"). | 384 MiB |
 | edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
-| edge | rspamd-proxy | predicted | 128 MiB |
 | store | dovecot | measured idle 7.4 MiB (#26); 200 IMAP sessions hold 391 MiB after the login and up to 653 MiB under load (pklnx/nuntius#5, "The store limit scales with sessions" below) | 1 GiB for 200 IMAP, 20 POP3 and 20 LMTP sessions |
-| filter | rspamd | measured: about 900 MiB for one mail of 100 MiB, HTML with very many links; not all of it is given back, and a series of such mails reached the limit (pklnx/nuntius#160) | 1024 MiB |
+| filter | rspamd | measured: about 900 MiB for one mail of 100 MiB, HTML with very many links; not all of it is given back, and a series of such mails reached 1024 MiB (pklnx/nuntius#160) | 1536 MiB |
 | filter | clamd + freshclam | measured 956 MiB for clamd with its signatures loaded (#26); upstream: 1.2 GiB for the engine, about 2.4 GiB during the daily concurrent reload; 3 GiB minimum, 4 GiB preferred | 3 GiB (clamd 2944 MiB, freshclam 128 MiB) |
 | filter | olefy | measured: one 20 MB attachment is OOM-killed at 128 MiB and handled at 256 MiB (#44); idle 13.5 MiB (#26) | 256 MiB |
 | groupware | sogo | measured idle 24 MiB without a database (#26) | 512 MiB |
@@ -2157,15 +2168,15 @@ a machine that does not count it to the containers:
   (before 33). Without delay there is no loss.
 
 Per role (sum of the limits above, without gate, agent and `unbound`):
-control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 4864 MiB, groupware
+control 896 MiB, edge 1056 MiB, store 1024 MiB, filter 4864 MiB, groupware
 640 MiB.
 
-- **All roles on one server:** the sum of the limits is **9600 MiB, about
-  9.4 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
+- **All roles on one server:** the sum of the limits is **9472 MiB, about
+  9.3 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
   of it.
 
-  Arithmetic: per role 896 + 1184 + 1024 + 4864 + 640 = 8608, plus gates
-  2 × 32 + 96 + 224 + 128 = 512, the agent 96 and `unbound` 3 × 128 = 384, gives 9600.
+  Arithmetic: per role 896 + 1056 + 1024 + 4864 + 640 = 8480, plus gates
+  2 × 32 + 96 + 224 + 128 = 512, the agent 96 and `unbound` 3 × 128 = 384, gives 9472.
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
@@ -2176,9 +2187,9 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 4864 MiB, groupware
     0.2.0 template totals 8096 MiB. Without the profile `acme` it is 8064 MiB.
   - For 0.3.0 (pklnx/nuntius#160) rspamd got 1024 MiB more, `filter-gate` 96 MiB and
     `edge-gate` 32 MiB more: the template totals **9248 MiB**.
-  - The groupware gate (32 MiB), rspamd-proxy (128 MiB),
-    groupware-web (64 MiB) and freshclam (128 MiB) add 352 MiB in later
-    milestones.
+  - The groupware gate (32 MiB), groupware-web (64 MiB) and freshclam (128 MiB) add
+    224 MiB later. There is no `rspamd-proxy` on the edge (128 MiB in the first plan): the
+    edge gate brings the mails to the filter.
 
   The one-shot `edge-addresses` (16 MiB, #61) runs only for a moment at
   each start, before the services with published ports, and is not counted.
@@ -2192,7 +2203,7 @@ control 896 MiB, edge 1184 MiB, store 1024 MiB, filter 4864 MiB, groupware
   from 8 GiB with the Argon2id limits), **with Docker Engine 28 or later**
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
-  9600 MiB. All limits follow from one target size, 50 active mailboxes on
+  9472 MiB. All limits follow from one target size, 50 active mailboxes on
   such a server (maintainer, 2026-12-24; [Every limit](#every-limit)). The rest is for the host, Docker and the page cache. Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204
@@ -2381,7 +2392,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Edge Dovecot and Postfix: receive buffer | 524288 | `net.ipv4.tcp_rmem` in bytes, `x-client-sockets`, `docker-compose.yml` | For each connection, also over IPv6. The sender waits: about 3.5 MB/s at 50 ms |
 | Edge Dovecot and Postfix: send buffer | 1048576 | `net.ipv4.tcp_wmem`, same place | As above: about 9 MB/s at 50 ms |
 | Mail size | 104857600 | `message_size_limit` in bytes, `edge-postfix-main`, `docker-compose.yml` | 100 MiB, about 73 MB of attachments. A larger mail is refused for good (`552`) |
-| Filter: largest file that ClamAV reads | 110 MiB | `MaxFileSize`, `docker-compose.yml` | The mail is delivered with the mark ([the rule](#the-rule-of-the-filter)). No mail reaches the filter yet |
+| Filter: largest file that ClamAV reads | 110 MiB | `MaxFileSize`, `docker-compose.yml` | The mail is delivered with the mark ([the rule](#the-rule-of-the-filter)). |
 | Filter: all that ClamAV reads of one mail | 440 MiB | `MaxScanSize`, same place | As above |
 | Filter: milliseconds of ClamAV for one mail | 25000 | `MaxScanTime`, same place | As above; the parts are then not asked about singly |
 | Filter: largest Office file for olefy | 10000000 | `max_office_file` in bytes, `deploy/filter/rspamd/rspamd.conf` | The mark. ClamAV has still read it |
@@ -2506,7 +2517,7 @@ out of scope for 1.0. Nothing in this design blocks them.
 | The folder `Junk`: one fixed Sieve script in the Dovecot image files mail with the filter's mark there | edge (removes a sender's mark), filter (sets it), store (sorts) | 0.3.0 |
 | Sieve scripts of users on the store, ManageSieve, internal submission (Sieve redirects, vacation; control's notifications: section 14, Known gaps) | store, edge | 0.4.0 |
 | Vacation and filters through SOGo | groupware via edge ManageSieve → store | 0.5.0 |
-| rspamd with Bayes, DKIM signing per domain, ClamAV, olefy, greylisting, rate limits per domain, DNS blocklists | filter (with rspamd-proxy on the edge, Valkey on control, `unbound` per role) | 0.3.0 |
+| rspamd with Bayes, DKIM signing per domain, ClamAV, olefy, greylisting, rate limits per domain, DNS blocklists | filter (the edge gate brings it the mails, Valkey on control, `unbound` per role) | 0.3.0 |
 | Quarantine | filter → control (`refused_mails`): the filter's rule posts a copy of a refused mail through its gate to the control gate ([the way in](#the-way-in-for-refused-mail)), and control encrypts it under a quarantine key derived from the key-encryption key | 0.3.0 |
 | Notifications about quarantined mail | control, over the internal submission relay | 0.4.0 |
 | A validating resolver | `unbound` per role (edge, filter, control) | 0.2.0 (control, only for the ACME issuer) / 0.3.0 (edge and filter, every name) |

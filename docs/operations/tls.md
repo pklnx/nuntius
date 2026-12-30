@@ -379,7 +379,9 @@ journal recovery required`, the accounts and routes of the restored database are
 older too, and the edge does not take them: see [agent](agent.md). That can last for
 weeks, because it ends only when control has published more often than before the
 restore. The certificate does not have to wait for it, if you follow the steps below
-within a week. A complete restore of control is planned for 0.6.0 and has no guide yet.
+within a week. A complete restore of control is planned for 0.6.0 and has no guide yet. The
+only exception is the way [back to 0.2.0](agent.md#back-to-020), with a backup from right before the
+update.
 
 After an older database was restored, every edge that has seen newer answers refuses
 those of control. It keeps its certificate, but takes no new one and no challenge, so

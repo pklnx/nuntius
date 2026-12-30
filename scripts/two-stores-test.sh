@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test 29 (pklnx/nuntius#7): one edge and two mail stores. Starts two servers of
 # its own from docker-compose.yml, enrols both and removes both at the end:
-# mail-one with control, edge and store, and store-two with the role store alone
+# mail-one with control, edge, store and filter, and store-two with the role store alone
 # in mail-one's mesh (scripts/testdata/store-only). The numbers in brackets are the
 # assertions of the plan of pklnx/nuntius#7.
 #
@@ -35,8 +35,11 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-export COMPOSE_PROJECT_NAME=nuntius-two COMPOSE_PROFILES=control,edge,store NUNTIUS_SERVER_NAME=mail-one
+export COMPOSE_PROJECT_NAME=nuntius-two COMPOSE_PROFILES=control,edge,store,filter NUNTIUS_SERVER_NAME=mail-one
 . scripts/compose-listeners.sh
+# With the role filter both gates also have the way to it (pklnx/nuntius#160).
+want_listen[edge-gate]+=" tcp:edge-private:7332 tcp:edge-private/6:7332"
+want_listen[filter-gate]+=" tcp:mesh:7332 tcp:mesh/6:7332"
 . scripts/testdata/store-only/lib.sh
 store2() { store_server store-two 41 "$@"; }
 stores=(mail-one store-two)
@@ -60,7 +63,7 @@ cleanup() {
 	if [ "$rc" != 0 ]; then
 		docker compose ps -a >&2
 		store2 ps -a >&2
-		docker compose logs --no-log-prefix --tail 40 nuntius agent nuntius-edge edge-postfix edge-dovecot edge-gate control-gate store-gate store-dovecot >&2
+		docker compose logs --no-log-prefix --tail 40 nuntius agent nuntius-edge edge-postfix edge-dovecot edge-gate filter-gate filter-rspamd control-gate store-gate store-dovecot >&2
 		store2 logs --no-log-prefix --tail 40 >&2
 	fi
 	docker rm -f "$COMPOSE_PROJECT_NAME-slow" >/dev/null 2>&1
@@ -75,7 +78,7 @@ cleanup() {
 image_id='^sha256:[0-9a-f]{64}$'
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
 	# The verified IDs of the loaded images, never a tag (.claude/rules/docker.md).
-	for v in NUNTIUS_IMAGE NUNTIUS_POSTFIX_IMAGE NUNTIUS_UNBOUND_IMAGE NUNTIUS_DOVECOT_IMAGE; do
+	for v in NUNTIUS_IMAGE NUNTIUS_POSTFIX_IMAGE NUNTIUS_UNBOUND_IMAGE NUNTIUS_OLEFY_IMAGE NUNTIUS_DOVECOT_IMAGE; do
 		[[ ${!v:-} =~ $image_id ]] || die "$v is '${!v:-}', want a verified image ID"
 	done
 	sudo=
@@ -115,6 +118,7 @@ until_ok() {
 in_force() {
 	[ "$(control_sql "SELECT h.published_revision = h.data_revision AND h.generation > 0 AND
 			(SELECT count(DISTINCT server_id) FROM agent_status) = 2 AND
+			(SELECT count(*) FROM agent_status WHERE role = 'filter') = 1 AND
 			(SELECT bool_and(a.healthy AND a.successful_generation = h.generation) FROM agent_status a)
 		FROM desired_state_head h" 2>/dev/null)" = t ]
 }
@@ -247,7 +251,8 @@ enrol() {
 		<"$tmp/token" || die "agent token $server"
 	rm "$tmp/token"
 }
-enrol mail-one control,edge,store --store-gate-ipv4 "$(address "$config" store-gate mesh)" --edge-gate-ipv4 "$(address "$config" edge-gate edge-private)"
+enrol mail-one control,edge,store,filter --store-gate-ipv4 "$(address "$config" store-gate mesh)" --edge-gate-ipv4 "$(address "$config" edge-gate edge-private)" \
+	--filter-gate-ipv4 "$(address "$config" filter-gate mesh)"
 enrol store-two store --store-gate-ipv4 "$(store_server_gate 41)"
 both_active() { [ "$(control_sql "SELECT count(*) FROM stores WHERE state = 'active'" 2>/dev/null)" = 2 ]; }
 until_ok 300 "both stores are active" both_active || die "$(./nuntius server list 2>/dev/null)"

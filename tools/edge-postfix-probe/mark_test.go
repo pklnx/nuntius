@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -68,13 +67,8 @@ func TestMark(t *testing.T) {
 		check("a mail of a user", address, login(address, "PLAIN", "one@example.test", "short", mail("one@example.test", lines...)...), lines)
 	}
 
-	// A filter that marks every mail, asked as rspamd will be.
-	r.must("exec", "-d", r.dove, "/probe", "-mode", "milter", "-addr", ":11332")
-	data, err := os.ReadFile(r.mainCF)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.writeMain(string(data) + "\nsmtpd_milters = inet:" + r.net4 + ".2.11:11332\nmilter_default_action = tempfail\n")
+	// A filter that marks every mail.
+	r.must("exec", r.filter, "touch", "/tmp/mark")
 	for what, lines := range cases {
 		check(what+", with a filter", outside, append([]string{"EHLO client.example.test"}, mail(sender, lines...)...), lines, forged)
 	}

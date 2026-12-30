@@ -11,10 +11,11 @@
 # ports 465 and 587 (TestSubmission), also when a mailbox is locked or gets a new
 # password while sessions are open (TestSessions, pklnx/nuntius#136), and the limits
 # for connections and recipients (TestSending, pklnx/nuntius#136), the ban of an
-# address that guesses passwords (TestBans, pklnx/nuntius#161), and the mark for
-# the folder Junk, which only the filter may set (TestMark, pklnx/nuntius#162),
-# a queue that 0.2.0 leaves behind (TestOldQueue, pklnx/nuntius#163), and that mail
-# and Postfix itself end in order (TestEnds).
+# address that guesses passwords (TestBans, pklnx/nuntius#161), the mark for the
+# folder Junk, which only the filter may set (TestMark, pklnx/nuntius#162), that
+# no mail comes in past the filter (TestFilter, pklnx/nuntius#160), a queue that
+# 0.2.0 leaves behind (TestOldQueue, pklnx/nuntius#163), and that mail and Postfix
+# itself end in order (TestEnds).
 set -eu
 : "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Nuntius image ID}"
 : "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified nuntius-dovecot image ID}"
@@ -33,7 +34,7 @@ export NUNTIUS_EDGE_TEST_IMAGE NUNTIUS_POSTFIX_TEST_IMAGE NUNTIUS_DOVECOT_TEST_I
 docker image inspect "$NUNTIUS_EDGE_TEST_IMAGE" "$NUNTIUS_POSTFIX_TEST_IMAGE" "$NUNTIUS_DOVECOT_TEST_IMAGE" --format '{{.Architecture}} {{.Id}}'
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
-GOMAXPROCS=2 go test -count=1 -v -timeout=10m -run '^(TestPostfixIntegration|TestReceiving|TestSubmission|TestSessions|TestSending|TestBans|TestMark|TestOldQueue|TestEnds)$' ./tools/edge-postfix-probe | tee "$out"
+GOMAXPROCS=2 go test -count=1 -v -timeout=10m -run '^(TestPostfixIntegration|TestReceiving|TestSubmission|TestSessions|TestSending|TestBans|TestMark|TestFilter|TestOldQueue|TestEnds)$' ./tools/edge-postfix-probe | tee "$out"
 # The tests ran (no skip for a missing image).
 grep -q '^--- PASS: TestPostfixIntegration ' "$out"
 grep -q '^--- PASS: TestReceiving ' "$out"
@@ -42,5 +43,6 @@ grep -q '^--- PASS: TestSessions ' "$out"
 grep -q '^--- PASS: TestSending ' "$out"
 grep -q '^--- PASS: TestBans ' "$out"
 grep -q '^--- PASS: TestMark ' "$out"
+grep -q '^--- PASS: TestFilter ' "$out"
 grep -q '^--- PASS: TestOldQueue ' "$out"
 grep -q '^--- PASS: TestEnds ' "$out"

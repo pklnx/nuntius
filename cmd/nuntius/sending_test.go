@@ -480,7 +480,7 @@ func TestServerRolesCommand(t *testing.T) {
 	c.fail(t, exitUsage, "needs --add filter or --remove filter", "", "server", "roles", "mail-one")
 	c.fail(t, exitUsage, "needs --add filter or --remove filter", "", "server", "roles", "mail-one", "--add", "filter", "--remove", "filter")
 
-	// server list warns while an edge has joined and no filter that it can use.
+	// server list and migrate warn while an edge has joined and no filter that it can use.
 	for _, tc := range []struct {
 		sql  string
 		want bool
@@ -495,9 +495,11 @@ func TestServerRolesCommand(t *testing.T) {
 		{"UPDATE servers SET removed_at = NULL WHERE name = 'mail-two'", false},
 	} {
 		c.exec(t, tc.sql)
-		code, _, stderr, msg := c.run(t, "", nil, "server", "list")
-		if code != 0 || strings.Contains(stderr, "so mail waits") != tc.want {
-			t.Errorf("%s: server list: exit %d, %q, stderr %q; want a warning: %v", tc.sql, code, msg, stderr, tc.want)
+		for _, args := range [][]string{{"server", "list"}, {"migrate"}} {
+			code, _, stderr, msg := c.run(t, "", nil, args...)
+			if code != 0 || strings.Contains(stderr, "so mail waits") != tc.want {
+				t.Errorf("%s: %v: exit %d, %q, stderr %q; want a warning: %v", tc.sql, args, code, msg, stderr, tc.want)
+			}
 		}
 	}
 	for n := range store.MaxFilterServers - 1 {
