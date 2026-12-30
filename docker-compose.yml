@@ -745,7 +745,7 @@ services:
   filter-rspamd:
     <<: *service
     profiles: [filter]
-    image: rspamd/rspamd:4.3.1@sha256:48abfb002120face66eab1f43bd1a22d98cbe058749a412fb3e9403449a022c7
+    image: rspamd/rspamd:4.3.3@sha256:03afc1fc363b96d4bfa54dabed7af312428dc1ceaf04761859f07ad047d07581
     user: "11333:11333"
     read_only: true
     # One mail of 100 MiB of HTML with very many links needs up to 930 MiB, a series
