@@ -1101,7 +1101,8 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
     the Compose template and everything that needs it running, the release
     bundle and the protection fixtures (about 16 minutes).
   - `two-stores`: one edge and two mail stores (test 29, about 7 minutes).
-  - `tls`: public TLS on the whole template against Pebble (about 5 minutes).
+  - `tls`: public TLS on the whole template against Pebble (about 5 minutes), and refused
+    mail through the control gate (`scripts/quarantine-test.sh`, about 4 minutes).
   - `filter`: the filter's rule with the real programs behind Postfix, and the same through
     the edge gate and the filter gate (`scripts/filter-test.sh`).
 

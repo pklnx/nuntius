@@ -527,6 +527,14 @@ jobs:
           NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
           NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
         run: bash scripts/tls-acceptance-test.sh
+      # It is here because this job is the shortest.
+      - name: Refused mail through the control gate
+        env:
+          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
+          GOENV: "off"
+          GOFLAGS: -mod=readonly
+          GOWORK: "off"
+        run: bash scripts/quarantine-test.sh
 
   # The filter's rule (pklnx/nuntius#160): the real rspamd, clamd and olefy behind a real
   # Postfix, and behind the edge gate and the filter gate, on networks without a way out.
