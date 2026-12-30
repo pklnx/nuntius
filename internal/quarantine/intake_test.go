@@ -423,12 +423,12 @@ func TestEarlyAnswersArrive(t *testing.T) {
 
 func TestIntakeTimes(t *testing.T) {
 	f := newIntake(t)
-	if s := f.intake.server(Uploads); s.ReadTime != 30*time.Second || s.Time != 30*time.Second || LockWait >= s.Time || LockWait < 10*time.Second {
+	if s := f.intake.server(Uploads); s.ReadTime != 30*time.Second || s.Time != 30*time.Second || LockWait >= s.Time-answerTime || LockWait < 10*time.Second {
 		t.Errorf("an upload has %s to read and %s in all, and waits %s for a lock", s.ReadTime, s.Time, LockWait)
 	}
 	// What these times do: a sender that stands still loses its place.
 	srv := f.intake.server(1)
-	srv.ReadTime, srv.Time = time.Second, time.Second
+	srv.ReadTime, srv.Time = time.Second, uploadTime
 	addr := f.run(srv, loopback)
 	line := upload(2)
 	c := f.dial(addr, f.leaf)
@@ -442,6 +442,32 @@ func TestIntakeTimes(t *testing.T) {
 	must(t, err)
 	if status, b := f.answer(next); status != 200 || b != "kept\n" {
 		t.Errorf("the next one: %d %q", status, b)
+	}
+}
+
+// A database that stands still does not take the time for the answer.
+func TestSlowDatabaseStillGivesAnAnswer(t *testing.T) {
+	f := newIntake(t)
+	srv := f.intake.server(1)
+	srv.ReadTime, srv.Time = answerTime+time.Second, answerTime+time.Second
+	addr := f.run(srv, loopback)
+	tx, err := f.conn.Begin(context.Background())
+	must(t, err)
+	_, err = tx.Exec(context.Background(), "LOCK TABLE refused_mail_pieces IN SHARE MODE")
+	must(t, err)
+	mail := random(8 << 20)
+	line := upload(len(mail))
+	c := f.dial(addr, f.leaf)
+	_, err = io.WriteString(c, post(len(line)+len(mail))+line)
+	must(t, err)
+	_, err = c.Write(mail)
+	must(t, err)
+	if status, b := f.answer(c); status != 503 || b != "failed\n" {
+		t.Errorf("%d %q", status, b)
+	}
+	must(t, tx.Rollback(context.Background()))
+	if s := f.states(); s[store.CopyFailed] != 1 {
+		t.Errorf("%v", s)
 	}
 }
 

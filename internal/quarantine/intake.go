@@ -26,6 +26,9 @@ const (
 	// ends a connection only after a wait for a place and this time
 	// (quarantineLifetime in internal/gate).
 	uploadTime = 30 * time.Second
+	// answerTime is the end of uploadTime, when nothing is stored any more: the rest of
+	// the mail is read, and the sender gets its answer also when the database is slow.
+	answerTime = 5 * time.Second
 	// LockWait is how long an upload waits for a lock: for that of an agent on the
 	// row of its server, or for another upload that takes its place. It leaves some
 	// of uploadTime, so the sender still gets an answer.
@@ -122,7 +125,13 @@ func (i *Intake) take(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.ServerID = server
-	state, err := i.Keeper.Keep(r.Context(), m, body)
+	ctx := r.Context()
+	if end, ok := ctx.Deadline(); ok {
+		var cancel func()
+		ctx, cancel = context.WithDeadline(ctx, end.Add(-answerTime))
+		defer cancel()
+	}
+	state, err := i.Keeper.Keep(ctx, m, body)
 	switch {
 	case errors.Is(err, store.ErrRefusedMailsFull):
 		state = store.CopyFull

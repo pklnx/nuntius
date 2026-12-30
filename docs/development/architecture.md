@@ -1476,8 +1476,9 @@ rspamd → filter gate → control gate, mesh:7402 → nuntius, control-private:
 - **The answer is one word:** `kept`, `too_large` or `full` with status 200, else
   `invalid_request`, `forbidden`, `not_found`, `method_not_allowed` or `failed`. No answer has a
   number, content or an error of the database. It comes after the whole request has been read, so
-  whoever sends first and reads then always gets it. Without an answer (the connection ended:
-  no place at the gate, or the 30 s are over) the filter takes it as `failed`. Nobody can read through this port,
+  whoever sends first and reads then gets it, also when the database is slow: storing ends 5 s
+  before the upload's time. Without an answer (the connection ended: no place at the gate, or the
+  mail itself came too slowly) the filter takes it as `failed`. Nobody can read through this port,
   because there is no code for it. Whatever the answer is, the refusal of the mail stays.
 - **Who may send:** the control gate checks the certificate against the service anchor, its
   list and the purpose `filter`. `nuntius` takes connections from the gate's addresses only and
