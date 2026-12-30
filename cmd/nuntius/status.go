@@ -90,10 +90,13 @@ func waited(d time.Duration) string {
 
 // filterName is what FilterOpen is about at a server with these roles.
 func filterName(roles []string) string {
-	if slices.Contains(roles, "filter") {
+	switch {
+	case !slices.Contains(roles, "filter"):
+		return "way to the filter gate"
+	case !slices.Contains(roles, "edge"):
 		return "filter gate"
 	}
-	return "way to the filter gate"
+	return "filter gate or the way to it"
 }
 
 func printMailStatus(out io.Writer, sv store.ServerMailStatus, now time.Time) error {
@@ -150,7 +153,15 @@ func mailWarnings(sv store.ServerMailStatus, now time.Time) (out []string) {
 		return out
 	}
 	if !m.FilterOpen {
-		warn("the %s is closed since %s, so no mail is taken: see \"When mail waits for the filter\" in docs/operations/mail.md", filterName(sv.Roles), banTime(m.FilterSince))
+		// Another filter can still take the mail of an edge, so say only what is known.
+		effect := "so mail may wait"
+		switch {
+		case !slices.Contains(sv.Roles, "filter"):
+			effect = "so no mail is taken there"
+		case !slices.Contains(sv.Roles, "edge"):
+			effect = "so this server's filter takes no mail"
+		}
+		warn("the %s is closed since %s, %s: see \"When mail waits for the filter\" in docs/operations/mail.md", filterName(sv.Roles), banTime(m.FilterSince), effect)
 	}
 	if !slices.Contains(sv.Roles, "edge") {
 		return out

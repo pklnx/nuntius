@@ -19,7 +19,8 @@ func TestMailWarnings(t *testing.T) {
 	}
 	const (
 		day    = 24 * time.Hour
-		closed = "the filter gate is closed since 2027-01-04 08:10 UTC, so no mail is taken"
+		see    = `: see "When mail waits for the filter" in docs/operations/mail.md`
+		closed = " is closed since 2027-01-04 08:10 UTC, "
 	)
 	// good is a server with all three groups, each as old as it may be.
 	good := func() store.ServerMailStatus {
@@ -54,12 +55,12 @@ func TestMailWarnings(t *testing.T) {
 		"no report": {func(s *store.ServerMailStatus) { s.Status = nil }, []string{"no report about mail yet"}},
 		"the gate is closed": {func(s *store.ServerMailStatus) {
 			s.Status.FilterOpen, s.Status.Queue.Here = false, group(1, 6*day)
-		}, []string{closed, "mail for mailboxes here"}},
-		"no way from the edge": {func(s *store.ServerMailStatus) { s.Roles, s.Status.FilterOpen = []string{"edge"}, false }, []string{"the way to the filter gate is closed since"}},
+		}, []string{"the filter gate or the way to it" + closed + "so mail may wait" + see, "mail for mailboxes here"}},
+		"no way from the edge": {func(s *store.ServerMailStatus) { s.Roles, s.Status.FilterOpen = []string{"edge"}, false }, []string{"the way to the filter gate" + closed + "so no mail is taken there" + see}},
 		"only the filter":      {func(s *store.ServerMailStatus) { s.Roles, s.Status.Queue = []string{"filter"}, nil }, nil},
 		"only the filter, closed": {func(s *store.ServerMailStatus) {
 			s.Roles, s.Status.Queue, s.Status.FilterOpen = []string{"filter"}, nil, false
-		}, []string{closed}},
+		}, []string{"the filter gate" + closed + "so this server's filter takes no mail" + see}},
 	} {
 		sv := good()
 		c.change(&sv)
