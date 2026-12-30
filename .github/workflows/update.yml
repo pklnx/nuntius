@@ -1,0 +1,88 @@
+# The update from the released 0.2.0 to this tree and back, while mail comes in
+# (scripts/update-test.sh, pklnx/nuntius#160). Started by hand and not on every push:
+# 0.2.0 does not change, and its images are about 2 GB. Run it before a release, and after
+# a change of the update steps in docs/operations.
+#
+# It takes the images of a green CI run of the same commit, which keeps them for a day.
+name: Update test
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The CI run of this commit (the number in its address)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: update
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # the run's artifacts
+    env:
+      OLD_SHA256: d6239f72fd26931f19358fbeea0444304ed589a1b4e3b9aea08097fe1ab218fc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: The CI run is of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          got=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)
+          [ "$got" = "$GITHUB_SHA" ] || { echo "::error::run $RUN_ID is of $got, this is $GITHUB_SHA"; exit 1; }
+      - run: sh scripts/ci-docker-mirror.sh
+      - run: sh scripts/ci-pull-images.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-{nuntius,postfix,unbound,olefy,dovecot}-amd64
+          path: ${{ runner.temp }}/images
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Load the images
+        run: |
+          for name in nuntius postfix unbound olefy dovecot; do
+            docker load -i "$RUNNER_TEMP/images/image-$name-amd64/image.tar"
+          done
+      # Each loaded image must be its build's output, as in compose.yml.
+      - id: nuntius
+        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-nuntius-amd64/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
+      - id: postfix
+        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-postfix-amd64/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
+      - id: unbound
+        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-unbound-amd64/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
+      - id: olefy
+        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-olefy-amd64/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
+      - id: dovecot
+        run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-dovecot-amd64/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
+      - name: Both bundles
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/nuntius-0.2.0.tar.gz" https://github.com/pklnx/nuntius/releases/download/v0.2.0/nuntius-0.2.0.tar.gz
+          echo "$OLD_SHA256  $RUNNER_TEMP/nuntius-0.2.0.tar.gz" | sha256sum -c -
+          for n in nuntius nuntius-postfix nuntius-unbound nuntius-olefy nuntius-sogo nuntius-dovecot; do
+            echo "$n sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          done >"$RUNNER_TEMP/digests"
+          sh scripts/release-bundle.sh 99.0.0 "$RUNNER_TEMP/bundle" "$RUNNER_TEMP/digests"
+          sudo ip addr add 192.0.2.10/32 dev lo
+          sudo ip addr add 2001:db8::10/128 dev lo
+      - name: From 0.2.0 to this tree and back
+        env:
+          NUNTIUS_POSTGRES_PASSWORD: compose-ci-only
+          EDGE_IPV4: 192.0.2.10
+          EDGE_IPV6: 2001:db8::10
+          NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
+          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
+          NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}
+          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
+          NUNTIUS_DOVECOT_IMAGE: ${{ steps.dovecot.outputs.image }}
+        run: bash scripts/update-test.sh "$RUNNER_TEMP/nuntius-0.2.0.tar.gz" "$RUNNER_TEMP/bundle/nuntius-99.0.0.tar.gz"

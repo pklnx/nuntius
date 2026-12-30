@@ -504,7 +504,8 @@ has the update.
 an edge has joined again, its mail waits and nobody can send there; from step 3 on nobody can
 log in either.** Nothing is lost, but do the steps without a pause. You need the backup of the
 database from before the update. What you changed on control since then is gone, also new
-passwords. Do not delete the volumes: they have the mail that arrived since then.
+passwords. Delete only the volumes that step 3 names: the others have your mail, also what
+arrived since then.
 
 1. On control, take the role filter away from every server that has it:
 
@@ -519,8 +520,19 @@ passwords. Do not delete the volumes: they have the mail that arrived since then
    docker compose logs edge-gate | grep 'applied generation' | tail -n 1
    ```
 2. On control, stop the service `nuntius` and restore the backup of the database.
-3. On every server, control first, unpack the bundle of 0.2.0 over this one, as for an
-   update, and start it: `docker compose up -d --no-build`. In `.env` nothing changes.
+3. On every server, control first: remove the containers and the volumes of the gates. These
+   volumes hold only certificates and lists, which the agent and control write again. With the lists
+   from after the backup in them, the gates would refuse the older ones of the restored
+   control. An error for a volume that the server does not have is harmless:
+
+   ```sh
+   docker compose down
+   docker volume rm nuntius_control-gate-pki nuntius_edge-gate-pki nuntius_store-gate-pki nuntius_filter-gate-pki
+   ```
+
+   The part before `_` is the name of the Compose project, normally `nuntius`. Then unpack the
+   bundle of 0.2.0 over this one, as for an update. In `.env` nothing changes. Start it:
+   `docker compose up -d --no-build`.
 4. [Rejoin](#rejoin-a-server) every server at once, the edges first.
 
 ## Store addresses
