@@ -73,7 +73,8 @@ stores can be late too. If its server is just off, they hardly notice.
 
 Every mail that comes in goes through the filter before a mailbox gets it: from other servers
 (port 25), and from your own users (465 and 587), also from one colleague to the next. ClamAV
-looks for viruses, and olefy opens Office files. So **one server must have the role filter, and
+looks for viruses, and olefy opens Office files. Mail from outside is also checked for signs of
+spam. So **one server must have the role filter, and
 while it is away, no mail arrives and nobody can send**. There is no setting that lets mail
 pass unchecked. Mail that the server had accepted before is still delivered, and people can still read
 their mail.
@@ -84,6 +85,8 @@ their mail.
 | A virus | The mail is refused: `554 5.7.1 this mail contains a virus`. The server or mail program of the sender shows that |
 | One of your users sends with a `From` line of another domain | The mail is refused: `554 5.7.1 the From line must hold one address of the domain of the sender` ([below](#mail-from-your-own-users)) |
 | One of your users sends a mail that has the line `To`, `Cc`, `Subject` or `Message-ID` twice | The mail is refused: `554 5.7.1 the mail must not have the same header line twice: To`, with the name of the line ([below](#mail-from-your-own-users)) |
+| It could be spam, or a sender uses one of your addresses without proof | The mail arrives in [the folder Junk](#the-folder-junk). The line `X-Nuntius-Reason` in its header says why |
+| The same use of one of your addresses, but the mail goes to an alias with a target outside | The mail is refused: `554 5.7.1 the sender address could not be confirmed` ([below](#devices-and-services-that-send-as-you)) |
 | It cannot check the mail now | The mail waits at the sender: `451`, for example `451 4.7.1 this mail could not be checked, try again later` |
 | It cannot look into all of the mail | The mail arrives, with a line in its header (below) |
 
@@ -99,10 +102,12 @@ or of the source.
 - **Virus signatures** are fetched from ClamAV's server 12 times a day. If a new set is damaged,
   the last good one stays in use. Nuntius does not warn you yet when they get old:
   [look now and then](#the-virus-signatures).
-- It does not look for spam yet.
-- **The filter asks the DNS for the domain of every sender from outside**, and for the domains that
-  signed the mail. The name servers of these domains can see that a mail has arrived, but not who
-  gets it.
+- **Much ordinary spam still arrives in the inbox.** The filter looks at the sender, the form
+  of the mail, its links and its files. It does not learn yet, and it asks no block list.
+- **Mail of your own users is checked for viruses, not for spam.**
+- **The filter asks the DNS for the domain of every sender from outside**, for its mail servers, for
+  the domains that signed the mail, and for the name of the address that the mail comes from. The name
+  servers of these can see that a mail has arrived, but not who gets it.
 - A large mail with many files can take up to three minutes until the sender gets the answer.
 - **The filter reads every mail in plain text.** For the time of the check ClamAV also keeps
   it in temporary files on the disk of that server, so encrypt that disk too. If ClamAV is
@@ -175,7 +180,8 @@ A new key is used some seconds after the server has got it from control.
 
 Everybody can write any sender address on a mail. The filter asks the DNS of the sender's domain
 whether the mail is really from there. One of these is enough: SPF allows the server that brought the mail,
-or the mail has a valid DKIM signature of exactly that domain. An SPF record that cannot be
+the mail has a valid DKIM signature of exactly that domain, or it comes from
+[a trusted sender](#devices-and-services-that-send-as-you) of that domain. An SPF record that cannot be
 read to its end, or that allows every server, confirms nothing.
 
 **If nothing confirms the sender, the mail still arrives, but without its sender address:**
@@ -196,6 +202,35 @@ filter's own DNS server does not answer, mail waits (`451`). The log of `filter-
 
 **If suddenly almost every mail has `X-Nuntius-Sender`, check port 53 too.** The filter's DNS server
 keeps its last good answers for up to a day, so at first the mail does not wait.
+
+### Devices and services that send as you
+
+A scanner, a shop or a newsletter service often sends with one of your addresses. **Mail from
+outside that has one of your addresses as its sender or in its `From` line needs a proof.
+Without one it goes into the folder Junk**, and to an alias with a target outside it is refused.
+Your addresses are those of your domains and alias domains, of the mail server's name, and of the
+domain above that name.
+
+One of these is enough, the first is the best:
+
+1. **The device logs in** with a mailbox, on port 465 or 587, as a mail program does.
+2. **SPF or DKIM of your domain.** The service tells you what to enter in your DNS.
+3. **A trusted sender**, for a device that can do neither. On the server with control:
+
+   ```sh
+   ./nuntius trusted-sender add example.org 192.0.2.7
+   ./nuntius trusted-sender list
+   ```
+
+   From then on everybody who sends from this address can write as any address of that domain. So
+   **enter only an address that is yours alone**, never that of a shared web server: other customers
+   send from it too. Viruses, program files and links are still checked.
+
+**Mailing lists:** when one of your users writes to a list outside, the list sends the mail back to
+you with the address of your user. If the list changes the mail, for example its subject, your DKIM
+signature no longer fits, and the mail lands in Junk. Many lists can put their own address into
+`From`; ask the operator of the list for that. Do not enter the list as a trusted sender: then
+everybody who writes to the list could use your addresses.
 
 ### When mail waits for the filter
 
@@ -427,6 +462,10 @@ shop that logs in with one of your mailboxes. That is also so for mail between y
 users. Before the update, set such programs to an address of the domain that they send as:
 [mail from your own users](#mail-from-your-own-users).
 
+**Do devices or services send as one of your addresses without a login?** From 0.3.0 on their mail
+lands in the folder Junk. Give them a login or enter them in step 9:
+[devices and services that send as you](#devices-and-services-that-send-as-you).
+
 From 0.3.0 on **every mail goes through [the filter](#the-filter), and without one all mail
 waits**. So one server needs the role filter, and control must know it: that is step 9. If you
 have several servers, begin with [their order](agent.md#update-of-several-servers). Steps 8 and 9
@@ -513,6 +552,8 @@ and a second control.
 
    **Without the second command all mail waits for good.** The address holds for the usual
    `NUNTIUS_SUBNET4`. With another one in `.env`, put that in the place of `172.29`.
+
+   Now enter the [trusted senders](#devices-and-services-that-send-as-you) too, if you need any.
 10. **Update the rest:** `docker compose up -d --no-build`. **No `docker compose down`:** the
     networks of 0.2.0 stay as they are.
 
@@ -878,10 +919,9 @@ edge, usually within seconds:
 
 - One user of the installation can write the name of another person of the same domain into the
   `From` line. Only the domain is checked. The lines `Sender` and `Resent-From` are not checked.
-- **Mail from outside is not refused if it names one of your own addresses as its sender.**
-  Anybody can write to your users as one of their colleagues. The filter only takes the sender
-  address away if [nothing confirms it](#mail-from-outside-whose-sender-is-not-confirmed). Tell your
-  users not to trust the sender alone.
+- **Mail from outside that uses one of your own addresses without a proof is not refused.** It
+  arrives [in the folder Junk](#devices-and-services-that-send-as-you). The name of a colleague
+  beside a foreign address is no reason for that. Tell your users not to trust the name alone.
 - A broken program that sends its login without waiting for the answer to `EHLO` is
   refused with `554`, and the log of `edge-postfix` then holds the start of what it sent,
   the password included. Usual mail programs wait. Look for
@@ -980,7 +1020,14 @@ A mailbox with quota 0 has no limit. For the others:
 ### The folder Junk
 
 Every mailbox has the folder `Junk`. Doubtful mail arrives there instead of in the inbox.
-**Nothing arrives there yet**: the filter does not look for spam yet.
+The line `X-Nuntius-Reason` in the header of the mail says why, with the points that the mail got:
+
+| Text | Why |
+|---|---|
+| `looks like spam` | Several signs together gave 6 points or more |
+| `own address not confirmed` | It uses one of your addresses [without a proof](#devices-and-services-that-send-as-you) |
+| `program file attached` | A file that starts a program, also in an archive |
+| `possible virus` | ClamAV has a suspicion, but knows no virus of that kind |
 
 - Look into it now and then: a normal mail can be there by mistake. Move it to the inbox.
 - Nuntius deletes nothing from it, and it counts for the quota.

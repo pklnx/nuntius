@@ -248,7 +248,8 @@ olefy's unbounded/blocking implementation. The bound for
 one file is now `images/olefy/nuntius-olevba`, and the rule that decides is
 `deploy/filter/rspamd/scan.lua` ([architecture](architecture.md#the-rule-of-the-filter),
 pklnx/nuntius#160). Signatures and the sender are in `sender.lua` beside it
-([architecture](architecture.md#who-sends-a-mail), pklnx/nuntius#163).
+([architecture](architecture.md#who-sends-a-mail), pklnx/nuntius#163), points in `spam.lua` and
+`points.lua` ([architecture](architecture.md#points), pklnx/nuntius#165).
 
 ## SRS and network boundary
 
