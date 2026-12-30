@@ -75,7 +75,7 @@ type FilterPayload struct {
 	TrustedSenders  []TrustedSender     `json:"trusted_senders"`
 	// Certificates are the gate's server certificate, and later the client
 	// certificate of the purpose filter: nothing uses it yet, so control issues
-	// none (pklnx/nuntius#165).
+	// none (pklnx/nuntius#167).
 	Certificates []Certificate `json:"certificates"`
 	Trust        []Trust       `json:"trust"`
 }

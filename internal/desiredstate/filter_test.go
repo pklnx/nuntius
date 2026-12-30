@@ -466,7 +466,8 @@ func TestFilterCertificates(t *testing.T) {
 	filterMust(t, err)
 	_, err = pki.IssueForServer(ctx, f.st, f.p.Keyring, "mail-one", pki.PurposeGate, "filter", key.Public(), f.now)
 	filterMust(t, err)
-	// Control does not issue this one before pklnx/nuntius#165.
+	f.server("mail-three", []string{"store"}, 4)
+	// Control does not issue this one before pklnx/nuntius#167.
 	client, err := pki.ClientLeaf(pki.PurposeFilter, f.ids["mail-one"])
 	filterMust(t, err)
 	c, err := pki.Issue(f.p.Keyring.Anchor(pki.AnchorService), client, key.Public(), f.now)
@@ -476,6 +477,9 @@ func TestFilterCertificates(t *testing.T) {
 		return "mail-one", nil, tx.InsertCertificate(ctx, store.CertificateRow{Serial: c.SerialNumber.Bytes(), Anchor: "service", ServerID: f.ids["mail-one"], Purpose: "filter", SPKISHA256: spki[:], NotBefore: c.NotBefore, NotAfter: c.NotAfter, DER: c.Raw})
 	}))
 	pub := f.publish()
+	if _, err := pub.Bundle(KindEdgeGate, f.ids["mail-three"], f.p.Keyring, f.now); !errors.Is(err, ErrConfiguration) {
+		t.Errorf("the bundle edge-gate for a server without the role edge: %v", err)
+	}
 	p, raw := f.filter(pub)
 	name := func(c Certificate) string {
 		der, _ := base64.StdEncoding.DecodeString(c.LeafDER)

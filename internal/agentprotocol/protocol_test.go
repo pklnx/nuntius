@@ -145,6 +145,11 @@ func TestStatusComponents(t *testing.T) {
 	if err := ValidateStatus(filter); err != nil {
 		t.Error("the filter's report:", err)
 	}
+	filter.Components[0].Name = "dovecot"
+	if ValidateStatus(filter) == nil {
+		t.Error("the filter reports a Dovecot")
+	}
+	filter.Components[0].Name = "filter-gate"
 	for _, kind := range []string{"store", "edge", KindEdgeGate} {
 		filter.RoleDigest.Kind = kind
 		if ValidateStatus(filter) == nil {

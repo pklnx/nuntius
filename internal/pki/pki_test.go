@@ -625,7 +625,7 @@ func TestPolicyAndNames(t *testing.T) {
 		{storeGate, []string{"filter"}},
 		{filterGate, []string{"store"}},
 		{clientLeaf(t, pki.PurposeEdge, 1), []string{"store", "filter"}},
-		// Nothing uses it before pklnx/nuntius#165.
+		// Nothing uses it before pklnx/nuntius#167.
 		{clientLeaf(t, pki.PurposeFilter, 1), []string{"filter"}},
 		{edgeGate, []string{"edge"}},
 		{pki.ControlGateLeaf(), []string{"control"}},

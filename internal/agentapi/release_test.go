@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -258,6 +259,9 @@ func TestFilterBundleNeedsTheRole(t *testing.T) {
 	}
 	r, b = two.request("GET", path, "", "")
 	status(t, r, 403, b)
+	// Only the filter's bundle may be missing: edge-two has no address of its gate.
+	r, b = two.request("GET", "/agent/v1/manifest", "", "")
+	status(t, r, 503, b)
 
 	// Data that cannot be built stop only this filter: the manifest leaves it out
 	// at the same generation, the other bundles are served, and one line an hour
@@ -297,5 +301,18 @@ func TestFilterBundleNeedsTheRole(t *testing.T) {
 	f.publish(t)
 	if got, _ := kinds(); strings.Contains(strings.Join(got, ","), "filter") {
 		t.Errorf("bundles %v without the role", got)
+	}
+
+	// The role is new and not published yet: no manifest until then, and no fault.
+	log.Reset()
+	must(t, f.st.SetServerRoles(ctx, "edge-one", []string{"edge", "store", "filter"}))
+	r, b = c.request("GET", "/agent/v1/manifest", "", "")
+	status(t, r, 503, b)
+	if log.Len() != 0 {
+		t.Errorf("log: %s", log.String())
+	}
+	f.publish(t)
+	if got, _ := kinds(); !slices.Contains(got, "filter") {
+		t.Errorf("bundles %v after the next publication", got)
 	}
 }

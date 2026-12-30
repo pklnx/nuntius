@@ -490,6 +490,9 @@ func TestServerRolesCommand(t *testing.T) {
 		{"UPDATE servers SET joined_at = now() WHERE name = 'mail-two'", false},
 		{"UPDATE server_desired_config SET filter_gate_ipv4 = NULL", false},
 		{"UPDATE server_desired_config SET filter_gate_ipv6 = NULL", true},
+		{"UPDATE server_desired_config SET filter_gate_ipv4 = '10.8.0.60' WHERE server_id = (SELECT id FROM servers WHERE name = 'mail-two')", false},
+		{"UPDATE servers SET removed_at = now() WHERE name = 'mail-two'", true},
+		{"UPDATE servers SET removed_at = NULL WHERE name = 'mail-two'", false},
 	} {
 		c.exec(t, tc.sql)
 		code, _, stderr, msg := c.run(t, "", nil, "server", "list")

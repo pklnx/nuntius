@@ -90,6 +90,22 @@ func TestPublicationSeparatesMaterialOnAllRoleServer(t *testing.T) {
 			t.Fatalf("%s public TLS object contains role secret material", kind)
 		}
 		check(ValidateTLS(raw, pub.DeploymentID, sv.ID, pub.Generation, kind, now))
+		if kind == KindEdgeGate {
+			// The certificate of the store's gate has the same anchor.
+			stored, err := pub.Bundle("store", sv.ID, keys.Keyring, now)
+			check(err)
+			var s StoreEnvelope
+			var other StorePayload
+			check(json.Unmarshal(stored, &s))
+			check(json.Unmarshal(s.Payload, &other))
+			storeGate, err := pki.GateName(sv.Name, "store")
+			check(err)
+			wrong := other.Certificates[0]
+			wrong.Role = kind
+			if err := validateCerts([]Certificate{wrong}, payload.Trust, sv.ID, kind, storeGate, now); err == nil {
+				t.Error("the bundle edge-gate may hold the certificate of a store gate")
+			}
+		}
 		if ValidateTLS(raw, pub.DeploymentID, sv.ID, pub.Generation, "store", now) == nil || ValidateTLS(raw, pub.DeploymentID, sv.ID+1, pub.Generation, kind, now) == nil {
 			t.Fatal("TLS projection accepted the wrong pinned role/server")
 		}

@@ -492,6 +492,9 @@ func TestLargestEgressFile(t *testing.T) {
 			t.Errorf("%s: the writer's check accepts it", what)
 		}
 	}
+	if _, err := ValidateEgress(raw, mesh, nil); err == nil {
+		t.Error("a filter part that nobody can read is accepted")
+	}
 	if _, err := ValidateEgress(append(raw, make([]byte, MaxEgressFile)...), mesh, decodeClient); err == nil {
 		t.Fatal("a larger file is accepted")
 	}
