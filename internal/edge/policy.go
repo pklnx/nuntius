@@ -148,8 +148,13 @@ func (s *service) recipientAnswer(q policyQuestion) (answer string, more int) {
 	if from == "" {
 		from = q.login
 	}
-	alias, outside := l.UserAliases(q.recipient)
-	domain := l.Domain(q.recipient[strings.LastIndexByte(q.recipient, '@')+1:])
+	// Postfix takes one dot off the end before it asks the maps.
+	to := q.recipient
+	if short, dot := strings.CutSuffix(to, "."); dot && !strings.HasSuffix(short, ".") && !strings.HasSuffix(short, "@") {
+		to = short
+	}
+	alias, outside := l.UserAliases(to)
+	domain := l.Domain(to[strings.LastIndexByte(to, '@')+1:])
 	sending := l.Sending(from[strings.LastIndexByte(from, '@')+1:])
 	// Checked again after the lookups, as for the maps.
 	if alias.Status == edgereplica.Temporary || domain.Status == edgereplica.Temporary || sending == edgereplica.Temporary || !storeReady(l) {

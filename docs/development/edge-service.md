@@ -722,7 +722,8 @@ of accepted recipients at `DATA`, and for `BDAT` too, so a mail goes out whole o
   is one, and each address outside behind it is one more (without mailboxes here only these
   count). Postfix tells the number of recipients before aliases, so the service adds what it saw at
   `RCPT` of the same mail (`instance`), on the same connection. A refused mail counts nothing. A mail that breaks off after `DATA` counts, and one
-  that got `451` at its end counts again when it is sent again.
+  that got `451` at its end counts again when it is sent again. A dot at the end of a
+  recipient is taken off first, as Postfix does it.
 - **The windows slide**, exact to the minute: a mail leaves the hour 60 minutes later.
   Minutes are counted from the start of the process with the monotonic clock, so setting
   the time of day changes nothing.

@@ -204,6 +204,9 @@ func TestPolicyRecipients(t *testing.T) {
 		{"on, no sender", sends, "", "x@outside.test", "DUNNO", 0},
 		{"on, a name in quotes", sends, "a@example.test@other.test", "a@example.test@outside.test", "DUNNO", 0},
 		{"on, an alias to inside and outside", sends, on, "list@example.test", "DUNNO", 2},
+		{"on, the same with a dot at the end", sends, on, "list@example.test.", "DUNNO", 2},
+		{"on, with two dots it is no address here", sends, on, "list@example.test..", "DUNNO", 0},
+		{"off, a mailbox with a dot at the end", login, off, "one@example.test.", "DUNNO", 0},
 		{"on, an alias to outside", sends, on, "away@example.test", "DUNNO", 0},
 		{"on, a name with white space", sends, on, "li st@example.test", "DUNNO", 0},
 	} {
