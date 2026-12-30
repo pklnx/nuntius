@@ -101,6 +101,8 @@ def points_cases():
         "DMARC says refuse, but the signature is good, passed on": (ordinary.FORWARD, b"Message-ID: <3@on.example.test>\r\nDate: " + ordinary.DATE.encode() + b"\r\n" + sender.signed_mail("on-alias"), 1),
         "two addresses in From": (PARTNER, mail(f"{KIM_BIG}, {KIM}", "Protokoll"), 6),
         "two addresses in From, all confirmed": (PARTNER, mail(f"{KIM}, Toni <toni@partner.example.test>", "Protokoll"), 0),
+        "a foreign address that goes on after a space": (PARTNER, mail("kim@partner.example.test .example.test", "Protokoll"), 6),
+        "a foreign address that programs read in two ways": (PARTNER, mail(f"{KIM_BIG}\u00a0", "Protokoll"), 6),
         "two From lines": (PARTNER, GOOD.replace(b"\r\nTo:", f"\r\nFrom: {KIM_BIG}\r\nTo:".encode(), 1), 6),
         "SPF fails": (PARTNER | {"client": "192.0.2.21"}, GOOD, 1),
         "a broken signature": (PARTNER, raw(ordinary.BROKEN) + GOOD, 1),
@@ -158,7 +160,8 @@ ODD = {f"odd line {i}": line for i, line in enumerate((
     f"anna@{'(' * 12}x{')' * 12}on.example.test", f"Anna <anna@on.{'(' * 12}x{')' * 12}example.test>", "anna@(\\))on.example.test", "anna@(\\()on.example.test",
     "Anna <anna@(\\))on.example.test>", "x:anna@(\\))on.example.test;", "<@a.example.test,@b.example.test:anna@(\\))on.example.test>", f"anna@(a\\)b)on.example.test, {OTHER}",
     "anna@=?utf-8?q??=on.example.test", "anna@on (x).example.test", f"anna@on.example (x).test, {OTHER}", 'anna@on".example.test"', "anna@on. example. test", "anna@[on.example.test]",
-    "anna@\u00a0on.example.test", "anna@\udcffon.example.test", "anna@\von.example.test", "anna@on\f.example.test", f"{OTHER}\r, {ANNA}"), 1)}
+    "anna@\u00a0on.example.test", "anna@\udcffon.example.test", "anna@\von.example.test", "anna@on\f.example.test", f"{OTHER}\r, {ANNA}",
+    "anna@on(\\)x).example.test", "anna@on(\\(x).example.test", "Anna <anna@(\\)x)on.example.test>", f"anna@on{'(' * 11}x{')' * 11}.example.test", 'Anna <anna@on. example.test"x">'), 1)}
 
 
 def rules_cases():
@@ -191,6 +194,8 @@ def rules_cases():
         "the sender alone": (ours(ANNA), GOOD, OWN),
         "the sender alone, in capitals with a word": (ours("Anna+x@ON-Alias.example.test"), GOOD, OWN),
         "an empty sender": (ours(""), forged, OWN),
+        "the sender alone, in quotes": (ours('"an na"@on.example.test'), GOOD, OWN),
+        "a foreign sender in quotes": (ours('"kim x"@partner.example.test'), GOOD, "inbox"),
         # A proof.
         "signed by us": (PARTNER | {"to": [ANNA]}, signed, "inbox"),
         "signed by us, from a sender of ours": (ours("ann@on.example.test"), signed, "inbox"),

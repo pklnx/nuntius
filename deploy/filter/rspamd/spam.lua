@@ -201,10 +201,11 @@ local function from_domains(task, sender, all)
 end
 
 -- rspamd asks for the DMARC record only if it reads exactly one address in From. If there are
--- several, SPF or DKIM must have confirmed the domain of each.
+-- several, or its domain is not one that we read, SPF or DKIM must have confirmed the domain of each.
 local function several_from(task, state, all)
   local from = task:get_from({ 'mime', 'orig' }) or {}
-  if from[1] and (from[1].domain or '') ~= '' and not from[2] then return false end
+  local asked = from[1] and not from[2] and in_dns(task, from[1].domain or '')
+  if asked and all[asked] then return false end
   for domain in pairs(all) do
     if not state.confirmed_domains[domain] then return true end
   end
@@ -218,7 +219,11 @@ local function own_addresses(task, sender, state, s)
   local clear, hides = from_domains(task, sender, all)
   if hides then wrong = 'unproved' end
   if not clear and several_from(task, state, all) then find(s, 'several_from') end
-  if state.domain then all[state.domain] = true else add_domains(task, state.shown or '', all) end
+  if state.domain then
+    all[state.domain] = true
+  elseif not add_domains(task, state.shown or '', all) then
+    wrong = 'unproved'
+  end
   for domain in pairs(state.temporary) do waits[sender.own(domain) or ''] = true end
   for domain in pairs(all) do
     local id = sender.own(domain)

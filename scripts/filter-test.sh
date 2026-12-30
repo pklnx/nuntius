@@ -627,6 +627,8 @@ part_spam() {
 	changed_spam spam "s/:gsub('\[.r.n\](\[ .t\])', '%1')$//" "without joining a line in two parts" "odd line 28: inbox" rules "From: odd line 28"
 	changed_spam spam 's/^  if hides then .*$//' "without the rule for a line that can hide an address" "odd line 29: inbox" rules "From: odd line 25" "From: odd line 29"
 	changed_spam spam "s/^      elseif sign == '.' or /      elseif /" "without a look at what follows a name" "odd line 40: junk, looks like spam" rules "From: odd line 40"
+	changed_spam spam "s/^  elseif not add_domains(task, state.shown.*$/  elseif false then/" "without a look at a sender in an odd form" "the sender alone, in quotes: inbox" rules "the sender alone, in quotes"
+	changed_spam spam "s/^  if asked and all.asked. then/  if asked ~= false then/" "without the rule for a domain that rspamd reads in another way" "a foreign address that goes on after a space: None points" points "a foreign address that goes on after a space"
 	changed_spam spam 's/^  if #head > sender.most_head then .*$//' "without the rule for very long header lines" "very long header lines: inbox" rules "very long header lines"
 	changed_spam spam "s/^    name = tostring(task:get_resolver():idna.*$//" "without the names of the DNS" "Müller <kasse" ordinary-places "From: Kasse @ Fa. Müller <kasse@club.example.test>"
 	changed_spam spam "s/^        if unproved == 'later' then .*$//" "without a wait for the DNS" "gets an error: 554" rules "to an alias outside, signed, but our key gets an error"

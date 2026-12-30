@@ -1840,7 +1840,8 @@ answer with all changes. Mail with a login gets no points.
 - **What the sender's domain asks for:** if DMARC fails, `reject` gives 6 points, so the mail goes
   into Junk, and `quarantine` 3. Through a mailing list it is 4 and 2, because lists change mails: a
   link as in a newsletter still fits below 6. rspamd checks DMARC only for exactly one address in
-  `From`. With several, SPF or DKIM must confirm the domain of each, or the mail gets 6 points.
+  `From`. With several, or if programs can read another domain than rspamd did, SPF or DKIM must confirm
+  the domain of each, or the mail gets 6 points.
 - **A trusted sender** also takes away the points for sender and form. Those for the content stay.
 - **A sender's broken DNS is no proof.** Only if our own resolver is away the mail waits, as
   [above](#who-sends-a-mail). A missing answer about the client's name or the mail servers gives no points.
