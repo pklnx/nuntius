@@ -2,14 +2,17 @@ package gate
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"io"
 	"math/big"
 	"net"
 	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,15 +128,25 @@ func (w *encryptWorld) postfix() net.Conn {
 	return c
 }
 
-// waits asserts that the connection for a mail ends without an answer.
-func (w *encryptWorld) waits() {
+// begin is a connection of Postfix with its first step, which it sends at once.
+func (w *encryptWorld) begin() net.Conn {
 	w.t.Helper()
 	c, err := net.Dial("tcp", w.port())
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	closed(w.t, c)
-	_ = c.Close()
+	w.t.Cleanup(func() { _ = c.Close() })
+	_ = c.SetDeadline(time.Now().Add(testwait.Limit(w.t)))
+	if _, err := c.Write(milterPacket('O', firstStep)); err != nil {
+		w.t.Fatal(err)
+	}
+	return c
+}
+
+// waits asserts that the connection for a mail ends without an answer.
+func (w *encryptWorld) waits() {
+	w.t.Helper()
+	closed(w.t, w.begin())
 }
 
 // Postfix's plaintext goes through both gates to rspamd, and the store routes stay as
@@ -323,10 +336,7 @@ func TestEncryptFindsAnotherFilterGate(t *testing.T) {
 	w.mu.Lock()
 	w.silent = entered
 	w.mu.Unlock()
-	c, err := net.Dial("tcp", w.port())
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := w.begin()
 	for range int(filterSearch / filterDial) {
 		select {
 		case <-entered:
@@ -341,6 +351,60 @@ func TestEncryptFindsAnotherFilterGate(t *testing.T) {
 		t.Fatalf("a filter gate was tried after %s", filterSearch)
 	default:
 	}
+}
+
+// A filter gate that ends the connection after a good handshake, before the filter has
+// answered anything, is passed over like one that is not reached. The mail goes to the
+// next one, whole, and the first comes last for a while.
+func TestEncryptGoesOnWithoutAnAnswer(t *testing.T) {
+	w := newEncryptWorld(t)
+	w.g.hooks.noWay = true
+	leaf, err := pki.GateLeaf("filter", "s0", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ends := issue(t, w.p.f.service, leaf, w.fc.Now())
+	ip := testIP(t)
+	ln, err := net.Listen("tcp", netip.AddrPortFrom(ip, PortFilter).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var visits atomic.Int32
+	go func() {
+		for {
+			raw, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			visits.Add(1)
+			tc := tls.Server(raw, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{*ends.tlsCert()}})
+			_ = tc.Handshake()
+			_, _ = milterPacketOf(tc)
+			_ = tc.Close()
+		}
+	}()
+	two := w.material(1)
+	two.Gates = append([]map[string]string{gateEntry(leaf.DNSName, ip)}, two.Gates...)
+	w.publish(two)
+	for range 3 {
+		c := w.postfix()
+		if _, err := c.Write(append(milterPacket('B', "a mail"), milterPacket('E', "")...)); err != nil {
+			t.Fatal(err)
+		}
+		got := make([]byte, 5)
+		if _, err := io.ReadFull(c, got); err != nil || got[4] != 'y' {
+			t.Fatalf("answer %q %v", got, err)
+		}
+	}
+	if n := visits.Load(); n != 1 {
+		t.Fatalf("the gate that ends the connection was tried %d times, want once", n)
+	}
+	// Alone it is of no use, and the mail waits.
+	alone := w.material(2)
+	alone.Gates = two.Gates[:1]
+	w.publish(alone)
+	w.waits()
 }
 
 // A filter gate that leaves the list, here with another address, loses its open
@@ -380,12 +444,7 @@ func TestFilterGateGoesDuringTheHandshake(t *testing.T) {
 				return dialer.DialContext(ctx, "tcp", addr)
 			}
 			w.mu.Unlock()
-			c, err := net.Dial("tcp", w.port())
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = c.Close() })
-			_ = c.SetDeadline(time.Now().Add(testwait.Limit(t)))
+			c := w.begin()
 			select {
 			case <-dialled:
 			case <-time.After(testwait.Limit(t)):
@@ -393,9 +452,7 @@ func TestFilterGateGoesDuringTheHandshake(t *testing.T) {
 			}
 			w.publish(next(w))
 			unblock()
-			if err := greet(c); err == nil {
-				t.Fatal("the connection reached the filter")
-			}
+			closed(t, c)
 			w.log.waitLine(t, "refused by the current material", "listener=filter")
 		})
 	}

@@ -627,7 +627,9 @@ the settings.
   - **After two such tries in a row** its status says `no filter gate answers`, so one failure alone
     changes nothing. Only the first try after the listener opened counts alone. One answer ends it.
   - **It changes only what the gate says.** The listener stays open, and each mail still tries
-    every filter gate.
+    every filter gate until one gives the filter's first answer. One that refuses, or ends the
+    connection before that answer, is passed over; one that stays silent holds the mail for
+    up to 20 s, and then it waits at its sender.
   - The handshake alone would not do: in TLS 1.3 it ends at the edge before the filter gate has
     checked the edge's certificate.
 - **`nuntius-queue <address>` shows the waiting mail of a mailbox, and with `--delete` deletes it.**

@@ -12,8 +12,9 @@ import (
 // listener do not say it, and on a quiet server no mail would show it. So the edge
 // gate itself opens a connection to every filter gate of its list, all at once, as
 // Postfix would, and ends it before any mail. One that answers is enough: Postfix's
-// connections find it too (findFilter). The listener stays open all the time, so this
-// changes only what the gate says.
+// connections find it too (findFilter), unless one before it in the list takes them
+// and stays silent. The listener stays open all the time, so this changes only what
+// the gate says.
 
 const (
 	// NoFilterAnswers is Status.Mail while no filter gate of the list answers.

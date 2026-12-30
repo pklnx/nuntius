@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"slices"
 	"sync"
@@ -210,18 +212,23 @@ func (g *Gate) serveEncrypt(grp *group, c net.Conn) {
 }
 
 // findFilter connects p to a filter gate, in the order of the list; nil when it
-// closed p.
+// closed p. The gate counts only with the filter's first answer: it can end the
+// connection after a good handshake, when it refuses our certificate or its filter is
+// away. Up to there Postfix has sent its first step only, which has nothing of a mail,
+// so the next gate gets the same step.
 func (g *Gate) findFilter(p *proxied, peer string) *tls.Conn {
 	ctx, cancel := context.WithCancel(g.ctx)
 	defer cancel()
 	t := g.clock.AfterFunc(filterSearch, cancel)
 	defer t.Stop()
-	if m := g.mat.Load(); m.filter.usable(g.clock.Now()) {
+	noStep := context.AfterFunc(ctx, p.close)
+	first, err := milterPacketOf(p.raw)
+	if m := g.mat.Load(); noStep() && err == nil && m.filter.usable(g.clock.Now()) {
 		for _, to := range g.tried.order(m.filter.gates, g.clock.Now()) {
 			if ctx.Err() != nil {
 				break
 			}
-			tc, err := g.dialFilter(ctx, m.filter, to)
+			tc, answer, err := g.askFilter(ctx, m.filter, to, first)
 			if err != nil {
 				g.tried.set(to.Name, g.clock.Now())
 				g.rate.warn(p.grp.spec.Name, "filter gate not reached", "peer", peer, "filter", to.Name, "remote", to.Remote.String(), "err", err.Error())
@@ -233,11 +240,49 @@ func (g *Gate) findFilter(p *proxied, peer string) *tls.Conn {
 				_ = tc.NetConn().Close()
 				break
 			}
+			if _, err := p.raw.Write(answer); err != nil {
+				break
+			}
 			return tc
 		}
 	}
 	p.close()
 	return nil
+}
+
+// askFilter connects to one filter gate, sends it Postfix's first step and returns the
+// filter's answer to it.
+func (g *Gate) askFilter(ctx context.Context, f *filterPart, to FilterGate, first []byte) (*tls.Conn, []byte, error) {
+	tc, err := g.dialFilter(ctx, f, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = tc.NetConn().Close() })
+	defer stop()
+	_, err = tc.Write(first)
+	if err == nil {
+		var answer []byte
+		if answer, err = milterPacketOf(tc); err == nil {
+			return tc, answer, nil
+		}
+	}
+	_ = tc.NetConn().Close()
+	return nil, nil, err
+}
+
+// milterPacketOf reads one step of the milter protocol, or its answer, unchanged.
+func milterPacketOf(r io.Reader) ([]byte, error) {
+	head := make([]byte, 4)
+	if _, err := io.ReadFull(r, head); err != nil {
+		return nil, err
+	}
+	n := binary.BigEndian.Uint32(head)
+	if n < 1 || n > maxMilterPacket {
+		return nil, errors.New("not the milter protocol")
+	}
+	packet := append(head, make([]byte, n)...)
+	_, err := io.ReadFull(r, packet[4:])
+	return packet, err
 }
 
 // dialFilter connects to one filter gate and checks its name, its anchor and the
