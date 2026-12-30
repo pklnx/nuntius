@@ -97,9 +97,9 @@ end
 -- The domain of the one address of a From line, or nil. This does not use rspamd's own
 -- reading of addresses, which changes between versions. Whatever two programs could read in
 -- two ways gives nil: a group, a second address, also as a name without quotes, a quoted
--- name in the address, spaces or comments inside it, and comments with a comment, a quote
--- or a backslash in them. Bare brackets beside a quoted part or an encoded word are allowed
--- only if there is no @ around the address.
+-- name in the address, spaces or comments inside it, an encoded word in it, and comments
+-- with a comment, a quote or a backslash in them. Bare brackets beside a quoted part or an
+-- encoded word are allowed only if there is no @ around the address.
 local WORD = '[^%s%c"()<>,;:@\\%[%]]+'
 local ADDRESS = '(' .. WORD .. ')@([%w.-]+)'
 
@@ -130,7 +130,7 @@ end
 local function from_domain(line)
   line = line:gsub('^[^:]*:', ''):gsub('\r?\n$', ''):gsub('\r?\n([ \t])', '%1')
   if line:find('[%z\1-\8\10-\31\127]') then return end
-  local i, name, domain, brackets, plain = 1, false, nil, false, true
+  local i, name, mailbox, domain, brackets, plain = 1, false, nil, nil, false, true
   local around -- the line without the address
   while true do
     i = line:match('^[ \t]*()', i)
@@ -144,7 +144,7 @@ local function from_domain(line)
     elseif domain then
       return -- something behind the address
     elseif c == '<' then
-      _, domain, after = line:match('^<' .. ADDRESS .. '>()', i)
+      mailbox, domain, after = line:match('^<' .. ADDRESS .. '>()', i)
     elseif c == '"' then
       after = i + 1
       repeat
@@ -155,7 +155,7 @@ local function from_domain(line)
       if after > #line + 1 then return end
       name, plain = true, false
     else
-      if not name then _, domain, after = line:match('^' .. ADDRESS .. '()', i) end
+      if not name then mailbox, domain, after = line:match('^' .. ADDRESS .. '()', i) end
       if not after then
         -- Brackets are common in names, such as "[Shop] Ann".
         local word
@@ -165,6 +165,7 @@ local function from_domain(line)
       end
     end
     if not after then return end
+    if mailbox and mailbox:find('=?', 1, true) then return end
     if domain and not around then around = line:sub(1, i - 1) .. ' ' .. line:sub(after) end
     i = after
   end

@@ -122,6 +122,7 @@ BAD = {
     "brackets and a quoted address": f'[Shop] "x@other.example.test" <{A}>', "a quoted address and a bracket": f'"x@other.example.test" ] <{A}>',
     "brackets and an encoded address": f"[Shop] =?utf-8?Q?x=40other.example.test?= <{A}>", "an encoded address and a bracket": f"=?utf-8?Q?x=40other.example.test?= ] <{A}>",
     "brackets in an encoded address": f"=?utf-8?Q?[Shop]_x@other.example.test?= <{A}>", "brackets and a base64 address": f"[Shop] =?utf-8?B?eEBvdGhlci5leGFtcGxlLnRlc3Q=?= <{A}>",
+    "an encoded word in the address": "=?utf-8?B?eEBvdGhlci5leGFtcGxlLnRlc3Q=?=@on.example.test", "an encoded word in the address in <>": "Ann <=?utf-8?Q?x=40other.example.test?=@on.example.test>",
     "brackets and an encoded address in a quoted name": f'[Shop] "=?utf-8?Q?x=40other.example.test?=" <{A}>',
     "brackets and an address encoded twice": f"[Shop] =?utf-8?Q?=3D=3Futf-8=3FQ=3Fx=3D40other.example.test=3F=3D?= <{A}>",
     # Brackets, and an encoded word that cannot be decoded in one way.
