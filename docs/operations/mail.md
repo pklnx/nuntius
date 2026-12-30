@@ -67,7 +67,7 @@ Every mail that comes in goes through the filter before a mailbox gets it: from 
 (port 25), and from your own users (465 and 587), also from one colleague to the next. ClamAV
 looks for viruses, and olefy opens Office files. So **one server must have the role filter, and
 while it is away, no mail arrives and nobody can send**. There is no setting that lets mail
-pass unchecked. Mail that you had accepted before is still delivered, and people can still read
+pass unchecked. Mail that the server had accepted before is still delivered, and people can still read
 their mail.
 
 | What the filter finds | What happens |
@@ -89,9 +89,10 @@ or of the source.
 - **The virus signatures are those of the release.** Nuntius does not fetch newer ones yet.
 - It does not look for spam yet.
 - A large mail with many files can take up to three minutes until the sender gets the answer.
-- **The filter reads every mail in plain text**, in memory and for the time of the check. The
-  log of `filter-rspamd` has the message ID, sender, recipients and login name of each mail,
-  and the name of a virus. It does not have the text or the subject.
+- **The filter reads every mail in plain text.** For the time of the check ClamAV also keeps
+  it in temporary files on the disk of that server, so encrypt that disk too. The log
+  of `filter-rspamd` has the message ID, sender, recipients and login name of each mail, and the
+  name of a virus. It does not have the text or the subject.
 
 ### When mail waits for the filter
 
@@ -111,8 +112,8 @@ them for some days. A mail program keeps the mail that it could not send.
    All four must be `healthy`. `filter-gate` sends a test virus through the filter every 30
    seconds and lets mail in only while that is refused. `the filter refused the test virus:
    mail may pass` in its log is good. If it is not healthy and the other three are, read the
-   log of `filter-rspamd`. After a start ClamAV needs up to some minutes. If only `filter-olefy` is
-   away, only mails with Office files wait.
+   log of `filter-rspamd`. After a start ClamAV first loads its signatures, which can take a
+   minute. If only `filter-olefy` is away, only mails with Office files wait.
 3. On the edge: `docker compose logs --since 10m edge-gate`. A line `mail waits: …` names the reason
    on this side, for example an expired certificate.
 4. After a repair nothing else is needed. The next try of the other servers brings the mail.
