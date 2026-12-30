@@ -19,7 +19,7 @@
 #  4. An alias leads to a mailbox here and to another server (pklnx/nuntius#166). A mail
 #     from outside arrives at both, outside with a return address of the mail name; a
 #     notice to that address reaches the first sender; a user's mail keeps its sender. A
-#     mail that shows an address of ours without a proof arrives here, and not outside.
+#     mail that shows an address of ours without a proof is refused, and is not outside.
 #  5. A server refuses connections: `nuntius status` counts the mail, and warns when it
 #     has waited for more than an hour. For that the time in the last report is set back.
 #
@@ -179,14 +179,13 @@ got=$(send 587 "$ann" "$team" own)
 got=$(judge "$record")
 [ "$got" = "sending.test one good" ] && pass "and its signature: $got" || fail "its signature: [$got]"
 until_ok 60 "the queue is empty" queue_empty || fail "$(postfix postqueue -p)"
-outside=$(mails ' mail other@outside.test ' | wc -l) before=$(notices)
+outside=$(mails ' mail other@outside.test ' | wc -l)
 got=$(send 25 info@confirmed.test "$team" forged "$ann")
-[[ $got == "250 "* ]] || die "a mail that shows $ann: [$got]"
-until_ok 60 "a mail that shows an address of ours arrives here" here_too forged || fail "it is not in the mailbox"
+[[ $got == "554 5.7.1 not forwarded to another server: own address not confirmed"* ]] && pass "a mail that shows an address of ours is refused: $got" ||
+	fail "a mail that shows $ann without a proof: [$got]"
+# Whatever the answer was: also the second pass must not let it out.
 until_ok 60 "the queue is empty" queue_empty || fail "$(postfix postqueue -p)"
-[ "$(mails ' mail other@outside.test ' | wc -l)" = "$outside" ] && pass "it does not go outside" || fail "a mail that shows $ann without a proof went to another server"
-one_more && docker exec "$server" /usr/bin/cat /tmp/last | tr -d '\r' | grep -q "^<$team>: not forwarded: the filter has a doubt" &&
-	pass "its sender hears why" || fail "no notice about it at the sender"
+[ "$(mails ' mail other@outside.test ' | wc -l)" = "$outside" ] && pass "and it is not outside" || fail "a mail that shows $ann without a proof went to another server"
 
 echo "---- 31: no connection"
 got=$(send 587 "$ann" someone@closed.test closed)
