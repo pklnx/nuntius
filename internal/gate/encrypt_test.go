@@ -407,6 +407,56 @@ func TestEncryptGoesOnWithoutAnAnswer(t *testing.T) {
 	w.waits()
 }
 
+// One that takes the connection and stays silent holds a mail until the search ends. The
+// next mail goes to the other gate first.
+func TestEncryptRemembersASilentGate(t *testing.T) {
+	w := newEncryptWorld(t)
+	w.g.hooks.noWay = true
+	leaf, err := pki.GateLeaf("filter", "s0", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	silent := issue(t, w.p.f.service, leaf, w.fc.Now())
+	ip := testIP(t)
+	ln, err := net.Listen("tcp", netip.AddrPortFrom(ip, PortFilter).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	asked := make(chan struct{}, 9)
+	go func() {
+		for {
+			raw, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				tc := tls.Server(raw, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{*silent.tlsCert()}})
+				defer func() { _ = tc.Close() }()
+				if _, err := milterPacketOf(tc); err == nil {
+					asked <- struct{}{}
+				}
+				_, _ = io.Copy(io.Discard, tc)
+			}()
+		}
+	}()
+	two := w.material(1)
+	two.Gates = append([]map[string]string{gateEntry(leaf.DNSName, ip)}, two.Gates...)
+	w.publish(two)
+	first := w.begin()
+	select {
+	case <-asked:
+	case <-time.After(testwait.Limit(t)):
+		t.Fatal("the silent gate was not asked")
+	}
+	w.fc.Advance(filterSearch)
+	closed(t, first)
+	w.postfix()
+	if len(asked) != 0 {
+		t.Fatal("the next mail went to the silent gate again")
+	}
+}
+
 // A filter gate that leaves the list, here with another address, loses its open
 // connections.
 func TestFilterGateLeavesTheList(t *testing.T) {
