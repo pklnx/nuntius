@@ -59,8 +59,8 @@ that come up during the work are noted in the issue before the pull request.
 Each issue (or part of a plan) gets its own branch and pull request. The
 description says `Closes #N` (and "Part K of #N" for a part), so merging closes
 the issue. Labels follow the [label table](#labels). After an approving
-review and green required checks, the coordinator merges with squash; there
-is no auto-merge.
+review and green required checks, and with every thread of a blocking finding
+resolved, the coordinator merges with squash; there is no auto-merge.
 
 Every pull request with app code gets a session review. Risky pull requests
 (deletes, schema changes, rewriting user data, auth and sessions, external
@@ -76,6 +76,37 @@ first review beforehand. The coordinator labels each of them
 label is a marker and triggers nothing. Pull requests without app code that
 are not risky (docs, other CI files, test-only) need one session review and
 green required checks.
+
+### Reviews on GitHub
+
+All work runs under one account, so GitHub refuses a formal approval. A
+review goes up as a GitHub review of the type `COMMENT`, tied to the reviewed
+commit. What counts is the verdict in its body and the coordinator's check
+that it names the head to be merged. Plan reviews stay comments on the issue.
+
+- **What goes where.** A finding with a line in the diff goes on that line,
+  with its evidence and fix, and the body names it in one sentence. A finding
+  outside the diff stands in full in the body, like the verdict and the other
+  sections.
+- **Second reviewer.** Reads no other review, line comment, thread or comment
+  on the pull request before posting.
+- **Answers.** Whoever fixes a finding answers its thread with the commit, and
+  does not resolve it.
+- **Resolving.** In the delta review, a reviewer resolves the threads of its
+  own findings that are fixed, and no others. If that reviewer cannot be
+  reached, a fresh one makes the delta review and names the fixed findings,
+  and the coordinator resolves exactly those threads.
+- **CI as proof.** Where only CI can prove a fix, "pending CI" is not enough:
+  the thread stays open until that check is green on the reviewed head. The
+  coordinator then tells the reviewer, who resolves it.
+- **Before the merge** every thread of a blocking finding is resolved. A
+  non-blocking thread may stay open; without a delta review, the coordinator
+  says in the merge check what happened to it (fixed in which commit,
+  follow-up, or no change and why).
+
+Commands: `.claude/github-operations.md`.
+
+### Secret scan and follow-ups
 
 Pull requests that can weaken the secret scan are merged only after the
 maintainer's explicit OK, noted on the pull request. This covers
