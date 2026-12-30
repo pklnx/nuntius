@@ -138,6 +138,11 @@ func (s *Store) RemoveFilterRole(ctx context.Context, name string, revoke func(c
 		if _, err := q.SetServerRoles(ctx, db.SetServerRolesParams{Name: name, Roles: roles}); err != nil {
 			return audit{}, err
 		}
+		// No later report brings it back: each one locks this row and then checks the
+		// role again (internal/agentapi).
+		if err := q.DeleteAgentRoleStatus(ctx, db.DeleteAgentRoleStatusParams{ServerID: sv.ID, Role: roleFilter}); err != nil {
+			return audit{}, err
+		}
 		revoked, err := revoke(ctx, &PKITx{q: q}, server(sv))
 		return audit{object: name, details: map[string]any{"roles": roles, "revoked_certificates": revoked}}, err
 	})

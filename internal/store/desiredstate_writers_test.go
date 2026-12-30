@@ -110,7 +110,7 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
         InsertExternalTarget DeleteExternalTarget
         RecordAgentRelease
         InsertBanAllowed DeleteBanAllowed InsertBan PurgeBans LiftBansOf LiftBansInside
-        DeleteAgentStatus`) // reports, no source data: part of a rejoin's source write
+        DeleteAgentStatus DeleteAgentRoleStatus`) // reports, no source data: part of the source write of a rejoin or a role that goes
 	var queryGot []string
 	files, err := filepath.Glob("queries/*.sql")
 	must(t, err)
