@@ -124,15 +124,15 @@ settled() {
 	[ "${made:-0}" -gt 5 ] || die "the other server says [$(<"$tmp/stream.$1")]"
 	all_there() { [ "$(ids | uniq | grep -c "^$1-")" -ge "$2" ] || again; }
 	until_ok 300 "all $made mails have arrived ($(<"$tmp/stream.$1") s)" all_there "$1" "$made"
-	doubles "$1"
+	doubles
 	echo "refusals: $(sed 's/^[^:]*:[^:]*:[^:]*: //' "$tmp/stream.$1.log" | cut -c1-60 | sort | uniq -c | xargs -d '\n')"
 }
-doubles() { # <name of the stream>
+doubles() { # the mailbox has the mails of every stream so far, so all of their logs count
 	local n id lost
 	ids >"$tmp/ids"
 	while read -r n id; do
 		[ "$n" -gt 1 ] || continue
-		lost=$(grep -c " $id: down after the whole mail: " "$tmp/stream.$1.log" || true)
+		lost=$(cat "$tmp"/stream.*.log | grep -c " $id: down after the whole mail: " || true)
 		[ "$n" -le $((1 + lost)) ] || die "$id is there $n times, and the other server missed $lost answers for it"
 		echo "$id is there $n times: the other server missed $lost answers for it"
 	done < <(uniq -c "$tmp/ids")
