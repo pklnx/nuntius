@@ -62,7 +62,7 @@ The recorded local image executions report:
 
 | Component | Actual executable/source |
 | --- | --- |
-| rspamd | `4.3.1` (it prints `4.3.1-dev`, `git.73b8fe1d6`). The first runs had 4.3.0; all results are the same with 4.3.1 (pklnx/nuntius#160) |
+| rspamd | `4.3.1` (it prints `4.3.1-dev`, `git.73b8fe1d6`). The first runs had 4.3.0; all results are the same with 4.3.1 (pklnx/nuntius#160). The template now pins 4.3.3; CI runs these fixtures with it |
 | Valkey | `9.2.1`, jemalloc 5.3.0 (`valkey-server --version` of the pinned image, #52) |
 | ClamAV and freshclam | `1.4.7` |
 | Postfix | `3.10.13` |
