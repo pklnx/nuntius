@@ -141,7 +141,7 @@ func wantLines(src []byte) ([]int, bool) {
 
 // TestDockerfileBlankForms (#88) holds the line forms a fixture file cannot
 // show: lines of invisible whitespace and stray carriage returns. Lines
-// join as in BuildKit v0.35.1 (frontend/dockerfile/parser/parser.go): a
+// join as in BuildKit v0.35.2 (frontend/dockerfile/parser/parser.go): a
 // line that is empty by unicode.IsSpace is skipped, inside a continuation
 // too; each line loses its trailing CR and LF bytes; a backslash continues
 // the line only when it is not escaped (:175). want lists the finding
