@@ -88,10 +88,29 @@ func TestSocketmapsRealSequentialFraming(t *testing.T) {
 		{"mailboxes one@example.test", "OK 1"}, {"mailboxes disabled@example.test", "NOTFOUND"}, {"mailboxes inactive@example.test", "OK 1"}, {"mailboxes empty@example.test", "NOTFOUND"},
 		{"aliases one@example.test", "NOTFOUND"}, {"aliases one@alias.test", "OK one@example.test"}, {"aliases list@example.test", "OK one@example.test"}, {"aliases inactive@example.test", "OK one@example.test"}, {"aliases empty@example.test", "NOTFOUND"}, {"aliases disabled@example.test", "NOTFOUND"}, {"aliases @example.test", "NOTFOUND"},
 		{"sender_logins send@example.test", "OK " + f.name(0)}, {"sender_logins list@example.test", "NOTFOUND"}, {"sender_logins one@alias.test", "OK " + f.name(0)}, {"sender_logins other@other.test", "OK " + f.name(2)}, {"smtp_session " + f.name(0), "OK DUNNO"},
-		{"badmap one@example.test", "TEMP unavailable"}, {"domains", "TEMP unavailable"}, {"mailboxes one@example.test extra", "TEMP unavailable"}, {"mailboxes ö@example.test", "NOTFOUND"},
+		{"badmap one@example.test", "TEMP unavailable"}, {"domains", "TEMP unavailable"}, {"mailboxes one@example.test extra", "NOTFOUND"}, {"mailboxes ö@example.test", "NOTFOUND"},
 	} {
 		if got := mapRequest(t, c, tc.input); got != tc.want {
 			t.Fatalf("%s: %q want%q", tc.input, got, tc.want)
+		}
+	}
+	// No address here has white space or a NUL: absent for good, also with a
+	// catch-all, for every name of a real address and with Postfix's quotes.
+	for _, space := range []string{" ", "\t", "\r", "\n", "\x00"} {
+		for _, key := range []string{"a#b@sender.test", `"a#b"@sender.test`, "a#b@example.test", `"a#b"@example.test`, "one#@example.test", "#one@example.test", "one+a#b@example.test", `"one+a#b"@example.test`, "one@example.test#", "one@#example.test", "a#b", "#"} {
+			key = strings.ReplaceAll(key, "#", space)
+			for _, name := range []string{"domains", "mailboxes", "aliases", "sender_logins"} {
+				if got := mapRequest(t, c, name+" "+key); got != "NOTFOUND" {
+					t.Errorf("%s %q: %q, want NOTFOUND", name, key, got)
+				}
+			}
+		}
+		if got := mapRequest(t, c, "domains example.test"+space); got != "NOTFOUND" {
+			t.Errorf("domain with %q: %q, want NOTFOUND", space, got)
+		}
+		// The name of a session: only an exact one goes on, and nothing ends for good.
+		if got := mapRequest(t, c, "smtp_session "+f.name(0)+space); got != "TEMP unavailable" {
+			t.Errorf("session name with %q: %q, want TEMP", space, got)
 		}
 	}
 	f.p.Aliases[3].Active = false
@@ -181,8 +200,8 @@ func TestSocketmapsTempfailAtStoreDeadline(t *testing.T) {
 	}
 	queries := []struct{ input, before string }{
 		{"domains example.test", "OK 1"}, {"domains foreign.test", "NOTFOUND"},
-		{"mailboxes one@example.test", "OK 1"}, {"mailboxes missing@foreign.test", "NOTFOUND"},
-		{"aliases list@example.test", "OK one@example.test"}, {"aliases one@example.test", "NOTFOUND"},
+		{"mailboxes one@example.test", "OK 1"}, {"mailboxes missing@foreign.test", "NOTFOUND"}, {"mailboxes a b@example.test", "NOTFOUND"},
+		{"aliases list@example.test", "OK one@example.test"}, {"aliases one@example.test", "NOTFOUND"}, {"aliases a b@example.test", "NOTFOUND"},
 		{"sender_logins send@example.test", "OK " + f.name(0)}, {"sender_logins list@example.test", "NOTFOUND"},
 		{"smtp_session " + f.name(0), "OK DUNNO"}, {"smtp_session one@example.test", "OK " + sessionEnds},
 	}

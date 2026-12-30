@@ -628,8 +628,11 @@ The map socket speaks netstrings: a canonical decimal length (at most four
 digits, no leading zero), a colon, exactly that many bytes, a comma. A
 request is a map name, one space and the key, at most 4096 bytes. A
 connection may send requests one after another. Malformed frames close the
-connection; a malformed request (unknown map, empty key, a space, tab,
-CR, LF or NUL in the key) gets `TEMP unavailable`.
+connection; a malformed request (unknown map, empty key) gets `TEMP unavailable`.
+A key may hold spaces: `"a b"@example.org` is a valid address. No address here has white
+space, so the four address maps answer `NOTFOUND`, and `smtp_session` answers `TEMP`.
+Postfix also asks `aliases` for the sender of a mail when it writes a failure notice. For an
+address here that cannot be resolved at the moment the answer stays `TEMP`, and the notice waits.
 
 | Map | Lookup ([edge contracts](edge-contracts.md)) | `OK` value |
 |---|---|---|
@@ -1263,6 +1266,11 @@ another server is dropped.
 `TestBans` bans an address over both login ports: `454` also for the right password, while
 another address and IPv6 still log in and port 25 takes mail. A private address is not
 banned, and after a restart of `nuntius-edge` the banned one logs in again.
+
+`TestEnds` has the queue on a volume. A delivery is under way when the container is stopped:
+it is finished and the mail arrives once; if it hangs, Postfix ends all the same and the mail
+arrives after the next start. Then the lifetime is some seconds: mail that cannot be delivered
+ends, also from a sender that no address here can have.
 
 `TestPostfixIntegration` still uses `nuntius-dovecot` as Postfix's SASL server, over
 the service's auth socket and the shipped `nuntius.lua`. The template does not do this;

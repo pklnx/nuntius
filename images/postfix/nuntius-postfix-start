@@ -1,0 +1,56 @@
+#!/bin/bash
+# nuntius-postfix-start: runs Postfix in the foreground, in place of `postfix
+# start-fg`. That starts the master from a shell of its own, in another process
+# group, so the signal of `docker stop` never reaches it: the container ends and the
+# master is killed in the middle of its deliveries.
+#
+# This script starts the master itself and knows its pid. On SIGTERM or SIGINT:
+# 1. it waits until no mail is on its way (the queue `active` is empty), at most
+#    5 s. A delivery that is cut off after the text would arrive twice;
+# 2. it sends SIGTERM to the master, one process, by the pid from its start. The
+#    master then ends its own services, at once;
+# 3. it waits for the master and exits with its status (143 after SIGTERM).
+# Docker kills the container 10 s after its signal, so 1. must stay well below that.
+# What is still in the queue is delivered after the next start.
+set -u
+log() { echo "nuntius-postfix-start: $*" >&2; }
+
+master=
+stopping=0
+stop() {
+	stopping=1
+	[ -n "$master" ] || return 0 # the lines below look at stopping
+	trap '' TERM INT
+	log "stopping Postfix"
+	for ((i = 0; i < 50; i++)); do
+		compgen -G '/var/spool/postfix/active/*' >/dev/null || break
+		sleep 0.1
+	done
+	# Only while bash still lists the master as its running child.
+	if [ "$(jobs -rp)" = "$master" ]; then
+		kill -TERM "$master"
+	fi
+}
+trap stop TERM INT
+
+postfix check
+checked=$?
+[ "$stopping" = 0 ] || exit 143 # the signal ends the check too
+[ "$checked" = 0 ] || exit 1
+log "starting the Postfix mail system"
+# A small fixed environment, nothing of the container's. `postfix start-fg` also gives
+# the master the variables of its own shell script. The master makes a session of its
+# own, which it can only do because this script has no job control.
+env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C MAIL_CONFIG=/etc/postfix MAIL_LOGTAG=postfix \
+	/usr/lib/postfix/sbin/master -s &
+master=$!
+[ "$stopping" = 0 ] || stop
+
+wait "$master"
+status=$?
+if [ "$stopping" = 1 ]; then
+	wait "$master" # the first wait ended with the signal
+	status=$?
+fi
+log "Postfix has ended with status $status"
+exit "$status"

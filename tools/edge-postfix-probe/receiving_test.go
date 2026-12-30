@@ -31,7 +31,7 @@ type receiving struct {
 	edge, post, dove, client, other string
 	ca                              string   // the certificates so far, without keys
 	outside                         string   // a further network of Postfix, for TestBans
-	spool                           string   // a volume for the queue, for TestOldQueue
+	spool                           string   // a volume for the queue, for TestOldQueue and TestEnds
 	command                         []string // in place of the image's, for TestOldQueue
 }
 
@@ -65,8 +65,8 @@ func (r *receiving) until(what string, ok func() bool) {
 }
 
 // startPostfix runs the image as the template does (docker-compose.yml,
-// edge-postfix), with its spool in memory (except in TestOldQueue): queue_minfree
-// then does not depend on the disk of the machine.
+// edge-postfix), with its spool in memory (except in TestOldQueue and TestEnds):
+// queue_minfree then does not depend on the disk of the machine.
 func (r *receiving) startPostfix(name, spool string) {
 	r.t.Helper()
 	queue := []string{"--tmpfs", "/var/spool/postfix:rw,nosuid,size=" + spool}
@@ -311,6 +311,7 @@ func (r *receiving) answers(addresses []string) {
 			// A word that needs quotes: Postfix would not rewrite it to the name.
 			`"one+a:b"@example.test`: "550 5.1.1", `"list+a:b"@example.test`: "550 5.1.1", `"any+a:b"@example.test`: "550 5.1.1", `"one+a:b"@alias.test`: "550 5.1.1",
 			"one+a.@example.test": "550 5.1.1", "list+a.@example.test": "550 5.1.1", "any+a..b@example.test": "550 5.1.1", `"list+a,b"@example.test`: "550 5.1.1",
+			`"one+a b"@example.test`: "550 5.1.1", `"list+a b"@example.test`: "550 5.1.1", `"a b"@example.test`: "550 5.1.1", `"one "@example.test`: "550 5.1.1", `"a b"@foreign.test`: "554 5.7.1",
 			"empty@example.test": "550 5.1.1", "one@inactive.test": "550 5.1.1", "foreign@foreign.test": "554 5.7.1",
 			// Without the quotes it is no address (main.cf, smtpd_command_filter).
 			"one+a:b@example.test": "501 5.1.3",

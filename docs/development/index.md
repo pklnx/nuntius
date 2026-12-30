@@ -848,6 +848,9 @@ make image-scripts-test           # check-source, source-listing.sh, nuntius-sog
   `unbound-control status`). The container exits when the service or the
   watcher stops, so a dead watcher cannot silently drop reloads
   (architecture section 5). Without the directory the service runs alone.
+  Its stop signal goes to the service's process group. Postfix's master is not in that
+  group, so [`images/postfix/nuntius-postfix-start`](../../images/postfix/nuntius-postfix-start)
+  starts it and passes the signal on, after waiting up to 5 s for deliveries under way.
   The contract for the agent (#45; the full text is the watcher's header):
   - write every config file first, then `generation` last, by rename;
   - `generation` holds 1 to 19 decimal digits with no leading zero

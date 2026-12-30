@@ -126,6 +126,8 @@ func (r *receiving) senders(addresses []string) {
 			{"one@example.test", "send@other.test", "one@example.test", "553 5.7.1 "},
 			{"one@example.test", "someone@foreign.test", "one@example.test", "553 5.7.1 "},
 			{"other@other.test", "send@example.test", "one@example.test", "553 5.7.1 "},
+			{"one@example.test", `"one "@example.test`, "one@example.test", "553 5.7.1 "},
+			{"one@example.test", `"a b"@foreign.test`, "one@example.test", "553 5.7.1 "},
 			{"other@other.test", "other@other.test", "one@example.test", "250 2.1.5 "},
 			{"one@example.test", "one@example.test", "missing@other.test", "550 5.1.1 "},
 			// Nothing goes to other servers while sending is off: the mail program keeps
@@ -220,7 +222,9 @@ func (r *receiving) failedLogin(addresses []string) {
 		}
 	}
 	const evil = "x@example.test\tuser=forged@example.test\nforged line"
-	r.talk(r.other, addresses[1], login(addresses[1], "PLAIN", evil, "wrong")) // loginRate counts on addresses[0]
+	// Not on addresses[0], where loginRate counts, and not on addresses[1]: Postfix counts
+	// the logins of an IPv6 network together, and those before have used up its 30.
+	r.talk(r.other, addresses[2], login(addresses[2], "PLAIN", evil, "wrong"))
 	var names []string
 	logs := r.must("logs", r.post)
 	for line := range strings.Lines(logs) {
