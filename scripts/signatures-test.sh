@@ -479,7 +479,7 @@ volume() { docker run --rm --pull never --network none --user 1000:1000 -v "${p}
 
 part_fetch() {
 	local c n first clamd before pid jobs
-	mkdir "$tmp/mirror" "$tmp/state"
+	mkdir "$tmp/mirror" "$tmp/state" "$tmp/data" "$tmp/keys"
 	c=$(docker create --pull never --name "$p-files" "$clamav")
 	for n in main daily bytecode; do docker cp -q "$c:/var/lib/clamav/$n.cvd" "$tmp/mirror/"; done
 	docker rm -v "$c" >/dev/null
@@ -487,10 +487,10 @@ part_fetch() {
 		-nodes -days 2 -subj /CN=database.clamav.net -addext subjectAltName=DNS:database.clamav.net -keyout /state/key.pem -out /state/ca.pem 2>/dev/null
 	cat "$tmp/state/key.pem" "$tmp/state/ca.pem" >"$tmp/state/tls.pem"
 	cat deploy/filter/clamav/freshclam.conf >"$tmp/freshclam.conf"
-	for n in rspamd.conf scan.lua; do cp "deploy/filter/rspamd/$n" "$tmp/$n"; done
+	for n in rspamd.conf scan.lua sender.lua; do cp "deploy/filter/rspamd/$n" "$tmp/$n"; done
 	sed "s/@NET@/$NUNTIUS_SUBNET4/; s/@MILTER@/$NUNTIUS_SUBNET4.5.10:11332/" scripts/testdata/filter/main.cf >"$tmp/main.cf"
 	mode ok
-	chmod -R a+rX "$tmp/mirror" "$tmp/state" "$tmp"/*.conf "$tmp/main.cf" "$tmp/scan.lua"
+	chmod -R a+rX "$tmp/mirror" "$tmp/state" "$tmp"/*.conf "$tmp/main.cf" "$tmp"/*.lua "$tmp/data" "$tmp/keys"
 
 	check "the template lets clamd only read what freshclam has fetched" \
 		"$(jq -c '.services["filter-clamd"].volumes[] | select(.target == "/signatures") | [.source, .read_only]' <<<"$config")" '["clamav-signatures",true]'
@@ -499,7 +499,7 @@ part_fetch() {
 	check "the volume" "$(volume 'cd && ls *.cvd | xargs')" "bytecode.cvd daily.cvd main.cvd"
 	# Old signatures: clamd starts with the smallest file alone.
 	volume 'mkdir ~/tmp.old && mv ~/main.cvd ~/daily.cvd ~/tmp.old/'
-	start test-mirror test-sink test-client test-postfix filter-olefy filter-rspamd filter-clamd filter-freshclam
+	start test-dns test-mirror test-sink test-client test-postfix filter-olefy filter-rspamd filter-clamd filter-freshclam
 	fresh=$(id filter-freshclam) mirror=$(id test-mirror) clamd=$(id filter-clamd)
 	says "$fresh" "the next check is in"
 	says "$clamd" "$kept"
