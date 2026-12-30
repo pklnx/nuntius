@@ -192,12 +192,15 @@ func hold(address, ca string, n int, wait time.Duration, secure bool) error {
 // would not do: Postfix does not wait until the other side sees them closed.
 // /tmp/answer, when it is there, is the answer to every RCPT; while /tmp/hold is
 // there, the answer to a mail waits; with /tmp/slow it takes 100 ms. /tmp/last has
-// the first 64 KiB of the last mail, with "\n" as the line end.
+// the first 64 KiB of the last mail, with "\n" as the line end, and /tmp/notices all mails
+// with an empty sender, each after a line "=== <recipient>".
 //
 // With out it stands in for a mail server outside, with SMTP and STARTTLS. Then the
 // first line about each mail is "from <sender> <address of the client> <tls or plain>",
 // with "-" for the empty sender. /tmp/closed closes each connection before a greeting,
-// and /tmp/end is the answer to the text of a mail.
+// and /tmp/end is the answer to the text of a mail. With /tmp/busy, also
+// as LMTP server, the greeting is a refusal. With /tmp/silent a connection gets no
+// greeting; "silent <n>" says how many there are at once.
 func lmtp(ctx context.Context, address string, out bool) error {
 	var identity *tls.Config
 	if out {
@@ -211,7 +214,7 @@ func lmtp(ctx context.Context, address string, out bool) error {
 		return err
 	}
 	var mu sync.Mutex
-	running, peak := 0, 0
+	running, peak, silent := 0, 0, 0
 	begin := func() {
 		mu.Lock()
 		defer mu.Unlock()
@@ -231,9 +234,34 @@ func lmtp(ctx context.Context, address string, out bool) error {
 			if there("/tmp/closed") {
 				return
 			}
+			if there("/tmp/busy") {
+				_, _ = io.WriteString(c, "421 4.3.2 too many connections\r\n")
+				return
+			}
+			if there("/tmp/silent") {
+				mu.Lock()
+				silent++
+				fmt.Println("silent", silent)
+				mu.Unlock()
+				_, _ = io.Copy(io.Discard, c) // until the other side has enough
+				mu.Lock()
+				silent--
+				mu.Unlock()
+				return
+			}
 			lmtpSession(c, identity, begin, end)
 		}()
 	}
+}
+
+// keep adds text to a file, in one write.
+func keep(name, text string) error {
+	f, err := os.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 -- in a container of the test's own
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(text)
+	return errors.Join(err, f.Close())
 }
 
 func selfSigned() (*tls.Config, error) {
@@ -303,6 +331,10 @@ func lmtpSession(c net.Conn, identity *tls.Config, begin, end func()) {
 				return
 			}
 			n += int64(last.Len())
+			if sender == "" && keep("/tmp/notices", "=== "+to[0]+"\n"+last.String()) != nil {
+				end()
+				return
+			}
 			for {
 				if _, err := os.Stat("/tmp/hold"); err != nil {
 					break

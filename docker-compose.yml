@@ -1360,6 +1360,10 @@ configs:
       alias_database =
       local_recipient_maps =
       disable_vrfy_command = yes
+      # An address is only what it says: the forms a%b@c and c!a are not read as another
+      # one. nuntius-edge gets the address as it is written.
+      allow_percent_hack = no
+      swap_bangpath = no
       # Delivery here is only over edge Dovecot, which knows the store. An address
       # with this server's IP address has no mailbox.
       virtual_transport = lmtp:inet:[${NUNTIUS_SUBNET4:-172.29}.2.11]:24
@@ -1377,11 +1381,23 @@ configs:
       default_transport = retry:4.7.1 sending to other servers is off for this domain
       relay_transport = $$default_transport
       # name@[10.0.0.1] would lead to any address, also in our own networks.
-      transport_maps = regexp:{ {/@\[[^@]*$$$$/ error:5.1.3 an address must have a domain name} }
+      # The same with a number that is a domain in form only, as system libraries read it.
+      transport_maps = regexp:{ {/@\[[^@]*$$$$/ error:5.1.3 an address must have a domain name}
+        {/@(.*\.)?([0-9]+|0x[0-9a-f]*)\.?$$$$/ error:5.1.3 an address must have a domain name} }
+      # A mail server has a name (RFC 5321, 5.1), so an MX record with an address counts as
+      # none.
+      smtp_dns_reply_filter = regexp:{ {/[[:space:]]MX[[:space:]].*:/ IGNORE}
+        {/[[:space:]]MX[[:space:]].*[[:space:].]([0-9]+|0x[0-9a-f]*)\.?$$$$/ IGNORE} }
       # The same 8 as in master.cf, which has the reason. The timeout must stay
       # above the 30 s that edge Dovecot waits for a store.
       lmtp_destination_concurrency_limit = 8
       lmtp_rcpt_timeout = 300s
+      # Postfix never pauses a server after failures. In a pause it gives the mail a reason
+      # of its own, which no filter of master.cf sees: it has the names and addresses that
+      # a notice must not show, and nuntius-queue would not know it. A server that is away
+      # still holds no more than one place for long: after each failure Postfix uses one
+      # connection less for it, down to one.
+      default_destination_concurrency_failed_cohort_limit = 0
       # At most 5 connections to one domain, of the 10 in master.cf.
       smtp_destination_concurrency_limit = 5
       # Names come only from DNS, and nuntius-postfix-start puts our own resolver into

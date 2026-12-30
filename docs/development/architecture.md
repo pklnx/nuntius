@@ -644,7 +644,8 @@ the settings.
   2. The map `way_out`, which Postfix asks with the sender before each delivery, knows only our own
      domains that are active and switched on. Every other sender waits (`450`), the empty one goes
      out if some domain is on and is otherwise dropped, and without an answer the mail waits. So a domain
-     that is switched off sends nothing, not even what is already in the queue. Postfix's queue
+     that is switched off sends nothing, not even what is already in the queue. The exception is mail
+     with an empty sender that was taken before: it leaves while another domain is on. Postfix's queue
      manager keeps its last answer for up to 30 s, or until a mail for another address.
   3. The filter lets nothing with a login pass unsigned to another server.
   4. The firewall file lets only Postfix reach port 25.
@@ -658,7 +659,11 @@ the settings.
   `TestCleanups` compares them.
 - **Names only from `edge-unbound`.** Docker's resolver answers for the names of containers. So the
   start script writes our resolver into `/etc/resolv.conf`, and `smtp_host_lookup` is `dns`. A
-  recipient at `[<address>]` gets `550`.
+  recipient at `[<address>]`, or at a number in the place of a domain, gets `550`, and an MX
+  record with an address instead of a name counts as none (RFC 5321, 5.1).
+- **An address is only what it says.** `a%b@c` and `c!a` are not read as other addresses, and
+  `nuntius-edge` takes a dot off the end as Postfix does. So it counts the same alias that
+  Postfix resolves.
 - **IPv6 only with a real `EDGE_IPV6`:** with the documentation address of `.env.example` a
   connection would leave with an address that no answer finds.
 - **Notices tell nothing about the inside.** An alias must not show where it leads, and no
@@ -666,6 +671,11 @@ the settings.
   - `smtp_delivery_status_filter` and `lmtp_delivery_status_filter` turn every reason
     into one of a few fixed texts. Only the answer of the server stays, with the addresses
     in it replaced.
+  - The queue manager has a reason of its own when it pauses a server after failures, with the raw
+    text, and no filter sees it. So it never pauses one
+    (`default_destination_concurrency_failed_cohort_limit = 0`). `nuntius-queue` needs that too.
+    The price is small: each waiting mail is tried by itself, but after each failure Postfix
+    uses one connection less for that domain, down to one.
   - `cleanup-notice` replaces the two lines of the report that name the final recipient and
     repeat the reason, and `bounce_size_limit = 1` leaves out the text of the mail.
   - All this is fixed text in `master.cf`, not a map: a map without an answer after the delivery
@@ -2212,7 +2222,7 @@ cached yet).
 | control | nuntius | measured idle 3.9 MiB (#26). The CLI runs in the same cgroup, with one Argon2id (64 MiB array, about 75 MiB) at a time under the hash lock. The peak with `serve` is about 90 MiB, and about 154 MiB if a release lags (predicted; #95's test 7b measures `memory.peak`; CD-C4 of #95 and #96). | 256 MiB |
 | control | postgres | measured idle 31 MiB (#26); upstream default `shared_buffers` 128 MB | 384 MiB |
 | control | valkey | measured idle 4.0 MiB (#26); predicted: Bayes tokens dominate | 256 MiB |
-| edge | postfix | measured idle 7.0 MiB (#26), 9.7–9.8 MiB (#3 F7); about 186 MiB with TLS on all 70 connections and 15 deliveries, 10 of them to other servers (pklnx/nuntius#163) | 320 MiB |
+| edge | postfix | measured idle 7.0 MiB (#26), 9.7–9.8 MiB (#3 F7); up to about 208 MiB with TLS on all 70 connections and 15 deliveries, 10 of them to other servers (pklnx/nuntius#163) | 320 MiB |
 | edge | dovecot proxy | measured idle 9.3 MiB (#26), 9.7–11.0 MiB (#3 F7), plus login processes per connection; 175 MiB with 1024 silent TLS connections on 993 and 995 (pklnx/nuntius#5); the limit with the login limits of section 5 (maintainer, 2026-12-06) | 384 MiB |
 | edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak; pklnx/nuntius#112 frees each array before its worker takes the next login ([Edge service](edge-service.md), "Throughput tuning"). | 384 MiB |
 | edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
@@ -2318,7 +2328,7 @@ a machine that does not count it to the containers:
 
 - **One user fits:** 39 IMAP and 7 POP3 connections, each with two sockets of at most
   1.5 MiB, are 138 MiB. With Dovecot's own 175 MiB for 1024 connections that is 313 of
-  384 MiB. Postfix: 70 full receive buffers, 35 MiB, and its own 186 MiB
+  384 MiB. Postfix: 70 full receive buffers, 35 MiB, and its own 208 MiB
   (`TestClientBuffersFit`). Test 29 checks it for edge Dovecot in CI, where sockets
   count, and also that one connection holds no more than the maxima allow.
 - **Not covered:** several users together, or many strangers before a login, can still
@@ -2574,7 +2584,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `control-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `agent` | 96 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap |
 | Memory / processes of `edge-addresses` | 16 MiB / 16 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Runs only for a moment at the start |
-| Memory / processes of `edge-postfix` | 320 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. About 186 MiB with all 70 connections in use, all with TLS, and 15 deliveries (measured) |
+| Memory / processes of `edge-postfix` | 320 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Up to about 208 MiB with all 70 connections in use, all with TLS, and 15 deliveries (measured) |
 | Memory / processes of `edge-acme` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `nuntius-edge` | 384 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap. Logins and mail for this edge fail for now until it is back |
 | Memory / processes of `edge-dovecot` | 384 MiB / 200 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If a login process ends, up to 64 connections end with it |

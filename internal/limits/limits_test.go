@@ -464,7 +464,7 @@ func TestClientBuffersFit(t *testing.T) {
 		// Towards the client and towards the store.
 		"edge-dovecot": func(receive, send int) int { return ownDovecot*mib + user*2*(receive+send) },
 		// Its answers are short.
-		"edge-postfix": func(receive, _ int) int { return 186*mib + smtp*receive },
+		"edge-postfix": func(receive, _ int) int { return 208*mib + smtp*receive },
 	} {
 		got := template.Services[service]
 		// The service's own maxima, which must be those of the table.

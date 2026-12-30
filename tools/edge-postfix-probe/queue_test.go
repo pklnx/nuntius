@@ -167,7 +167,6 @@ const (
 	reasonSaid    = "the other server said: 450 4.2.0 come back later (in reply to RCPT TO command)"
 	reasonClosed  = "no connection to the other server: Connection timed out"
 	reasonNoName  = "no mail server was found for the domain of this address"
-	reasonPaused  = "delivery temporarily suspended: "
 )
 
 // The three groups, by the reasons, and never an address (pklnx/nuntius#163).
@@ -194,12 +193,12 @@ func TestQueueNumbers(t *testing.T) {
 		// Its notice could not be written.
 		"no recipient": {[]queued{mail("A1", 5)}, queueNumbers{Untried: group(1, 5)}},
 		"edge Dovecot is away": {
-			[]queued{mail("A1", 5, "the server of the mailbox was not reached"), mail("A2", 5, reasonPaused+"the server of the mailbox was not reached"),
+			[]queued{mail("A1", 5, "the server of the mailbox was not reached"), mail("A2", 5, "the server of the mailbox was not reached", "the server of the mailbox was not reached"),
 				mail("A3", 5, "the mailbox could not take this mail"), mail("A4", 5, "mail transport unavailable")},
 			queueNumbers{Here: group(4, 5)},
 		},
 		"no connection": {
-			[]queued{mail("A1", 5, reasonClosed), mail("A2", 9, reasonPaused+reasonClosed, reasonNoName), mail("A3", 5, reasonNoName)},
+			[]queued{mail("A1", 5, reasonClosed), mail("A2", 9, reasonClosed, reasonNoName), mail("A3", 5, reasonNoName)},
 			queueNumbers{Outside: group(3, 9), NoConnection: 3, Servers: 1},
 		},
 		"no connection to two servers": {
@@ -209,8 +208,8 @@ func TestQueueNumbers(t *testing.T) {
 		"no connection for one recipient of two": {[]queued{mail("A1", 5, reasonClosed, reasonSaid)}, queueNumbers{Outside: group(1, 5), Servers: 1}},
 		"other reasons of other servers": {
 			[]queued{mail("A1", 5, reasonSaid), mail("A2", 5, "the connection to the other server broke off"), mail("A3", 5, "the other server did not take this mail"),
-				mail("A4", 5, "this mail is too large for the other server"), mail("A5", 5, "the domain of this address takes no mail"), mail("A6", 5, reasonPaused+reasonSaid)},
-			queueNumbers{Outside: group(6, 5)},
+				mail("A4", 5, "this mail is too large for the other server"), mail("A5", 5, "the domain of this address takes no mail")},
+			queueNumbers{Outside: group(5, 5)},
 		},
 		// Text of another server that looks like the end of the line or like a reason.
 		"odd text": {[]queued{mail("A1", 5, `the other server said: 450 "}]} \ no connection to the other server: x`)}, queueNumbers{Outside: group(1, 5)}},

@@ -146,7 +146,7 @@ smtp       unix        -       -       n      -      10      smtp
     {/^([45][^ ]*) host [^ ]+ (said|refused to talk to me): ([0-9]{3})/ $$1 the other server said: $$3}
     {/^([45][^ ]*) connect to [^ ]+: ([A-Za-z ]+)$$/ $$1 no connection to the other server: $$2}
     {/^([45][^ ]*) (conversation with|lost connection with) / $$1 the connection to the other server broke off}
-    {/^([45][^ ]*) Host or domain name not found/ $$1 no mail server was found for the domain of this address}
+    {/^([45][^ ]*) (Host or domain name not found|Error looking up name=)/ $$1 no mail server was found for the domain of this address}
     {/^([45][^ ]*) Domain [^ ]+ does not accept mail/ $$1 the domain of this address takes no mail}
     {/^([45][^ ]*) message size [0-9]+ exceeds size limit/ $$1 this mail is too large for the other server}
     {/^([45][^ ]*) / $$1 the other server did not take this mail} } }

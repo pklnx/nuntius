@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"os"
 	"regexp"
 	"slices"
@@ -31,7 +32,9 @@ func (r *receiving) outsideServers(more map[string][]string) {
 	zone := map[string][]string{
 		"outside.test MX": {"mx.outside.test"}, "mx.outside.test A": at("50"), "mx.outside.test AAAA": {r.net6 + ":3::50"},
 		"second.test A": at("51"), "foreign.test A": at("50"), "192.0.2.1 A": at("50"),
-		"gone.test A":    at("10"), // our own address
+		"gone.test A":  at("10"), // our own address
+		"third.test A": at("51"), "named.test MX": {r.net4 + ".3.51", "mx.outside.test"},
+		"number.test MX": at("51"), "hex.test MX": {hexAddress(r.net4 + ".3.51")}, "part.test MX": {r.net4 + ".3.0x33"}, "six-number.test MX": {r.net6 + ":3::51"},
 		"away.test fail": nil, "six.test AAAA": {r.net6 + ":3::50"},
 	}
 	for name, values := range more {
@@ -47,6 +50,18 @@ func (r *receiving) outsideServers(more map[string][]string) {
 		r.run(r.servers[i], "--network", r.prefix+"-public", "--ip", r.net4+".3.5"+strconv.Itoa(i), "--ip6", r.net6+":3::5"+strconv.Itoa(i), "--sysctl", "net.ipv4.ip_unprivileged_port_start=0",
 			r.postfix, "--", "/probe", "-mode", "smtp", "-addr", ":25")
 	}
+}
+
+// hexAddress is an IPv4 address as one number, a form that system libraries read too.
+func hexAddress(address string) string {
+	b := netip.MustParseAddr(address).As4()
+	return fmt.Sprintf("0x%x", b[:])
+}
+
+// notices are the mails with an empty sender that a server took, without their text.
+func (r *receiving) notices(container string) []string {
+	r.t.Helper()
+	return strings.Split(r.must("exec", container, "cat", "/tmp/notices"), "=== ")[1:]
 }
 
 // arrival is a mail at a server outside.
@@ -351,8 +366,16 @@ func TestWayOut(t *testing.T) {
 				return r.hands(user, to...)
 			}
 			// both@ is 1 for its mailbox and 2 for its addresses outside; the limit is 200.
-			if got := mail(198, "both@example.test"); !strings.HasPrefix(got, "550 5.5.3 ") {
-				t.Errorf("201 recipients in one mail: %q, want 550", got)
+			for _, to := range []string{"both@example.test", "both@example.test.", "Both+word@Example.TEST.", `"both"@example.test`, "both@alias.test."} {
+				if got := mail(198, to); !strings.HasPrefix(got, "550 5.5.3 ") {
+					t.Errorf("201 recipients in one mail, with %s: %q, want 550", to, got)
+				}
+			}
+			// These are no other ways to write it.
+			for _, to := range []string{"both%example.test@[" + r.net4 + ".2.10]", "both%example.test@[" + r.net4 + ".3.10]", "example.test!both@[" + r.net4 + ".3.10]"} {
+				if got := mail(0, to); !strings.HasPrefix(got, "550 5.1.") {
+					t.Errorf("to %s: %q, want 550", to, got)
+				}
 			}
 			if got := mail(196, "both@example.test"); !strings.HasPrefix(got, "250 ") {
 				t.Errorf("199 recipients in one mail: %q, want 250", got)
@@ -445,6 +468,28 @@ func TestOtherServers(t *testing.T) {
 			}
 			r.delivered(2) // one notice for both
 		},
+		"a mail server has a name", func(t *testing.T) {
+			for _, domain := range []string{"number.test", "hex.test", "part.test"} {
+				id := r.takes(user, "x@"+domain)
+				if got := r.reasons(id)[0]; got != "no mail server was found for the domain of this address" {
+					t.Errorf("mail to %s waits because %q", domain, got)
+				}
+				r.must("exec", r.post, "postsuper", "-d", id)
+			}
+			address := r.net4 + ".3.51"
+			for _, domain := range []string{address, hexAddress(address), hexAddress(address) + ".", strings.ToUpper(hexAddress(address)), r.net4 + ".3.0x33", r.net4 + ".0x333"} {
+				if got := r.hands(user, "x@"+domain); got[0] != '5' || !strings.Contains(got, " 5.1.3 ") {
+					t.Errorf("mail to x@%s: %q, want 5xx 5.1.3", domain, got)
+				}
+			}
+			// The other one of two has a name.
+			n := len(r.arrivals(0))
+			r.takes(user, "x@named.test")
+			r.arrive(n + 1)
+			if got := r.arrivals(1); len(got) != 0 {
+				t.Errorf("arrived without a name: %+v", got)
+			}
+		},
 		"connections", func(t *testing.T) {
 			files("touch /tmp/hold")
 			// More to one server, so that it alone has mail left at the end.
@@ -466,25 +511,61 @@ func TestOtherServers(t *testing.T) {
 			}
 		},
 		"servers that cannot be reached", func(t *testing.T) {
-			ids := []string{r.takes(user, "a@closed.test"), r.takes(user, "a@away.test"), r.takes(user, "b@CLOSED.test")}
-			for i, want := range []string{"no connection to the other server: Connection refused", "no mail server was found for the domain of this address", "no connection to the other server: Connection refused"} {
-				if got := r.reasons(ids[i])[0]; strings.TrimPrefix(got, reasonPaused) != want {
+			// Many failures in a row for one server.
+			ids := []string{r.takes(user, "a@away.test"), r.takes(user, "b@CLOSED.test")}
+			for i := range 12 {
+				ids = append(ids, r.takes(user, fmt.Sprintf("a%d@closed.test", i)))
+			}
+			for i, id := range ids {
+				want := "no connection to the other server: Connection refused"
+				if i == 0 {
+					want = "no mail server was found for the domain of this address"
+				}
+				if got := r.reasons(id)[0]; got != want {
 					t.Errorf("mail %d waits because %q, want %q", i, got, want)
 				}
 			}
-			if n := numbers(t); n.Outside.Mails != 3 || n.NoConnection != 3 || n.Servers != 2 || n.Here.Mails+n.Untried.Mails != 0 {
-				t.Errorf("%+v, want 3 mails without a connection to 2 servers", n)
+			if n := numbers(t); n.Outside.Mails != 14 || n.NoConnection != 14 || n.Servers != 2 || n.Here.Mails+n.Untried.Mails != 0 {
+				t.Errorf("%+v, want 14 mails without a connection to 2 servers", n)
 			}
 			files("echo 450 4.2.0 later >/tmp/answer")
 			held := r.takes(user, outside)
 			r.reasons(held)
-			if n := numbers(t); n.Outside.Mails != 4 || n.NoConnection != 3 {
+			if n := numbers(t); n.Outside.Mails != 15 || n.NoConnection != 14 {
 				t.Errorf("%+v, want one more that had a connection", n)
 			}
 			files("rm /tmp/answer")
 			for _, id := range append(ids, held) {
 				r.must("exec", r.post, "postsuper", "-d", id)
 			}
+		},
+		"silent servers beside a good one", func(t *testing.T) {
+			again("smtp_host_lookup = dns", "smtp_host_lookup = dns\nsmtp_helo_timeout = 1s")
+			r.must("exec", r.servers[1], "touch", "/tmp/silent")
+			for i := range 24 {
+				r.takes(user, fmt.Sprintf("s%d@%s.test", i, []string{"second", "third"}[i%2]))
+			}
+			n := len(r.arrivals(0))
+			for range 10 {
+				r.takes(user, outside)
+			}
+			r.arrive(n + 10)
+			r.until("only the mail to the silent servers waits", func() bool {
+				w := r.waiting()
+				return len(w) == 24 && !slices.ContainsFunc(w, func(w waiting) bool { return slices.Contains(w.reasons(), "") })
+			})
+			// Each of the two begins with 5 connections and ends with one.
+			var held []int
+			for _, m := range regexp.MustCompile(`(?m)^silent (\d+)$`).FindAllStringSubmatch(r.must("logs", r.servers[1]), -1) {
+				n, _ := strconv.Atoi(m[1])
+				held = append(held, n)
+			}
+			t.Logf("connections to the silent servers at once: %v", held)
+			if len(held) != 24 || slices.Max(held) > 10 || slices.Max(held[16:]) > 4 {
+				t.Errorf("connections to the silent servers at once: %v, want 24, the last ones one or two at once", held)
+			}
+			r.must("exec", r.servers[1], "rm", "/tmp/silent")
+			r.must("exec", r.post, "postsuper", "-d", "ALL")
 		},
 		"a stolen password", func(t *testing.T) {
 			before := len(r.arrivals(0))
@@ -531,6 +612,11 @@ func TestOtherServers(t *testing.T) {
 			zoneless("")
 			again("edge_ipv6 = 2001:db8::10", "edge_ipv6 = 2001:db8::11")
 			zoneless(r.net6 + ":3::10")
+			id := r.takes(user, "x@six-number.test")
+			if got := r.reasons(id)[0]; got != "no mail server was found for the domain of this address" {
+				t.Errorf("a mail server that is an IPv6 address: %q", got)
+			}
+			r.must("exec", r.post, "postsuper", "-d", id)
 			// Both kinds: IPv4 first.
 			n := len(r.arrivals(0))
 			r.takes(user, outside)
@@ -628,6 +714,12 @@ func TestNotices(t *testing.T) {
 				}
 			}
 			answer(r.servers[0], "")
+			// Its server is this one, which Postfix says with the domain behind the alias.
+			r.takes(user, "silent@example.test")
+			const silent = "\n<silent@example.test>: the other server did not take this mail\n"
+			if mail := notice(t, "a server that is this one"); strings.Contains(mail, "gone.test") || !strings.Contains(strings.ReplaceAll(mail, "\n    ", " "), silent) {
+				t.Errorf("the notice has gone.test or no line %q:\n%s", silent, mail)
+			}
 		},
 		"to an alias that leads outside", func(t *testing.T) {
 			// It can be the sender of a mail. The notice goes where the alias leads.
@@ -672,10 +764,12 @@ func TestNotices(t *testing.T) {
 				{"list@example.test", "451 4.3.0 <one@example.test> the store is away", "the mailbox could not take this mail: 451 4.3.0 <(address)> the store is away"},
 				{"postbox@example.test", "452 4.2.2 one@example.test: over quota at " + r.net4 + ".2.30", "the mailbox could not take this mail"},
 				{"list@example.test", "451 4.4.0 Proxy failed (connect, session=abc)", "the server of the mailbox was not reached"},
+				{"list@example.test", "busy", "the mailbox could not take this mail"},
 				{"one@alias.test", "closed", "the server of the mailbox was not reached"},
 			} {
-				if c.answer == "closed" {
-					r.must("exec", r.dove, "touch", "/tmp/closed")
+				r.must("exec", r.dove, "rm", "-f", "/tmp/busy")
+				if c.answer == "closed" || c.answer == "busy" {
+					r.must("exec", r.dove, "touch", "/tmp/"+c.answer)
 				} else {
 					answer(r.dove, c.answer)
 				}
@@ -692,6 +786,36 @@ func TestNotices(t *testing.T) {
 					t.Errorf("notice %d shows %q:\n%s", i, found, mail)
 				}
 			}
+		},
+		"many mails to one server that is away", func(t *testing.T) {
+			// Each notice has the reason of master.cf, also after many failures in a row.
+			check := func(container, want string, hidden *regexp.Regexp, n int) {
+				t.Helper()
+				all := r.notices(container)
+				for _, mail := range all[len(all)-n:] {
+					if found := hidden.FindString(mail); found != "" || !strings.Contains(strings.ReplaceAll(mail, "\n    ", " "), want) {
+						t.Errorf("a notice shows %q, or not %q:\n%s", found, want, mail)
+					}
+				}
+			}
+			var sessions [][]string
+			for range 12 {
+				sessions = append(sessions, envelope(outside, "<list@example.test>", "DATA", "=1000", "."))
+			}
+			before := len(r.arrivals(0))
+			r.talk(r.client, r.net4+".3.10:25", sessions...)
+			r.arrive(before + 12)
+			check(r.servers[0], "\n<list@example.test>: the server of the mailbox was not reached", regexp.MustCompile(secret.String()+`|one@example\.test`), 12)
+
+			r.must("exec", r.dove, "rm", "/tmp/closed")
+			r.must("exec", r.dove, "rm", "-f", "/tmp/answer")
+			r.must("exec", r.servers[0], "touch", "/tmp/closed")
+			here := len(r.mails())
+			for range 12 {
+				r.takes(user, "away@example.test")
+			}
+			r.until("12 notices are here", func() bool { return len(r.mails()) == here+12 })
+			check(r.dove, "\n<away@example.test>: the connection to the other server broke off", secret, 12)
 		},
 	)
 }

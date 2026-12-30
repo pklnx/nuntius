@@ -52,10 +52,9 @@ sub each_mail { # calls the function with each waiting mail
 }
 
 # The reasons that say that a mail is for another server: default_transport in main.cf,
-# and what master.cf makes of the reasons of the service smtp. qmgr puts the first text
-# before the last reason while it leaves a server alone. Every reason that is not one of
-# these is about a mailbox here.
-my $paused = qr/^delivery temporarily suspended: /;
+# and what master.cf makes of the reasons of the service smtp. Every reason that is not
+# one of these is about a mailbox here. qmgr has no reasons of its own about a server,
+# because it never pauses one (main.cf, default_destination_concurrency_failed_cohort_limit).
 my $no_connection = qr/^no connection to the other server: |^no mail server was found for the domain of this address$/;
 my $outside = qr/^sending to other servers is off for this domain$|^the other server |^the connection to the other server |^this mail is too large for the other server$|^the domain of this address takes no mail$/;
 
@@ -70,7 +69,6 @@ sub count {
 		my ($in, $failed) = ({}, 0);
 		for my $to (@{ $mail->{to} }) {
 			my $reason = text($to->{reason} // '');
-			$reason =~ s/$paused//;
 			if ($reason eq '') {
 				$in->{untried} = 1;
 			} elsif ($reason =~ $no_connection) {
