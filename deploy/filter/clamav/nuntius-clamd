@@ -17,13 +17,20 @@ conf=/etc/nuntius/clamd.conf
 # These are in clamd.conf too; `used` is a link.
 socket=/tmp/clamd.sock used=/tmp/signatures unpacked=/tmp/unpacked
 look=${NUNTIUS_LOOK_SECONDS:-60}            # the tests look more often
-longest=${NUNTIUS_RELOAD_SECONDS:-600}      # and wait less for clamd's answer
+# How long clamd may take for a reload or a start. A start took about 12 s; a slow server
+# must not fall back for that alone. The tests wait less.
+longest=${NUNTIUS_LONGEST_SECONDS:-600}
 
 say() { echo "nuntius-clamd: $*"; }
 # The signature files in a folder; freshclam.dat is freshclam's own.
-files() { (cd "$1" 2>/dev/null && for f in *; do [ ! -f "$f" ] || [ "$f" = freshclam.dat ] || echo "$f"; done); }
-# Their names, sizes and times: another text means other files.
-stamp() { (cd "$1" 2>/dev/null && files . | xargs -r -d '\n' stat -c '%n %s %.9Y' -- 2>/dev/null); }
+files() { (cd "$1" 2>/dev/null && for f in *; do [ ! -f "$f" ] || [ -L "$f" ] || [ "$f" = freshclam.dat ] || echo "$f"; done); }
+# What else is there, besides folders. clamd loads all that it finds in the folder, and
+# freshclam writes only ordinary files. With anything else clamd could wait for good, or read
+# what is no signature, so then the whole set does not count.
+others() { find "$1/" -mindepth 1 -maxdepth 1 ! -type f ! -type d 2>/dev/null; }
+ordinary() { [ -z "$(others "$fetched")" ] || { say "WARN not every signature file is an ordinary file, so none of the newest ones is used"; return 1; }; }
+# Names, sizes and times of the files: another text means other files.
+stamp() { (cd "$1" 2>/dev/null && files . | xargs -r -d '\n' stat -c '%n %s %.9Y' -- 2>/dev/null; others "$1"); }
 
 # keep <stamp>: copies the files with that stamp, which clamd has just loaded. The new
 # copy is made beside the old one, and `last` moves to it in one step. So whenever this
@@ -49,14 +56,17 @@ keep() {
 	[ "$(stamp "$fetched")" != "$1" ] || say "WARN could not keep a copy of these signatures, is the disk full? The copy from before, if there was one, stays"
 }
 
+# uptime: the seconds since the start of the host, in $up. SECONDS would follow its clock,
+# which somebody can set back or forward.
+uptime() { IFS=. read -r up _ </proc/uptime; }
 # hear <seconds>: passes on what clamd writes, for that long. False when clamd has ended.
-# SECONDS follows the clock of the host: if that is set back, the next look comes later by
-# the same time.
 pid= log= part= answer=
 hear() {
-	local end=$((SECONDS + $1)) line
-	while [ "$SECONDS" -lt "$end" ]; do
-		if IFS= read -r -t $((end - SECONDS)) -u "$log" line; then
+	local end line
+	uptime
+	end=$((up + $1))
+	while uptime; [ "$up" -lt "$end" ]; do
+		if IFS= read -r -t $((end - up)) -u "$log" line; then
 			line=$part$line part=
 			printf '%s\n' "$line"
 			case $line in
@@ -71,28 +81,38 @@ hear() {
 	done
 }
 tell() { printf 'z%s\0' "$1" | nc -U -q 1 -w 3 "$socket" 2>/dev/null | tr -d '\0'; }
-# start <folder>: clamd with these signatures. True when it answers, false when it ends.
+# start <folder> [seconds]: clamd with these signatures. True when it answers, false when it
+# ends or has not answered in that time.
 start() {
+	local end
+	uptime
+	end=$((up + ${2:-0}))
+	# clamd deletes what it has unpacked of a mail after each check. If it was killed, parts
+	# of mails are still there. No clamd runs now in this container, so nobody uses them.
+	rm -rf "$unpacked" && mkdir -m 700 "$unpacked" || { say "cannot empty $unpacked"; exit 1; }
 	ln -sfn "$1" "$used"
 	exec {log}< <(exec clamd --foreground --config-file="$conf" 2>&1)
 	pid=$!
 	until [ "$(tell PING)" = PONG ]; do
 		hear 1 || { exec {log}<&-; return 1; }
+		uptime
+		[ -n "${2:-}" ] && [ "$up" -ge "$end" ] || continue
+		say "WARN clamd did not answer within $2 s after its start, so it is ended"
+		kill -KILL "$pid"
+		wait "$pid"
+		exec {log}<&-
+		return 1
 	done
 }
 trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; trap "" TERM INT; stopped=1' TERM INT
 stopped=
 
-# clamd deletes what it has unpacked of a mail after each check. If it was killed, parts of
-# mails are still there. No clamd runs yet in this container, so nobody uses them.
-rm -rf "$unpacked" && mkdir -m 700 "$unpacked" || { say "cannot empty $unpacked"; exit 1; }
-
 seen=$(stamp "$fetched")
-if [ -n "$seen" ] && start "$fetched"; then
+if [ -n "$seen" ] && ordinary && start "$fetched" "$longest"; then
 	keep "$seen"
-elif [ -z "$stopped" ] && [ -n "$(stamp "$kept/last")" ] && start "$kept/last"; then
+elif [ -z "$stopped" ] && [ -n "$(stamp "$kept/last")" ] && start "$kept/last" "$longest"; then
 	say "WARN the newest signatures do not load: started with the last ones that did"
-elif [ -z "$stopped" ] && start "$image"; then
+elif [ -z "$stopped" ] && start "$image"; then # without a limit: nothing comes after it
 	if [ -n "$seen$(stamp "$kept/last")" ]; then
 		say "WARN neither the newest signatures nor a copy load: started with the signatures of the image, which can be old"
 	else
@@ -107,13 +127,15 @@ while hear "$look"; do
 	now=$(stamp "$fetched")
 	[ -n "$now" ] && [ "$now" != "$seen" ] || continue
 	seen=$now answer=
+	ordinary || continue
 	ln -sfn "$fetched" "$used"
 	tell RELOAD >/dev/null
-	end=$((SECONDS + longest))
+	uptime
+	end=$((up + longest))
 	# clamd says some of it only when somebody asks it something.
-	while [ -z "$answer" ] && [ "$SECONDS" -lt "$end" ]; do
+	while [ -z "$answer" ] && [ "$up" -lt "$end" ]; do
 		tell PING >/dev/null
-		hear 1 || break 2
+		hear 1 || break 2 # this also sets $up
 	done
 	case $answer in
 	loaded)

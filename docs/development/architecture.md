@@ -1750,8 +1750,13 @@ needs only DNS and the way out, so it shares its internal network `filter-freshc
   at each update, and after a set that does not load clamd has no signatures at all.
 - **Parts of mails do not stay.** clamd unpacks mails into a folder of its own. If it was killed
   during a check, the start script empties that folder before clamd starts again.
-- **The wait for a reload ends.** If clamd says nothing for 10 minutes, the script logs that, keeps no
-  copy of that set, and goes on with the next one.
+- **Each wait for clamd ends.** If it says nothing about a reload for 10 minutes, the script logs
+  that, keeps no copy of that set, and goes on with the next one. If it does not answer 10 minutes
+  after a start (measured: about 12 s), the script ends it and tries the copy, then the image's
+  signatures. Only for those it waits without an end: nothing comes after them. Only ordinary
+  files count as signatures.
+- **Known limit:** clamd trusts what stands in freshclam's volume. Whoever controls that
+  volume decides what clamd finds.
 - **Known and accepted:** a set that loads and makes clamd crash later. Then mail waits, and the
   [operator goes back](../operations/mail.md#the-virus-signatures) to the image's signatures.
 

@@ -12,7 +12,7 @@
 #            both, clamd's with a reload beside costly mails
 #   keep     nuntius-clamd alone, with a few small signatures: a cut file, signatures that
 #            do not load, a full disk, a stop at every step of the copy, a file that changes
-#            during the copy, no answer to a reload, and the start after each; what clamd
+#            during the copy, no answer to a reload or at a start, a file that is no ordinary one, and the start after each; what clamd
 #            has unpacked of a mail when it is killed
 #   time     nuntius-freshclam alone: a full disk, a volume that it cannot write, a wrong
 #            clock, a kill in the middle of a check
@@ -264,9 +264,51 @@ left() {
 keep_left() { left left "clamd was killed during a check: the part of the mail is gone before it starts again, in the same container" "0 0 0"; }
 keep_left_proof() {
 	local script=$tmp/leaving
-	sed 's#^rm -rf "$unpacked" \&\& mkdir -m 700 "$unpacked"#mkdir -p "$unpacked"#' deploy/filter/clamav/nuntius-clamd >"$tmp/leaving"
+	sed 's#^\trm -rf "$unpacked" \&\& mkdir -m 700 "$unpacked"#\tmkdir -p "$unpacked"#' deploy/filter/clamav/nuntius-clamd >"$tmp/leaving"
 	! cmp -s deploy/filter/clamav/nuntius-clamd "$tmp/leaving" || fail "the counter-proof does not match nuntius-clamd"
 	left left-proof "counter-proof: without that the part of the mail stays" "0 1 1"
+}
+# stuck <name>: with the file stuck.ndb among freshclam's, the stand-in for clamd neither
+# answers nor ends at a start.
+stuck() {
+	local c=$p-$1
+	prepare "$1"
+	clamd "$1" $(kept_at "$1") -e NUNTIUS_LONGEST_SECONDS=5 -v "$tmp/tools-left:/steps:ro" -e PATH=/steps:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+	says "$c" "$kept"
+	docker stop -t 5 "$c" >/dev/null
+	signature two | put "$tmp/$1" stuck.ndb
+	docker start "$c" >/dev/null
+}
+keep_stuck() {
+	stuck stuck
+	says "$p-stuck" "$fell_back"
+	check "clamd neither answers nor ends at a start: the script ends it, says WARN and uses the copy" \
+		"$(said "$p-stuck" "WARN clamd did not answer within 5 s") $(finds "$p-stuck" one) $(finds "$p-stuck" two)" "1 yes no"
+}
+keep_stuck_proof() {
+	local script=$tmp/patient
+	sed 's#start "$fetched" "$longest"#start "$fetched"#' deploy/filter/clamav/nuntius-clamd >"$tmp/patient"
+	! cmp -s deploy/filter/clamav/nuntius-clamd "$tmp/patient" || fail "the counter-proof does not match nuntius-clamd"
+	stuck stuck-proof
+	sleep 15
+	check "counter-proof: without a limit there is no way to the copy" "$(said "$p-stuck-proof" "$fell_back") $(said "$p-stuck-proof" "WARN clamd did not")" "0 0"
+}
+# Something in the folder that is no ordinary file.
+keep_other() {
+	local c=$p-other
+	prepare other
+	clamd other $(kept_at other)
+	says "$c" "$kept"
+	ln -s one.ndb "$tmp/other/other.ndb"
+	signature two | put "$tmp/other" two.ndb
+	says "$c" "WARN not every signature file is an ordinary file"
+	check "a file that is no ordinary one: the signatures from before stay in use" "$(finds "$c" one) $(finds "$c" two) $(said "$c" "$kept")" "yes no 1"
+	docker restart -t 5 "$c" >/dev/null
+	says "$c" "$fell_back"
+	check "a start uses the copy then" "$(finds "$c" one) $(finds "$c" two)" "yes no"
+	rm "$tmp/other/other.ndb"
+	says "$c" "$kept" 2
+	check "without it the new ones count" "$(finds "$c" two)" yes
 }
 keep_step() { # <step> <old|new>
 	at_step "step-${1/ /-}" "$1" "$2 1 yes" "a stop before step $1 leaves the whole $2 copy, and the next start uses it"
@@ -281,7 +323,7 @@ keep_steps_proof() {
 silent() {
 	mkdir "$tmp/$1-state"
 	prepare "$1"
-	clamd "$1" $(kept_at "$1") -v "$tmp/tools-silent:/steps:ro" -v "$tmp/$1-state:/state:ro" -e NUNTIUS_RELOAD_SECONDS="$2" \
+	clamd "$1" $(kept_at "$1") -v "$tmp/tools-silent:/steps:ro" -v "$tmp/$1-state:/state:ro" -e NUNTIUS_LONGEST_SECONDS="$2" \
 		-e PATH=/steps:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 	says "$p-$1" "$kept"
 	touch "$tmp/$1-state/silent"
@@ -336,11 +378,12 @@ part_keep() {
 	cat >"$tmp/tools-left/clamd" <<-'END'
 		#!/bin/bash
 		echo "clamd starts beside $(grep -rl NUNTIUS-MARK-one /tmp /var/tmp 2>/dev/null | wc -l)"
+		[ ! -e /tmp/signatures/stuck.ndb ] || exec sleep infinity
 		exec /usr/sbin/clamd "$@"
 	END
 	chmod 755 "$tmp"/tools-*/*
 	jq -r '.configs["filter-clamd"].content' <<<"$config" | sed 's/^TCPAddr .*/TCPAddr 127.0.0.1/' >"$tmp/clamd.conf"
-	for job in bad image worst full full_proof swapped swapped_proof left left_proof silent silent_proof steps_proof "step 2 old" "step 3 old" "step 4 old" "step 4_half old" \
+	for job in bad image worst full full_proof swapped swapped_proof left left_proof stuck stuck_proof other silent silent_proof steps_proof "step 2 old" "step 3 old" "step 4 old" "step 4_half old" \
 		"step 5 old" "step 6 old" "step 7 old" "step 8 new" "step 9 new"; do
 		n=${job//[ _]/-}
 		{ set -- $job "" ""; "keep_$1" "${2/_/ }" "$3"; } >"$tmp/log.$n" 2>&1 &
@@ -415,6 +458,11 @@ ask() { docker exec "$(id test-client)" python3 /test/ask.py "$@" || true; }
 mode() { echo "$1" >"$tmp/state/new" && mv "$tmp/state/new" "$tmp/state/mode"; }
 asked() { said "$mirror" "asked "; }
 due() { docker exec "$fresh" touch -d "-1 minute" "$next"; }
+# inside: whether clamd, rspamd and olefy answer in freshclam's container
+inside() {
+	docker exec "$fresh" bash -c 'for a; do timeout 3 bash -c "</dev/tcp/$a" 2>/dev/null && echo yes || echo no; done' _ \
+		"$NUNTIUS_SUBNET4.5.11/3310" "$NUNTIUS_SUBNET4.5.10/11332" "$NUNTIUS_SUBNET4.7.11/10050" | xargs
+}
 killed() { docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' "$1"; docker exec "$1" sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events; }
 # daily <container>: the version of daily.cvd that its clamd has loaded
 daily() { docker exec "$1" bash -c 'exec 3<>"/dev/tcp/$0/3310"; printf "zVERSION\0" >&3; tr "\0" "\n" <&3' "$NUNTIUS_SUBNET4.5.11" | cut -d/ -f2 -s; }
@@ -454,15 +502,19 @@ part_fetch() {
 	check "clamd has only the old file, no version of daily.cvd" "$(daily "$clamd")" ""
 	check "nobody was asked" "$(asked) $(said "$mirror" "name ")" "0 0"
 
+	echo "---- what freshclam reaches inside"
+	check "from freshclam's container clamd, rspamd and olefy do not answer" "$(inside)" "no no no"
+	docker network connect "${p}_filter-private" "$fresh"
+	docker network connect "${p}_filter-olefy" "$fresh"
+	check "counter-proof: on their networks they do" "$(inside)" "yes yes yes"
+	docker network disconnect "${p}_filter-private" "$fresh"
+	docker network disconnect "${p}_filter-olefy" "$fresh"
+	check "and no more" "$(inside)" "no no no"
+
 	echo "---- new signatures, and mail all the time"
 	(while [ ! -e "$tmp/enough" ]; do ask postfix text=250 small=250 docx=250; done) >"$tmp/stream" 2>&1 &
 	pid=$!
 	due
-# inside: whether clamd, rspamd and olefy answer in freshclam's container
-inside() {
-	docker exec "$fresh" bash -c 'for a; do timeout 3 bash -c "</dev/tcp/$a" 2>/dev/null && echo yes || echo no; done' _ \
-		"$NUNTIUS_SUBNET4.5.11/3310" "$NUNTIUS_SUBNET4.5.10/11332" "$NUNTIUS_SUBNET4.7.11/10050" | xargs
-}
 	says "$clamd" "$kept" 2
 	check "clamd has the version of daily.cvd that the server has" "$(daily "$clamd")" "$(head -c 60 "$tmp/mirror/daily.cvd" | cut -d: -f3)"
 	ask postfix eicar=554
@@ -502,15 +554,6 @@ inside() {
 		docker kill -s KILL "$fresh" >/dev/null
 		volume 'touch -d "-1 minute" ~/.next-check'
 		c=$(said "$fresh" "WARN this check failed")
-	echo "---- what freshclam reaches inside"
-	check "from freshclam's container clamd, rspamd and olefy do not answer" "$(inside)" "no no no"
-	docker network connect "${p}_filter-private" "$fresh"
-	docker network connect "${p}_filter-olefy" "$fresh"
-	check "counter-proof: on their networks they do" "$(inside)" "yes yes yes"
-	docker network disconnect "${p}_filter-private" "$fresh"
-	docker network disconnect "${p}_filter-olefy" "$fresh"
-	check "and no more" "$(inside)" "no no no"
-
 		docker start "$fresh" >/dev/null
 		says "$fresh" "WARN this check failed" $((c + 1))
 	done

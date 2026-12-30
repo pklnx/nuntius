@@ -126,7 +126,9 @@ reach port 443 of `database.clamav.net`, or its disk is full. Mail still arrives
 but new viruses can pass.
 
 A restart of the container does not bring a check earlier, because ClamAV blocks servers that
-ask too often. If it has refused yours, the next check is a day later.
+ask too often. After a repair, wait for the next check and look at the log again. If ClamAV has
+refused your server, the next check is a day later. A refusal can also mean that this version of
+ClamAV is no longer supported: then update Nuntius.
 
 **Back to the signatures of the release.** This is for the rare case that `filter-clamd` ends
 again and again with new signatures, so that mail waits:
