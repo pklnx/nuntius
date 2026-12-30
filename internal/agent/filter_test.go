@@ -277,7 +277,7 @@ func TestAgentFilterComesAndGoes(t *testing.T) {
 	if client.Leaf().Equal(b.Leaf()) || w.gates[EdgeGate].Status().Mail == "" {
 		t.Fatal("the edge gate has no certificate of its own")
 	}
-	for _, kind := range []string{agentprotocol.KindEdgeGate, string(FilterGate)} {
+	for _, kind := range []string{agentprotocol.KindEdgeGate, string(FilterGate), filterClient} {
 		if k := w.a.id.key(kind); len(k.Current) == 0 || len(k.Pending) != 0 {
 			t.Errorf("the key %s is not in use", kind)
 		}
@@ -445,7 +445,7 @@ func TestAgentFilterAgainOnControl(t *testing.T) {
 			must(t, e)
 			_, revoked, e := pki.RemoveFilterRole(w.ctx, w.st, w.kr, w.cfg.Name, w.clock.Now())
 			must(t, e)
-			if revoked != 1 {
+			if revoked != 2 { // the gate's and its client certificate
 				t.Fatalf("round %d: %d certificates revoked", round, revoked)
 			}
 			w.publish()
@@ -463,7 +463,7 @@ func TestAgentFilterAgainOnControl(t *testing.T) {
 			must(t, w.a.ensureCertificates(w.ctx))
 			calls := w.calls.Load()
 			must(t, w.a.ensureCertificates(w.ctx))
-			if n := w.calls.Load() - calls; n > 1 {
+			if n := w.calls.Load() - calls; n > 2 {
 				t.Errorf("round %d: %d requests in one pass", round, n)
 			}
 			w.publish()
@@ -482,7 +482,7 @@ func TestAgentFilterAgainOnControl(t *testing.T) {
 			}
 		}
 		for _, k := range w.a.id.state.Keys {
-			if same := bytes.Equal(held[k.Kind], k.Certificate); same != (k.Kind != string(FilterGate)) {
+			if same := bytes.Equal(held[k.Kind], k.Certificate); same != (k.Kind != string(FilterGate) && k.Kind != filterClient) {
 				t.Errorf("certificate %s: still the first one: %v", k.Kind, same)
 			}
 		}
@@ -530,11 +530,104 @@ func TestAgentFilterAtTheCertificateLimit(t *testing.T) {
 	logs := w.roles("control,edge,store,filter")
 	w.pass("the role came")
 	must(t, w.a.ensureCertificates(w.ctx))
+	w.publish()
 	w.clock.seconds.Add(31) // the next report is due
 	w.pass("no certificate")
 	const cause = "control issues no certificate of filter-gate now: this server has got 4 within ten days"
 	if logs.count(cause) != 2 || logs.count("component=filter-gate") == 0 {
 		t.Errorf("the cause is not in the log and the report:\n%s", logs.text())
+	}
+}
+
+// quarantine is the filter gate's client certificate on its volume; nil when there is
+// none.
+func (w *filterWorld) quarantine() *x509.Certificate {
+	w.t.Helper()
+	raw, e := os.ReadFile(filepath.Join(w.cfg.Volumes[FilterGate], gatebundle.QuarantineFile))
+	if errors.Is(e, fs.ErrNotExist) {
+		return nil
+	}
+	must(w.t, e)
+	b, e := gatebundle.DecodeClient(raw)
+	must(w.t, e)
+	must(w.t, pki.CheckClientChain(b.Chain[:1], b.Anchors[pki.AnchorService], []pki.Purpose{pki.PurposeFilter}, w.clock.Now()))
+	return b.Leaf()
+}
+
+// The filter gate's client certificate for control: without it the filter works all the
+// same, and the log names what is missing. It is renewed as the gate's own is, and the
+// new one comes with the generation that brings it.
+func TestAgentFilterClient(t *testing.T) {
+	w := newFilterWorld(t)
+	w.provision()
+	for range pki.MaxNewCertificates {
+		key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		must(t, e)
+		_, e = pki.IssueForServer(w.ctx, w.st, w.kr, w.cfg.Name, pki.PurposeFilter, roleFilter, key.Public(), w.clock.Now())
+		must(t, e)
+	}
+	w.publish()
+	logs := w.roles("control,edge,store,filter")
+	w.pass("the role came")
+	must(t, w.a.ensureCertificates(w.ctx))
+	w.publish()
+	s := w.pass("no client certificate")
+	w.pass("still none")
+	if !s.Volumes[FilterGate].Applied || s.Floors[filterFloor].Applied != s.HighestGeneration || w.quarantine() != nil {
+		t.Fatalf("the gate without the certificate: %+v, quarantine.pem: %v", s.Volumes[FilterGate], w.quarantine() != nil)
+	}
+	const cause = "refused mail leaves no copy: no certificate for the quarantine"
+	if logs.count(cause) != 1 || logs.count("refused mail leaves no copy until there is one") != 1 || logs.count("mail waits") != 0 {
+		t.Errorf("the log:\n%s", logs.text())
+	}
+
+	must(t, w.st.PublicationTransaction(w.ctx, func(ctx context.Context, tx *store.PublicationTx) error {
+		_, e := tx.Tx.Exec(ctx, "DELETE FROM certificates WHERE purpose = 'filter'")
+		return e
+	}))
+	w.clock.seconds.Add(int64(certificateWait / time.Second))
+	must(t, w.a.ensureCertificates(w.ctx))
+	w.publish()
+	s = w.pass("with the certificate")
+	first := w.quarantine()
+	if first == nil || !s.Volumes[FilterGate].Applied || len(w.a.id.key(filterClient).Pending) != 0 {
+		t.Fatalf("quarantine.pem: %v, gate %+v\n%s", first != nil, s.Volumes[FilterGate], logs.text())
+	}
+	w.change("two")
+	w.pass("a new generation")
+	if !w.quarantine().Equal(first) {
+		t.Error("another certificate long before the renewal")
+	}
+
+	for range 3 {
+		w.clock.seconds.Add(int64(pki.RenewAfter / time.Second / 2))
+		w.publish()
+		must(t, w.a.ensureCertificates(w.ctx))
+		w.publish()
+		w.pass("days later")
+	}
+	next := w.quarantine()
+	if next == nil || next.Equal(first) || bytes.Equal(next.RawSubjectPublicKeyInfo, first.RawSubjectPublicKeyInfo) || !next.NotAfter.After(first.NotAfter) {
+		t.Error("quarantine.pem still has the first certificate")
+	}
+	if logs.count(cause) != 1 {
+		t.Errorf("the log:\n%s", logs.text())
+	}
+
+	// The role goes on control and comes back: the old one must not stay.
+	_, _, e := pki.RemoveFilterRole(w.ctx, w.st, w.kr, w.cfg.Name, w.clock.Now())
+	must(t, e)
+	w.publish()
+	w.pass("the role went")
+	_, _, e = w.st.AddFilterRole(w.ctx, w.cfg.Name)
+	must(t, e)
+	w.publish()
+	w.pass("the role is back")
+	must(t, w.a.ensureCertificates(w.ctx))
+	w.publish()
+	w.pass("new certificates")
+	if last := w.quarantine(); last == nil || last.Equal(next) {
+		t.Error("quarantine.pem has the revoked certificate")
 	}
 }
 
