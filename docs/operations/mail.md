@@ -215,7 +215,10 @@ domain above that name.
 One of these is enough, the first is the best:
 
 1. **The device logs in** with a mailbox, on port 465 or 587, as a mail program does.
-2. **SPF or DKIM of your domain.** The service tells you what to enter in your DNS.
+2. **DKIM of your domain:** the service signs its mail for your domain and tells you what to enter
+   in your DNS. **SPF of your domain** is enough only if the service also uses an address of your
+   domain as the sender (`Return-Path`), and many use one of their own. If a service that many
+   customers share is in your SPF record (`include:`), the mail of its other customers passes too.
 3. **A trusted sender**, for a device that can do neither. On the server with control:
 
    ```sh
@@ -226,6 +229,15 @@ One of these is enough, the first is the best:
    From then on everybody who sends from this address can write as any address of that domain. So
    **enter only an address that is yours alone**, never that of a shared web server: other customers
    send from it too. Viruses, program files and links are still checked.
+
+To see what went into Junk and why, on the server with the role filter:
+
+```sh
+docker compose logs --since 24h filter-rspamd | grep 'into the folder Junk'
+```
+
+A `From` line with your address as the name, without quotes, goes into Junk too, for example
+`anna@example.org <shop@example.net>`: programs read such a line in different ways.
 
 **Mailing lists:** when one of your users writes to a list outside, the list sends the mail back to
 you with the address of your user. If the list changes the mail, for example its subject, your DKIM
