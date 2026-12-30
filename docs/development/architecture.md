@@ -1734,7 +1734,7 @@ address that looks like one of ours, such as that of the bridge, counts for noth
 
 | Check | If not |
 |---|---|
-| Exactly one `From` line with one plain address; its domain is the sender's, or the login's if the sender is empty | `554` |
+| Exactly one `From` line with one plain address; its domain is the sender's. If the sender is empty: the login's domain or an alias domain of it | `554` |
 | `filter.json` was read | `451` |
 | The domain has a key: the mail does not have `To`, `Cc`, `Subject` or `Message-ID` twice | `554` |
 | The domain has a key: the mail is signed, whatever its switch says | `451` |

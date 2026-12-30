@@ -145,10 +145,20 @@ local function one_from(task)
 end
 
 local function check_login(task, s, user)
-  local from = one_from(task)
+  local line = one_from(task)
+  local from = line and from_domain(line)
   -- For an empty sender the login decides. NUNTIUS_LOGIN has cut the edge's prefix.
   local domain = split(s.sender ~= '' and s.sender or user)
-  if not domain or not from or from_domain(from) ~= domain then
+  if s.sender == '' and domain and from and from ~= domain then
+    -- Nobody logs in with an alias domain, so From may also be one of the login's domain.
+    if not data then
+      s.why = 'filter.json was not read yet'
+      return
+    end
+    local id = data.own[domain]
+    if id and data.own[from] == id then domain = from end
+  end
+  if not domain or from ~= domain then
     s.refuse = FROM_TEXT
     return
   end

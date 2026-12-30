@@ -130,6 +130,12 @@ def login_cases():
         "a second From line behind a single CR": (A, f"X-A: a\rFrom: x@other.example.test\r\nFrom: {A}", [here], REFUSED),
         "an empty sender, From of the login": ("", f"From: {A}", [here], name("on")),
         "an empty sender, From of another domain": ("", "From: ann@off.example.test", [here], REFUSED),
+        "an empty sender, From of an alias domain": ("", "From: ann@on-alias.example.test", [here], name("on-alias")),
+        "an empty sender, From of an alias domain without a key": ("", "From: ann@no-key-alias.example.test", [here], LATER),
+        "an empty sender, From of an alias domain of another domain": ("", "From: ann@off-alias.example.test", [here], REFUSED),
+        "an empty sender, From of a domain that is not in the file": ("", "From: ann@new.example.test", [here], REFUSED),
+        "From of an alias domain of the sender": (A, "From: ann@on-alias.example.test", [here], REFUSED),
+        "From of the domain of the sender's alias domain": ("ann@on-alias.example.test", f"From: {A}", [here], REFUSED),
         "a sender of another domain of ours than the login": ("ann@off.example.test", f"From: {A}", [here], REFUSED),
         "a sender in capitals": ("Ann@ON.example.test", f"From: {A}", [here], name("on")),
         "a domain that is on and has no key": ("ann@no-key.example.test", "From: ann@no-key.example.test", [here], LATER),
@@ -313,6 +319,7 @@ def main():
         arrives()
     elif mode == "no-data":
         expect("without filter.json, with a login", LATER, login=f"0a1b2c3d/{A}", sender=A)
+        expect("without filter.json, with a login, an empty sender and an alias domain", LATER, login=f"0a1b2c3d/{A}", sender="", whole=mail("From: ann@on-alias.example.test"))
         expect("without filter.json, no login", "confirmed", sender="a@pass.example.test")
     elif mode == "waits-for-us":
         # Names that nobody asked for yet, so that no answer is known.

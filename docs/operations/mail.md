@@ -118,9 +118,7 @@ Mail that comes in on 465 or 587 with a login gets two more checks:
   - **"Redirect" in a mail program is refused.** It sends a mail on and keeps the first author in
     `From`. "Forward" works.
   - **Some programs send a mail without a sender address**, for example a receipt that a mail was
-    read. Then the domain of the login counts. If a program sends as an address of an alias domain
-    and logs in with the main domain, such a mail is refused. Let it log in with the address
-    that it sends as.
+    read. Then `From` must have the domain of the login or an alias domain of it.
 - **The mail is signed with the DKIM key of that domain**, if the domain has one that is active,
   also while sending is still off. If a domain that sends has no key, its mail waits (`451`) and never goes out
   without a signature. The log of `filter-rspamd` then says `there is no DKIM key for` and the
