@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"time"
 
@@ -92,7 +93,7 @@ func runServe(ctx context.Context, cfg config.Config, logw io.Writer, o options)
 	}
 
 	// Refused mails go when they are due, also while the secrets are locked.
-	stopCleaner, err := startCleaner(ctx, dbURL, cmp.Or(o.cleanInterval, quarantine.Interval), log)
+	cleaner, stopCleaner, err := startCleaner(ctx, dbURL, cmp.Or(o.cleanInterval, quarantine.Interval), log)
 	if err != nil {
 		return err
 	}
@@ -165,6 +166,19 @@ func runServe(ctx context.Context, cfg config.Config, logw io.Writer, o options)
 	}
 	defer func() { cancel(); <-writerDone }()
 
+	// Refused mail comes in only with the key: a copy without it is not possible.
+	if len(bind) > 0 && kr != nil {
+		stop, err := startIntake(ctx, cancel, dbURL, kr, cleaner, bind, peers, log)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if e := stop(); e != nil && retErr == nil {
+				retErr = e
+			}
+		}()
+	}
+
 	var apiResult chan error
 	if len(bind) > 0 {
 		apiStore, err := store.Open(ctx, dbURL, store.WithMaxConnections(4), store.WithLockTimeout(2*time.Second), store.WithAuditActor("agent-api"))
@@ -211,21 +225,48 @@ func runServe(ctx context.Context, cfg config.Config, logw io.Writer, o options)
 
 // startCleaner starts the clean-up of refused mails on a connection of its own,
 // because a VACUUM can take a while. stop ends it and waits for it.
-func startCleaner(ctx context.Context, dbURL string, interval time.Duration, log *slog.Logger) (stop func(), err error) {
+func startCleaner(ctx context.Context, dbURL string, interval time.Duration, log *slog.Logger) (c *quarantine.Cleaner, stop func(), err error) {
 	st, err := store.Open(ctx, dbURL, store.WithMaxConnections(1), store.WithAuditActor("clean-up"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	c := quarantine.NewCleaner(st, log)
+	c = quarantine.NewCleaner(st, log)
 	if err := c.Start(ctx); err != nil {
 		st.Close()
-		return nil, fmt.Errorf("unfinished copies of refused mails: %w", err)
+		return nil, nil, fmt.Errorf("unfinished copies of refused mails: %w", err)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	ticker := time.NewTicker(interval)
 	done := make(chan struct{})
 	go func() { defer close(done); c.Run(ctx, ticker.C) }()
-	return func() { cancel(); <-done; ticker.Stop(); st.Close() }, nil
+	return c, func() { cancel(); <-done; ticker.Stop(); st.Close() }, nil
+}
+
+// startIntake takes the copies of refused mail from the filters on database
+// connections of its own. If it fails later, it ends serve with cancel. stop ends
+// it, waits for the uploads and gives its error.
+func startIntake(ctx context.Context, cancel func(), dbURL string, kr *secrets.Keyring, cleaner *quarantine.Cleaner, bind, peers []netip.Addr, log *slog.Logger) (stop func() error, err error) {
+	st, err := store.Open(ctx, dbURL, store.WithMaxConnections(quarantine.Uploads), store.WithLockTimeout(5*time.Second), store.WithAuditActor("quarantine"))
+	if err != nil {
+		return nil, err
+	}
+	keeper := &quarantine.Keeper{Store: st, Key: kr.Quarantine(), Limits: quarantine.Limits, Log: log, Now: time.Now, Cleaner: cleaner}
+	done, err := (&quarantine.Intake{Keeper: keeper, Store: st, Keys: kr}).Start(ctx, bind, peers)
+	if err != nil {
+		st.Close()
+		return nil, fmt.Errorf("the listener for refused mail: %w", err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		err := <-done
+		if err != nil {
+			log.Error("the listener for refused mail stopped", "err", err)
+			err = errors.New("the listener for refused mail failed")
+		}
+		result <- err
+		cancel()
+	}()
+	return func() error { cancel(); defer st.Close(); return <-result }, nil
 }
 
 // storeMailName stores the mail name of the environment. An empty or a wrong one
