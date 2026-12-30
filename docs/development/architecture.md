@@ -1475,11 +1475,13 @@ rspamd → filter gate → control gate, mesh:7402 → nuntius, control-private:
   the line only.
 - **The answer is one word:** `kept`, `too_large` or `full` with status 200, else
   `invalid_request`, `forbidden`, `not_found`, `method_not_allowed` or `failed`. No answer has a
-  number, content or an error of the database. Nobody can read through this port,
+  number, content or an error of the database. It comes after the whole request has been read, so
+  whoever sends first and reads then always gets it. Without an answer (the connection ended:
+  no place at the gate, or the 30 s are over) the filter takes it as `failed`. Nobody can read through this port,
   because there is no code for it. Whatever the answer is, the refusal of the mail stays.
 - **Who may send:** the control gate checks the certificate against the service anchor, its
   list and the purpose `filter`. `nuntius` takes connections from the gate's addresses only and
-  checks the certificate again (`pki.AuthorizeClient`), and that the server has joined, is not
+  checks the certificate again (`pki.CheckClient`), and that the server has joined, is not
   removed and has the role `filter`.
 - **The client's address is required.** The filter gate's test virus has none, so no copy of it is
   kept.
@@ -1491,6 +1493,11 @@ rspamd → filter gate → control gate, mesh:7402 → nuntius, control-private:
 - **Distance:** the gates' small buffers bound the rate ([budget](#9-resource-budget)). At 2.2 MB/s,
   measured with a round trip of 10 ms, 25 MiB take 12 s. From about 25 ms the largest mails
   no longer fit into 30 s, and only the data about them are kept.
+- **Slow disk:** uploads of one filter do not wait for each other's commits: the check of the
+  certificate takes no lock, and the place for a copy is committed without waiting for the disk.
+  A crash can lose such a place, never a copy that was answered with `kept`. A disk that cannot
+  write four mails of 25 MiB in 30 s, twice because of PostgreSQL's log, loses copies: 20 MB/s is
+  too slow, 40 MB/s was enough. The refusal of the mail stays.
 - **Locked:** without the key-encryption key `nuntius` does not listen on 8083.
 
 `internal/gatehttp` has what this API and the agent API share: the gate's addresses, the
