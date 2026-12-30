@@ -303,14 +303,15 @@ func initLocal(s settings) error {
 	}
 	if s.outside {
 		p.Aliases = append(p.Aliases, edgereplica.Alias{ID: 8, DomainID: 1, LocalPart: pointer("away"), Active: true, Targets: []int64{}}, edgereplica.Alias{ID: 9, DomainID: 1, LocalPart: pointer("both"), Active: true, Targets: []int64{1}},
-			edgereplica.Alias{ID: 10, DomainID: 1, LocalPart: pointer(longAlias), Active: true, Targets: []int64{}}, edgereplica.Alias{ID: 11, DomainID: 1, LocalPart: pointer("silent"), Active: true, Targets: []int64{}})
+			edgereplica.Alias{ID: 10, DomainID: 1, LocalPart: pointer(longAlias), Active: true, Targets: []int64{}}, edgereplica.Alias{ID: 11, DomainID: 1, LocalPart: pointer("silent"), Active: true, Targets: []int64{}},
+			edgereplica.Alias{ID: 13, DomainID: 1, LocalPart: pointer("s"), Active: true, Targets: []int64{}})
 		p.ExternalTargets = []edgereplica.ExternalTarget{{AliasID: 8, Address: "secret@outside.test"}, {AliasID: 9, Address: "o'secret-2@outside.test"}, {AliasID: 9, Address: "secret-3@second.test"},
-			{AliasID: 10, Address: strings.Repeat("secret-", 8) + "4@outside.test"}, {AliasID: 11, Address: "secret-5@gone.test"}}
+			{AliasID: 10, Address: strings.Repeat("secret-", 8) + "4@outside.test"}, {AliasID: 11, Address: "secret-5@gone.test"}, {AliasID: 13, Address: "t@second.test"}}
 	}
 	if s.manyTargets > 0 {
-		p.Aliases = append(p.Aliases, edgereplica.Alias{ID: 12, DomainID: 1, LocalPart: pointer("many"), Active: true, Targets: []int64{}})
+		p.Aliases = append(p.Aliases, edgereplica.Alias{ID: 14, DomainID: 1, LocalPart: pointer("many"), Active: true, Targets: []int64{}})
 		for i := range s.manyTargets {
-			p.ExternalTargets = append(p.ExternalTargets, edgereplica.ExternalTarget{AliasID: 12, Address: fmt.Sprintf("many-%03d@outside.test", i)})
+			p.ExternalTargets = append(p.ExternalTargets, edgereplica.ExternalTarget{AliasID: 14, Address: fmt.Sprintf("many-%03d@outside.test", i)})
 		}
 	}
 	p.MailName = s.mailName

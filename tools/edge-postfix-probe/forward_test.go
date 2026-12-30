@@ -323,15 +323,24 @@ func TestForward(t *testing.T) {
 				}
 			}
 			r.answer(r.servers[0], "")
+			// So short that Postfix breaks no line in it.
+			r.answer(r.servers[1], "550 5.1.1 no such user")
+			n := len(r.notices0(0))
+			r.taken("x@outside.test", "=100", "s@alias.test")
+			r.until("the notice is at the first sender", func() bool { return len(r.notices0(0)) == n+1 })
+			if mail := r.notices0(0)[n]; strings.Contains(mail, "t@second") || strings.Contains(mail, "forward.invalid") || !strings.Contains(mail, "\n<s@alias.test>:\n    the other server said: 550 5.1.1") {
+				t.Errorf("the notice:\n%s", mail)
+			}
+			r.answer(r.servers[1], "")
 		},
 		"the filter has a doubt", func(t *testing.T) {
 			r.must("exec", r.filter, "touch", "/tmp/stay")
 			out, notices, here := len(r.arrivals(0)), len(r.notices0(1)), len(r.mails())
 			r.taken(stranger, "=100", "both@example.test")
-			r.until("the notice is at the first sender", func() bool { return len(r.notices0(1)) == notices+1 })
+			r.until("the second pass has an answer", func() bool { return len(r.notices0(1)) == notices+1 || len(r.arrivals(0)) > out })
 			r.empty()
 			if len(r.arrivals(0)) != out || len(r.mails()) != here+1 {
-				t.Errorf("%d mails outside and %d here, want 0 and 1", len(r.arrivals(0))-out, len(r.mails())-here)
+				t.Fatalf("%d mails outside and %d here, want 0 and 1", len(r.arrivals(0))-out, len(r.mails())-here)
 			}
 			mail := r.notices0(1)[notices]
 			if !strings.Contains(strings.ReplaceAll(mail, "\n    ", " "), "\n<both@example.test>: not forwarded: the filter has a doubt\n") || strings.Contains(mail, "forward.invalid") || strings.Contains(mail, "secret") {
