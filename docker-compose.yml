@@ -402,7 +402,7 @@ services:
     # runs, however it was started (#61). The check sees the addresses this
     # container was created with, the same ones as its port bindings.
     entrypoint: ["/usr/bin/tini", "--", "sh", "/etc/nuntius/check-edge-addresses.sh", "/usr/local/bin/nuntius-watch-reload"]
-    command: ["postfix", "start-fg"]
+    command: ["nuntius-postfix-start"]
     environment:
       NUNTIUS_HEALTH_ADDR: ${NUNTIUS_SUBNET4:-172.29}.2.10
       # The agent's volume with the certificate. Nothing to reload: every

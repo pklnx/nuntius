@@ -241,10 +241,10 @@ else
 	log "no $dir: reloads are not watched"
 fi
 
-# The service gets a process group of its own (job control on), so a stop
-# signal reaches the whole service: `postfix start-fg` is a shell that
-# runs the master as its child when it is not PID 1. It does not inherit
-# the event pipe.
+# The service gets a process group of its own (job control on), and a stop
+# signal goes to all of it. A process that makes a session of its own, as
+# Postfix's master does, is not in it: nuntius-postfix-start passes the
+# signal on. The service does not inherit the event pipe.
 set -m
 if [ -n "$ev" ]; then
 	"$@" {ev}<&- &

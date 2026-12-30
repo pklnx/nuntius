@@ -31,6 +31,7 @@ type receiving struct {
 	edge, post, dove, client, other string
 	ca                              string // the certificates so far, without keys
 	outside                         string // a further network of Postfix, for TestBans
+	spool                           string // a volume for the queue, for TestEnds
 }
 
 func (r *receiving) must(args ...string) string {
@@ -63,15 +64,20 @@ func (r *receiving) until(what string, ok func() bool) {
 }
 
 // startPostfix runs the image as the template does (docker-compose.yml,
-// edge-postfix), with its spool in memory: queue_minfree then does not depend on
-// the disk of the machine.
+// edge-postfix), with its spool in memory (except in TestEnds): queue_minfree then
+// does not depend on the disk of the machine.
 func (r *receiving) startPostfix(name, spool string) {
 	r.t.Helper()
+	queue := []string{"--tmpfs", "/var/spool/postfix:rw,nosuid,size=" + spool}
+	if r.spool != "" {
+		queue = []string{"-v", r.spool + ":/var/spool/postfix"}
+	}
 	args := []string{"create", "--pull", "never", "--name", name, "--network", r.prefix + "-private", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "SETUID", "--cap-add", "SETGID", "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "512",
 		"--sysctl", "net.ipv4.tcp_rmem=4096 131072 524288", "--sysctl", "net.ipv4.tcp_wmem=4096 16384 1048576",
-		"--tmpfs", "/var/spool/postfix:rw,nosuid,size=" + spool, "-v", r.mainCF + ":/etc/postfix/main.cf:ro", "-v", r.masterCF + ":/etc/postfix/master.cf:ro",
+		"-v", r.mainCF + ":/etc/postfix/main.cf:ro", "-v", r.masterCF + ":/etc/postfix/master.cf:ro",
 		"-v", r.probe + ":/probe:ro", "-v", r.prefix + "-maps:/run/nuntius-edge-maps:ro", "-v", r.tls + ":/var/lib/nuntius/postfix:ro", "-e", "NUNTIUS_HEALTH_ADDR=" + r.net4 + ".2.10"}
+	args = append(args, queue...)
 	args = append(args, "--ip", r.net4+".2.10", "--ip6", r.net6+":2::10", r.postfix)
 	r.must(args...)
 	r.remove(name)
@@ -303,6 +309,7 @@ func (r *receiving) answers(addresses []string) {
 			// A word that needs quotes: Postfix would not rewrite it to the name.
 			`"one+a:b"@example.test`: "550 5.1.1", `"list+a:b"@example.test`: "550 5.1.1", `"any+a:b"@example.test`: "550 5.1.1", `"one+a:b"@alias.test`: "550 5.1.1",
 			"one+a.@example.test": "550 5.1.1", "list+a.@example.test": "550 5.1.1", "any+a..b@example.test": "550 5.1.1", `"list+a,b"@example.test`: "550 5.1.1",
+			`"one+a b"@example.test`: "550 5.1.1", `"list+a b"@example.test`: "550 5.1.1", `"a b"@example.test`: "550 5.1.1", `"one "@example.test`: "550 5.1.1", `"a b"@foreign.test`: "554 5.7.1",
 			"empty@example.test": "550 5.1.1", "one@inactive.test": "550 5.1.1", "foreign@foreign.test": "554 5.7.1",
 			// Without the quotes it is no address (main.cf, smtpd_command_filter).
 			"one+a:b@example.test": "501 5.1.3",

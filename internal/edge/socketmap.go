@@ -55,9 +55,12 @@ func readNetstring(r *bufio.Reader) ([]byte, error) {
 // sender_logins, whose library lookups stay usable past it).
 func storeReady(l *edgereplica.Loader) bool { return l.Health().StoreReady }
 
+// mapReply answers one request. The lookups decide about every address: one that
+// nothing here can have, such as a quoted name with a space, is NOTFOUND. Postfix
+// also asks `aliases` for the sender of a mail when it writes a failure notice.
 func (s *service) mapReply(data []byte) string {
 	name, key, ok := strings.Cut(string(data), " ")
-	if !ok || key == "" || strings.ContainsAny(key, " \t\r\n\x00") {
+	if !ok || key == "" {
 		return mapTemp
 	}
 	l := s.loader.Load()
@@ -77,6 +80,9 @@ func (s *service) mapReply(data []byte) string {
 	case "sender_logins":
 		value, r.Status = s.senderLogins(l, key)
 	case "smtp_session":
+		if strings.ContainsAny(key, " \t\r\n\x00") {
+			return mapTemp // no login has such a name
+		}
 		value, r.Status = s.smtpSession(l, key)
 	default:
 		return mapTemp
