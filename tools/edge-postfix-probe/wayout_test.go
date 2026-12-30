@@ -625,6 +625,14 @@ func TestOtherServers(t *testing.T) {
 			if got := r.reasons(id)[0]; got != "no mail server was found for the domain of this address" {
 				t.Errorf("a mail server that is an IPv6 address: %q", got)
 			}
+			// The same in the place of a domain, without brackets.
+			for _, to := range []string{"x@" + r.net6 + ":3::51", "x@IPv6:" + r.net6 + ":3::51", "x@::ffff:" + r.net4 + ".3.51", "x@" + r.net6 + ":3::51."} {
+				got := r.hands(user, to)
+				t.Logf("mail to %s: %s", to, got)
+				if got[0] != '5' {
+					t.Errorf("mail to %s: %q, want 5xx", to, got)
+				}
+			}
 			r.must("exec", r.post, "postsuper", "-d", id)
 			// Both kinds: IPv4 first.
 			n := len(r.arrivals(0))
