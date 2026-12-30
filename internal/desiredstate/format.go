@@ -95,7 +95,18 @@ type TLSPayload struct {
 	Trust        []Trust       `json:"trust"`
 }
 
-// TLSEnvelope frames a version-one agent or edge Dovecot TLS projection.
+// KindEdgeGate is the bundle with the edge gate's client certificate of the
+// purpose edge, for its way to the filter gates.
+const KindEdgeGate = "edge-gate"
+
+// tlsAnchors are the kinds of a TLSEnvelope and the anchors that each has.
+var tlsAnchors = map[string][]string{
+	"agent":        {"agent", "service"},
+	"edge-dovecot": {"service", "store-client"},
+	KindEdgeGate:   {"service"},
+}
+
+// TLSEnvelope frames a version-one agent, edge Dovecot or edge gate TLS projection.
 type TLSEnvelope struct {
 	Version       int             `json:"version"`
 	DeploymentID  string          `json:"deployment_id"`
@@ -183,6 +194,8 @@ func validateCerts(certs []Certificate, trust []Trust, server int64, role, gateN
 			anchor = "service"
 		case role == "edge-dovecot" && c.Purpose == "edge-dovecot":
 			anchor = "store-client"
+		case role == KindEdgeGate && c.Purpose == "edge":
+			anchor = "service"
 		case role == "filter" && (c.Purpose == "gate" || c.Purpose == "filter"):
 			anchor = "service"
 		default:
@@ -312,7 +325,7 @@ func DecodeStore(data []byte, dep string, server, storeID, g int64, now time.Tim
 	return p, nil
 }
 
-// ValidateTLS checks the public TLS projection for an agent or edge Dovecot.
+// ValidateTLS checks the public TLS projection for an agent, edge Dovecot or edge gate.
 func ValidateTLS(data []byte, dep string, server, g int64, role string, now time.Time) error {
 	if len(data) > MaxMetadataBytes {
 		return ErrInvalid
@@ -324,10 +337,8 @@ func ValidateTLS(data []byte, dep string, server, g int64, role string, now time
 	if e.Version != 1 || e.DeploymentID != dep || !deploymentPattern.MatchString(dep) || e.ServerID != server || server <= 0 || e.Generation != g || g <= 0 || e.Role != role || e.PayloadBytes != len(e.Payload) || e.PayloadSHA256 != digest(e.Payload) {
 		return ErrInvalid
 	}
-	allowed := []string{"agent", "service"}
-	if role == "edge-dovecot" {
-		allowed = []string{"service", "store-client"}
-	} else if role != "agent" {
+	allowed, known := tlsAnchors[role]
+	if !known {
 		return ErrInvalid
 	}
 	var p TLSPayload

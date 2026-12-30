@@ -175,7 +175,7 @@ func TestManifestPinnedGenerationAndCurrentAuthorization(t *testing.T) {
 	status(t, r, 200, b)
 	var m agentprotocol.Manifest
 	must(t, desiredstate.DecodeJSON(b, &m))
-	if m.ServerID != f.sid || len(m.Bundles) != 4 || m.Generation != 1 {
+	if m.ServerID != f.sid || len(m.Bundles) != 5 || m.Generation != 1 {
 		t.Fatalf("manifest %+v", m)
 	}
 	for _, d := range m.Bundles {
@@ -482,6 +482,59 @@ func TestStatusReauthorizesAfterProjectionAndKeepsSourceClean(t *testing.T) {
 	if n != 0 {
 		t.Fatal("lost role committed status")
 	}
+}
+
+// The reports of the role filter go with the role, those of the other roles stay, and
+// a late report of the agent does not bring them back, also when the role is back.
+func TestReportsOfTheFilterGoWithTheRole(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	must(t, f.st.SetServerRoles(ctx, "edge-one", []string{"edge", "store", "filter"}))
+	f.publish(t)
+	c := f.dial(t, true, f.leaf)
+	report := func(kind, component string, want int) string {
+		t.Helper()
+		var g int64
+		must(t, f.sql.QueryRow(ctx, "SELECT generation FROM desired_state_head").Scan(&g))
+		r, b := c.request("GET", fmt.Sprintf("/agent/v1/bundles/%s?generation=%d", kind, g), "", "")
+		status(t, r, 200, b)
+		sum := sha256.Sum256(b)
+		digest := hex.EncodeToString(sum[:])
+		raw, err := json.Marshal(agentprotocol.StatusRequest{Version: 1, Generation: g, RoleDigest: agentprotocol.RoleDigest{Kind: kind, SHA256: digest}, Components: []agentprotocol.Component{{Name: component, Written: g, Applied: &g, Counter: 1, SHA256: digest, Healthy: true}}, Healthy: true})
+		must(t, err)
+		r, b = c.request("POST", "/agent/v1/status", string(raw), "")
+		status(t, r, want, b)
+		return string(raw)
+	}
+	rows := func(want string) {
+		t.Helper()
+		var got string
+		must(t, f.sql.QueryRow(ctx, "SELECT coalesce(string_agg(s.role || '/' || c.component, ' ' ORDER BY s.role), '') FROM agent_status s LEFT JOIN agent_component_status c USING (server_id, role)").Scan(&got))
+		if got != want {
+			t.Errorf("control has the reports %q, want %q", got, want)
+		}
+	}
+	report("edge", "edge", 200)
+	late := report("filter", "filter-gate", 200)
+	rows("edge/edge filter/filter-gate")
+	// The role goes while a report is under way.
+	f.s.afterSelect = func() {
+		f.s.afterSelect = nil
+		_, _, err := pki.RemoveFilterRole(ctx, f.st, f.keys, "edge-one", f.now())
+		must(t, err)
+	}
+	r, b := c.request("POST", "/agent/v1/status", late, "")
+	status(t, r, 403, b)
+	rows("edge/edge")
+	f.publish(t)
+	r, b = c.request("POST", "/agent/v1/status", late, "")
+	status(t, r, 403, b)
+	_, _, err := f.st.AddFilterRole(ctx, "edge-one")
+	must(t, err)
+	f.publish(t)
+	r, b = c.request("POST", "/agent/v1/status", late, "")
+	status(t, r, 409, b)
+	rows("edge/edge")
 }
 
 func TestAdmissionRefusesWithoutQueueAndReleasesOnFailure(t *testing.T) {

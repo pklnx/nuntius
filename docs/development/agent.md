@@ -75,18 +75,39 @@ unbounded bodies; requests have a20s deadline. Every connect path has its own5s
 dial/TLS deadline, including the credential-free recovery recheck. Cancellation
 closes stalled reads and handshakes.
 
-**The bundle `filter`** (pklnx/nuntius#159): the agent has no work for that role yet. It
-checks the entry's size and digest, refuses a manifest that names it twice, and then takes
-it out of the list. So the roles, the digests in the journal, the fetches and the reports
-know nothing of it, and edge and store on the same server go on.
+**The role `filter`** (pklnx/nuntius#160, `internal/agent/filter.go`) may come and go after
+the join, unlike the other roles. The agent has it while `COMPOSE_PROFILES` names it, and
+it works on it while control also sends the bundle. When only one side has the role, the
+log names both sides, and every other role goes on. An empty `COMPOSE_PROFILES` changes
+nothing.
 
-**For #160, which brings that work:** add `filter` to the digests that the journal knows
-(`journal.go`), or the agent stops after a restart with `agent journal recovery required`.
-And note the digest always, also while `COMPOSE_PROFILES` lacks the role: otherwise the
-list changes within one generation, and the agent reports `control_rollback`. A test
-system that ran a build between #159 and #160 can meet this once. It then needs a new
-generation before the agent's update, for example through a change of a mailbox. No
-released version is affected.
+- **The digest goes into the journal always,** also while the profile lacks the role:
+  otherwise the list would change within one generation, and the agent would stop with
+  `control_rollback`. Within a known generation only one change is allowed: the digest of
+  the filter may be new, because `server roles --add` and the profile come at different
+  times. A digest that was noted never changes.
+- **What it writes:** `filter-gate-pki` as for the other gates, and `filter.json` in
+  `filter-data`: the domains and the private DKIM keys, mode 0440, group 11333 (rspamd's).
+  Nothing else mounts `filter-data` yet; rspamd does with pklnx/nuntius#163. No key goes into
+  a log, a status or the report.
+- **The edge's way to a filter** is the part `filter` of `egress.json`: every filter gate
+  that has joined and has an address inside `--mesh-net`, and the certificate from the
+  bundle `edge-gate`. `gate.ValidateEgress` checks it before the write. With such a part
+  the file has version 2, **without one it stays version 1, byte for byte as in 0.2.0**.
+  The digest of the routes never contains the part.
+- **A fault of the filter stops nothing else.** A missing certificate, a volume that
+  cannot be written or a gate without a proof is one line in the log, a component
+  `filter-gate` or a role `filter` that is not healthy, and mail that waits. The edge and
+  the store get the new generation. After a refused certificate the agent asks again
+  after a minute.
+- **The role taken away on control and added again:** the removal revokes the filter gate's
+  certificate. The agent asks for a new one, with a new key, when the one it holds is on the
+  service list that it has accepted. Revoked certificates do not count for the limit of
+  four in ten days, and a request with the same key gets the same certificate, so this
+  cannot use up the limit.
+- **Keys:** `identity.json` holds up to five: `agent`, `edge-dovecot`, `gate` (store),
+  `edge-gate` and `filter-gate`. An edge always asks for `edge-gate`, so that the first
+  filter needs no second round.
 
 After all fetches finish, each role is reopened and validated sequentially. The
 edge uses `edgereplica.Inspect`, which calls the consumer's exact decoder and retains
@@ -140,9 +161,10 @@ Cleanup replaces only known owned derived temporary files, never mailbox data.
 ## Name, roles and gates
 
 `COMPOSE_PROFILES` and `NUNTIUS_SERVER_NAME` reach the agent as `--roles` and
-`--name`. It keeps control, edge and store, sorted, and ignores the profiles acme,
-filter and groupware; an unknown one gets a WARN. **Until a join was sent the flags
-decide; after that the stored identity decides** (`identity.settle`): other flags are
+`--name`. It keeps control, edge, store and filter, sorted, and ignores the profiles acme
+and groupware; an unknown one gets a WARN. **Until a join was sent the flags
+decide; after that the stored identity decides** (`identity.settle`), except for `filter`
+(above): other flags are
 refused with an ERROR, and the agent goes on with the stored roles, because its
 mounts, networks and addresses do not depend on the profiles. Only another edge
 address stops it. A token of a newly installed control replaces the stored pin in the

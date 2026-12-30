@@ -17,6 +17,8 @@ import (
 	"github.com/pklnx/nuntius/internal/config"
 	"github.com/pklnx/nuntius/internal/desiredstate"
 	"github.com/pklnx/nuntius/internal/edgereplica"
+	"github.com/pklnx/nuntius/internal/pki"
+	"github.com/pklnx/nuntius/internal/pki/pkitest"
 	"github.com/pklnx/nuntius/internal/secrets"
 	"github.com/pklnx/nuntius/internal/store"
 	"github.com/pklnx/nuntius/internal/store/storetest"
@@ -442,6 +444,12 @@ func TestServerRolesCommand(t *testing.T) {
 	c := newCLIDB(t)
 	t.Setenv("NUNTIUS_MESH_PREFIXES", configureMesh)
 	ctx := context.Background()
+	keys := secrets.Config{KEKFile: filepath.Join(t.TempDir(), "kek")}
+	t.Setenv(config.EnvKEKFile, keys.KEKFile)
+	boot, err := secrets.Bootstrap(ctx, c.st, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, roles := range map[string][]string{"mail-one": {"control", "edge", "store"}, "mail-two": {"filter"}, "mail-old": {"edge"}} {
 		if _, err := c.st.CreateServer(ctx, name, roles); err != nil {
 			t.Fatal(err)
@@ -457,7 +465,12 @@ func TestServerRolesCommand(t *testing.T) {
 	c.fail(t, exitExists, "another gate has the address fd00:20::4: every gate needs an address of its own", "", "server", "configure", "mail-two", "--filter-gate-ipv6", "fd00:20::4")
 	c.fail(t, exitFailed, "the address of a filter gate must be inside the mesh (NUNTIUS_MESH_PREFIXES)", "", "server", "configure", "mail-two", "--filter-gate-ipv4", "192.0.2.4")
 	c.fail(t, exitFailed, "the address of a filter gate must be inside the mesh (NUNTIUS_MESH_PREFIXES)", "", "server", "configure", "mail-two", "--filter-gate-ipv4", "fd00:20::5")
-	c.ok(t, "mail-one now has the roles control,edge,store\n", "", "server", "roles", "mail-one", "--remove", "filter")
+	_, key := pkitest.CSR(t)
+	if _, err := pki.IssueForServer(ctx, c.st, boot.Keyring, "mail-one", pki.PurposeGate, "filter", key.Public(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	c.ok(t, "mail-one now has the roles control,edge,store: 1 certificates of the filter revoked\n", "", "server", "roles", "mail-one", "--remove", "filter")
+	c.ok(t, "mail-one now has the roles control,edge,store: 0 certificates of the filter revoked\n", "", "server", "roles", "mail-one", "--remove", "filter")
 	c.ok(t, "configured mail-two\n", "", "server", "configure", "mail-two", "--filter-gate-ipv4", "10.20.0.4", "--filter-gate-ipv6", "fd00:20::4")
 	c.fail(t, exitFailed, "mail-two has only the role filter: use nuntius server remove mail-two", "", "server", "roles", "mail-two", "--remove", "filter")
 	c.fail(t, exitFailed, "the server mail-old was removed", "", "server", "roles", "mail-old", "--add", "filter")
@@ -466,6 +479,27 @@ func TestServerRolesCommand(t *testing.T) {
 	}
 	c.fail(t, exitUsage, "needs --add filter or --remove filter", "", "server", "roles", "mail-one")
 	c.fail(t, exitUsage, "needs --add filter or --remove filter", "", "server", "roles", "mail-one", "--add", "filter", "--remove", "filter")
+
+	// server list warns while an edge has joined and no filter that it can use.
+	for _, tc := range []struct {
+		sql  string
+		want bool
+	}{
+		{"SELECT 1", false}, // no edge has joined
+		{"UPDATE servers SET joined_at = now() WHERE name = 'mail-one'", true},
+		{"UPDATE servers SET joined_at = now() WHERE name = 'mail-two'", false},
+		{"UPDATE server_desired_config SET filter_gate_ipv4 = NULL", false},
+		{"UPDATE server_desired_config SET filter_gate_ipv6 = NULL", true},
+		{"UPDATE server_desired_config SET filter_gate_ipv4 = '10.8.0.60' WHERE server_id = (SELECT id FROM servers WHERE name = 'mail-two')", false},
+		{"UPDATE servers SET removed_at = now() WHERE name = 'mail-two'", true},
+		{"UPDATE servers SET removed_at = NULL WHERE name = 'mail-two'", false},
+	} {
+		c.exec(t, tc.sql)
+		code, _, stderr, msg := c.run(t, "", nil, "server", "list")
+		if code != 0 || strings.Contains(stderr, "so mail waits") != tc.want {
+			t.Errorf("%s: server list: exit %d, %q, stderr %q; want a warning: %v", tc.sql, code, msg, stderr, tc.want)
+		}
+	}
 	for n := range store.MaxFilterServers - 1 {
 		if _, err := c.st.CreateServer(ctx, "filter-"+strconv.Itoa(n), []string{"filter"}); err != nil {
 			t.Fatal(err)

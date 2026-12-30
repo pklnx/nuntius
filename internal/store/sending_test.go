@@ -41,7 +41,7 @@ func prepareSending(t *testing.T, d *testDB) {
 	_, err = d.st.AddDKIMKey(ctx, "example.net", "made", fakeSeal)
 	must(t, err)
 	must(t, d.st.AddTrustedSender(ctx, store.TrustedSender{Domain: "example.org", Network: netip.MustParsePrefix("192.0.2.0/24")}))
-	_, _, err = d.st.SetFilterRole(ctx, "srv4", true)
+	_, _, err = d.st.AddFilterRole(ctx, "srv4")
 	must(t, err)
 	exec(t, d.conn, sqlSecret("srs", 1, -1, 60))
 }
@@ -228,7 +228,7 @@ func TestFilterServerLimit(t *testing.T) {
 		_, err := d.st.CreateServer(ctx, name, []string{"filter"})
 		return err
 	}
-	role := func(name string) error { _, _, err := d.st.SetFilterRole(ctx, name, true); return err }
+	role := func(name string) error { _, _, err := d.st.AddFilterRole(ctx, name); return err }
 	join := func(name string) error {
 		return d.st.PKIWrite(ctx, "server.add", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, error) {
 			_, err := tx.InsertServer(ctx, name, []string{"filter"})
@@ -251,6 +251,9 @@ func TestFilterServerLimit(t *testing.T) {
 	must(t, err)
 }
 
+// revokeNothing stands for pki.RemoveFilterRole, which has its own test.
+func revokeNothing(context.Context, *store.PKITx, store.Server) (int, error) { return 0, nil }
+
 func TestSetFilterRole(t *testing.T) {
 	ctx := context.Background()
 	d := newTestDB(t)
@@ -258,7 +261,14 @@ func TestSetFilterRole(t *testing.T) {
 	mesh := []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24"), netip.MustParsePrefix("fd00:20::/64")}
 	set := func(name string, has bool, wantRoles string, wantConfigured bool) {
 		t.Helper()
-		roles, configured, err := d.st.SetFilterRole(ctx, name, has)
+		var roles []string
+		var configured bool
+		var err error
+		if has {
+			roles, configured, err = d.st.AddFilterRole(ctx, name)
+		} else {
+			roles, err = d.st.RemoveFilterRole(ctx, name, revokeNothing)
+		}
 		must(t, err)
 		if strings.Join(roles, ",") != wantRoles || configured != wantConfigured {
 			t.Errorf("%s: roles %v, configured %v, want %s, %v", name, roles, configured, wantRoles, wantConfigured)
@@ -330,7 +340,17 @@ func TestSetFilterRole(t *testing.T) {
 	}
 
 	// Without the role the addresses are free again.
+	boom := errors.New("not revoked")
+	if _, err := d.st.RemoveFilterRole(ctx, "srv4", func(context.Context, *store.PKITx, store.Server) (int, error) { return 0, boom }); !errors.Is(err, boom) {
+		t.Fatalf("a revocation that fails: %v", err)
+	}
+	set("srv4", true, "store,edge,filter", true)
 	set("srv4", false, "store,edge", false)
+	quiet = desiredWriterSnapshot(t, d)
+	set("srv4", false, "store,edge", false)
+	if desiredWriterSnapshot(t, d) != quiet {
+		t.Error("the role taken away again changed something")
+	}
 	if v4, v6 := addresses("srv4"); v4 != "" || v6 != "" {
 		t.Errorf("srv4 without the role keeps the addresses %q and %q", v4, v6)
 	}
@@ -343,14 +363,14 @@ func TestSetFilterRole(t *testing.T) {
 		}
 		return "srv2", nil, tx.SetServerRemoved(ctx, sv.ID, time.Now())
 	}))
-	refused(t, d, "removed server", "the server srv2 was removed", func() error { _, _, err := d.st.SetFilterRole(ctx, "srv2", false); return err })
+	refused(t, d, "removed server", "the server srv2 was removed", func() error { _, err := d.st.RemoveFilterRole(ctx, "srv2", revokeNothing); return err })
 	set("srv4", true, "store,edge,filter", false)
 	must(t, configure("srv4", "10.20.0.4", "fd00:20::4"))
 
 	_, err := d.st.CreateServer(ctx, "only", []string{"filter"})
 	must(t, err)
-	refused(t, d, "the only role", "only has only the role filter: use nuntius server remove only", func() error { _, _, err := d.st.SetFilterRole(ctx, "only", false); return err })
-	if _, _, err := d.st.SetFilterRole(ctx, "nobody", true); !errors.Is(err, store.ErrNotFound) {
+	refused(t, d, "the only role", "only has only the role filter: use nuntius server remove only", func() error { _, err := d.st.RemoveFilterRole(ctx, "only", revokeNothing); return err })
+	if _, _, err := d.st.AddFilterRole(ctx, "nobody"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown server: %v, want ErrNotFound", err)
 	}
 }

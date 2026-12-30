@@ -1444,8 +1444,8 @@ names. Control also binds its two ingress ports on control-private.
 
 Store and edge Dovecot answer POP3 since pklnx/nuntius#5.
 The edge's routes are `egress.json`, published before `generation`. Its
-material has a private key only in the part for the filter, and nobody writes that part
-yet. Nobody writes `filter-gate-pki` yet either: `filter-gate` waits for its material. Gate volumes are read-only in
+material has a private key only in the part for the filter, which the agent writes while
+a filter exists. Without a certificate `filter-gate` lets nothing in and is healthy. Gate volumes are read-only in
 readers, with mode 0700 roots owned by 65532. Only nuntius writes
 `control-gate-pki`; the agent supplies the other writers in #98. No release
 falls between gate integration and that agent integration.
@@ -1622,7 +1622,7 @@ second counter-proof in every run.
 `deploy/filter/rspamd/scan.lua` decides about a mail (pklnx/nuntius#160). rspamd reads
 only our `rspamd.conf`, not the image's, and loads nothing else. So it asks no map
 server, no fuzzy storage and no block list. No mail reaches the filter yet: that comes
-with its certificates and Postfix's switch.
+with Postfix's switch.
 
 - **A mail passes only if every check that it needs has finished.** ClamAV gets the
   whole mail, and then the parts singly, also after a clean answer. olefy gets the
@@ -2285,7 +2285,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Control gate: join connections | 16 | `joinConns`, `internal/gate/limit.go` | Closed at once. The agent port leaves the same 16 free. One address gets half of them |
 | Control gate: connections of one server | 4 | `serverConns`, same file | Closed at once, on the agent port |
 | Control gate: seconds of a connection | 30 | `controlLifetime`, same file | Closed, on the agent and join ports of every gate. An agent gives up after 20 s |
-| Certificates that a server gets in 10 days | 4 | `MaxNewCertificates`, `internal/pki/issuer.go` | For each purpose. None is issued (`429`), and control logs it ([agent](../operations/agent.md#too-many-certificates)). So one server has at most 16 valid ones |
+| Certificates that a server gets in 10 days | 4 | `MaxNewCertificates`, `internal/pki/issuer.go` | For each purpose, and for the store gate and the filter gate singly. None is issued (`429`), and control logs it ([agent](../operations/agent.md#too-many-certificates)). So one server has at most 16 valid ones |
 | Edge and store gate: connections kept for mail | 36 | `deliveryReserve`, `internal/gate/limit.go` | IMAP and POP3 cannot take them, so logins never keep mail out |
 | Filter gate: connections | 128 | `DefaultMaxConns`, `internal/gate/config.go` | Closed at once: the mail waits (`451`) |
 | Edge gate: connections for the filter | 72 | `filterConns`, `internal/gate/limit.go` | As above. Postfix has 70 places for mail |

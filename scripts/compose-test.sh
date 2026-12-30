@@ -143,7 +143,7 @@ declare -A want_caps=(
 # The networks each container joins (#5 plan, "Networks"; test 9).
 declare -A want_networks=(
 	[nuntius]="control-egress control-private"
-	[agent]="control-private edge-private store-private"
+	[agent]="control-private edge-private filter-private store-private"
 	[control-gate]="control-private mesh"
 	[edge-gate]="edge-private mesh"
 	[store-gate]="mesh store-private"

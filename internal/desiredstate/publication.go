@@ -23,8 +23,10 @@ import (
 )
 
 // schemaVersion is the version of the stored source. Version 1 is of 0.2.0 and
-// has nothing for sending: Publish replaces it, and nothing is served from it.
-const schemaVersion = 2
+// has nothing for sending, version 2 no bundle edge-gate: Publish replaces them,
+// and nothing is served from them. So a new kind never comes at a generation that
+// the agents already know.
+const schemaVersion = 3
 
 type certificateRecord struct {
 	ServerID    int64       `json:"server_id"`
@@ -146,8 +148,11 @@ func (p *Publisher) Publish(ctx context.Context, now time.Time) (bool, error) {
 				return ErrInvalid
 			}
 			role := purpose
-			if purpose == "gate" {
+			switch purpose {
+			case "gate":
 				role = gateRole(dnsName)
+			case "edge":
+				role = KindEdgeGate
 			}
 			pub.material.Certificates = append(pub.material.Certificates, certificateRecord{sid, Certificate{purpose, role, base64.StdEncoding.EncodeToString(der), hex.EncodeToString(spki)}})
 		}
@@ -296,7 +301,7 @@ func (p *Publication) roleTLS(server int64, kind string) TLSPayload {
 	allowed := []string{"agent", "service"}
 	switch kind {
 	case "agent":
-	case "filter":
+	case "filter", KindEdgeGate:
 		allowed = []string{"service"}
 	default:
 		allowed = []string{"service", "store-client"}
@@ -403,8 +408,8 @@ func (p *Publication) Bundle(kind string, server int64, kr *secrets.Keyring, now
 			return nil, ErrConfiguration
 		}
 		return p.filterBundle(sv, kr, now)
-	case "agent", "edge-dovecot":
-		if kind == "edge-dovecot" && !slices.Contains(sv.Roles, "edge") {
+	case "agent", "edge-dovecot", KindEdgeGate:
+		if kind != "agent" && !slices.Contains(sv.Roles, "edge") {
 			return nil, ErrConfiguration
 		}
 		payload := p.roleTLS(server, kind)
@@ -412,11 +417,7 @@ func (p *Publication) Bundle(kind string, server int64, kr *secrets.Keyring, now
 		if err != nil {
 			return nil, ErrInvalid
 		}
-		allowed := []string{"agent", "service"}
-		if kind == "edge-dovecot" {
-			allowed = []string{"service", "store-client"}
-		}
-		entries, err := validateTrust(payload.Trust, p.DeploymentID, p.Generation, allowed, now)
+		entries, err := validateTrust(payload.Trust, p.DeploymentID, p.Generation, tlsAnchors[kind], now)
 		if err != nil {
 			return nil, err
 		}
@@ -482,7 +483,7 @@ func (p *Publication) Routes(mesh []netip.Prefix) ([]byte, error) {
 	if err != nil {
 		return nil, ErrInvalid
 	}
-	if _, err = gate.ValidateEgress(raw, mesh); err != nil {
+	if _, err = gate.ValidateEgress(raw, mesh, nil); err != nil {
 		return nil, ErrInvalid
 	}
 	return raw, nil

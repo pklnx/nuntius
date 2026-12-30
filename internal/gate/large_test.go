@@ -263,10 +263,16 @@ func (l *largeGate) passes(id int64, size int) {
 	l.answered(got, 'c')
 }
 
+// quiet is a connection that takes every answer.
+type quiet struct{ net.Conn }
+
+func (quiet) Write(b []byte) (int, error) { return len(b), nil }
+
 // A complete mail is in rspamd until the answer: no step before it frees the place. An
-// answer in the middle of a mail does not either.
+// answer in the middle of a mail does not either. After the answer the next mail starts
+// anew, and giving it up forgets it.
 func TestPlaceUntilTheAnswer(t *testing.T) {
-	m := &meteredConn{}
+	m := &meteredConn{Conn: quiet{}}
 	for _, p := range [][]byte{milterPacket('B', "body"), milterPacket('E', ""), milterPacket('A', ""), milterPacket('M', ""), milterPacket('K', ""), milterPacket('Q', "")} {
 		if err := m.follow(p); err != nil {
 			t.Fatal(err)
@@ -274,6 +280,17 @@ func TestPlaceUntilTheAnswer(t *testing.T) {
 	}
 	if m.sent != 9 || !m.ended {
 		t.Errorf("%d bytes, ended %v: the mail in rspamd is forgotten", m.sent, m.ended)
+	}
+	if _, err := m.Write(milterPacket('c', "")); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range [][]byte{milterPacket('M', ""), milterPacket('B', "the next"), milterPacket('A', "")} {
+		if err := m.follow(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m.sent != 0 || m.ended {
+		t.Errorf("after an answered mail and one that was given up: %d bytes, ended %v", m.sent, m.ended)
 	}
 	l := newLargeGate(t)
 	c := l.edge(1)

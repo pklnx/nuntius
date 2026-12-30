@@ -53,12 +53,12 @@ admit:
 }
 
 func (p *Publisher) validateServerProjection(ctx context.Context, pub *Publication, server sourceServer, lists []store.CRLRow, now time.Time) error {
-	for _, kind := range []string{"agent", "edge", "edge-dovecot", "store", "filter"} {
+	for _, kind := range []string{"agent", "edge", "edge-dovecot", KindEdgeGate, "store", "filter"} {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		role := kind
-		if kind == "edge-dovecot" {
+		if kind == "edge-dovecot" || kind == KindEdgeGate {
 			role = "edge"
 		}
 		if kind != "agent" && !slices.Contains(server.Roles, role) {
@@ -73,6 +73,15 @@ func (p *Publisher) validateServerProjection(ctx context.Context, pub *Publicati
 			return cancelled
 		}
 		if errors.Is(err, ErrConfiguration) {
+			continue
+		}
+		if err != nil && kind == "filter" {
+			// The filter's own data stop only the filter: the agent API leaves this
+			// bundle out of the server's manifest. The trust below is that of all
+			// roles, so a fault in it still stops the publication.
+			if p.Log != nil {
+				p.Log.Error("the data for a filter cannot be built: this server's filter keeps its last data, everything else is published", "server", server.Name, "err", err)
+			}
 			continue
 		}
 		if err != nil {

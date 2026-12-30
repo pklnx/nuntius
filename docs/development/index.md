@@ -113,7 +113,9 @@ the data for sending to the internet (pklnx/nuntius#159). Its Down refuses while
 a DKIM or SRS key, an outside target, a trusted sender or a valid certificate of
 a filter gate exists, because 0.2.0 cannot hold them: then only the backup of
 the database leads back. `00011_bans.sql` holds the bans of all edges and the networks
-that are never banned (pklnx/nuntius#161); its Down drops both.
+that are never banned (pklnx/nuntius#161); its Down drops both. `00012_edge_gate_bundle.sql`
+allows version 3 of the stored source (pklnx/nuntius#160); its Down makes control publish
+again.
 
 - The queries are in `internal/store/queries/`; sqlc (version pinned in the
   Makefile) generates typed Go from them into `internal/store/db/`, reading
@@ -334,8 +336,8 @@ locked state above.
   sends the token and its CSR.
 - **`./nuntius server roles <name> --add filter`** gives a server the role
   `filter` without a new token: it keeps its name, id and certificate.
-  `--remove filter` takes the role away and deletes the addresses of the filter
-  gate. No other role changes after a server has joined. At most 8 servers that
+  `--remove filter` takes the role away, deletes the addresses of the filter
+  gate and revokes the filter's certificates, and no others. No other role changes after a server has joined. At most 8 servers that
   are not removed have the role; `server add` counts them too.
 - **`./nuntius server configure <name>`** sets the server's gate addresses. It may
   also correct the address of an active store
@@ -1190,7 +1192,9 @@ refuses a 0.x version whose minor release has no text of its own).
 writes each row's SBOM and source list and the release's `sources.json`
 and `SOURCES.md`. The `template` job of `compose.yml` starts the bundle with the verified
 images in its own project and enrols it like an operator (test 15b,
-`scripts/agent-enrol-test.sh`). Next to it, `scripts/store-only-test.sh` (test 28,
+`scripts/agent-enrol-test.sh`). `scripts/filter-way-test.sh` (test 30, pklnx/nuntius#160)
+then gives it the role filter, sends mails over `edge-gate` and `filter-gate`, stops rspamd
+and takes the role away again. Next to it, `scripts/store-only-test.sh` (test 28,
 pklnx/nuntius#45) starts a server with the role store alone as a second Compose project
 in the first one's mesh (`scripts/testdata/store-only`), delivers and logs in through the
 first server's edge, stops and starts control, and lets the first server rejoin with the
