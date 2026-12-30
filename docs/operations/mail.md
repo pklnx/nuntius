@@ -744,14 +744,22 @@ into the folder for spam.
    use it, to your mail name, such as `mail.example.org`. The mail name must lead to the same
    addresses. If you cannot set it for IPv6, leave `EDGE_IPV6` as it is in `.env.example`: then
    mail goes out over IPv4 only.
-3. **SPF:** a TXT record at your domain that names the addresses of all your edges:
+3. **SPF:** `./nuntius domain dns example.org` prints all DNS records for this domain. Two of
+   them are for SPF. Set both:
 
    ```text
-   example.org.  TXT  "v=spf1 ip4:<EDGE_IPV4> ip6:<EDGE_IPV6> -all"
+   example.org.       IN TXT  "v=spf1 mx ~all"
+   mail.example.org.  IN TXT  "v=spf1 a -all"
    ```
 
-   If other servers also send mail for this domain, for example those of a newsletter
-   service, they must be in the record too.
+   - The first is for the mail of your users. It allows the server that your MX record names. If
+     that is another server, add `ip4:<EDGE_IPV4>`, and `ip6:<EDGE_IPV6>` only if you use IPv6. If
+     other servers also send mail for this domain, for example those of a newsletter service, they
+     must be in the record too.
+   - The second is for [failure notices](#failure-notices), which come from your mail name and have
+     no DKIM signature. Without it other servers can refuse them. You need it once for all
+     domains. If your mail name is itself one of your domains, it has the first record already, and
+     that is enough: a name can have only one.
 4. **DKIM:** `./nuntius dkim add example.org --selector <name>` prints a DNS record. Put it into
    your DNS, wait until everybody can see it, and run
    `./nuntius dkim activate example.org --selector <name>`. An alias domain needs its own key.
@@ -763,7 +771,8 @@ into the folder for spam.
    there; many mail programs show it under "show original" or "source".
 
 `./nuntius domain sending off example.org` ends it within a minute. Mail that already waits
-then stays on the server until you switch sending on again, or until its 7 days are over.
+then stays on the server until you switch sending on again, or until its 7 days are over. Only a
+waiting mail without a sender, such as a read receipt, still goes out while another domain is on.
 
 **What to know about mail to other servers:**
 
@@ -773,10 +782,10 @@ then stays on the server until you switch sending on again, or until its 7 days 
 - **Nuntius asks the DNS for the domain of each recipient.** The name servers of that domain can
   see it. The other server gets the mail with its whole text, but not the IP address of
   the person who sent it.
-- **An address with a number instead of a domain**, such as `name@[192.0.2.1]`, is refused with
-  `550`.
-- **An alias that leads to other servers** needs sending for its domain. Mail that your users
-  send there goes out. Mail from outside to such an alias still waits at its sender (`451`).
+- **An address with a number instead of a domain**, such as `name@[192.0.2.1]`, is refused.
+- **An alias that leads to other servers** works for mail of a sender whose domain may send. The
+  domain of the alias does not matter for that. Mail from outside to such an alias still waits at
+  its sender (`451`).
 - **Some mails arrive with a broken signature:** those with a line of more than 998 characters,
   and those with letters such as `ä` in plain 8-bit form, if a server on the way cannot take
   them so. They are changed on the way. Usual mail programs avoid both; a script or a device
@@ -805,6 +814,7 @@ answer can name its machine.
 
 **Nobody gets a notice** in these cases:
 
+- The mail had no sender, such as a read receipt or another notice.
 - The mail came from outside and [nothing confirms its sender](#mail-from-outside-whose-sender-is-not-confirmed).
 - The sender is at another server, and sending is off for all your domains.
 - The notice itself cannot be delivered.
