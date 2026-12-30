@@ -73,6 +73,15 @@ cleanup() {
 			echo "---- log of $s"
 			compose logs --no-log-prefix --tail 40 "$s" 2>&1 | cut -c1-300 || true
 		done
+		# The end of a log is often from much later than the fault. So also its reasons, from the whole log.
+		echo "---- why mail waited, from the whole log of filter-rspamd"
+		compose logs --no-log-prefix filter-rspamd 2>&1 | grep -E 'not checked|heartbeat|terminat|respawn|hang event' | cut -c1-300 | tail -40 || true
+		echo "---- limits and errors, from the whole log of filter-clamd"
+		compose logs --no-log-prefix filter-clamd 2>&1 | grep -E 'Heuristics\.Limits|ERROR|WARNING' | cut -c1-300 | tail -40 || true
+		if [ -s "$tmp/pressure" ]; then
+			echo "---- what this host lacked during the series of large mails (/proc/pressure, and /proc/stat: the 8th number is time taken by other guests)"
+			cat "$tmp/pressure"
+		fi
 	fi
 	if [ "${FILTER_TEST_KEEP:-}" != 1 ]; then
 		compose down --volumes --timeout 1 >/dev/null 2>&1 || echo "could not remove the project $project" >&2
@@ -434,7 +443,16 @@ part_gates() {
 	gate_says 'msg=listening listener=milter' >/dev/null && ask gates text=250 eicar=554 || fail "the port stays closed"
 
 	echo "---- memory: a series of the largest mails, and smaller ones beside them"
+	local watch=
+	if [ -r /proc/pressure/cpu ]; then
+		while [ -d "$tmp" ]; do
+			echo "$(date -u +%T) $(awk '{ print FILENAME, $1, $2 }' /proc/pressure/{cpu,io,memory} | sed 's,/proc/pressure/,,' | paste -sd ' ' -) $(head -1 /proc/stat)"
+			sleep 5
+		done >"$tmp/pressure" 2>/dev/null &
+		watch=$!
+	fi
 	ask series 9 6 20
+	[ -z "$watch" ] || kill "$watch" 2>/dev/null || true
 	for s in filter-rspamd filter-gate edge-gate; do
 		used=$(peak "$(id "$s")")
 		limit=$(($(jq -r --arg s "$s" '.services[$s].mem_limit' <<<"$config") >> 20))
