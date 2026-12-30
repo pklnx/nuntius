@@ -676,8 +676,9 @@ the settings.
     (`default_destination_concurrency_failed_cohort_limit = 0`). `nuntius-queue` needs that too.
     The price is small: each waiting mail is tried by itself, but after each failure Postfix
     uses one connection less for that domain, down to one. So many mails to a server that does
-    not answer are tried one after the other, each for up to 30 s. While they are due,
-    `nuntius status` shows them as "not tried yet".
+    not answer are tried one after the other: each for up to 30 s if it does not take the
+    connection, and for up to 5 minutes if it takes it and stays silent. While they are due,
+    `nuntius status` shows them as "not tried yet", even if they were tried before.
   - `cleanup-notice` replaces the two lines of the report that name the final recipient and
     repeat the reason, and `bounce_size_limit = 1` leaves out the text of the mail.
   - All this is fixed text in `master.cf`, not a map: a map without an answer after the delivery

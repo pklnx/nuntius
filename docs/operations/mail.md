@@ -46,7 +46,8 @@ always: look at the queue when something was away.
 
 **`./nuntius status` on control** shows for each server how much mail waits and since when, for
 mailboxes here and for other servers, and whether the filter takes mail. The numbers come once a
-minute. A line `warning:` tells you when you must do something:
+minute. `waits, not tried yet` also counts mail that is in line for its next try; when a server is
+away for long, most of its mail is there. A line `warning:` tells you when you must do something:
 
 | The warning says | What to do |
 |---|---|
