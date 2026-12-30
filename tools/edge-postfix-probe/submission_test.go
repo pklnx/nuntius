@@ -222,7 +222,9 @@ func (r *receiving) failedLogin(addresses []string) {
 		}
 	}
 	const evil = "x@example.test\tuser=forged@example.test\nforged line"
-	r.talk(r.other, addresses[1], login(addresses[1], "PLAIN", evil, "wrong")) // loginRate counts on addresses[0]
+	// Not on addresses[0], where loginRate counts, and not on addresses[1]: Postfix counts
+	// the logins of an IPv6 network together, and those before have used up its 30.
+	r.talk(r.other, addresses[2], login(addresses[2], "PLAIN", evil, "wrong"))
 	var names []string
 	logs := r.must("logs", r.post)
 	for line := range strings.Lines(logs) {
