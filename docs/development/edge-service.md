@@ -1236,6 +1236,9 @@ NUNTIUS_DOVECOT_TEST_IMAGE=sha256:<verified nuntius-dovecot image ID> \
   sh scripts/edge-postfix-test.sh
 ```
 
+The script runs the tests in two parts side by side, each about half of the time. A new test
+must be in one of its two lists.
+
 The script also runs `TestReceiving` (pklnx/nuntius#5): the production `main.cf`, as
 Compose renders it, and `master.cf`, with clients on a network like `edge-public`
 over IPv4 and IPv6, and an LMTP server in the place of edge Dovecot. It checks the
