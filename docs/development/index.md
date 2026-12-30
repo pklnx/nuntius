@@ -562,8 +562,9 @@ write), and the hash never appears in an audit row, an output or an error.
   and its mail is refused as for an unknown address (maintainer decision on
   #95 Q1; #99 implements it).
 - **Sending to the internet** (pklnx/nuntius#159). These commands store the data.
-  The filter signs with it ([who sends a mail](architecture.md#who-sends-a-mail)); nothing is
-  sent to other servers yet. In `dkim`, `domain sending` and
+  The filter signs with it ([who sends a mail](architecture.md#who-sends-a-mail)), and the edge
+  sends only for a domain that is on ("Mail to other servers" in
+  [section 3](architecture.md#3-lookups-go-service-local-to-each-edge)). In `dkim`, `domain sending` and
   `domain dns`, `<domain>` may also be an alias domain, which has keys and a
   switch of its own.
   - The way for a domain: `dkim add`, publish the record, `dkim activate`,
@@ -1218,7 +1219,10 @@ images in its own project and enrols it like an operator (test 15b,
 then sends mail to its ports 25, 465 and 587: good mail arrives and the test virus is refused.
 It stops each of the five parts of the way to the filter, starts them in the wrong order, and
 takes the role filter away and gives it back. Each time no port takes a mail, and what waited
-at its sender arrives once afterwards. Next to it, `scripts/store-only-test.sh` (test 28,
+at its sender arrives once afterwards. `scripts/sending-test.sh` (test 31, pklnx/nuntius#163)
+sends mail to a server outside, a container behind an interface of its own on the host: its
+address, the signature, notices only to confirmed senders, and the warning of `nuntius status`
+about a server that refuses connections. Next to it, `scripts/store-only-test.sh` (test 28,
 pklnx/nuntius#45) starts a server with the role store alone as a second Compose project
 in the first one's mesh (`scripts/testdata/store-only`), delivers and logs in through the
 first server's edge, stops and starts control, and lets the first server rejoin with the
