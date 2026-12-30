@@ -12,7 +12,8 @@
 #     The same key signs what comes with a login: a mail from 465 and one from 587 have a
 #     good signature (tools/dkim-probe, with the DNS record that the operator got), one from
 #     25 with the same From line has none, and its sender, which nothing confirms, is in
-#     X-Nuntius-Sender.
+#     X-Nuntius-Sender. That mail uses an address of ours without a proof, so it is in the
+#     folder Junk; one from another domain is in the inbox (pklnx/nuntius#165).
 #  3. Each of the five parts of the way is stopped: rspamd, clamd, olefy (then only Office
 #     files wait), the filter gate and the edge gate. No port takes a mail, none refuses
 #     one for good, and the rest of the server is healthy. After the start the mail that
@@ -142,7 +143,7 @@ echo "---- 30: the signature"
 (cd "$here/.." && CGO_ENABLED=0 go build -trimpath -o "$tmp/dkim-probe" ./tools/dkim-probe) || die "build dkim-probe"
 # whole <id>: the mail in the mailbox, as it went over the wire.
 whole() {
-	docker compose exec -T -u 61143:61143 store-dovecot doveadm fetch -u "$to" text mailbox INBOX header message-id "<$1@probe.example.test>" |
+	docker compose exec -T -u 61143:61143 store-dovecot doveadm fetch -u "$to" text mailbox '*' header message-id "<$1@probe.example.test>" |
 		sed -e 1d -e 's/\r$//' -e 's/\f//g' -e 's/$/\r/'
 }
 # signs <port>: a new mail has one good signature. rspamd reads the key within seconds.
@@ -159,6 +160,22 @@ got=$(whole unsigned | "$tmp/dkim-probe" verify "$record")
 [ -z "$got" ] && pass "without a login it has no signature" || fail "a mail from port 25 is signed: $got"
 got=$(whole unsigned | grep -i '^X-Nuntius-Sender:' | tr -d '\r' || true)
 [ "$got" = "X-Nuntius-Sender: sender@elsewhere.test" ] && pass "its sender is not confirmed: $got" || fail "X-Nuntius-Sender of a mail from port 25: [$got]"
+
+echo "---- 30: the folder Junk"
+# folder <id>: where the mail is.
+folder() {
+	docker compose exec -T -u 61143:61143 store-dovecot sh -c 'for box in INBOX Junk; do
+		[ -z "$(doveadm search -u "$1" mailbox "$box" header message-id "<$2@probe.example.test>" 2>/dev/null)" ] || echo "$box"; done' _ "$to" "$1"
+}
+got=$(folder unsigned)
+[ "$got" = Junk ] && pass "a mail from outside with an address of ours is in Junk" || fail "a mail from outside with an address of ours is in [$got]"
+got=$(whole unsigned | grep -i '^X-Nuntius-[JR]' | tr -d '\r' || true)
+[[ $got == *"X-Nuntius-Junk: yes"* && $got == *"X-Nuntius-Reason: own address not confirmed ("* ]] && pass "its header says why" || fail "the header of the mail in Junk: [$got]"
+takes 25 foreign foreign && until_ok 60 "a mail with an address of others arrives" arrived foreign || fail "port 25 does not take a mail from another domain"
+got=$(folder foreign)
+[ "$got" = INBOX ] && pass "counter-proof: a mail with an address of others is in the inbox" || fail "a mail with an address of others is in [$got]"
+got=$(folder good-587)
+[ "$got" = INBOX ] && pass "a mail from port 587 with the same address is in the inbox" || fail "a mail from port 587 is in [$got]"
 
 echo "---- 30: the keys"
 docker compose stop agent # so that no file changes while it is read

@@ -12,12 +12,15 @@
 #   other    another rule wants another result
 #   sender   who sends: signatures and the From line with a login, confirmed senders
 #            without one, no filter.json, a silent resolver
+#   spam     points for mail from outside, ordinary mails, our own addresses, the marks for
+#            the folder Junk
 #   size     the largest mail, one byte more, and rspamd's memory
 #   load     ten costly mails and a small one beside them, with the real signatures
 #   gates    the same through the edge gate and the filter gate: a virus, the rule
 #            that becomes empty behind an open gate, no clamd, and memory with a
 #            series of the largest mails
-#   names    only the domains of the senders are asked about over DNS
+#   names    only the domains of the senders, their mail servers and the address that a mail
+#            comes from are asked about over DNS
 #
 # The parts before `gates` ask rspamd without the gates, so that a broken rule shows
 # itself and not only a closed port.
@@ -42,7 +45,7 @@ for image in "${NUNTIUS_IMAGE:?set the verified image ID}" "${NUNTIUS_POSTFIX_IM
 	[[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "expected a verified image ID (sha256:<64 hex>), got $image" >&2; exit 1; }
 done
 
-all="rule clamd olefy mails other sender size load gates names"
+all="rule clamd olefy mails other sender spam size load gates names"
 parts=${*:-$all}
 for part in $parts; do
 	case " $all " in *" $part "*) ;; *) echo "no part $part; there are: $all" >&2; exit 2 ;; esac
@@ -102,12 +105,13 @@ ask() { docker exec "$client" python3 /test/ask.py "$@" || failed=$((failed + 1)
 
 rule() { cat "${1:-deploy/filter/rspamd/scan.lua}" >"$tmp/scan.lua"; }
 sender() { cat "${1:-deploy/filter/rspamd/sender.lua}" >"$tmp/sender.lua"; }
+spam() { cat deploy/filter/rspamd/spam.lua >"$tmp/spam.lua" && cat deploy/filter/rspamd/points.lua >"$tmp/points.lua"; }
 # rspamd's configuration with a change: a sed command.
 settings() {
 	sed "${1:-}" deploy/filter/rspamd/rspamd.conf >"$tmp/rspamd.conf"
 }
 # The rule with a change (a sed command), which must match exactly one place.
-broken() { # <sed command> [scan|sender]
+broken() { # <sed command> [scan|sender|spam|points]
 	local file=${2:-scan}.lua
 	sed "$1" "deploy/filter/rspamd/$file" >"$tmp/changed.lua"
 	[ "$(diff "deploy/filter/rspamd/$file" "$tmp/changed.lua" | grep -c '^>')" = 1 ] ||
@@ -135,7 +139,7 @@ healthy() { # <service>
 
 # ---- the parts --------------------------------------------------------------------
 
-start_without() { # <rule|sender>: it does not stay up
+start_without() { # <rule|sender|spam|points>: it does not stay up
 	docker compose --env-file /dev/null --project-directory . -p "$project" -f docker-compose.yml -f "$data/compose.yml" -f "$data/compose-no-$1.yml" \
 		up -d --no-build --pull never --no-deps filter-rspamd >"$tmp/up.log" 2>&1 || cat "$tmp/up.log"
 }
@@ -196,6 +200,31 @@ part_rule() {
 		ask postfix text=451
 	done
 	sender
+	echo "---- the same for spam.lua and points.lua"
+	local file
+	for file in spam points; do
+		: >"$tmp/$file.lua"
+		rspamd_refuses "$file.lua is empty"
+		echo 'this is ( not Lua' >"$tmp/$file.lua"
+		rspamd_refuses "a syntax error in $file.lua"
+		spam
+		start_without "$file"
+		rspamd_refuses "$file.lua is not mounted"
+		start filter-rspamd
+	done
+	broken 's/^    program = 5,/    program = "5",/' points
+	rspamd_refuses "points that are no number"
+	spam
+	for at in \
+		's/^        check_head(task, s)$/        error("fault in the check for spam")/' \
+		"s/^  local unproved, trusted = own_addresses(.*\$/  error('fault in the look at our addresses')/" \
+		's/^        s.checked = true$//'; do
+		broken "$at" spam
+		rspamd
+		echo "---- spam.lua with: $at"
+		ask postfix text=451 eicar=554
+	done
+	spam
 	start_without rule
 	rspamd_refuses "a rule that is not mounted"
 	ask postfix text=down eicar=down
@@ -459,7 +488,7 @@ part_sender() {
 	docker unpause "$(id test-dns)" >/dev/null
 	docker stop -t 1 "$(id test-dns)" >/dev/null
 	who waits-for-us
-	changed_sender 's/^  if s.temporary and not s.confirmed then .*$//' "without the question to our resolver" "silent, SPF: not confirmed" waits-for-us
+	changed_sender 's/^  if open then ask_resolver.*$//' "without the question to our resolver" "silent, SPF: not confirmed" waits-for-us
 	start test-dns
 	echo "---- filter.json: none, then one, a damaged one, and one with other domains"
 	cp "$tmp/data/filter.json" "$tmp/filter.json"
@@ -510,6 +539,90 @@ part_sender() {
 	changed_sender "s/^  reply.change_from = ''\$//" "without the empty sender" "SPF: fail" outside "SPF: fail"
 	changed_sender 's/^  reply.remove_headers\[HEADER\] = 0$//' "without removing the header from outside" "with the forged header" outside "SPF: pass"
 	sender
+	rspamd
+}
+
+# The same as who and who_fails, with spam.py and a change of spam.lua or points.lua.
+places() { docker exec "$client" python3 /test/spam.py "$@" || failed=$((failed + 1)); }
+places_fail() { # <what> <text> <arguments of spam.py...>
+	local what=$1 text=$2 got
+	shift 2
+	got=$(docker exec "$client" python3 /test/spam.py "$@" | grep '^FAIL' || true)
+	if grep -qF -- "$text" <<<"$got"; then
+		pass "counter-proof: $what: $(grep -c . <<<"$got") fail, such as $(grep -m1 -F -- "$text" <<<"$got" | cut -d' ' -f2-)"
+	else
+		fail "counter-proof: $what: [$got]"
+	fi
+}
+changed_spam() { # <spam|points> <sed command> <what> <text> <arguments of spam.py...>
+	spam
+	broken "$2" "$1"
+	rspamd
+	places_fail "${@:3}"
+}
+# sums <points.lua>: whether all kinds together stay below the limit for 554.
+sums() {
+	awk '/^  refuse = / { refuse = $3 + 0 } /^    most = / { sum += $3; kinds++ } END { print sum " of " refuse; exit !(kinds == 3 && sum < refuse) }' "$1"
+}
+
+part_spam() {
+	local got junk0='s/^  junk = 6,/  junk = 0,/'
+	got=$(sums deploy/filter/rspamd/points.lua) && pass "all kinds together: $got points" || fail "all kinds together: $got points"
+	sed 's/^    most = 6,/    most = 7,/' deploy/filter/rspamd/points.lua >"$tmp/changed.lua"
+	got=$(sums "$tmp/changed.lua") && fail "counter-proof: one kind with one point more: $got" || pass "counter-proof: one kind with one point more: $got"
+
+	echo "---- the points of each thing, and of ordinary mails"
+	broken "$junk0" points
+	rspamd
+	places points
+	places ordinary
+	echo "---- where ordinary mails and mails with our addresses go"
+	spam
+	rspamd
+	places ordinary-places
+	places rules
+	echo "---- the name of the mail server is one that somebody can own: the name above it is not ours"
+	cp "$tmp/data/filter.json" "$tmp/filter.json"
+	jq -c '.mail_name = "example.org"' "$tmp/filter.json" >"$tmp/parent.json"
+	new_data "$tmp/parent.json"
+	places parent
+	new_data "$tmp/filter.json"
+	echo "---- our own resolver does not get the DKIM key of our domain"
+	touch "$tmp/keys/no-arpa"
+	places waits
+	rm "$tmp/keys/no-arpa"
+	echo "---- what ClamAV and olevba say"
+	settings "s|{= env.CLAMD =}|$net.41:3310|"
+	rspamd
+	places clamd
+	settings "s|{= env.OLEFY =}|$net.44:10050|"
+	rspamd
+	places olefy
+	settings
+	echo "---- 554 from the limit on (6 points in place of 15)"
+	broken 's/^  refuse = 15,/  refuse = 6,/' points
+	rspamd
+	places refused
+
+	echo "---- counter-proofs"
+	changed_spam spam 's/^    if id and not sender.proved(state, id) then .*$//' "without the rule for our addresses" "From: plain: inbox" rules "From: plain" "to an alias outside"
+	changed_spam spam 's/^      if sender.outside_alias(r) then .*$//' "without the rule for aliases" "to an alias outside: junk" rules "to an alias outside"
+	changed_spam spam 's/^  reply.remove_headers\[JUNK\], .*$//' "without removing the marks from outside" "with marks from outside" rules "to an alias outside, from others"
+	changed_spam spam "s/^    if text:find('\[\"()\]') then .*\$//" "without a look at the whole odd line" "an odd number of quotes: inbox" rules "From: an odd number of quotes"
+	changed_spam spam 's/^    if name:find(.*) then name = task:get_resolver.*$//' "without the names of the DNS" "special letters: inbox" rules "From: special letters"
+	changed_spam points 's/^    other_link = 1,/    other_link = 6,/' "as many points for a link as for a forgery" "a mailing list that broke the signature: junk" ordinary-places
+	# The next two show themselves in the points.
+	spam
+	broken "$junk0" points
+	broken 's/^    if id and state.trusted\[id\] then .*$//' spam
+	rspamd
+	places_fail "with the points of a trusted sender" "a trusted sender: 3 points" ordinary "our storage, a trusted sender"
+	spam
+	broken 's/^    number = math.min(.*$//' spam
+	broken "$junk0" points
+	rspamd
+	places_fail "without the most of each kind" "a scanner of another office: 5 points" ordinary "a scanner of another office"
+	spam
 	rspamd
 }
 
@@ -651,10 +764,11 @@ questions() {
 part_names() {
 	local asked n
 	asked=$(questions)
-	# The domain of a sender, its DKIM key, and the question about our own resolver.
-	other=$(tr ' ' '\n' <<<"$asked" | grep -vE '^$|^arpa$|^([a-z0-9._-]+\.)?example\.test$' || true)
+	# The domain of a sender with its records, the address of a client, and the question
+	# about our own resolver.
+	other=$(tr ' ' '\n' <<<"$asked" | grep -vE '^$|^arpa$|^([a-z0-9._-]+\.)?example\.test$|^[0-9a-f.]+\.(in-addr|ip6)\.arpa$' || true)
 	mails=$(tr ' ' '\n' <<<"$asked" | grep -E '^(link|other|mail)\.' || true)
-	[ -z "$other$mails" ] && pass "only the domains of senders were asked about: ${asked:0:200}" || fail "somebody asked for ${other:0:300} ${mails:0:300}"
+	[ -z "$other$mails" ] && pass "only the domains of senders and the addresses of clients were asked about: ${asked:0:200}" || fail "somebody asked for ${other:0:300} ${mails:0:300}"
 	start test-stock
 	for n in $(seq 120); do
 		asked=$(questions)
@@ -670,6 +784,7 @@ part_names() {
 
 rule
 sender
+spam
 settings
 mkdir "$tmp/signatures" "$tmp/data" "$tmp/keys"
 # The keys are made here. filter.json has them, but for the last.

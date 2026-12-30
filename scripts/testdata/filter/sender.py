@@ -34,7 +34,8 @@ LATER = "451 4.7.1 this mail could not be checked, try again later"
 CLIENT = "192.0.2.1"
 
 # id, name, active and sending. "early" has its key, but the switch is not here yet.
-DOMAINS = [(1, "on", True, True), (2, "early", True, False), (3, "no-key", True, True), (4, "off", True, False), (5, "locked", False, True)]
+DOMAINS = [(1, "on", True, True), (2, "early", True, False), (3, "no-key", True, True), (4, "off", True, False), (5, "locked", False, True),
+           (6, "xn--bcher-kva", True, False)]
 ALIASES = [("on-alias", 1, True), ("off-alias", 4, False), ("no-key-alias", 1, True)]
 KEYS = ("on", "on-alias", "early", "locked")
 
@@ -46,11 +47,12 @@ def name(short):
 def files():
     keys = json.load(sys.stdin)
     data = {
-        "version": 1, "mail_name": "mail.example.test",
+        "version": 1, "mail_name": "mail.example.org",
         "domains": [{"id": i, "name": name(n), "active": a, "sending": s} for i, n, a, s in DOMAINS],
         "alias_domains": [{"name": name(n), "domain_id": i, "active": True, "sending": s} for n, i, s in ALIASES],
         "dkim_keys": [{k: key[k] for k in ("domain", "selector", "private_key")} for key in keys if key["domain"] != name("other-key")],
-        "external_aliases": [{"domain_id": 4, "local_part": "away"}], "trusted_senders": [],
+        "external_aliases": [{"domain_id": 4, "local_part": "away"}],
+        "trusted_senders": [{"domain_id": 1, "network": "198.51.100.0/28"}, {"domain_id": 4, "network": "2001:db8:7::/48"}],
     }
     assert {k["domain"] for k in data["dkim_keys"]} == {name(k) for k in KEYS}
     pathlib.Path("/out/filter.json").write_text(json.dumps(data))

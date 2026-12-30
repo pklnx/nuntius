@@ -136,13 +136,14 @@ start_key_is() { # <status> <when>
 healthy() { [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q "$1")")" = healthy ]; }
 
 # mail25 <recipient> <subject> [bytes]: one mail from the host's network to the
-# published port 25; prints the replies.
+# published port 25; prints the replies. The sender is no address of ours: without a login
+# such a mail goes into the folder Junk (pklnx/nuntius#165).
 mail25() {
 	timeout 300 docker run --rm --pull never --network host --cap-drop ALL \
 		--security-opt no-new-privileges:true --user 65534:65534 --read-only --entrypoint bash "$helper_image" -c '
 		exec 3<>"/dev/tcp/$1/25" || exit 0
 		reply() { while IFS= read -r -t 280 l <&3; do echo "${l%$'"'\r'"'}"; [[ $l =~ ^[0-9]{3}\  ]] && return; done; exit 0; }
-		reply; for c in "EHLO probe.example.test" "MAIL FROM:<sender@example.test>" "RCPT TO:<$2>" DATA; do printf "%s\r\n" "$c" >&3; reply; done
+		reply; for c in "EHLO probe.example.test" "MAIL FROM:<sender@elsewhere.test>" "RCPT TO:<$2>" DATA; do printf "%s\r\n" "$c" >&3; reply; done
 		[[ $l == 354* ]] || exit 0
 		printf "Subject: %s\r\n\r\nplain text of %s\r\n" "$3" "$3" >&3
 		yes "$(printf "%070d\r" 0)" | head -n $(($4 / 72)) >&3

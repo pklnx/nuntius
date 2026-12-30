@@ -201,6 +201,7 @@ CLEAN_PARTS = 1000
 
 MAILS = {
     "text": text,
+    "foreign": lambda: text().replace(b"From: a@example.test", b"From: a@elsewhere.test"),
     "eicar": lambda: attach("e.com", EICAR),
     "docx": lambda: attach("a.docx", docx()),
     "small": lambda: attach("a.bin", os.urandom(1000)),
