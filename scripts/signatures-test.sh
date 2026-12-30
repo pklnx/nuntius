@@ -316,6 +316,14 @@ keep_other() {
 	rmdir "$tmp/other/other.ndb"
 	says "$c" "$kept" 3
 	check "freshclam's own folder does not matter" "$(finds "$c" three)" yes
+	# Its name has no second dot. One that has it could end like a signature file.
+	mkdir "$tmp/other/tmp.1.ndb"
+	signature four | put "$tmp/other" four.ndb
+	says "$c" "WARN not every signature file is an ordinary file" 4
+	check "a folder with the ending of a signature file: the signatures from before stay in use" "$(finds "$c" three) $(finds "$c" four)" "yes no"
+	rmdir "$tmp/other/tmp.1.ndb"
+	says "$c" "$kept" 4
+	check "without it the new ones count" "$(finds "$c" four)" yes
 }
 keep_step() { # <step> <old|new>
 	at_step "step-${1/ /-}" "$1" "$2 1 yes" "a stop before step $1 leaves the whole $2 copy, and the next start uses it"
