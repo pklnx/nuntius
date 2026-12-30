@@ -50,7 +50,7 @@ minute. A line `warning:` tells you when you must do something:
 
 | The warning says | What to do |
 |---|---|
-| `mail for mailboxes here waits for …` | It has waited for more than 5 days. Look at the queue with the commands below: the line under the reason names the mailbox. Look whether it is full (`./nuntius mailbox list`) and whether its store is healthy. Repair that before the 7 days are over |
+| `mail for mailboxes here waits for …` | It has waited for more than 5 days. Look at the queue with the commands below: the reason says whether the mailbox is full or its server was not reached, and the line under it names the mailbox. Repair that before the 7 days are over |
 | `no mail gets out: there is no connection to … other servers` | No mail for other servers has found a connection for more than an hour. If the warning names several servers, the fault is most likely on your side: ask your provider to open port 25 for outgoing mail, and [load the firewall file](#load-the-firewall-file) of this version again. If it names one server, that one may just be away |
 | `the filter gate is closed since …`, `the way to the filter gate is closed since …` or `the filter gate or the way to it is closed since …` | [When mail waits for the filter](#when-mail-waits-for-the-filter). If another server has a filter too, mail can still go through that one |
 | `the waiting mail was last counted … ago` or `the waiting mail is not counted` | On that server: `docker compose ps edge-postfix`. It must be `healthy` |
