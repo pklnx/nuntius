@@ -94,8 +94,9 @@ sudo ip link add "$link" type veth peer name "$link-o" && sudo ip link set "$lin
 	inside route add default via 198.51.100.1 && inside -6 route add default via 2001:db8:31::1 || die "the interface"
 docker compose stop -t 2 edge-unbound filter-unbound || die "stop the resolvers"
 # rspamd asks for the name servers of arpa to see whether its resolver works.
-zone=$(jq -nc --arg net "$net" '{"outside.test MX": ["mx.outside.test"], "mx.outside.test A": ["198.51.100.2"], "mx.outside.test AAAA": ["2001:db8:31::2"],
-	"confirmed.test A": ["198.51.100.2"], "confirmed.test TXT": ["v=spf1 ip4:\($net).0.0/16 -all"],
+# A client on this host comes from EDGE_IPV4, or from the gateway of edge-public.
+zone=$(jq -nc --arg net "$net" --arg edge "$EDGE_IPV4" '{"outside.test MX": ["mx.outside.test"], "mx.outside.test A": ["198.51.100.2"], "mx.outside.test AAAA": ["2001:db8:31::2"],
+	"confirmed.test A": ["198.51.100.2"], "confirmed.test TXT": ["v=spf1 ip4:\($edge) ip4:\($net).0.0/16 -all"],
 	"unconfirmed.test A": ["198.51.100.2"], "unconfirmed.test TXT": ["v=spf1 ip4:203.0.113.9 -all"],
 	"closed.test A": ["198.51.100.1"], "arpa NS": ["a.example.test"]}')
 "${probe[@]}" --name "$names" --network "${COMPOSE_PROJECT_NAME}_edge-private" --ip "$net.2.53" "$postfix_image" -mode dns -addr :53 "$zone" >/dev/null &&
@@ -135,8 +136,10 @@ for from in info@confirmed.test info@unconfirmed.test; do
 	[[ $got == "250 2.0.0 Ok: queued as "* ]] || die "a mail from $from: [$got]"
 	ids+=("${got##* }")
 done
+both_wait() { [ "$(postfix postqueue -j | grep -c '"queue_name": "deferred"')" = 2 ]; }
+until_ok 60 "both mails wait" both_wait || die "$(postfix postqueue -j)"
 # As if both were too old.
-postfix postsuper -f "${ids[0]}" -f "${ids[1]}" || die "postsuper"
+postfix postsuper -f "${ids[0]}" -f "${ids[1]}" && postfix postqueue -f || die "postsuper"
 until_ok 60 "the queue is empty" queue_empty || fail "$(postfix postqueue -p)"
 got=$(mails '^from - ' | awk '{ print $6 }' | xargs)
 [ "$got" = info@confirmed.test ] && pass "only the confirmed sender gets a notice" || fail "notices went to [$got]"
@@ -164,5 +167,8 @@ until_ok 60 "the queue is empty" queue_empty || fail "$(postfix postqueue -p)"
 
 ./nuntius domain sending off sending.test || die "domain sending off"
 until_ok 150 "sending is off again" is_off || fail "after sending off: [$got]"
+# The real resolvers again, for what runs after this.
+docker rm -f "$names" >/dev/null
+docker compose up -d --wait --wait-timeout 90 --no-build --pull never --no-deps edge-unbound filter-unbound store-gate agent edge-postfix || fail "the services do not come back"
 [ "$failed" = 0 ] && echo "31 passed"
 exit "$failed"
