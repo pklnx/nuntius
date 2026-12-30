@@ -445,7 +445,7 @@ part_gates() {
 	echo "---- memory: a series of the largest mails, and smaller ones beside them"
 	local watch=
 	if [ -r /proc/pressure/cpu ]; then
-		while [ -d "$tmp" ]; do
+		while [ -d "$tmp" ] && kill -0 $$ 2>/dev/null; do
 			echo "$(date -u +%T) $(awk '{ print FILENAME, $1, $2 }' /proc/pressure/{cpu,io,memory} | sed 's,/proc/pressure/,,' | paste -sd ' ' -) $(head -1 /proc/stat)"
 			sleep 5
 		done >"$tmp/pressure" 2>/dev/null &
@@ -453,6 +453,7 @@ part_gates() {
 	fi
 	ask series 9 6 20
 	[ -z "$watch" ] || kill "$watch" 2>/dev/null || true
+	[ ! -s "$tmp/pressure" ] || echo "     this host at the end: $(tail -1 "$tmp/pressure")"
 	for s in filter-rspamd filter-gate edge-gate; do
 		used=$(peak "$(id "$s")")
 		limit=$(($(jq -r --arg s "$s" '.services[$s].mem_limit' <<<"$config") >> 20))
