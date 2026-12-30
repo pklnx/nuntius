@@ -250,8 +250,14 @@ One of these is enough, the first is the best:
 To see what went into Junk and why, on the server with the role filter:
 
 ```sh
-docker compose logs --since 24h filter-rspamd | grep 'into the folder Junk'
+docker compose logs --since 24h filter-rspamd | grep -E 'points:|into the folder Junk'
 ```
+
+The line with `points:` has the signs that were found. Both lines of a mail have the same id in
+angle brackets.
+
+Mail of a domain that asks for refusal (DMARC `reject`) and reaches you through a forward without a
+signature lands in Junk.
 
 A `From` line with your address as the name, without quotes, goes into Junk too, for example
 `anna@example.org <shop@example.net>`: programs read such a line in different ways.
