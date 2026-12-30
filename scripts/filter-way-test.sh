@@ -16,7 +16,10 @@
 #  5. rspamd stops: the way closes, the filter is not healthy, and the edge and the
 #     store are.
 #  6. `server roles --remove filter`: the edge gate closes 7332, the filter gate's
-#     certificate is on the list, and the store gate's is not.
+#     certificate is on the list, and the store gate's is not. Control forgets what
+#     the server reported for the role.
+#  7. The role comes back: the filter gate gets a new certificate and a mail goes
+#     through again. Then the role goes for good: scripts/store-only-test.sh runs next.
 #
 # Postfix does not use the way yet. Only synthetic data under example.test; no mail
 # leaves the machine.
@@ -142,11 +145,23 @@ docker compose start filter-rspamd
 until_ok "$limit" "with rspamd the way opens again" answers text 250 || fail "a mail gets [$(milter text)]"
 
 echo "---- 30: the role goes"
-before=$(revoked store)
+before=$(revoked store) old=$(revoked filter)
 ./nuntius server roles mail-one --remove filter || die "server roles --remove"
-[ "$(revoked filter)" -gt 0 ] && [ "$(revoked store)" = "$before" ] && pass "only the filter gate's certificate is revoked" ||
+[ "$(revoked filter)" = $((old + 1)) ] && [ "$(revoked store)" = "$before" ] && pass "only the filter gate's certificate is revoked" ||
 	fail "revoked: $(revoked filter) of the filter gate, $(revoked store) of the store gate, before $before"
+no_report() { [ "$(control_sql "SELECT count(*) FROM agent_status WHERE role = 'filter'")" = 0 ]; }
+no_report && pass "control has no report of the role any more" || fail "control still has a report of the role"
 until_ok "$limit" "the way closes" answers text down || fail "without the role a mail gets [$(milter text)]"
+rest_healthy
+
+echo "---- 30: the role comes back, and goes for good"
+./nuntius server roles mail-one --add filter || die "server roles --add"
+./nuntius server configure mail-one --filter-gate-ipv4 "$(addr filter-gate mesh)" || die "server configure"
+until_ok "$limit" "with a new certificate a mail gets the filter's answer again" answers text 250 || die "with the role again a mail gets [$(milter text)]"
+until_ok 240 "control knows the filter as healthy" filter_is t || fail "agent_status: $(control_sql "SELECT * FROM agent_status WHERE role = 'filter'")"
+./nuntius server roles mail-one --remove filter || die "server roles --remove"
+until_ok "$limit" "the way closes" answers text down || fail "without the role a mail gets [$(milter text)]"
+no_report && pass "control has no report of the role any more" || fail "control still has a report of the role"
 rest_healthy
 
 [ "$failed" = 0 ] && echo "30 passed"
