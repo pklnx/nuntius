@@ -1,0 +1,198 @@
+#!/usr/bin/perl
+# nuntius-queue ADDRESS... [--delete]: shows the waiting mail of these senders, and
+# with --delete deletes it (pklnx/nuntius#163). The guide has it for a stolen
+# password: docs/operations/mail.md, "A password was stolen".
+#
+# A mail belongs to the mailbox that logged in for it, whatever its sender is: with a
+# stolen password one can also send with an empty sender or as another address of the
+# mailbox. Postfix keeps the login in the queue file. Only a mail without a login
+# belongs to its sender.
+#
+# nuntius-queue --count DIR: nuntius-health writes with it how many mails wait, for
+# `nuntius status`. DIR/queue.json holds numbers and times, never an address.
+use strict;
+use warnings;
+
+$ENV{LC_ALL} = 'C';
+my $me = 'nuntius-queue';
+
+sub usage {
+	print STDERR "usage: $me <address>... [--delete]\n",
+		"Shows the waiting mail of these senders. With --delete it also deletes it.\n";
+	exit 64;
+}
+
+# One line of `postqueue -j` for each mail. The program ends with an error on any
+# other text, so that no mail is overlooked.
+my $string = qr/"((?:[^"\\]++|\\.)*+)"/;
+
+sub text { # of a JSON string
+	my $s = shift;
+	my %short = (b => "\b", f => "\f", n => "\n", r => "\r", t => "\t");
+	$s =~ s/\\(?:u([0-9a-fA-F]{4})|(.))/defined $1 ? chr hex $1 : $short{$2} \/\/ $2/ge;
+	return $s;
+}
+
+sub each_mail { # calls the function with each waiting mail
+	my $visit = shift;
+	open(my $in, '-|', 'postqueue', '-j') or die "$me: cannot read the queue: $!\n";
+	while (my $line = <$in>) {
+		$line =~ /^\{"queue_name": "[a-z]+", "queue_id": "([0-9A-Za-z]+)", "arrival_time": (\d+), .*?"sender": $string, "recipients": \[(.*)\]\}$/
+			or die "$me: the queue has a line that this program does not know\n";
+		my %mail = (id => $1, arrived => $2, sender => $3, to => []);
+		my $list = $4;
+		while ($list =~ /\G(?:, )?\{"address": $string(?:, "delay_reason": $string)?\}/gc) {
+			push @{ $mail{to} }, { address => $1, reason => $2 };
+		}
+		(pos($list) // 0) == length $list or die "$me: the queue has a recipient that this program does not know\n";
+		$visit->(\%mail);
+	}
+	close($in) or die "$me: cannot read the queue\n";
+	return;
+}
+
+# What the reasons of Postfix say. qmgr puts the first text before the last reason
+# while it leaves a server alone. A server that is named by its address alone is edge
+# Dovecot (main.cf, virtual_transport): nobody can send to such an address. Every
+# reason that is not one of these is about a mailbox here.
+my $paused = qr/^delivery temporarily suspended: /;
+my $no_connection = qr/^connect to ([^\[\s]+)\[[^\]]*\]:25: |^Host or domain name not found\. Name service error for name=(\S+)/;
+my $outside = qr/^sending to other servers is off for this domain$|^the other server said: |^(?:host|lost connection with|conversation with) (?!(\S+)\[\1\])[^\[\s]+\[/;
+
+sub count {
+	my $dir = shift;
+	my %group = map { $_ => { mails => 0, oldest => 0 } } qw(here outside untried);
+	my ($unreached, %servers) = (0);
+	my $now = time;
+	each_mail(sub {
+		my $mail = shift;
+		my ($in, $failed) = ({}, 0);
+		for my $to (@{ $mail->{to} }) {
+			my $reason = text($to->{reason} // '');
+			$reason =~ s/$paused//;
+			if ($reason eq '') {
+				$in->{untried} = 1;
+			} elsif ($reason =~ $no_connection) {
+				$in->{outside}++;
+				$failed++;
+				$servers{ lc($1 // $2) } = 1;
+			} elsif ($reason =~ $outside) {
+				$in->{outside}++;
+			} else {
+				$in->{here} = 1;
+			}
+		}
+		# Without recipients: all are done, but the notice could not be written.
+		$in->{untried} = 1 unless %$in;
+		$unreached++ if $failed && $failed == $in->{outside};
+		for my $g (map { $group{$_} } keys %$in) {
+			$g->{mails}++;
+			$g->{oldest} = $mail->{arrived} if !$g->{oldest} || $mail->{arrived} < $g->{oldest};
+		}
+	});
+	my $json = join ', ', map { qq("$_": {"mails": $group{$_}{mails}, "oldest": $group{$_}{oldest}}) } sort keys %group;
+	open(my $out, '>', "$dir/queue.json.new") or die "$me: $!\n";
+	print $out qq({"version": 1, "time": $now, $json, "no_connection": $unreached, "servers": ${\ scalar keys %servers}}\n);
+	close($out) && chmod(0644, "$dir/queue.json.new") && rename("$dir/queue.json.new", "$dir/queue.json") or die "$me: $!\n";
+	return;
+}
+
+# The same for `"a b"@example.org` and `a b@example.org`, in any case.
+sub plain {
+	my $address = lc shift;
+	if ($address =~ /^"(.*)"\@([^\@]*)$/s) {
+		my ($local, $domain) = ($1, $2);
+		$local =~ s/\\(.)/$1/gs;
+		$address = "$local\@$domain";
+	}
+	return $address;
+}
+
+sub login { # of a waiting mail, undef without one
+	my $id = shift;
+	open(my $in, '-|', "postcat -eq $id 2>/dev/null") or die "$me: cannot read a mail: $!\n";
+	my $login;
+	while (my $line = <$in>) {
+		# nuntius-edge puts eight characters before the address.
+		$login = $1 if $line =~ m{^named_attribute: sasl_username=(?:[0-9a-f]{8}/)?(.*)$};
+	}
+	return (close($in), $login);
+}
+
+sub waits {
+	my $minutes = int((time - shift) / 60);
+	$minutes = 0 if $minutes < 0;
+	my ($days, $hours) = (int($minutes / 1440), int($minutes / 60) % 24);
+	return "$days d $hours h" if $days;
+	return "$hours h " . $minutes % 60 . ' min' if $hours;
+	return "$minutes min";
+}
+
+sub waiting { # the ids of all waiting mail
+	my %ids;
+	each_mail(sub { $ids{ $_[0]{id} } = 1 });
+	return \%ids;
+}
+
+sub of_senders {
+	my ($delete, @addresses) = @_;
+	my %wanted = map { plain($_) => 1 } @addresses;
+	my (@found, @all, @unread);
+	each_mail(sub { push @all, { %{ $_[0] } } });
+	for my $mail (@all) {
+		my ($read, $login) = login($mail->{id});
+		if (!$read) {
+			push @unread, $mail->{id};
+		} elsif ($wanted{ plain($login // text($mail->{sender})) }) {
+			$mail->{login} = $login;
+			push @found, $mail;
+		}
+	}
+	# A mail that has left the queue meanwhile cannot be read. Any other can hold what
+	# the operator looks for.
+	if (@unread) {
+		my $still = waiting();
+		@unread = grep { $still->{$_} } @unread;
+	}
+	print 'Waiting mail of ' . join(', ', @addresses) . ': ' . @found . "\n";
+	for my $mail (@found) {
+		# The strings stay as postqueue wrote them: no control character gets out.
+		my $sender = $mail->{sender} eq 'MAILER-DAEMON' ? 'empty' : $mail->{sender};
+		print "$mail->{id}  waits " . waits($mail->{arrived}) . ", sender $sender" . (defined $mail->{login} ? '' : ' (no login)') .
+			', to ' . join(', ', map { $_->{address} } @{ $mail->{to} }) . "\n";
+	}
+	my $failed = 0;
+	if (@unread) {
+		print STDERR "$me: these mails could not be read, so look at them yourself: @unread\n";
+		$failed = 1;
+	}
+	if ($delete && @found) {
+		$failed = 1 unless remove(map { $_->{id} } @found);
+	} elsif (@found) {
+		print "Nothing is deleted. To delete this mail for good, add --delete.\n";
+	}
+	return $failed;
+}
+
+sub remove {
+	my @ids = @_;
+	local $SIG{PIPE} = 'IGNORE';
+	open(my $out, '|-', 'postsuper -d - 2>/dev/null') or die "$me: cannot delete: $!\n";
+	print $out "$_\n" for @ids;
+	close($out);
+	my $still = waiting();
+	my @left = grep { $still->{$_} } @ids;
+	print 'Deleted, or gone in the meantime: ' . (@ids - @left) . "\n";
+	print STDERR "$me: not deleted: @left\n" if @left;
+	return !@left;
+}
+
+if (@ARGV == 2 && $ARGV[0] eq '--count') {
+	count($ARGV[1]);
+	exit 0;
+}
+my $delete = grep { $_ eq '--delete' } @ARGV;
+my @addresses = grep { $_ ne '--delete' } @ARGV;
+usage() if !@addresses || grep { !/^(?:"[^\x00-\x1f\x7f]+"|[^\x00-\x1f\x7f\@<>]+)\@[A-Za-z0-9.:\[\]-]+$/ } @addresses;
+$| = 1;
+exit of_senders($delete, @addresses);
