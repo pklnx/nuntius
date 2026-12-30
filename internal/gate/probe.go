@@ -163,37 +163,50 @@ func probeError(err error) error {
 	return err
 }
 
+// readMilter reads one answer: its letter and its text.
+func readMilter(r io.Reader) (byte, string, error) {
+	var head [5]byte
+	if _, err := io.ReadFull(r, head[:]); err != nil {
+		return 0, "", err
+	}
+	n := binary.BigEndian.Uint32(head[:4])
+	if n < 1 || n > maxMilterPacket {
+		return 0, "", errors.New("not the milter protocol")
+	}
+	b := make([]byte, n-1)
+	_, err := io.ReadFull(r, b)
+	return head[4], strings.TrimRight(string(b), "\x00"), err
+}
+
+// milterStep adds one step to out.
+func milterStep(out []byte, step byte, data string) []byte {
+	out = binary.BigEndian.AppendUint32(out, uint32(len(data)+1)) // #nosec G115 -- short constants
+	return append(append(out, step), data...)
+}
+
+// greetMilter is the start of every connection of Postfix, before any mail.
+func greetMilter(w io.Writer, r io.Reader) error {
+	// Version 6, every change allowed, no answer before the end of the mail.
+	if _, err := w.Write(milterStep(nil, 'O', "\x00\x00\x00\x06\x00\x00\x01\xff\x00\x1f\xf0\x80")); err != nil {
+		return err
+	}
+	if step, _, err := readMilter(r); err != nil {
+		return err
+	} else if step != 'O' {
+		return errors.New("not the milter protocol")
+	}
+	return nil
+}
+
 // askMilter sends the test virus over the milter protocol, as Postfix would, and
 // returns the answer: the text of a reply, or the letter of another decision. It
 // tells no address of a client, so that no rule about addresses sees one.
 func askMilter(c net.Conn) (string, error) {
 	r := bufio.NewReader(c)
-	read := func() (byte, string, error) {
-		var head [5]byte
-		if _, err := io.ReadFull(r, head[:]); err != nil {
-			return 0, "", err
-		}
-		n := binary.BigEndian.Uint32(head[:4])
-		if n < 1 || n > maxMilterPacket {
-			return 0, "", errors.New("not the milter protocol")
-		}
-		b := make([]byte, n-1)
-		_, err := io.ReadFull(r, b)
-		return head[4], strings.TrimRight(string(b), "\x00"), err
-	}
-	packet := func(out []byte, step byte, data string) []byte {
-		out = binary.BigEndian.AppendUint32(out, uint32(len(data)+1)) // #nosec G115 -- short constants
-		return append(append(out, step), data...)
-	}
-	// Version 6, every change allowed, no answer before the end of the mail.
-	if _, err := c.Write(packet(nil, 'O', "\x00\x00\x00\x06\x00\x00\x01\xff\x00\x1f\xf0\x80")); err != nil {
+	if err := greetMilter(c, r); err != nil {
 		return "", err
 	}
-	if step, _, err := read(); err != nil {
-		return "", err
-	} else if step != 'O' {
-		return "", errors.New("not the milter protocol")
-	}
+	packet := milterStep
 	mail := packet(nil, 'C', "probe.nuntius.internal\x00U")
 	mail = packet(mail, 'H', "probe.nuntius.internal\x00")
 	mail = packet(mail, 'M', "<>\x00")
@@ -208,7 +221,7 @@ func askMilter(c net.Conn) (string, error) {
 		return "", err
 	}
 	for {
-		switch step, text, err := read(); {
+		switch step, text, err := readMilter(r); {
 		case err != nil:
 			return "", err
 		case step == 'y':

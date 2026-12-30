@@ -821,6 +821,17 @@ ones are old, it ends all sessions on this server once (ERROR `forced close`).
 Clients reconnect. To load a waiting certificate at once, restart edge Dovecot:
 that ends every session, and the next pass of the agent loads the certificate.
 
+## Mail status messages
+
+The agent of an edge or a filter tells control once a minute how mail goes, for `./nuntius status`
+([Mail](mail.md#mail-that-waits)). Mail does not depend on this report. Each cause is logged once:
+
+| Message | What to do |
+|---|---|
+| WARN ``mail status: control does not take the report, so `nuntius status` shows old figures`` | Normal while control is down. If it stays, look at control's log, and see whether control and this server have the same release |
+| WARN `mail status: the figures of Postfix cannot be right: it needs the release of this agent` | `edge-postfix` has another release than the agent, or `queue.json` in the volume `edge-queue` was changed. Run `docker compose up -d --no-build` on this server |
+| INFO `mail status: control has the figures again` | Nothing |
+
 ## Revocation messages
 
 When a password, the state, a protocol, the domain or the store of a mailbox

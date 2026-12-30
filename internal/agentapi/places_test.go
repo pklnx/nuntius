@@ -114,6 +114,7 @@ func TestAgentRequestHoldsNoPlaceWhileItIsRead(t *testing.T) {
 		"/agent/v1/certificates": {certificateBody(t, "agent", "agent"), f.s.certificate},
 		"/agent/v1/status":       {"{}", f.s.status},
 		"/agent/v1/tls-status":   {"{}", f.s.publicTLSStatus},
+		"/agent/v1/mail-status":  {"{}", f.s.mailStatus},
 	} {
 		calls := 0
 		p := &probe{Reader: strings.NewReader(h.body), ResponseRecorder: httptest.NewRecorder()}
@@ -155,6 +156,11 @@ func TestOneServerHoldsOnePlace(t *testing.T) {
 		r, b = f.dial(t, true, leaf).request("GET", path, "", "")
 		status(t, r, 200, b)
 	}
+	mail := mailStatusBody(t, agentprotocol.MailStatusRequest{FilterOpen: true})
+	r, b = f.dial(t, true, f.leaf).request("POST", mailStatusPath, mail, "")
+	status(t, r, 503, b)
+	r, b = f.dial(t, true, leaf).request("POST", mailStatusPath, mail, "")
+	status(t, r, 200, b)
 	if len(f.s.small) != 0 || len(f.s.large) != 0 {
 		t.Fatal("a refused request kept a place")
 	}

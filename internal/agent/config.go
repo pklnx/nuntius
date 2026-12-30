@@ -37,6 +37,9 @@ type Config struct {
 	Volumes                                        map[Volume]string
 	Status                                         map[Volume]string
 	Release                                        string
+	// QueueDir is where the edge's Postfix puts its numbers of waiting mail; empty:
+	// the agent says nothing about mail.
+	QueueDir string
 	// DovecotAPI is the doveadm HTTP API socket of each Dovecot volume's
 	// service; DovecotIMAP its private address: LMTP (port 24) for the greeting
 	// probe, IMAP (port 143) for the banner probe. Without one the agent writes sets and the
@@ -97,6 +100,7 @@ func ParseFlags(args []string, release string) (Config, error) {
 	}
 	status[EdgeReplica] = f.String("edge-replica-status-dir", "/run/nuntius-edge-status", "private nuntius-edge status directory")
 	status[EdgeACME] = f.String("edge-acme-status-dir", "/run/nuntius-acme-status", "private ACME responder status directory")
+	f.StringVar(&c.QueueDir, "edge-queue-dir", "/run/nuntius-queue", "directory with the numbers of the edge Postfix's waiting mail")
 	smtp := f.String("edge-postfix-smtp", "", "private IP literal of the edge Postfix's SMTP listener (port 25)")
 	api := map[Volume]*string{}
 	imap := map[Volume]*string{}
@@ -251,6 +255,9 @@ func (c Config) checkPlaces() error {
 		}
 	}
 	paths := []string{c.IdentityDir, c.JournalDir, c.StagingDir}
+	if c.QueueDir != "" {
+		paths = append(paths, c.QueueDir)
+	}
 	for _, dirs := range []map[Volume]string{c.Volumes, c.Status} {
 		for _, p := range dirs {
 			paths = append(paths, p)

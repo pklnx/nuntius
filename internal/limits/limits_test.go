@@ -30,6 +30,7 @@ const (
 	gateLimits      = "internal/gate/limit.go"
 	largeMails      = "internal/gate/large.go"
 	filterProof     = "internal/gate/probe.go"
+	filterWay       = "internal/gate/filterway.go"
 	intake          = "internal/quarantine/intake.go"
 	copies          = "internal/quarantine/copy.go"
 )
@@ -105,6 +106,7 @@ var sources = map[string]struct{ file, expr string }{
 	"Filter gate: connections":                             {gate, `DefaultMaxConns = .*RoleFilter: (\d+)`},
 	"Filter gate: connections of one edge":                 {gateLimits, `(?m)^const filterServerConns = (\d+)$`},
 	"Filter gate: seconds that a mail keeps its place":     {largeMails, `(?m)^\s*placeHold\s*= (\d+) \* time\.Second$`},
+	"Edge gate: seconds between two tries of the filter":   {filterWay, `(?m)^\s*wayOpen\s*= (\d+) \* time\.Second$`},
 	"Edge gate: connections for the filter":                {gateLimits, `(?m)^const filterConns = (\d+)$`},
 	"Filter gate: size of a medium mail":                   {largeMails, `(?m)^\s*mediumMail\s*= (\d+) << 20$`},
 	"Filter gate: size of a large mail":                    {largeMails, `(?m)^\s*largeMail\s*= (\d+) << 20$`},

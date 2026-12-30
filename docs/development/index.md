@@ -533,6 +533,7 @@ write), and the hash never appears in an audit row, an output or an error.
 | `dkim retire <domain>` | `--selector` (required), `--now` | the key is deleted, and which DNS record can go |
 | `domain sending <on\|off> <domain>` | | `sending is on for <domain>` |
 | `domain dns <domain>` | | the DNS records as lines of a zone file |
+| `status` | | for each server with the role edge or filter: how much mail waits and since when, whether the filter takes mail, the age of the edge's data; warnings on stderr, exit code 0 |
 | `sending-limit show` | | the limits, and the mailboxes with limits of their own |
 | `sending-limit set` | `--mailbox-hour`, `--mailbox-day`, `--edge-hour` | the limits that hold now |
 | `trusted-sender add\|remove <domain> <network>` | | `<network> may now send mail as an address of <domain>` |
@@ -998,7 +999,7 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   `edge-replica`, `edge-gate-pki`, `edge-dovecot`, `postfix-config`,
   `store-gate-pki`, `filter-gate-pki` and `filter-data` (all read-only in that service). `edge-status`,
   `edge-gate-status`, `store-gate-status` and `edge-acme-status` hold status
-  sockets, `edge-auth-http` and `edge-socketmaps` those of `nuntius-edge`, and
+  sockets, `edge-queue` Postfix's numbers of waiting mail (read-only in the agent), `edge-auth-http` and `edge-socketmaps` those of `nuntius-edge`, and
   `edge-acme` the challenge. A new volume gets its owner from the first
   container created with it, so the services whose own image does not have the
   mount point (both Dovecots, Postfix and rspamd) depend on `agent` with

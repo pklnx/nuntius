@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -462,6 +463,16 @@ func TestCLIPasswordInput(t *testing.T) {
 		t.Fatalf("--password-stdin on a terminal: exit %d, %d reads: %s", code, tty.reads, msg)
 	}
 	c.wantPassword(t, "prompted2", cliPassword2)
+	// A new password and the state in one command.
+	c.ok(t, "mailbox lf@example.org updated\n", "", "mailbox", "set", "lf@example.org", "--state", "disabled")
+	tty = &fakeTerminal{tty: true, entries: []string{cliPassword, cliPassword}}
+	if code, _, errOut, msg := c.run(t, "", tty, "mailbox", "set", "lf@example.org", "--password-stdin", "--state", "active"); code != 0 || errOut != "Password: \nRepeat the password: \n" {
+		t.Fatalf("a new password and the state: exit %d, stderr %q: %s", code, errOut, msg)
+	}
+	c.wantPassword(t, "lf", cliPassword)
+	if _, out, _, _ := c.run(t, "", nil, "mailbox", "list"); !regexp.MustCompile(`(?m)^lf@example\.org .* active `).MatchString(out) {
+		t.Errorf("the mailbox is not active again:\n%s", out)
+	}
 	// An imported hash is stored as given.
 	if code, _, _, msg := cliAdd(c, t, "imported", hashSSHA512+"\r\n", nil, "--password-hash-stdin"); code != 0 {
 		t.Fatalf("--password-hash-stdin: exit %d: %s", code, msg)
@@ -518,7 +529,7 @@ func TestCLIPasswordInput(t *testing.T) {
 	if err := c.conn.QueryRow(context.Background(), "SELECT count(*) FROM mailboxes WHERE local_part = 'refused'").Scan(&n); err != nil || n != 0 {
 		t.Errorf("refused inputs added %d mailboxes (%v)", n, err)
 	}
-	c.wantPassword(t, "lf", cliPassword2)
+	c.wantPassword(t, "lf", cliPassword)
 }
 
 // C4 through the CLI: a placement blocks after its choice; the chosen

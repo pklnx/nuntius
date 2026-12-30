@@ -287,6 +287,7 @@ func TestFilterPartChangesWithTime(t *testing.T) {
 // patience.
 func TestEncryptFindsAnotherFilterGate(t *testing.T) {
 	w := newEncryptWorld(t)
+	w.g.hooks.noWay = true // only Postfix's connections count here
 	down := testIP(t)
 	two := w.material(1)
 	two.Gates = append([]map[string]string{gateEntry("s9.filter.nuntius.internal", down)}, two.Gates...)
@@ -367,6 +368,7 @@ func TestFilterGateGoesDuringTheHandshake(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newEncryptWorld(t)
+			w.g.hooks.noWay = true
 			w.publish(w.material(1))
 			dialled, goOn := make(chan struct{}, 9), make(chan struct{})
 			unblock := sync.OnceFunc(func() { close(goOn) })

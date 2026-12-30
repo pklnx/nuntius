@@ -113,7 +113,7 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
         InsertMailSecret InsertDKIMKey ReplaceDKIMKey ActivateDKIMKey DeleteDKIMKey DeleteDKIMSecret SetDomainSending SetAliasDomainSending
         SetMailName SetSendingLimits InsertTrustedSender DeleteTrustedSender DeleteSRSKeysBefore SetFilterGate ClearFilterGate
         InsertExternalTarget DeleteExternalTarget
-        RecordAgentRelease
+        RecordAgentRelease UpsertMailStatus
         InsertBanAllowed DeleteBanAllowed InsertBan PurgeBans LiftBansOf LiftBansInside
         InsertRefusedMail InsertRefusedMailPiece FinishRefusedMail FailUnfinishedRefusedMails SetRefusedMailDays DeleteRefusedMails DeleteRefusedMail
         DeleteAgentStatus DeleteAgentRoleStatus`) // reports, no source data: part of the source write of a rejoin or a role that goes
