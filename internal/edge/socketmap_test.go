@@ -99,7 +99,7 @@ func TestSocketmapsRealSequentialFraming(t *testing.T) {
 	for _, space := range []string{" ", "\t", "\r", "\n", "\x00"} {
 		for _, key := range []string{"a#b@sender.test", `"a#b"@sender.test`, "a#b@example.test", `"a#b"@example.test`, "one#@example.test", "#one@example.test", "one+a#b@example.test", `"one+a#b"@example.test`, "one@example.test#", "one@#example.test", "a#b", "#"} {
 			key = strings.ReplaceAll(key, "#", space)
-			for _, name := range []string{"domains", "mailboxes", "aliases", "sender_logins"} {
+			for _, name := range []string{"domains", "mailboxes", "aliases", "aliases_user", "sender_logins"} {
 				if got := mapRequest(t, c, name+" "+key); got != "NOTFOUND" {
 					t.Errorf("%s %q: %q, want NOTFOUND", name, key, got)
 				}
@@ -203,6 +203,8 @@ func TestSocketmapsTempfailAtStoreDeadline(t *testing.T) {
 		{"mailboxes one@example.test", "OK 1"}, {"mailboxes missing@foreign.test", "NOTFOUND"}, {"mailboxes a b@example.test", "NOTFOUND"},
 		{"aliases list@example.test", "OK one@example.test"}, {"aliases one@example.test", "NOTFOUND"}, {"aliases a b@example.test", "NOTFOUND"},
 		{"sender_logins send@example.test", "OK " + f.name(0)}, {"sender_logins list@example.test", "NOTFOUND"},
+		{"aliases_user list@example.test", "OK one@example.test"}, {"aliases_user a b@example.test", "NOTFOUND"},
+		{"way_out <>", "OK discard:no notice while sending is off"}, {"way_out one@example.test", "NOTFOUND"},
 		{"smtp_session " + f.name(0), "OK DUNNO"}, {"smtp_session one@example.test", "OK " + sessionEnds},
 	}
 	f.clock.set(deadline.Add(-time.Second))
@@ -222,4 +224,43 @@ func TestSocketmapsTempfailAtStoreDeadline(t *testing.T) {
 	if got := mapRequest(t, c, "mailboxes one@example.test"); got != "OK 1" {
 		t.Fatalf("fresh publication did not restore maps: %q", got)
 	}
+}
+
+// The maps of the way out (pklnx/nuntius#163): whose mail may leave, and where the
+// mail of our own users to an alias goes.
+func TestSocketmapsWayOut(t *testing.T) {
+	f := newFixture(t)
+	c := dialMap(t, mapSocket(t, f.s))
+	f.p.ExternalTargets = []edgereplica.ExternalTarget{{AliasID: 1, Address: "a@outside.test"}}
+	f.publish(t, 2, f.clock.Now())
+	ask := func(when string, answers map[string]string) {
+		t.Helper()
+		for question, want := range answers {
+			if got := mapRequest(t, c, question); got != want {
+				t.Errorf("%s: %s: %q, want %q", when, question, got, want)
+			}
+		}
+	}
+	ask("all off", map[string]string{
+		"way_out <>": "OK discard:no notice while sending is off", "way_out one@example.test": "NOTFOUND", "way_out @example.test": "NOTFOUND",
+		"aliases list@example.test": "TEMP unavailable", "mailboxes list@example.test": "TEMP unavailable", "aliases_user list@example.test": "OK a@outside.test,one@example.test",
+		"aliases_user one@example.test": "NOTFOUND", "aliases_user one+word@example.test": "OK one@example.test", "aliases_user x@outside.test": "NOTFOUND",
+	})
+	f.p.Domains[0].Sending = true
+	f.publish(t, 3, f.clock.Now())
+	ask("one domain on", map[string]string{
+		"way_out <>": "OK smtp:", "way_out one@example.test": "OK smtp:", "way_out One@Example.TEST": "OK smtp:", "way_out @example.test": "OK smtp:",
+		`way_out "a@other.test"@example.test`: "OK smtp:", `way_out "a b"@example.test`: "OK smtp:",
+		"way_out other@other.test": "NOTFOUND", "way_out one@alias.test": "NOTFOUND", "way_out x@outside.test": "NOTFOUND", "way_out MAILER-DAEMON": "NOTFOUND",
+		"way_out one@example.test@other.test": "NOTFOUND", "way_out one@example.test ": "NOTFOUND", "way_out one@sub.example.test": "NOTFOUND",
+	})
+	// An alias domain has its own switch, and needs its domain active.
+	f.p.Domains[0].Sending, f.p.AliasDomains[0].Sending = false, true
+	f.publish(t, 4, f.clock.Now())
+	ask("the alias domain on", map[string]string{"way_out <>": "OK smtp:", "way_out one@alias.test": "OK smtp:", "way_out one@example.test": "NOTFOUND"})
+	f.p.Domains[0].Active, f.p.Domains[0].Sending = false, true
+	f.publish(t, 5, f.clock.Now())
+	ask("the domain not active", map[string]string{"way_out <>": "OK discard:no notice while sending is off", "way_out one@alias.test": "NOTFOUND", "way_out one@example.test": "NOTFOUND"})
+	f.s.loader.Store(nil)
+	ask("no data", map[string]string{"way_out <>": "TEMP unavailable", "way_out one@example.test": "TEMP unavailable", "way_out x@outside.test": "TEMP unavailable", "aliases_user one@example.test": "TEMP unavailable"})
 }

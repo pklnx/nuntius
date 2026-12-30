@@ -59,15 +59,33 @@ func (l *Loader) Sending(domain string) Status {
 		return Temporary
 	}
 	name, ascii := asciiLower(domain)
-	d, active := s.recipientDomain(name)
-	sending := d.Sending
-	if s.domainNames[name] == 0 {
-		sending = s.aliasDomains[name].Sending
-	}
-	if !ascii || !active || !sending {
+	if !ascii || !s.sending(name) {
 		return Absent
 	}
 	return Found
+}
+
+// AnySending tells whether at least one domain or alias domain may send to the
+// internet now.
+func (l *Loader) AnySending() Status {
+	s, ok := l.begin()
+	defer l.mu.Unlock()
+	if !ok {
+		return Temporary
+	}
+	if slices.ContainsFunc(s.payload.Domains, func(d Domain) bool { return s.sending(d.Name) }) ||
+		slices.ContainsFunc(s.payload.AliasDomains, func(a AliasDomain) bool { return s.sending(a.Name) }) {
+		return Found
+	}
+	return Absent
+}
+
+func (s *snapshot) sending(name string) bool {
+	d, active := s.recipientDomain(name)
+	if s.domainNames[name] == 0 {
+		return active && s.aliasDomains[name].Sending
+	}
+	return active && d.Sending
 }
 
 // external are the targets of the alias outside this installation.

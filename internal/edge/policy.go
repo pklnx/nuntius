@@ -13,9 +13,10 @@ import (
 	"github.com/pklnx/nuntius/internal/edgereplica"
 )
 
-// The policy service of edge Postfix (edge-service.md, "Sending limits"): before
-// the text of each mail on the login ports Postfix asks whether the mailbox may
-// send to so many recipients. A closed connection is 451 for the client.
+// The policy service of edge Postfix (edge-service.md, "Sending limits"): on the
+// login ports Postfix asks at each recipient whether the mail may go there, and
+// before the text of each mail whether the mailbox may send to so many recipients. A
+// closed connection is 451 for the client.
 const (
 	policySocketName = "policy.sock"
 	// maxPolicyConnections: one per smtpd of the ports 465 and 587 (master.cf).
@@ -27,7 +28,23 @@ const (
 
 	policyGoOn        = "DUNNO" // go on with the next restriction
 	policyUnavailable = "451 4.3.0 Temporary failure. Try again later"
+	// policyOff has the text of default_transport in main.cf.
+	policyOff = "450 4.7.1 sending to other servers is off for this domain"
 )
+
+// policyQuestion is what counts of a question of Postfix.
+type policyQuestion struct {
+	state, login, sender, recipient string
+	instance                        string // the same for all questions about one mail
+	recipients                      int    // only at DATA
+}
+
+// policyMail is the mail that Postfix asks about on one connection. more is what its
+// aliases add to the number of its recipients.
+type policyMail struct {
+	instance string
+	more     int
+}
 
 func (s *service) servePolicy(ctx context.Context, l net.Listener) error {
 	return serveConnections(ctx, limitListener(l, maxPolicyConnections), s.policyConnection)
@@ -38,6 +55,7 @@ func (s *service) servePolicy(ctx context.Context, l net.Listener) error {
 func (s *service) policyConnection(c net.Conn) {
 	defer func() { _ = c.Close() }()
 	r := bufio.NewReaderSize(c, maxPolicyLine)
+	var mail policyMail
 	for {
 		if c.SetReadDeadline(time.Time{}) != nil {
 			return
@@ -48,11 +66,11 @@ func (s *service) policyConnection(c net.Conn) {
 		if c.SetReadDeadline(time.Now().Add(ioTimeout)) != nil {
 			return
 		}
-		login, recipients, ok := readPolicyQuestion(r)
+		q, ok := readPolicyQuestion(r)
 		if !ok {
 			return
 		}
-		answer := s.policyAnswer(login, recipients)
+		answer := s.answerPolicy(q, &mail)
 		if c.SetWriteDeadline(time.Now().Add(ioTimeout)) != nil {
 			return
 		}
@@ -63,36 +81,96 @@ func (s *service) policyConnection(c net.Conn) {
 }
 
 // readPolicyQuestion reads the lines "name=value" up to an empty one. Only a
-// question at DATA is one that this service can answer.
-func readPolicyQuestion(r *bufio.Reader) (login string, recipients int, ok bool) {
+// question at RCPT or DATA is one that this service can answer.
+func readPolicyQuestion(r *bufio.Reader) (policyQuestion, bool) {
 	question := map[string]string{}
 	for size := 0; ; {
 		line, err := r.ReadSlice('\n')
 		if size += len(line); err != nil || size > maxPolicyQuestion {
-			return "", 0, false
+			return policyQuestion{}, false
 		}
 		if len(line) == 1 {
 			break
 		}
 		name, value, pair := strings.Cut(string(line[:len(line)-1]), "=")
 		if !pair {
-			return "", 0, false
+			return policyQuestion{}, false
 		}
 		switch name {
-		case "request", "protocol_state", "sasl_username", "recipient_count":
+		case "request", "protocol_state", "sasl_username", "sender", "recipient", "instance", "recipient_count":
 			if _, twice := question[name]; twice {
-				return "", 0, false
+				return policyQuestion{}, false
 			}
 			question[name] = value
 		}
 	}
-	recipients, err := strconv.Atoi(question["recipient_count"])
-	return question["sasl_username"], recipients, err == nil && recipients > 0 &&
-		question["request"] == "smtpd_access_policy" && question["protocol_state"] == "DATA"
+	q := policyQuestion{
+		state: question["protocol_state"], login: question["sasl_username"], sender: question["sender"],
+		recipient: question["recipient"], instance: question["instance"],
+	}
+	n, err := strconv.Atoi(question["recipient_count"])
+	q.recipients = n
+	good := q.state == "DATA" && err == nil && n > 0 || q.state == "RCPT" && q.recipient != ""
+	return q, good && q.instance != "" && question["request"] == "smtpd_access_policy"
 }
 
-// policyAnswer is Postfix's action for a mail of the session with this login name.
-// It counts the recipients of the mails that may go on.
+// answerPolicy is Postfix's action for a question. At RCPT it notes in mail what the
+// aliases add, and at DATA that counts too. Without the note, because this connection
+// is newer than the mail, the mail has to come again.
+func (s *service) answerPolicy(q policyQuestion, mail *policyMail) string {
+	if q.login == "" {
+		return policyGoOn // the last restriction refuses it (master.cf)
+	}
+	if q.state == "DATA" {
+		if q.instance != mail.instance {
+			return policyUnavailable
+		}
+		return s.policyAnswer(q.login, q.recipients+mail.more)
+	}
+	if q.instance != mail.instance {
+		*mail = policyMail{instance: q.instance}
+	}
+	answer, more := s.recipientAnswer(q)
+	mail.more += more
+	return answer
+}
+
+// recipientAnswer is Postfix's action for one recipient, and the number that its alias
+// adds: an alias counts as one for its mailboxes here, and each address outside as one
+// more. A recipient outside, also behind an alias, needs a sender whose domain may send.
+// A mail with an empty sender, such as a read receipt, has the domain of its login.
+func (s *service) recipientAnswer(q policyQuestion) (answer string, more int) {
+	l := s.loader.Load()
+	if l == nil || !storeReady(l) {
+		return policyUnavailable, 0
+	}
+	from := q.sender
+	if from == "" {
+		from = q.login
+	}
+	// Postfix takes one dot off the end before it asks the maps.
+	to := q.recipient
+	if short, dot := strings.CutSuffix(to, "."); dot && !strings.HasSuffix(short, ".") && !strings.HasSuffix(short, "@") {
+		to = short
+	}
+	alias, outside := l.UserAliases(to)
+	domain := l.Domain(to[strings.LastIndexByte(to, '@')+1:])
+	sending := l.Sending(from[strings.LastIndexByte(from, '@')+1:])
+	// Checked again after the lookups, as for the maps.
+	if alias.Status == edgereplica.Temporary || domain.Status == edgereplica.Temporary || sending == edgereplica.Temporary || !storeReady(l) {
+		return policyUnavailable, 0
+	}
+	if (outside > 0 || domain.Status == edgereplica.Absent) && sending != edgereplica.Found {
+		return policyOff, 0
+	}
+	if outside > 0 && outside == len(alias.Recipients) {
+		return policyGoOn, outside - 1
+	}
+	return policyGoOn, outside
+}
+
+// policyAnswer is Postfix's action at DATA for a mail of the session with this login
+// name. It counts the recipients of the mails that may go on.
 func (s *service) policyAnswer(login string, recipients int) string {
 	if login == "" {
 		return policyGoOn // the last restriction refuses it (master.cf)

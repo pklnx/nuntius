@@ -159,15 +159,14 @@ func (q *queueTools) numbers(mails ...queued) queueNumbers {
 	return n
 }
 
-// The reasons as Postfix 3.10 writes them. TestWaitingMail has those of the real one
-// that can come while sending is off.
+// The reasons as Postfix 3.10 writes them, with the texts of master.cf. TestWaitingMail
+// and TestOtherServers have those of the real one.
 const (
-	reasonDovecot = "host 172.29.2.11[172.29.2.11] said: 451 4.3.0 the store is away (in reply to end of DATA command)"
+	reasonDovecot = "the mailbox could not take this mail: 451 4.3.0 the store is away (in reply to end of DATA command)"
 	reasonOff     = "sending to other servers is off for this domain"
-	reasonSaid    = "host mx.other.test[192.0.2.7] said: 450 4.2.0 come back later (in reply to RCPT TO command)"
-	reasonClosed  = "connect to mx.other.test[192.0.2.7]:25: Connection timed out"
-	reasonNoName  = "Host or domain name not found. Name service error for name=third.test type=MX: Host not found, try again"
-	reasonPaused  = "delivery temporarily suspended: "
+	reasonSaid    = "the other server said: 450 4.2.0 come back later (in reply to RCPT TO command)"
+	reasonClosed  = "no connection to the other server: Connection timed out"
+	reasonNoName  = "no mail server was found for the domain of this address"
 )
 
 // The three groups, by the reasons, and never an address (pklnx/nuntius#163).
@@ -194,23 +193,26 @@ func TestQueueNumbers(t *testing.T) {
 		// Its notice could not be written.
 		"no recipient": {[]queued{mail("A1", 5)}, queueNumbers{Untried: group(1, 5)}},
 		"edge Dovecot is away": {
-			[]queued{mail("A1", 5, "connect to 172.29.2.11[172.29.2.11]:24: Connection refused"), mail("A2", 5, reasonPaused+"connect to 172.29.2.11[172.29.2.11]:24: Connection refused"),
-				mail("A3", 5, "conversation with 172.29.2.11[172.29.2.11] timed out while receiving the initial server greeting"), mail("A4", 5, "lost connection with 172.29.2.11[172.29.2.11] while sending RCPT TO"),
-				mail("A5", 5, "the mailbox could not take this mail"), mail("A6", 5, "mail transport unavailable")},
-			queueNumbers{Here: group(6, 5)},
+			[]queued{mail("A1", 5, "the server of the mailbox was not reached"), mail("A2", 5, "the server of the mailbox was not reached", "the server of the mailbox was not reached"),
+				mail("A3", 5, "the mailbox could not take this mail"), mail("A4", 5, "mail transport unavailable")},
+			queueNumbers{Here: group(4, 5)},
 		},
 		"no connection": {
-			[]queued{mail("A1", 5, reasonClosed), mail("A2", 9, reasonPaused+reasonClosed, reasonNoName), mail("A3", 5, reasonNoName)},
-			queueNumbers{Outside: group(3, 9), NoConnection: 3, Servers: 2},
+			[]queued{mail("A1", 5, reasonClosed), mail("A2", 9, reasonClosed, reasonNoName), mail("A3", 5, reasonNoName)},
+			queueNumbers{Outside: group(3, 9), NoConnection: 3, Servers: 1},
+		},
+		"no connection to two servers": {
+			[]queued{mail("A1", 5, reasonClosed), {id: "A2", sender: user, age: 5 * time.Minute, to: [][2]string{{"a@Third.test", reasonNoName}, {`"a@b"@third.test`, reasonClosed}}}},
+			queueNumbers{Outside: group(2, 5), NoConnection: 2, Servers: 2},
 		},
 		"no connection for one recipient of two": {[]queued{mail("A1", 5, reasonClosed, reasonSaid)}, queueNumbers{Outside: group(1, 5), Servers: 1}},
 		"other reasons of other servers": {
-			[]queued{mail("A1", 5, "the other server said: 450 4.2.0 come back later"), mail("A2", 5, "lost connection with mx.other.test[192.0.2.7] while sending RCPT TO"),
-				mail("A3", 5, "conversation with mx.other.test[2001:db8::7] timed out while sending MAIL FROM"), mail("A4", 5, reasonSaid)},
-			queueNumbers{Outside: group(4, 5)},
+			[]queued{mail("A1", 5, reasonSaid), mail("A2", 5, "the connection to the other server broke off"), mail("A3", 5, "the other server did not take this mail"),
+				mail("A4", 5, "this mail is too large for the other server"), mail("A5", 5, "the domain of this address takes no mail")},
+			queueNumbers{Outside: group(5, 5)},
 		},
 		// Text of another server that looks like the end of the line or like a reason.
-		"odd text": {[]queued{mail("A1", 5, `host mx.other.test[192.0.2.7] said: 450 "}]} \ connect to a[b]:25: x`)}, queueNumbers{Outside: group(1, 5)}},
+		"odd text": {[]queued{mail("A1", 5, `the other server said: 450 "}]} \ no connection to the other server: x`)}, queueNumbers{Outside: group(1, 5)}},
 	} {
 		if got := q.numbers(c.mails...); got != c.want {
 			t.Errorf("%s: %+v, want %+v", name, got, c.want)
@@ -392,7 +394,6 @@ func TestWaitingMail(t *testing.T) {
 	r := newReceiving(t)
 	r.publish("1")
 	r.certificate(1)
-	const user = "one@example.test"
 	submission := r.net4 + ".3.10:587"
 	r.must("exec", r.dove, "sh", "-c", "echo '451 4.3.0 the store is away' >/tmp/answer")
 	r.must("exec", r.post, "mkdir", "/run/nuntius-queue")

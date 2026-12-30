@@ -320,9 +320,31 @@ func (r *receiving) outage(addresses []string) {
 	r.t.Logf("logins work again after %v", time.Since(start))
 }
 
+// deliveries counts the processes that hold a connection to another server.
+const deliveries = `n=0; for p in /proc/[0-9]*; do case "$(cat $p/comm 2>/dev/null)" in smtp|lmtp) n=$((n + 1)) ;; esac; done; echo $n`
+
 // allConnections: Postfix has the memory for every connection of master.cf, all
-// with TLS, and a full login port waits instead of refusing.
+// with TLS, and all deliveries here and outside beside them. A full login port waits
+// instead of refusing.
 func (r *receiving) allConnections(addresses []string) {
+	r.outsideServers(nil)
+	r.publish("2", "-sending", "other.test")
+	servers := []string{r.dove, r.servers[0], r.servers[1]}
+	before := 0
+	peaks := func() (n int) {
+		for _, server := range servers {
+			n += strings.Count(r.must("logs", server), "peak ")
+		}
+		return n
+	}
+	for _, server := range servers {
+		r.must("exec", server, "touch", "/tmp/hold")
+	}
+	before = peaks()
+	r.must("exec", r.post, "sh", "-c", `for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+		for to in x@outside.test x@second.test one@example.test; do head -c 200000 /dev/zero | tr '\0' x | fold | sendmail -f other@other.test "$to" || exit 1; done; done`)
+	// 5 to each server: Postfix opens more only after a success.
+	r.until("15 deliveries at once", func() bool { return peaks()-before >= 10 && r.must("exec", r.post, "sh", "-c", deliveries) == "15" })
 	outside := r.net4 + ".3.10:25"
 	open := 0
 	for _, h := range []struct {
@@ -359,7 +381,7 @@ func (r *receiving) allConnections(addresses []string) {
 			r.t.Fatal(err)
 		}
 	}
-	r.t.Logf("70 connections with TLS hold %d of %d MiB", held>>20, limit>>20)
+	r.t.Logf("70 connections with TLS and 15 deliveries hold %d of %d MiB", held>>20, limit>>20)
 	if held > limit*3/4 {
 		r.t.Errorf("70 connections hold %d of %d bytes, want at most three quarters", held, limit)
 	}

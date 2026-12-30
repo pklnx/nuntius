@@ -396,7 +396,7 @@ services:
     # five capabilities; every master.cf service runs with chroot = n (C14).
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
     # Measured with every connection of master.cf taken (architecture section 9).
-    mem_limit: 256m
+    mem_limit: 320m
     sysctls: *client-sockets
     # The master and its services, each up to its limit in master.cf.
     pids_limit: 512
@@ -416,6 +416,8 @@ services:
       NUNTIUS_RELOAD_COMMAND: "true"
       EDGE_IPV4: ${EDGE_IPV4:-192.0.2.10}
       EDGE_IPV6: ${EDGE_IPV6:-2001:db8::10}
+      # edge-unbound. nuntius-postfix-start puts it into /etc/resolv.conf.
+      NUNTIUS_RESOLVER: ${NUNTIUS_SUBNET4:-172.29}.2.53
     configs:
       - source: edge-postfix-main
         target: /etc/postfix/main.cf
@@ -1131,7 +1133,7 @@ networks:
         - subnet: ${NUNTIUS_SUBNET4:-172.29}.9.0/24
         - subnet: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:9::/64
   # The edge's published ports and its way out: edge-unbound asks name servers,
-  # and outbound mail (later in 0.3.0) leaves from the edge addresses (SNAT to
+  # and outbound mail leaves from the edge addresses (SNAT to
   # EDGE_IPV4/EDGE_IPV6, which PTR and SPF name). IPv6 clients are DNATed, so
   # Postfix sees their address (architecture section 7). The fixed bridge name is
   # for deploy/edge/egress.nft: only that file can stop a container here that is
@@ -1324,11 +1326,8 @@ configs:
       relay_domains =
       mynetworks =
       smtpd_relay_restrictions = reject_unauth_destination
-      # The last two are for a mail with an empty sender that a user sends to
-      # another server, such as a read receipt: without them Postfix would take it
-      # and drop it like its own notices (below).
-      smtpd_recipient_restrictions = reject_unlisted_recipient, permit_auth_destination,
-        check_sender_access inline:{ {<> = 450 4.7.1 sending to other servers is off for this domain} }
+      # The login ports have one more (master.cf).
+      smtpd_recipient_restrictions = reject_unlisted_recipient
       # Postfix asks none of these restrictions about two recipients, on no port:
       # `postmaster` without a domain, and its own double-bounce address. Their
       # mail would wait here for 7 days. So `postmaster` gets the domain that
@@ -1351,6 +1350,13 @@ configs:
       virtual_mailbox_domains = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:domains
       virtual_mailbox_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:mailboxes
       virtual_alias_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:aliases
+      # For the mail of our own users and for Postfix's own notices (master.cf): with
+      # the addresses at other servers behind an alias. Mail from outside to such an
+      # alias waits at its sender: it cannot be forwarded yet (pklnx/nuntius#166).
+      user_alias_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:aliases_user
+      # All tables with proxy: must be here, also those that only master.cf uses.
+      proxy_read_maps = $$virtual_alias_maps $$virtual_mailbox_maps $$virtual_mailbox_domains
+        $$smtpd_sender_login_maps $$user_alias_maps
       # One mail to many names of a mailbox is one delivery. With `yes`, Postfix
       # delivers it once for each name, more than Dovecot takes for one user.
       enable_original_recipient = no
@@ -1358,26 +1364,60 @@ configs:
       alias_database =
       local_recipient_maps =
       disable_vrfy_command = yes
-      # Delivery only over edge Dovecot, which knows the store. An address with
-      # this server's IP address has no mailbox; other servers wait for 0.3.0.
+      # An address is only what it says: the forms a%b@c and c!a are not read as another
+      # one. nuntius-edge gets the address as it is written.
+      allow_percent_hack = no
+      swap_bangpath = no
+      # Delivery here is only over edge Dovecot, which knows the store. An address
+      # with this server's IP address has no mailbox.
       virtual_transport = lmtp:inet:[${NUNTIUS_SUBNET4:-172.29}.2.11]:24
       local_transport = error:5.1.1 no such mailbox
-      # nuntius-queue (images/postfix) knows this text too: it tells mail for other
-      # servers by it. Never the text of 0.2.0, "mail to other servers is not available yet":
+      # The way out to other servers (pklnx/nuntius#163). Postfix asks nuntius-edge at
+      # each try whether the domain of the sender may send. Only then the mail goes to
+      # the service smtp (master.cf). Every other sender gets default_transport: the
+      # mail waits. Without an answer it waits too. Postfix's own notices have an empty
+      # sender: they leave if any domain here may send, and are dropped if none may,
+      # with a line in the log. Notices to mailboxes here always arrive.
+      sender_dependent_default_transport_maps = socketmap:unix:/run/nuntius-edge-maps/maps.sock:way_out
+      # nuntius-queue (images/postfix) knows this text too, and nuntius-edge has it at
+      # RCPT. Never the text of 0.2.0, "mail to other servers is not available yet":
       # nuntius-queue-start (images/postfix) deletes notices that have it.
       default_transport = retry:4.7.1 sending to other servers is off for this domain
       relay_transport = $$default_transport
-      # Postfix's own failure notices to other servers are dropped, with a line in
-      # the log. Notices to mailboxes here arrive.
-      sender_dependent_default_transport_maps = inline:{ {<> = discard:no notice while sending is off} }
+      # name@[10.0.0.1] would lead to any address, also in our own networks.
+      # The same with a number that is a domain in form only, as system libraries read it.
+      transport_maps = regexp:{ {/@\[[^@]*$$$$/ error:5.1.3 an address must have a domain name}
+        {/@(.*\.)?([0-9]+|0x[0-9a-f]*)\.?$$$$/ error:5.1.3 an address must have a domain name} }
+      # A mail server has a name (RFC 5321, 5.1), so an MX record with an address counts as
+      # none.
+      smtp_dns_reply_filter = regexp:{ {/[[:space:]]MX[[:space:]].*:/ IGNORE}
+        {/[[:space:]]MX[[:space:]].*[[:space:].]([0-9]+|0x[0-9a-f]*)\.?$$$$/ IGNORE} }
       # The same 8 as in master.cf, which has the reason. The timeout must stay
       # above the 30 s that edge Dovecot waits for a store.
       lmtp_destination_concurrency_limit = 8
       lmtp_rcpt_timeout = 300s
-      # No resolver: nothing here looks up a name.
+      # Postfix never pauses a server after failures. In a pause it gives the mail a reason
+      # of its own, which no filter of master.cf sees: it has the names and addresses that
+      # a notice must not show, and nuntius-queue would not know it. A server that is away
+      # still holds no more than one place for long: after each failure Postfix uses one
+      # connection less for it, down to one.
+      default_destination_concurrency_failed_cohort_limit = 0
+      # At most 5 connections to one domain, of the 10 in master.cf.
+      smtp_destination_concurrency_limit = 5
+      # Names come only from DNS, and nuntius-postfix-start puts our own resolver into
+      # /etc/resolv.conf. Docker's would also know the names of our containers, and
+      # /etc/hosts too: mail for such a "domain" would reach them.
+      smtp_dns_support_level = enabled
+      smtp_host_lookup = dns
+      # IPv4 first. IPv6 only with an own address: other servers see EDGE_IPV6 as the
+      # sender, and nobody can answer to the documentation address.
+      smtp_address_preference = ipv4
+      edge_ipv6 = ${EDGE_IPV6:-2001:db8::10}
+      way_out_protocols = $${{$$edge_ipv6} == {2001:db8::10} ? {ipv4} : {ipv4, ipv6}}
+      # A notice has only the header of the mail, never its text.
+      bounce_size_limit = 1
+      # Port 25 and the login ports ask for no name.
       smtpd_peername_lookup = no
-      smtp_dns_support_level = disabled
-      smtp_host_lookup = native
       lmtp_host_lookup = native
       # Dovecot's LMTP does not offer SMTPUTF8.
       smtputf8_enable = no
@@ -1429,7 +1469,9 @@ configs:
       smtpd_tls_protocols = >=TLSv1.2
       smtpd_tls_mandatory_protocols = >=TLSv1.2
       smtpd_tls_auth_only = yes
-      smtp_tls_security_level = none
+      # To other servers with TLS if they offer it. Their certificate is not checked:
+      # most have none that could be, and without TLS the mail would go in the clear.
+      smtp_tls_security_level = may
       # Logins, only on the ports 465 and 587 (master.cf). The socket is
       # nuntius-edge's; it speaks Dovecot's auth protocol (edge-service.md, "SMTP
       # logins").

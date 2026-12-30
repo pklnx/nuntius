@@ -38,7 +38,8 @@ type settings struct {
 	listen, target                             string
 	generation                                 uint64
 	stale, partialRoute, postmaster, argon2id  bool
-	locked                                     bool
+	locked, outside                            bool
+	sending                                    string
 	storedHash                                 string
 	count, sessions                            int
 	ca, serverName                             string
@@ -57,6 +58,8 @@ func main() {
 	flag.BoolVar(&s.partialRoute, "partial-route", false, "init-local: an alias with an eligible but unroutable target")
 	flag.BoolVar(&s.postmaster, "postmaster", false, "init-local: the mailbox postmaster@other.test and the alias postmaster@example.test")
 	flag.BoolVar(&s.locked, "locked", false, "init-local: one@example.test is disabled")
+	flag.BoolVar(&s.outside, "outside", false, "init-local: away@example.test leads only outside, both@example.test also to one@example.test")
+	flag.StringVar(&s.sending, "sending", "", "init-local: the domains and alias domains that may send, comma separated")
 	flag.StringVar(&s.storedHash, "stored-hash", "", "init-local: the stored hash of another password for one@example.test (synthetic)")
 	flag.BoolVar(&s.argon2id, "argon2id", false, "init-local: production-cost Argon2id hashes instead of the cheap fixture hash")
 	flag.IntVar(&s.count, "count", 40, "imap-hold: connections; auth-flood: clients; sasl-flood: logins; mail-clients: users")
@@ -182,6 +185,9 @@ func cgroupMemory() error {
 	return nil
 }
 
+// longAlias is a name with which Postfix has to break the first line about a recipient.
+const longAlias = "an-alias-with-a-name-that-is-nearly-as-long-as-it-can-be"
+
 // fixturePayload: canonical, alias and inactive domains, disabled and
 // protocol-disabled mailboxes, explicit, inactive and all-disabled aliases,
 // an active catch-all, a second group with an inactive catch-all, send-as.
@@ -290,6 +296,20 @@ func initLocal(s settings) error {
 	if s.postmaster {
 		p.Mailboxes = append(p.Mailboxes, edgereplica.Mailbox{ID: 11, DomainID: 3, LocalPart: "postmaster", StoreID: 1, PasswordHash: p.Mailboxes[0].PasswordHash, IMAP: true, POP3: true, SMTP: true, State: "active"})
 		p.Aliases = append(p.Aliases, edgereplica.Alias{ID: 7, DomainID: 1, LocalPart: pointer("postmaster"), Active: true, Targets: []int64{5}})
+	}
+	if s.outside {
+		p.Aliases = append(p.Aliases, edgereplica.Alias{ID: 8, DomainID: 1, LocalPart: pointer("away"), Active: true, Targets: []int64{}}, edgereplica.Alias{ID: 9, DomainID: 1, LocalPart: pointer("both"), Active: true, Targets: []int64{1}},
+			edgereplica.Alias{ID: 10, DomainID: 1, LocalPart: pointer(longAlias), Active: true, Targets: []int64{}}, edgereplica.Alias{ID: 11, DomainID: 1, LocalPart: pointer("silent"), Active: true, Targets: []int64{}})
+		p.ExternalTargets = []edgereplica.ExternalTarget{{AliasID: 8, Address: "secret@outside.test"}, {AliasID: 9, Address: "o'secret-2@outside.test"}, {AliasID: 9, Address: "secret-3@second.test"},
+			{AliasID: 10, Address: strings.Repeat("secret-", 8) + "4@outside.test"}, {AliasID: 11, Address: "secret-5@gone.test"}}
+	}
+	for name := range strings.SplitSeq(s.sending, ",") {
+		for i := range p.Domains {
+			p.Domains[i].Sending = p.Domains[i].Sending || p.Domains[i].Name == name
+		}
+		for i := range p.AliasDomains {
+			p.AliasDomains[i].Sending = p.AliasDomains[i].Sending || p.AliasDomains[i].Name == name
+		}
 	}
 	if s.locked {
 		p.Mailboxes[0].State = "disabled"

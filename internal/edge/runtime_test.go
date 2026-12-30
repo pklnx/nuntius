@@ -568,7 +568,7 @@ func TestRunWaitingWithoutDatabaseAndConfiguration(t *testing.T) {
 		t.Fatal("missing replica did not fail health safely")
 	}
 	c := dialMap(t, cfg.MapSocket)
-	for _, q := range []string{"domains example.test", "mailboxes one@example.test", "aliases one@example.test", "sender_logins one@example.test", "smtp_session one@example.test"} {
+	for _, q := range []string{"domains example.test", "mailboxes one@example.test", "aliases one@example.test", "aliases_user one@example.test", "way_out <>", "way_out one@example.test", "sender_logins one@example.test", "smtp_session one@example.test"} {
 		if got := mapRequest(t, c, q); got != "TEMP unavailable" {
 			t.Fatalf("missing replica map %q was not temporary: %q", q, got)
 		}
@@ -580,8 +580,11 @@ func TestRunWaitingWithoutDatabaseAndConfiguration(t *testing.T) {
 		t.Fatalf("missing replica SMTP login was not temporary: %q", got)
 	}
 	policy := filepath.Join(filepath.Dir(cfg.MapSocket), policySocketName)
-	if got := policyRequest(t, dialMap(t, policy), policyQuestion("00000000/one@example.test", 1)); got != policyUnavailable {
-		t.Fatalf("missing replica sending limit was not temporary: %q", got)
+	c = dialMap(t, policy)
+	for _, q := range []string{recipientQuestion("00000000/one@example.test", "", "one@example.test"), dataQuestion("00000000/one@example.test", 1)} {
+		if got := policyRequest(t, c, q); got != policyUnavailable {
+			t.Fatalf("missing replica sending limit was not temporary: %q", got)
+		}
 	}
 	auth := &http.Client{Timeout: testwait.Limit(t), Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", cfg.AuthSocket)

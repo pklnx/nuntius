@@ -28,12 +28,15 @@ type receiving struct {
 	probe, fixture                  string
 	nuntius, postfix                string
 	mainCF, masterCF, tls           string
+	memory                          string // the limit of edge-postfix in docker-compose.yml
 	edge, post, dove, client, other string
-	filter                          string   // stands in for the edge gate's way to the filter
-	ca                              string   // the certificates so far, without keys
-	outside                         string   // a further network of Postfix, for TestBans
-	spool                           string   // a volume for the queue, for TestOldQueue and TestEnds
-	command                         []string // in place of the image's, for TestOldQueue
+	filter                          string                            // stands in for the edge gate's way to the filter
+	ca                              string                            // the certificates so far, without keys
+	outside                         string                            // a further network of Postfix, for TestBans
+	spool                           string                            // a volume for the queue, for TestOldQueue and TestEnds
+	command                         []string                          // in place of the image's, for TestOldQueue
+	run                             func(name string, args ...string) // starts a stand-in
+	servers                         [2]string                         // outside, after outsideServers
 }
 
 func (r *receiving) must(args ...string) string {
@@ -75,10 +78,11 @@ func (r *receiving) startPostfix(name, spool string) {
 		queue = []string{"-v", r.spool + ":/var/spool/postfix"}
 	}
 	args := []string{"create", "--pull", "never", "--name", name, "--network", r.prefix + "-private", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "SETUID", "--cap-add", "SETGID", "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "512",
+		"--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "SETUID", "--cap-add", "SETGID", "--memory", r.memory, "--memory-swap", r.memory, "--pids-limit", "512",
 		"--sysctl", "net.ipv4.tcp_rmem=4096 131072 524288", "--sysctl", "net.ipv4.tcp_wmem=4096 16384 1048576",
 		"-v", r.mainCF + ":/etc/postfix/main.cf:ro", "-v", r.masterCF + ":/etc/postfix/master.cf:ro",
-		"-v", r.probe + ":/probe:ro", "-v", r.prefix + "-maps:/run/nuntius-edge-maps:ro", "-v", r.tls + ":/var/lib/nuntius/postfix:ro", "-e", "NUNTIUS_HEALTH_ADDR=" + r.net4 + ".2.10"}
+		"-v", r.probe + ":/probe:ro", "-v", r.prefix + "-maps:/run/nuntius-edge-maps:ro", "-v", r.tls + ":/var/lib/nuntius/postfix:ro", "-e", "NUNTIUS_HEALTH_ADDR=" + r.net4 + ".2.10",
+		"-e", "NUNTIUS_RESOLVER=" + r.net4 + ".2.53"}
 	args = append(args, queue...)
 	args = append(args, "--ip", r.net4+".2.10", "--ip6", r.net6+":2::10", r.postfix)
 	args = append(args, r.command...)
@@ -157,7 +161,10 @@ func (r *receiving) productionConfig(dir string) {
 		r.t.Fatal(err)
 	}
 	var config struct {
-		Configs map[string]struct{ Content, File string }
+		Configs  map[string]struct{ Content, File string }
+		Services map[string]struct {
+			Memory string `json:"mem_limit"`
+		}
 	}
 	if err = json.Unmarshal(raw, &config); err != nil {
 		r.t.Fatal(err)
@@ -166,6 +173,9 @@ func (r *receiving) productionConfig(dir string) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
+	if r.memory = config.Services["edge-postfix"].Memory; r.memory == "" {
+		r.t.Fatal("edge-postfix has no mem_limit")
+	}
 	r.mainCF, r.masterCF = filepath.Join(dir, "main.cf"), filepath.Join(dir, "master.cf")
 	// `config` prints a dollar sign as two, as in the Compose file.
 	for name, data := range map[string]string{r.mainCF: strings.ReplaceAll(config.Configs["edge-postfix-main"].Content, "$$", "$"), r.masterCF: string(master)} {
@@ -173,6 +183,36 @@ func (r *receiving) productionConfig(dir string) {
 			r.t.Fatal(err)
 		}
 	}
+}
+
+// networks makes the name of this run and its two networks. Another run on this machine
+// can have the same numbers: then it takes others.
+func (r *receiving) networks() {
+	r.t.Helper()
+	for range 10 {
+		var b [6]byte
+		_, _ = rand.Read(b[:])
+		r.prefix = "nuntius-receiving-" + hex.EncodeToString(b[:])
+		r.net4 = fmt.Sprintf("10.%d", 100+int(b[0])%100)
+		// %x and not %02x at the start of a group: as an address is written in a log.
+		r.net6 = fmt.Sprintf("fd%02x:%x:%x", b[1], int(b[2])<<8|int(b[3]), int(b[4])<<8|int(b[5]))
+		taken := false
+		for i, name := range []string{"-private", "-public"} {
+			n, network := strconv.Itoa(i+2), r.prefix+name
+			out, code := docker(r.t, "network", "create", "--internal", "--ipv6", "--subnet", r.net4+"."+n+".0/24", "--subnet", r.net6+":"+n+"::/64", network)
+			if taken = strings.Contains(out, "Pool overlaps"); taken {
+				break
+			}
+			if code != 0 {
+				r.t.Fatal(out)
+			}
+			r.t.Cleanup(func() { _, _ = docker(r.t, "network", "rm", network) })
+		}
+		if !taken {
+			return
+		}
+	}
+	r.t.Fatal("no free networks")
 }
 
 // connectionRate is a line of master.cf, once for each port.
@@ -189,11 +229,7 @@ func newReceiving(t *testing.T, without ...string) *receiving {
 	bin := t.TempDir()
 	r.probe, r.fixture = build(t, bin, "edge-postfix-probe", "."), build(t, bin, "edge-probe", "../edge-probe")
 	edge := build(t, bin, "nuntius", "../../cmd/nuntius")
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	r.prefix = "nuntius-receiving-" + hex.EncodeToString(b[:])
-	r.net4 = fmt.Sprintf("10.%d", 100+int(b[0])%100)
-	r.net6 = fmt.Sprintf("fd%02x:%02x%02x:%02x%02x", b[1], b[2], b[3], b[4], b[5])
+	r.networks()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o755); err != nil { // #nosec G302 -- public configuration
 		t.Fatal(err)
@@ -213,11 +249,6 @@ func newReceiving(t *testing.T, without ...string) *receiving {
 		}
 	}
 
-	for i, name := range []string{"-private", "-public"} {
-		n := strconv.Itoa(i + 2)
-		r.must("network", "create", "--internal", "--ipv6", "--subnet", r.net4+"."+n+".0/24", "--subnet", r.net6+":"+n+"::/64", r.prefix+name)
-		t.Cleanup(func() { _, _ = docker(t, "network", "rm", r.prefix+name) })
-	}
 	for volume, owner := range map[string]string{"-auth": "65532:2526", "-maps": "65532:2525", "-status": "65532:65532", "-replica": "65532:65532"} {
 		r.must("volume", "create", r.prefix+volume)
 		t.Cleanup(func() { _, _ = docker(t, "volume", "rm", r.prefix+volume) })
@@ -231,15 +262,15 @@ func newReceiving(t *testing.T, without ...string) *receiving {
 	r.edge, r.post, r.dove, r.client, r.other = r.prefix+"-edge", r.prefix+"-postfix", r.prefix+"-lmtp", r.prefix+"-client", r.prefix+"-other"
 	r.filter = r.prefix + "-filter"
 	helper := []string{"--pull", "never", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:mode=1777,size=1m", "--memory", "64m", "--pids-limit", "64", "--user", "65534:65534", "-v", r.probe + ":/probe:ro", "--entrypoint", "/usr/bin/tini"}
-	run := func(name string, args ...string) {
-		t.Helper()
+	r.run = func(name string, args ...string) {
+		r.t.Helper()
 		r.must(slices.Concat([]string{"run", "-d", "--name", name}, helper, args)...)
 		r.remove(name)
 	}
-	run(r.dove, "--network", r.prefix+"-private", "--ip", r.net4+".2.11", r.postfix, "--", "/probe", "-mode", "lmtp", "-addr", ":24")
-	run(r.filter, "--network", r.prefix+"-private", "--ip", r.net4+".2.20", r.postfix, "--", "/probe", "-mode", "milter", "-addr", ":7332")
-	run(r.client, "--network", r.prefix+"-public", r.postfix, "--", "sleep", "infinity")
-	run(r.other, "--network", r.prefix+"-public", r.postfix, "--", "sleep", "infinity")
+	r.run(r.dove, "--network", r.prefix+"-private", "--ip", r.net4+".2.11", r.postfix, "--", "/probe", "-mode", "lmtp", "-addr", ":24")
+	r.run(r.filter, "--network", r.prefix+"-private", "--ip", r.net4+".2.20", r.postfix, "--", "/probe", "-mode", "milter", "-addr", ":7332")
+	r.run(r.client, "--network", r.prefix+"-public", r.postfix, "--", "sleep", "infinity")
+	r.run(r.other, "--network", r.prefix+"-public", r.postfix, "--", "sleep", "infinity")
 	r.must("run", "-d", "--pull", "never", "--name", r.edge, "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "384m", "--pids-limit", "128",
 		"--user", "65532:65532", "--group-add", "2525", "--group-add", "2526", "-v", edge+":/nuntius:ro", "-v", r.fixture+":/fixture-probe:ro", "-v", r.prefix+"-replica:/var/lib/nuntius-edge:ro",
 		"-v", r.prefix+"-auth:/run/nuntius-edge-auth", "-v", r.prefix+"-maps:/run/nuntius-edge-maps", "-v", r.prefix+"-status:/run/nuntius-edge-status", "--entrypoint", "/nuntius", r.nuntius, "edge", "--edge-gate-ip", "172.30.1.2")

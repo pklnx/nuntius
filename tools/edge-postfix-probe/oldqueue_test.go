@@ -295,6 +295,16 @@ func TestOldQueue(t *testing.T) {
 		t.Errorf("left: %+v", w)
 	}
 
+	// The first domain is switched on: only that mail leaves, and no notice of 0.2.0.
+	r.publish("2", "-sending", "example.test")
+	r.outsideServers(map[string][]string{"sender.test A": {r.net4 + ".3.50"}})
+	r.send("one@example.test", 100) // qmgr keeps its last answer for up to 30 s
+	r.must("exec", r.post, "postqueue", "-f")
+	r.until("the queue is empty", func() bool { return r.queue() == "" })
+	if got := r.arrivals(0); len(got) != 1 || got[0].from != "one@example.test" || !slices.Equal(got[0].to, []string{"someone@foreign.test"}) {
+		t.Errorf("outside: %+v", got)
+	}
+
 	// A further start finds nothing to delete.
 	r.restartWith(newMain, newMaster)
 	if logs := r.must("logs", r.post); strings.Contains(logs, "nuntius-queue-start") {

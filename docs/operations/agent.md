@@ -486,7 +486,7 @@ first:
    a moment. If the filter is on an edge, its mail waits some minutes. On each edge also follow
    [Update from 0.2.0](mail.md#update-from-020): the firewall file, and the mail that waits.
 6. **Check** `./nuntius server list`: no line says `(needs the update)`, and there is no warning
-   that mail waits.
+   that mail waits. Only then switch on [mail to other servers](mail.md#before-you-send).
 
 **While a server still runs 0.2.0:**
 

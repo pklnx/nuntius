@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -147,6 +149,64 @@ func TestOneFilterGateIsEnough(t *testing.T) {
 	}
 	w.fc.Advance(filterDial)
 	w.tried("all are away, once", MailReady, wayClosed)
+}
+
+// closeCounter says when it is closed: a forgotten connection would be closed by the
+// garbage collector, and the filter gate would not notice the difference.
+type closeCounter struct {
+	net.Conn
+	closed func()
+}
+
+func (c *closeCounter) Close() error {
+	c.closed()
+	return c.Conn.Close()
+}
+
+// A filter that takes the connection and then says nothing, as an rspamd that hangs:
+// each try ends after filterSearch, the next one follows, and no connection stays.
+func TestFilterStaysSilent(t *testing.T) {
+	w := newWayWorld(t)
+	var open atomic.Int32
+	next := w.dialHook
+	w.dialHook = func(ctx context.Context, addr string) (net.Conn, error) {
+		c, err := next(ctx, addr)
+		if err != nil {
+			return nil, err
+		}
+		open.Add(1)
+		return &closeCounter{Conn: c, closed: sync.OnceFunc(func() { open.Add(-1); w.p.log.sig.Notify() })}, nil
+	}
+	w.publish(w.material(1))
+	w.tried("the filter answers", MailReady, wayOpen)
+	free := func(when string) {
+		t.Helper()
+		testwait.Until(t, &w.p.log.sig, "no connection is open "+when, func() bool { return open.Load() == 0 && w.p.g.conns.filter.Load() == 0 })
+	}
+	free("after an answer")
+	mute := make(chan struct{}, 9)
+	set := func(c chan struct{}) {
+		w.p.m.mu.Lock()
+		defer w.p.m.mu.Unlock()
+		w.p.m.mute = c
+	}
+	set(mute)
+	pause := wayOpen
+	for i, mail := range []string{MailReady, NoFilterAnswers, NoFilterAnswers} {
+		w.fc.Advance(pause)
+		pause = wayClosed
+		select {
+		case <-mute:
+		case <-time.After(testwait.Limit(t)):
+			t.Fatalf("try %d: the filter got nothing", i+1)
+		}
+		w.fc.Advance(filterSearch)
+		w.tried("the filter is silent", mail, wayClosed)
+		free("after a silent try")
+	}
+	set(nil)
+	w.fc.Advance(wayClosed)
+	w.tried("the filter answers again", MailReady, wayOpen)
 }
 
 // A filter gate that refuses our certificate takes no mail, though the handshake ends

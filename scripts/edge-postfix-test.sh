@@ -15,7 +15,10 @@
 # folder Junk, which only the filter may set (TestMark, pklnx/nuntius#162), that
 # no mail comes in past the filter (TestFilter, pklnx/nuntius#160), a queue that
 # 0.2.0 leaves behind (TestOldQueue, pklnx/nuntius#163), what waits and who sent it
-# (TestWaitingMail), and that mail and Postfix itself end in order (TestEnds).
+# (TestWaitingMail), and that mail and Postfix itself end in order (TestEnds). The way
+# out to other servers (pklnx/nuntius#163), with stand-ins for them: no open relay
+# (TestNoOpenRelay), whose mail leaves (TestWayOut), how (TestOtherServers), each mail
+# once (TestOutage), and what a failure notice shows (TestNotices).
 set -eu
 : "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Nuntius image ID}"
 : "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified nuntius-dovecot image ID}"
@@ -32,18 +35,22 @@ case $id_hex in
 esac
 export NUNTIUS_EDGE_TEST_IMAGE NUNTIUS_POSTFIX_TEST_IMAGE NUNTIUS_DOVECOT_TEST_IMAGE
 docker image inspect "$NUNTIUS_EDGE_TEST_IMAGE" "$NUNTIUS_POSTFIX_TEST_IMAGE" "$NUNTIUS_DOVECOT_TEST_IMAGE" --format '{{.Architecture}} {{.Id}}'
-out=$(mktemp)
-trap 'rm -f "$out"' EXIT
-GOMAXPROCS=2 go test -count=1 -v -timeout=10m -run '^(TestPostfixIntegration|TestReceiving|TestSubmission|TestSessions|TestSending|TestBans|TestMark|TestFilter|TestOldQueue|TestWaitingMail|TestEnds)$' ./tools/edge-postfix-probe | tee "$out"
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+# Two parts side by side, each about half of the time. Every test must be in one of them.
+one='TestPostfixIntegration TestSubmission TestBans TestSending TestOldQueue TestMark'
+two='TestReceiving TestFilter TestSessions TestEnds TestWaitingMail TestNoOpenRelay TestWayOut TestOtherServers TestOutage TestNotices'
+part() { # <name> <tests>
+  GOMAXPROCS=2 go test -count=1 -v -timeout=10m -run "^($(echo "$2" | tr ' ' '|'))\$" ./tools/edge-postfix-probe >"$out/$1" 2>&1
+}
+part one "$one" &
+first=$!
+failed=0
+part two "$two" || failed=1
+wait "$first" || failed=1
+cat "$out/one" "$out/two"
+[ "$failed" = 0 ]
 # The tests ran (no skip for a missing image).
-grep -q '^--- PASS: TestPostfixIntegration ' "$out"
-grep -q '^--- PASS: TestReceiving ' "$out"
-grep -q '^--- PASS: TestSubmission ' "$out"
-grep -q '^--- PASS: TestSessions ' "$out"
-grep -q '^--- PASS: TestSending ' "$out"
-grep -q '^--- PASS: TestBans ' "$out"
-grep -q '^--- PASS: TestMark ' "$out"
-grep -q '^--- PASS: TestFilter ' "$out"
-grep -q '^--- PASS: TestOldQueue ' "$out"
-grep -q '^--- PASS: TestWaitingMail ' "$out"
-grep -q '^--- PASS: TestEnds ' "$out"
+for test in $one $two; do
+  grep -q "^--- PASS: $test " "$out/one" "$out/two"
+done

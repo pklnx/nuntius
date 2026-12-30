@@ -57,7 +57,7 @@ func storeReady(l *edgereplica.Loader) bool { return l.Health().StoreReady }
 
 // mapReply answers one request. The lookups decide about every address: one that
 // nothing here can have, such as a quoted name with a space, is NOTFOUND. Postfix
-// also asks `aliases` for the sender of a mail when it writes a failure notice.
+// also asks `aliases_user` for the sender of a mail when it writes a failure notice.
 func (s *service) mapReply(data []byte) string {
 	name, key, ok := strings.Cut(string(data), " ")
 	if !ok || key == "" {
@@ -77,6 +77,11 @@ func (s *service) mapReply(data []byte) string {
 	case "aliases":
 		r = l.Aliases(key)
 		value = strings.Join(r.Recipients, ",")
+	case "aliases_user":
+		r, _ = l.UserAliases(key)
+		value = strings.Join(r.Recipients, ",")
+	case "way_out":
+		value, r.Status = wayOut(l, key)
 	case "sender_logins":
 		value, r.Status = s.senderLogins(l, key)
 	case "smtp_session":
@@ -100,6 +105,19 @@ func (s *service) mapReply(data []byte) string {
 		}
 	}
 	return mapTemp
+}
+
+// wayOut is Postfix's transport for the mail of this sender to other servers. Absent
+// means that it waits (default_transport in main.cf). Postfix also asks for "@domain".
+func wayOut(l *edgereplica.Loader, sender string) (string, edgereplica.Status) {
+	if sender == "<>" { // Postfix's failure notices
+		status := l.AnySending()
+		if status == edgereplica.Absent {
+			return "discard:no notice while sending is off", edgereplica.Found
+		}
+		return "smtp:", status
+	}
+	return "smtp:", l.Sending(sender[strings.LastIndexByte(sender, '@')+1:])
 }
 
 func (s *service) mapConnection(c net.Conn) {

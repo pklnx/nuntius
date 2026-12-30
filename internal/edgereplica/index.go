@@ -161,16 +161,20 @@ func (l *Loader) Resolve(input string) Result {
 	if !ok {
 		return result(Temporary, 0)
 	}
-	return l.resolveLocked(s, input)
+	r, _ := l.resolveLocked(s, input, false)
+	return r
 }
-func (l *Loader) resolveLocked(s *snapshot, input string) Result {
+
+// resolveLocked with outside also gives the targets of an alias outside this
+// installation, and their number. Without it the mail of such an alias waits.
+func (l *Loader) resolveLocked(s *snapshot, input string, outside bool) (Result, int) {
 	local, base, name, valid := parseRecipient(input)
 	if !valid {
-		return result(Absent, s.generation)
+		return result(Absent, s.generation), 0
 	}
 	d, active := s.recipientDomain(name)
 	if !active {
-		return result(Absent, s.generation)
+		return result(Absent, s.generation), 0
 	}
 	// A mailbox or alias that has the plus in its own name comes first. No such
 	// name is valid today (validLocal).
@@ -182,12 +186,12 @@ func (l *Loader) resolveLocked(s *snapshot, input string) Result {
 	if id := s.addresses[key]; id != 0 {
 		m := s.mailbox(id)
 		if !s.eligible(m) {
-			return result(Absent, s.generation)
+			return result(Absent, s.generation), 0
 		}
 		if !s.routable(m) || !l.readyLocked() {
-			return result(Temporary, s.generation)
+			return result(Temporary, s.generation), 0
 		}
-		return Result{Status: Found, Generation: s.generation, Recipients: []string{strings.Clone(address(d, local))}}
+		return Result{Status: Found, Generation: s.generation, Recipients: []string{strings.Clone(address(d, local))}}, 0
 	}
 	a := s.alias(key)
 	// Inactive exact alias is absent and may fall through. An ACTIVE alias with
@@ -196,14 +200,15 @@ func (l *Loader) resolveLocked(s *snapshot, input string) Result {
 		a = s.alias(addressKey{domain: d.ID})
 	}
 	if a.ID == 0 || !a.Active {
-		return result(Absent, s.generation)
+		return result(Absent, s.generation), 0
 	}
-	// The mail waits until an edge can forward (pklnx/nuntius#166): a delivery
-	// to the targets inside alone would lose the others.
-	if len(s.external(a.ID)) > 0 {
-		return result(Temporary, s.generation)
+	// Mail from other servers waits until an edge can forward (pklnx/nuntius#166): a
+	// delivery to the targets inside alone would lose the others.
+	external := s.external(a.ID)
+	if len(external) > 0 && !outside {
+		return result(Temporary, s.generation), 0
 	}
-	recipients := make([]string, 0, len(a.Targets))
+	recipients := make([]string, 0, len(a.Targets)+len(external))
 	n := 0
 	unroutable := false
 	for _, id := range a.Targets {
@@ -217,39 +222,56 @@ func (l *Loader) resolveLocked(s *snapshot, input string) Result {
 		value := address(s.domains[m.DomainID], m.LocalPart)
 		n += len(value) + 1
 		if n > MaxResultBytes {
-			return result(Temporary, s.generation)
+			return result(Temporary, s.generation), 0
 		}
 		recipients = append(recipients, strings.Clone(value))
 	}
+	for _, t := range external {
+		if n += len(t.Address) + 1; n > MaxResultBytes {
+			return result(Temporary, s.generation), 0
+		}
+		recipients = append(recipients, strings.Clone(t.Address))
+	}
 	if len(recipients) == 0 {
-		return result(Absent, s.generation)
+		return result(Absent, s.generation), 0
 	}
 	if unroutable || !l.readyLocked() {
-		return result(Temporary, s.generation)
+		return result(Temporary, s.generation), 0
 	}
 	slices.Sort(recipients)
-	return Result{Status: Found, Generation: s.generation, Recipients: recipients}
+	return Result{Status: Found, Generation: s.generation, Recipients: recipients}, len(external)
 }
 
 // Aliases returns only rewrites after complete recipient validation. A bare
 // @domain is never a fallback answer; canonical mailboxes need no rewrite.
 func (l *Loader) Aliases(input string) Result {
+	r, _ := l.aliases(input, false)
+	return r
+}
+
+// UserAliases is Aliases for the mail of our own users: it also gives the targets
+// outside this installation, and says how many of the recipients they are.
+func (l *Loader) UserAliases(input string) (r Result, outside int) {
+	return l.aliases(input, true)
+}
+
+func (l *Loader) aliases(input string, users bool) (Result, int) {
 	s, ok := l.begin()
 	defer l.mu.Unlock()
 	if !ok {
-		return result(Temporary, 0)
+		return result(Temporary, 0), 0
 	}
-	r := l.resolveLocked(s, input)
+	r, outside := l.resolveLocked(s, input, users)
 	if r.Status != Found {
-		return r
+		return r, 0
 	}
 	// Compared with the whole address: one+word@ needs the rewrite to one@,
 	// because LookupLMTP knows only the name.
 	local, _, name, _ := parseRecipient(input)
 	if len(r.Recipients) == 1 && r.Recipients[0] == local+"@"+name {
-		return result(Absent, s.generation)
+		return result(Absent, s.generation), 0
 	}
-	return r
+	return r, outside
 }
 
 // SenderLogins returns canonical SMTP identities owning this envelope sender.

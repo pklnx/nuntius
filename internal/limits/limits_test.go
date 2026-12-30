@@ -138,6 +138,8 @@ var sources = map[string]struct{ file, expr string }{
 	"Port 25: connections":                                 {postfixServices, `(?m)^smtp +inet .* (\d+) +smtpd$`},
 	"Port 25: connections of one client":                   {compose, constant("smtpd_client_connection_count_limit")},
 	"Port 25: slowest sender":                              {postfixServices, `(?m)^  -o smtpd_min_data_rate=(\d+)$`},
+	"Postfix: deliveries to other servers":                 {postfixServices, `(?m)^smtp +unix .* (\d+) +smtp$`},
+	"Postfix: deliveries to one domain outside":            {compose, `(?m)^      smtp_destination_concurrency_limit = (\d+)$`},
 	"Postfix: deliveries to edge Dovecot":                  {postfixServices, `(?m)^lmtp +unix .* (\d+) +lmtp$`},
 	"Port 465: connections":                                {postfixServices, `(?m)^submissions +inet .* (\d+) +smtpd$`},
 	"Port 587: connections":                                {postfixServices, `(?m)^submission +inet .* (\d+) +smtpd$`},
@@ -468,7 +470,7 @@ func TestClientBuffersFit(t *testing.T) {
 		// Towards the client and towards the store.
 		"edge-dovecot": func(receive, send int) int { return ownDovecot*mib + user*2*(receive+send) },
 		// Its answers are short.
-		"edge-postfix": func(receive, _ int) int { return 155*mib + smtp*receive },
+		"edge-postfix": func(receive, _ int) int { return 208*mib + smtp*receive },
 	} {
 		got := template.Services[service]
 		// The service's own maxima, which must be those of the table.

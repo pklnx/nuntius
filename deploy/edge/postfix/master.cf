@@ -1,8 +1,7 @@
 # Nuntius, edge role: Postfix's services (pklnx/nuntius#5; architecture
 # section 3, "Receiving mail"). This file is the whole table, together with
 # main.cf in docker-compose.yml. What is not here cannot run: there is no
-# service that sends mail to other servers (0.3.0) and none that writes to a
-# local mailbox.
+# service that writes to a local mailbox.
 #
 # chroot is n everywhere: the container has no SYS_CHROOT.
 #
@@ -38,10 +37,8 @@ smtp       inet        n       -       n      -      40      smtpd
 
 # Ports 465 and 587, for the mail programs of our users: nothing without TLS and
 # a login. nuntius-edge checks the password (main.cf, smtpd_sasl_path), and the
-# sender must be an address of the mailbox (smtpd_sender_login_maps). Mail to
-# another server is put off at RCPT (default_transport), so a mail program keeps
-# it. 30 logins a minute from one client; more get 450. 60 connections a minute;
-# more get 421.
+# sender must be an address of the mailbox (smtpd_sender_login_maps). 30 logins a
+# minute from one client; more get 450. 60 connections a minute; more get 421.
 # smtpd_min_data_rate stays at Postfix's 500 here: a mail program can have a slow
 # uplink, and without a login nobody gets as far as sending a mail:
 # smtpd_relay_restrictions refuses every recipient that Postfix asks it about.
@@ -57,10 +54,18 @@ smtp       inet        n       -       n      -      40      smtpd
 # own address for good (553). Not with proxy: because proxymap serves only
 # tables that main.cf names.
 #
-# policy.sock: nuntius-edge counts the recipients of each mail before its text,
-# for the mailbox and for the whole edge. Above a limit the mail gets 450, and 550
-# if it alone has more recipients than the mailbox may ever send to at once.
-# Without an answer it is 451.
+# policy.sock: at each recipient nuntius-edge puts off (450) mail to another server,
+# also through an alias, while the domain of the sender may not send. So a mail
+# program keeps it. Before the text it counts the recipients, for the mailbox and for
+# the whole edge. Above a limit the mail gets 450, and 550 if it alone has more
+# recipients than the mailbox may ever send to at once. Without an answer it is 451.
+#
+# user_alias_maps: an alias also leads to its addresses at other servers, for the
+# check of a recipient here and for the delivery in cleanup-user. Port 25 answers 451
+# for such an alias.
+#
+# smtpd_hide_client_session: the first line that other servers see names neither the
+# address of the user nor the login.
 #
 # smtpd_tls_security_level: 465 has TLS from the first byte anyway; with encrypt
 # the settings smtpd_tls_mandatory_* count for it as they do for 587.
@@ -76,6 +81,10 @@ submissions inet       n       -       n      -      15      smtpd
   -o smtpd_sasl_auth_enable=yes
   -o smtpd_client_connection_rate_limit=60
   -o smtpd_client_auth_rate_limit=30
+  -o smtpd_hide_client_session=yes
+  -o cleanup_service_name=cleanup-user
+  -o virtual_alias_maps=$user_alias_maps
+  -o smtpd_recipient_restrictions=reject_unlisted_recipient,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock
   -o smtpd_sender_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,reject_sender_login_mismatch
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
   -o smtpd_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,permit_sasl_authenticated,reject
@@ -88,21 +97,59 @@ submission inet        n       -       n      -      15      smtpd
   -o smtpd_sasl_auth_enable=yes
   -o smtpd_client_connection_rate_limit=60
   -o smtpd_client_auth_rate_limit=30
+  -o smtpd_hide_client_session=yes
+  -o cleanup_service_name=cleanup-user
+  -o virtual_alias_maps=$user_alias_maps
+  -o smtpd_recipient_restrictions=reject_unlisted_recipient,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock
   -o smtpd_sender_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,reject_sender_login_mismatch
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
   -o smtpd_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,permit_sasl_authenticated,reject
   -o smtpd_end_of_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session
 
-# The only way out: LMTP to edge Dovecot. At most 8 at once, because edge
+# The way to the mailboxes: LMTP to edge Dovecot. At most 8 at once, because edge
 # Dovecot has 12 LMTP processes, of which the agent and the health check need one
 # each, and one that has just finished still holds its place for a moment.
 # lmtp_destination_concurrency_limit in main.cf is the same number.
 #
 # soft_bounce: a mail that is accepted is never returned because of an answer
 # from behind; it is tried again until its lifetime ends.
+#
+# lmtp_delivery_status_filter: the reason goes into the notice to the sender, so it
+# names no address behind an alias and nothing of our networks. "Proxy failed" is what edge
+# Dovecot says when it does not reach the store. These rules are fixed
+# text, never a table that somebody has to answer for: without an answer Postfix would
+# deliver a mail again that has arrived.
 lmtp       unix        -       -       n      -      8       lmtp
   -o soft_bounce=yes
+  -o { lmtp_delivery_status_filter = regexp:{
+    {/^([45][^ ]*) host [^ ]+ said: 451 4\.4\.0 Proxy failed/ $$1 the server of the mailbox was not reached}
+    {/^([45][^ ]*) host [^ ]+ said: .*([0-9]\.[0-9]+\.[0-9]+\.[0-9]|[0-9a-f]*:[0-9a-f]*:|\.internal)/ $$1 the mailbox could not take this mail}
+    {/^([45][^ ]*) host [^ ]+ said: ([0-9]{3})[ -]([^@]*)$$/ $$1 the mailbox could not take this mail: $$2 $$3}
+    {/^([45][^ ]*) host [^ ]+ said: ([0-9]{3})[ -](([^@]*[] <>(),:;"[])?)[^] @<>(),:;"[]+@[^] @<>(),:;"[]+([^@]*)$$/ $$1 the mailbox could not take this mail: $$2 $$3(address)$$5}
+    {/^([45][^ ]*) host [^ ]+ said: ([0-9]{3})/ $$1 the mailbox could not take this mail: $$2}
+    {/^([45][^ ]*) (connect to|conversation with|lost connection with) / $$1 the server of the mailbox was not reached}
+    {/^([45][^ ]*) / $$1 the mailbox could not take this mail} } }
   -o lmtp_connection_cache_on_demand=no
+
+# The way out to other servers, only for senders whose domain may send (main.cf,
+# sender_dependent_default_transport_maps). At most 10 connections at once, 5 to one
+# domain (smtp_destination_concurrency_limit). The reasons as above. nuntius-queue
+# (images/postfix) knows these texts. inet_interfaces: without IPv6 Postfix would not
+# start with an IPv6 address in main.cf. This service listens nowhere.
+smtp       unix        -       -       n      -      10      smtp
+  -o inet_protocols=$way_out_protocols
+  -o inet_interfaces=all
+  -o smtp_connection_cache_on_demand=no
+  -o { smtp_delivery_status_filter = regexp:{
+    {/^([45][^ ]*) host [^ ]+ (said|refused to talk to me): ([0-9]{3})[ -]([^@]*)$$/ $$1 the other server said: $$3 $$4}
+    {/^([45][^ ]*) host [^ ]+ (said|refused to talk to me): ([0-9]{3})[ -](([^@]*[] <>(),:;"[])?)[^] @<>(),:;"[]+@[^] @<>(),:;"[]+([^@]*)$$/ $$1 the other server said: $$3 $$4(address)$$6}
+    {/^([45][^ ]*) host [^ ]+ (said|refused to talk to me): ([0-9]{3})/ $$1 the other server said: $$3}
+    {/^([45][^ ]*) connect to [^ ]+: ([A-Za-z ]+)$$/ $$1 no connection to the other server: $$2}
+    {/^([45][^ ]*) (conversation with|lost connection with) / $$1 the connection to the other server broke off}
+    {/^([45][^ ]*) (Host or domain name not found|Error looking up name=)/ $$1 no mail server was found for the domain of this address}
+    {/^([45][^ ]*) Domain [^ ]+ does not accept mail/ $$1 the domain of this address takes no mail}
+    {/^([45][^ ]*) message size [0-9]+ exceeds size limit/ $$1 this mail is too large for the other server}
+    {/^([45][^ ]*) / $$1 the other server did not take this mail} } }
 
 # Recipients and domains, from nuntius-edge. One proxymap serves many
 # processes; 16 is far below nuntius-edge's 128 connections.
@@ -114,18 +161,50 @@ pickup     unix        n       -       n      60     1       pickup
 # (deploy/store/dovecot) comes only from our filter, so every line of that name
 # that a sender wrote goes away, on all three ports. What the filter adds is not
 # touched. Without the two empty settings Postfix would change attached mails too.
+# Every cleanup needs these three lines.
 cleanup    unix        n       -       n      -      0       cleanup
+  -o { header_checks = regexp:{{/^X-Nuntius-Junk[[:space:]]*:/ IGNORE}} }
+  -o nested_header_checks=
+  -o mime_header_checks=
+# For the login ports: an alias also leads to other servers.
+cleanup-user unix      n       -       n      -      0       cleanup
+  -o virtual_alias_maps=$user_alias_maps
+  -o { header_checks = regexp:{{/^X-Nuntius-Junk[[:space:]]*:/ IGNORE}} }
+  -o nested_header_checks=
+  -o mime_header_checks=
+# For Postfix's own failure notices. With `aliases` the notice to an alias that leads
+# to other servers could never be written. body_checks: a notice says which address the
+# sender wrote to, not where that alias leads. Postfix breaks long lines, always with
+# four spaces before the next one. The rules look at the header of the returned mail
+# too, which has no such lines.
+cleanup-notice unix    n       -       n      -      0       cleanup
+  -o virtual_alias_maps=$user_alias_maps
+  -o { body_checks = regexp:{
+    {/^<[^>]*> \(expanded from <([^>]*)>\):(.*)$$/ REPLACE <$$1>:$$2}
+    {/^    (\(expanded )?(from )?<([^>]*)>\):(.*)$$/ REPLACE <$$3>:$$4}
+    {/^<[^>]*>( \(expanded( from)?)?$$/ IGNORE}
+    {/^    \(expanded( from)?$$/ IGNORE}
+    {/^Final-Recipient:/ REPLACE Final-Recipient: x-nuntius; see-the-text}
+    {/^Diagnostic-Code:/ REPLACE Diagnostic-Code: x-nuntius; see-the-text}
+    {/^(Remote-MTA|X-Postfix-[A-Za-z-]*):/ IGNORE}
+    {/^    .*@/ IGNORE} } }
   -o { header_checks = regexp:{{/^X-Nuntius-Junk[[:space:]]*:/ IGNORE}} }
   -o nested_header_checks=
   -o mime_header_checks=
 qmgr       unix        n       -       n      300    1       qmgr
 rewrite    unix        -       -       n      -      -       trivial-rewrite
 bounce     unix        -       -       n      -      0       bounce
+  -o cleanup_service_name=cleanup-notice
+  -o internal_mail_filter_classes=bounce
 defer      unix        -       -       n      -      0       bounce
+  -o cleanup_service_name=cleanup-notice
+  -o internal_mail_filter_classes=bounce
 trace      unix        -       -       n      -      0       bounce
+  -o cleanup_service_name=cleanup-notice
+  -o internal_mail_filter_classes=bounce
 error      unix        -       -       n      -      -       error
 retry      unix        -       -       n      -      -       error
-# discard: failure notices to other servers (main.cf,
+# discard: failure notices to other servers while no domain may send (main.cf,
 # sender_dependent_default_transport_maps).
 discard    unix        -       -       n      -      -       discard
 anvil      unix        -       -       n      -      1       anvil

@@ -3,13 +3,18 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/textproto"
 	"os"
@@ -187,14 +192,29 @@ func hold(address, ca string, n int, wait time.Duration, secure bool) error {
 // would not do: Postfix does not wait until the other side sees them closed.
 // /tmp/answer, when it is there, is the answer to every RCPT; while /tmp/hold is
 // there, the answer to a mail waits; with /tmp/slow it takes 100 ms. /tmp/last has
-// the first 64 KiB of the last mail, with "\n" as the line end.
-func lmtp(ctx context.Context, address string) error {
+// the first 64 KiB of the last mail, with "\n" as the line end, and /tmp/notices all mails
+// with an empty sender, each after a line "=== <recipient>".
+//
+// With out it stands in for a mail server outside, with SMTP and STARTTLS. Then the
+// first line about each mail is "from <sender> <address of the client> <tls or plain>",
+// with "-" for the empty sender. /tmp/closed closes each connection before a greeting,
+// and /tmp/end is the answer to the text of a mail. With /tmp/busy, also
+// as LMTP server, the greeting is a refusal. With /tmp/silent a connection gets no
+// greeting; "silent <n>" says how many there are at once.
+func lmtp(ctx context.Context, address string, out bool) error {
+	var identity *tls.Config
+	if out {
+		var err error
+		if identity, err = selfSigned(); err != nil {
+			return err
+		}
+	}
 	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
 	if err != nil {
 		return err
 	}
 	var mu sync.Mutex
-	running, peak := 0, 0
+	running, peak, silent := 0, 0, 0
 	begin := func() {
 		mu.Lock()
 		defer mu.Unlock()
@@ -211,16 +231,59 @@ func lmtp(ctx context.Context, address string) error {
 		}
 		go func() {
 			defer func() { _ = c.Close() }()
-			lmtpSession(c, begin, end)
+			if there("/tmp/closed") {
+				return
+			}
+			if there("/tmp/busy") {
+				_, _ = io.WriteString(c, "421 4.3.2 too many connections\r\n")
+				return
+			}
+			if there("/tmp/silent") {
+				mu.Lock()
+				silent++
+				fmt.Println("silent", silent)
+				mu.Unlock()
+				_, _ = io.Copy(io.Discard, c) // until the other side has enough
+				mu.Lock()
+				silent--
+				mu.Unlock()
+				return
+			}
+			lmtpSession(c, identity, begin, end)
 		}()
 	}
 }
 
-func lmtpSession(c net.Conn, begin, end func()) {
+// keep adds text to a file, in one write.
+func keep(name, text string) error {
+	f, err := os.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 -- in a container of the test's own
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(text)
+	return errors.Join(err, f.Close())
+}
+
+func selfSigned() (*tls.Config, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(24 * time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}, nil
+}
+
+func lmtpSession(c net.Conn, identity *tls.Config, begin, end func()) {
 	r := textproto.NewReader(bufio.NewReader(c))
 	say := func(s string) { _, _ = io.WriteString(c, s+"\r\n") }
 	say("220 fixture LMTP")
 	var to []string
+	sender, secure := "", "plain"
+	client, _, _ := net.SplitHostPort(c.RemoteAddr().String())
 	for {
 		line, err := r.ReadLine()
 		if err != nil {
@@ -230,6 +293,19 @@ func lmtpSession(c net.Conn, begin, end func()) {
 		switch verb {
 		case "LHLO":
 			say("250-fixture\r\n250-PIPELINING\r\n250 ENHANCEDSTATUSCODES")
+		case "EHLO":
+			if identity == nil {
+				say("502 5.5.2 no")
+				continue
+			}
+			say("250-fixture\r\n250-PIPELINING\r\n250-SIZE 200000000\r\n250-8BITMIME\r\n250-DSN\r\n250-STARTTLS\r\n250 ENHANCEDSTATUSCODES")
+		case "STARTTLS":
+			say("220 2.0.0 go on")
+			t := tls.Server(c, identity)
+			if t.Handshake() != nil {
+				return
+			}
+			c, r, secure = t, textproto.NewReader(bufio.NewReader(t)), "tls"
 		case "RCPT":
 			if answer, err := os.ReadFile("/tmp/answer"); err == nil {
 				say(strings.TrimSpace(string(answer)))
@@ -255,6 +331,10 @@ func lmtpSession(c net.Conn, begin, end func()) {
 				return
 			}
 			n += int64(last.Len())
+			if sender == "" && keep("/tmp/notices", "=== "+to[0]+"\n"+last.String()) != nil {
+				end()
+				return
+			}
 			for {
 				if _, err := os.Stat("/tmp/hold"); err != nil {
 					break
@@ -265,13 +345,29 @@ func lmtpSession(c net.Conn, begin, end func()) {
 				time.Sleep(100 * time.Millisecond)
 			}
 			end()
+			if answer, err := os.ReadFile("/tmp/end"); err == nil {
+				say(strings.TrimSpace(string(answer)))
+				to = nil
+				continue
+			}
+			lines := ""
+			if identity != nil {
+				lines = fmt.Sprintln("from", cmp.Or(sender, "-"), client, secure)
+			}
 			for _, address := range to {
-				fmt.Println("mail", address, n)
-				say("250 2.0.0 taken")
+				lines += fmt.Sprintln("mail", address, n)
+			}
+			fmt.Print(lines) // at once, so that lines of two mails do not mix
+			for i := range to {
+				if i == 0 || identity == nil {
+					say("250 2.0.0 taken")
+				}
 			}
 			to = nil
 		case "MAIL", "RSET":
 			to = nil
+			_, sender, _ = strings.Cut(line, "<")
+			sender, _, _ = strings.Cut(sender, ">")
 			say("250 2.0.0 ok")
 		case "QUIT":
 			say("221 2.0.0 bye")

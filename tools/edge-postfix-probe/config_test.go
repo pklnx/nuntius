@@ -89,12 +89,13 @@ func TestReceivingSettings(t *testing.T) {
 	_, main, _ := strings.Cut(compose, "\n  edge-postfix-main:\n")
 	main, _, _ = strings.Cut(main, "\n  edge-postfix-master:\n")
 	smtp := regexp.MustCompile(`(?m)^smtp +inet .*\n(?:  -o .*\n)+`).FindString(master)
-	lmtp := regexp.MustCompile(`(?m)^lmtp +unix .*\n(?:  -o .*\n)+`).FindString(master)
+	lmtp := regexp.MustCompile(`(?m)^lmtp +unix .*\n(?:  -o .*\n(?:    .*\n)*)+`).FindString(master)
 	submissions := regexp.MustCompile(`(?m)^submissions +inet .*\n(?:  -o .*\n)+`).FindString(master)
 	cleanup := regexp.MustCompile(`(?m)^cleanup +unix .*\n(?:  -o .*\n)+`).FindString(master)
 	submission := regexp.MustCompile(`(?m)^submission +inet .*\n(?:  -o .*\n)+`).FindString(master)
 	const session = "check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session"
 	const limits = "check_policy_service,unix:/run/nuntius-edge-maps/policy.sock"
+	out := regexp.MustCompile(`(?m)^smtp +unix .*\n(?:  -o .*\n(?:    .*\n)*)+`).FindString(master)
 	for _, c := range []struct{ in, text, line string }{
 		// The last two words at DATA are the second lock behind the refusal at RCPT,
 		// which TestSubmission shows. TestSessions shows what session does, and
@@ -105,6 +106,21 @@ func TestReceivingSettings(t *testing.T) {
 		{"submission inet", submission, "  -o smtpd_data_restrictions=" + session + "," + limits + ",permit_sasl_authenticated,reject"},
 		{"submissions inet", submissions, "  -o smtpd_end_of_data_restrictions=" + session},
 		{"submission inet", submission, "  -o smtpd_end_of_data_restrictions=" + session},
+		// TestWayOut and TestNoOpenRelay show what these do.
+		{"submissions inet", submissions, "  -o smtpd_recipient_restrictions=reject_unlisted_recipient," + limits},
+		{"submission inet", submission, "  -o smtpd_recipient_restrictions=reject_unlisted_recipient," + limits},
+		{"submissions inet", submissions, "  -o cleanup_service_name=cleanup-user"},
+		{"submission inet", submission, "  -o cleanup_service_name=cleanup-user"},
+		{"submissions inet", submissions, "  -o virtual_alias_maps=$user_alias_maps"},
+		{"submission inet", submission, "  -o virtual_alias_maps=$user_alias_maps"},
+		{"submissions inet", submissions, "  -o smtpd_hide_client_session=yes"},
+		{"submission inet", submission, "  -o smtpd_hide_client_session=yes"},
+		// No way for a stranger to a report, and nuntius-queue relies on it too.
+		{"smtp inet", smtp, "  -o smtpd_discard_ehlo_keywords=dsn,etrn"},
+		{"submissions inet", submissions, "  -o smtpd_discard_ehlo_keywords=dsn,etrn"},
+		{"submission inet", submission, "  -o smtpd_discard_ehlo_keywords=dsn,etrn"},
+		// There is no service for it, and Postfix would complain about each mail.
+		{"smtp unix", out, "  -o smtp_connection_cache_on_demand=no"},
 		// The smtpd_tls_mandatory_* settings below count only with these.
 		{"submissions inet", submissions, "  -o smtpd_tls_security_level=encrypt"},
 		{"submission inet", submission, "  -o smtpd_tls_security_level=encrypt"},
@@ -125,10 +141,14 @@ func TestReceivingSettings(t *testing.T) {
 		{"cleanup unix", cleanup, "  -o mime_header_checks="},
 		// Other lines refuse foreign mail too, so "no relay" passes without these.
 		{"main.cf", main, "      mynetworks ="},
-		{"main.cf", main, "      smtpd_recipient_restrictions = reject_unlisted_recipient, permit_auth_destination,"},
+		{"main.cf", main, "      smtpd_recipient_restrictions = reject_unlisted_recipient"},
 		{"main.cf", main, "      default_transport = retry:4.7.1 sending to other servers is off for this domain"},
 		{"main.cf", main, "      relay_transport = $$default_transport"},
-		{"main.cf", main, "      smtp_dns_support_level = disabled"},
+		{"main.cf", main, "      smtp_dns_support_level = enabled"},
+		{"main.cf", main, "      smtp_host_lookup = dns"},
+		{"main.cf", main, "      smtp_tls_security_level = may"},
+		{"main.cf", main, "      bounce_size_limit = 1"},
+		{"edge-postfix", postfix, "      NUNTIUS_RESOLVER: ${NUNTIUS_SUBNET4:-172.29}.2.53"},
 		{"main.cf", main, "      smtpd_client_ipv6_prefix_length = 64"},
 		{"main.cf", main, "      smtpd_per_request_deadline = yes"},
 		{"main.cf", main, "      smtpd_peername_lookup = no"},
@@ -151,6 +171,42 @@ func TestReceivingSettings(t *testing.T) {
 		if !strings.Contains("\n"+c.text+"\n", "\n"+c.line+"\n") {
 			t.Errorf("%s has no line %q", c.in, strings.TrimSpace(c.line))
 		}
+	}
+}
+
+// TestCleanups: each cleanup takes away the mark that only the filter may set, and
+// proxymap serves every table that some service asks it for (pklnx/nuntius#163).
+func TestCleanups(t *testing.T) {
+	master := file(t, "deploy/edge/postfix/master.cf")
+	const lines = "  -o { header_checks = regexp:{{/^X-Nuntius-Junk[[:space:]]*:/ IGNORE}} }\n  -o nested_header_checks=\n  -o mime_header_checks=\n"
+	cleanups := regexp.MustCompile(`(?m)^(\S+) +unix .* cleanup\n(?:(?:  -o |    ).*\n)*`).FindAllString(master, -1)
+	if len(cleanups) != 3 {
+		t.Errorf("%d services with cleanup, want 3", len(cleanups))
+	}
+	for _, c := range cleanups {
+		if !strings.HasSuffix(c, lines) {
+			t.Errorf("this cleanup has not the three lines:\n%s", c)
+		}
+	}
+	// Every service that a line names is there.
+	for _, m := range regexp.MustCompile(`cleanup_service_name=(\S+)`).FindAllStringSubmatch(master, -1) {
+		if !strings.Contains(master, "\n"+m[1]+" ") {
+			t.Errorf("no service %s", m[1])
+		}
+	}
+	_, main, _ := strings.Cut(file(t, "docker-compose.yml"), "\n  edge-postfix-main:\n")
+	main, _, _ = strings.Cut(main, "\n  edge-postfix-master:\n")
+	if strings.Contains(main, "header_checks =") {
+		t.Error("main.cf has header_checks: it would count for every cleanup without its own")
+	}
+	served := regexp.MustCompile(`(?m)^ +proxy_read_maps = .*\n(?:        \S.*\n)*`).FindString(main)
+	for _, m := range regexp.MustCompile(`(?m)^ +(\w+) = proxy:\S+$`).FindAllStringSubmatch(main, -1) {
+		if !regexp.MustCompile(`\$\$` + m[1] + `\s`).MatchString(served) {
+			t.Errorf("proxy_read_maps has not $%s:\n%s", m[1], served)
+		}
+	}
+	if strings.Contains(regexp.MustCompile(`(?m)^#.*$`).ReplaceAllString(master, ""), "proxy:") {
+		t.Error("master.cf names a table with proxy: itself, where this test does not see it")
 	}
 }
 

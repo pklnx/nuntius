@@ -8,7 +8,7 @@ and [section 8](../development/architecture.md#8-dovecot-24-constraints).
 ## Receiving mail
 
 Mail arrives on port 25 of `EDGE_IPV4` and `EDGE_IPV6`, for the domains and names that
-Nuntius knows. Everything else is refused. Mail to other servers comes with 0.3.0.
+Nuntius knows. Everything else is refused. Mail to other servers: [Before you send](#before-you-send).
 Receiving needs no certificate, but get the [certificate](tls.md) first all the same: until
 then some senders may try STARTTLS, get `454` and come later.
 
@@ -40,24 +40,22 @@ look healthy. The log of `edge-postfix` then says `Insufficient system storage`.
 
 If a mailbox is full or its store is away, the mail waits on the edge, in the volume
 `postfix-spool`. Nuntius tries again after 5 minutes, later about every hour, for
-**7 days**. Then the mail is deleted, and the log of `edge-postfix` says `status=expired`. A
-sender with a mailbox here gets a notice if the mail was sent with a login. **A sender at
-another server is not told**, so look at the queue when something was away.
+**7 days**. Then the mail is deleted, and the log of `edge-postfix` says `status=expired`. Mail
+to other servers waits in the same way. The sender [gets a notice](#failure-notices), but not
+always: look at the queue when something was away.
 
 **`./nuntius status` on control** shows for each server how much mail waits and since when, for
 mailboxes here and for other servers, and whether the filter takes mail. The numbers come once a
-minute. A line `warning:` tells you when you must do something:
+minute. `waits, not tried yet` also counts mail that is in line for its next try; when a server is
+away for long, most of its mail is there. A line `warning:` tells you when you must do something:
 
 | The warning says | What to do |
 |---|---|
-| `mail for mailboxes here waits for …` | It has waited for more than 5 days. Look at the queue with the commands below: the reason names the mailbox or the store. Repair that before the 7 days are over |
+| `mail for mailboxes here waits for …` | It has waited for more than 5 days. Look at the queue with the commands below: the reason says whether the mailbox is full or its server was not reached, and the line under it names the mailbox. Repair that before the 7 days are over |
 | `no mail gets out: there is no connection to … other servers` | No mail for other servers has found a connection for more than an hour. If the warning names several servers, the fault is most likely on your side: ask your provider to open port 25 for outgoing mail, and [load the firewall file](#load-the-firewall-file) of this version again. If it names one server, that one may just be away |
 | `the filter gate is closed since …`, `the way to the filter gate is closed since …` or `the filter gate or the way to it is closed since …` | [When mail waits for the filter](#when-mail-waits-for-the-filter). If another server has a filter too, mail can still go through that one |
 | `the waiting mail was last counted … ago` or `the waiting mail is not counted` | On that server: `docker compose ps edge-postfix`. It must be `healthy` |
 | `the last report is … old` or `no report about mail yet` | On that server: `docker compose logs agent` ([Agent](agent.md)) |
-
-Mail for other servers is only there if your version can send it; before that its number is
-nearly always 0.
 
 On the server with the role edge you see each mail:
 
@@ -345,7 +343,7 @@ filter have files of their own, and each works alone. With the role control load
 [the filter's](#the-firewall-file-of-the-filter).
 
 **Does your provider block port 25 or 53?** Many block port 25 on the way out, and open it
-only when you ask. Then no mail to other servers gets out, which Nuntius sends from 0.3.0 on.
+only when you ask. Then no mail to other servers gets out.
 Some allow port 53 only to their own name server. Then Nuntius cannot look up other servers,
 because it asks their name servers itself, and there is no setting for another way. The
 [check](#check-the-firewall-file) below shows both. No file on this server can change it: ask
@@ -615,6 +613,8 @@ and a second control.
     docker compose exec edge-postfix postqueue -p          # after a minute: what still waits, and why
     ```
 13. [Check both files](#check-the-firewall-file).
+14. **Mail to other servers is still off for every domain.** Switch it on only when
+    `./nuntius status` shows no mail that has waited for days: [Before you send](#before-you-send).
 
 **Back to 0.2.0:** follow [the steps](agent.md#back-to-020). You can keep the new firewall files.
 The edge's lets nothing out there, as the old one.
@@ -791,11 +791,96 @@ Install it before the first `docker compose up` with 0.3.0:
 4. **Open the ports in the firewall** of your provider: 25, 465, 587, 993, 995, and
    443 if Nuntius gets the certificate from Let's Encrypt.
 
-### Sending before 0.3.0
+### Before you send
 
-Mail to mailboxes on this installation arrives. **Mail to other servers cannot be sent
-yet:** the server answers `450` for such a recipient, and the mail program keeps the
-mail and shows an error. Nothing is lost, and nothing waits on the server.
+Mail to mailboxes on this installation always arrives. **Mail to other servers is off at first,
+for each domain.** Until you switch it on, the server answers `450 4.7.1 sending to other
+servers is off for this domain`. The mail program shows the error and keeps the mail.
+
+Do these steps in this order. Without the first four, other servers refuse your mail or put it
+into the folder for spam.
+
+1. **Port 25 for outgoing mail** must be open at your provider, and the
+   [firewall file](#load-the-firewall-file) of this version must be loaded.
+   [This check](#check-the-firewall-file) shows both.
+2. **Reverse DNS:** ask your provider to set the name for `EDGE_IPV4`, and for `EDGE_IPV6` if you
+   use it, to your mail name, such as `mail.example.org`. The mail name must lead to the same
+   addresses. If you cannot set it for IPv6, leave `EDGE_IPV6` as it is in `.env.example`: then
+   mail goes out over IPv4 only.
+3. **SPF:** `./nuntius domain dns example.org` prints all DNS records for this domain. Two of
+   them are for SPF. Set both:
+
+   ```text
+   example.org.       IN TXT  "v=spf1 mx ~all"
+   mail.example.org.  IN TXT  "v=spf1 a -all"
+   ```
+
+   - The first is for the mail of your users. It allows the server that your MX record names. If
+     that is another server, add `ip4:<EDGE_IPV4>`, and `ip6:<EDGE_IPV6>` only if you use IPv6. If
+     other servers also send mail for this domain, for example those of a newsletter service, they
+     must be in the record too.
+   - The second is for [failure notices](#failure-notices), which come from your mail name and have
+     no DKIM signature. Without it other servers can refuse them. You need it once for all
+     domains. If your mail name is itself one of your domains, it has the first record already, and
+     that is enough: a name can have only one.
+4. **DKIM:** `./nuntius dkim add example.org --selector <name>` prints a DNS record. Put it into
+   your DNS, wait until everybody can see it, and run
+   `./nuntius dkim activate example.org --selector <name>`. An alias domain needs its own key.
+5. **DMARC:** a TXT record at `_dmarc.example.org`. `"v=DMARC1; p=none"` is a good start: it asks
+   the others to change nothing.
+6. **Look at `./nuntius status`:** no mail there has waited for days. Repair or delete it first.
+7. **Switch it on:** `./nuntius domain sending on example.org`. Send a mail to an address
+   that you have at another provider and see whether it arrives and whether SPF and DKIM are good
+   there; many mail programs show it under "show original" or "source".
+
+`./nuntius domain sending off example.org` ends it within a minute. Mail that already waits
+then stays on the server until you switch sending on again, or until its 7 days are over. Only a
+waiting mail without a sender, such as a read receipt, still goes out while another domain is on.
+
+**What to know about mail to other servers:**
+
+- **At most 10 mails go out at the same time, and 5 to one domain.** The rest waits for some
+  seconds. Two servers that answer very slowly can hold all 10.
+- **TLS is used if the other server offers it.** If it does not, the mail goes there in plain text.
+- **Nuntius asks the DNS for the domain of each recipient.** The name servers of that domain can
+  see it. The other server gets the mail with its whole text, but not the IP address of
+  the person who sent it.
+- **An address with a number instead of a domain**, such as `name@[192.0.2.1]`, is refused.
+- **An alias that leads to other servers** works for mail of a sender whose domain may send. The
+  domain of the alias does not matter for that. Mail from outside to such an alias still waits at
+  its sender (`451`).
+- **Some mails arrive with a broken signature:** those with a line of more than 998 characters,
+  and those with letters such as `ä` in plain 8-bit form, if a server on the way cannot take
+  them so. They are changed on the way. Usual mail programs avoid both; a script or a device
+  may not. SPF still confirms such a mail.
+- If an answer of the other server gets lost at the very end, it can get a mail twice. That is so
+  with every mail server.
+
+### Failure notices
+
+If a mail cannot be delivered, the sender gets a mail from `MAILER-DAEMON`. It has the
+address that the sender wrote to, the reason, and the header lines of the mail, not its text.
+If the address was an alias, the notice does not say where it leads. Only the other server's own
+answer can name its machine.
+
+| The notice says | It means |
+|---|---|
+| `the other server said: …` | The answer of the other server. An address in it is shown as `(address)` |
+| `no connection to the other server: …` | It could not be reached for 7 days |
+| `the connection to the other server broke off` | The same, in the middle of the mail |
+| `no mail server was found for the domain of this address` | The domain does not exist, often a typing error, or its DNS does not work |
+| `the domain of this address takes no mail` | Its owner says so in the DNS |
+| `this mail is too large for the other server` | Send a link, or smaller parts |
+| `the other server did not take this mail` | It gave no reason that can be shown |
+| `the mailbox could not take this mail`, some with the answer of the store | A mailbox here, for example a full one |
+| `the server of the mailbox was not reached` | A store here was away for 7 days |
+
+**Nobody gets a notice** in these cases:
+
+- The mail had no sender, such as a read receipt or another notice.
+- The mail came from outside and [nothing confirms its sender](#mail-from-outside-whose-sender-is-not-confirmed).
+- The sender is at another server, and sending is off for all your domains.
+- The notice itself cannot be delivered.
 
 ### A password was stolen
 
@@ -954,7 +1039,8 @@ help against both.
 | All mailboxes of one edge in an hour | 2,000 |
 
 - **Recipients count, not mails:** a mail to 20 people counts as 20, those on this server
-  included. An alias counts as one.
+  included. An alias counts as one for its mailboxes here, and each address outside that it
+  leads to counts as one more. If it leads only to addresses outside, only these count.
 - Above a limit the mail gets `450 Too many recipients in the last hour (200)`. The mail
   program shows the error and keeps the mail; later it can be sent. A refused mail counts
   nothing.

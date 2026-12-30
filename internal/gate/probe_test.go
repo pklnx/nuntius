@@ -23,6 +23,8 @@ type milter struct {
 	ln  net.Listener
 	mu  sync.Mutex
 	say string
+	// mute, when set, gets a word for each first step, which has no answer then.
+	mute chan struct{}
 	// mails are what came before each end of a mail, packet by packet.
 	mails []string
 	sig   testwait.Signal
@@ -83,6 +85,13 @@ func (m *milter) serve(c net.Conn) {
 		}
 		switch head[4] {
 		case 'O':
+			m.mu.Lock()
+			mute := m.mute
+			m.mu.Unlock()
+			if mute != nil {
+				mute <- struct{}{}
+				continue
+			}
 			_, _ = c.Write(milterPacket('O', "\x00\x00\x00\x06\x00\x00\x00\x11\x00\x1f\xf0\x80"))
 			continue
 		case 'Q':
@@ -165,9 +174,12 @@ func (p *proof) edgeWith(cert issued) net.Conn {
 	return c
 }
 
+// firstStep is what Postfix offers and wants at the start of a connection.
+const firstStep = "\x00\x00\x00\x06\x00\x00\x01\xff\x00\x1f\xf0\x80"
+
 // greet asks for the options and reads the answer: the connection reaches rspamd.
 func greet(c net.Conn) error {
-	if _, err := c.Write(milterPacket('O', "\x00\x00\x00\x06\x00\x00\x01\xff\x00\x1f\xf0\x80")); err != nil {
+	if _, err := c.Write(milterPacket('O', firstStep)); err != nil {
 		return err
 	}
 	got := make([]byte, 17)
