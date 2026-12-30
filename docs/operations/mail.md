@@ -154,6 +154,9 @@ If the DNS of the sender's domain does not work, the sender is not confirmed. On
 filter's own DNS server does not answer, mail waits (`451`). The log of `filter-rspamd` then says
 `our resolver does not answer`; check that the filter's server reaches port 53 of other servers.
 
+**If suddenly almost every mail has `X-Nuntius-Sender`, check port 53 too.** The filter's DNS server
+keeps its last good answers for up to a day, so at first the mail does not wait.
+
 ### When mail waits for the filter
 
 Senders see `451`, and mail programs on 465 and 587 an error (`454`) when they log in. The
@@ -181,7 +184,22 @@ them for some days. A mail program keeps the mail that it could not send.
    minute. If only `filter-olefy` is away, only mails with Office files wait.
 3. On the edge: `docker compose logs --since 10m edge-gate`. A line `mail waits: …` names the reason
    on this side, for example an expired certificate.
-4. After a repair nothing else is needed. The next try of the other servers brings the mail.
+4. **If all containers are healthy and the gate says `mail may pass`**, the filter itself has a
+   reason. This shows it for each mail:
+
+   ```sh
+   docker compose logs --since 1h filter-rspamd | grep 'not checked:'
+   ```
+
+   | The line has | What to do |
+   |---|---|
+   | `there is no DKIM key for` and a domain | On control: `./nuntius dkim show <domain>`. No active key: make one and activate it, steps 1 and 2 [here](#after-the-theft-of-a-key). There is one: the server has not got it yet, as in the next line |
+   | `filter.json was not read yet` | The server has no data from control. Look at `./nuntius server list` and at `docker compose logs agent` on this server. Also look for `filter.json is not used` in the log of `filter-rspamd`: it names the reason |
+   | `no signature could be made for` and a domain | `docker compose restart filter-rspamd`. If the line comes again, make a new key, steps 1 to 3 [here](#after-the-theft-of-a-key) |
+   | `our resolver does not answer` | The server must reach port 53 of other servers, over UDP and TCP. Check its firewall and its provider's |
+
+   With the first three only your users cannot send, and mail from outside still arrives.
+5. After a repair nothing else is needed. The next try of the other servers brings the mail.
 
 Look at `docker compose ps` and not at control for this: **control hears about a broken filter
 only about two minutes later**.
@@ -361,6 +379,11 @@ same is true each time you load the file again.
 The file of 0.2.0 lets nothing out. With it the server goes on receiving mail, but could
 not send any to other servers. With 0.3.0 the filter gets a way out too, and only its own
 file limits it. So put both files in place **before** `docker compose up`:
+
+**A program that writes a foreign address into `From` now gets `554`**, for example a scanner or a
+shop that logs in with one of your mailboxes. That is also so for mail between your own
+users. Before the update, set such programs to an address of the domain that they send as:
+[mail from your own users](#mail-from-your-own-users).
 
 From 0.3.0 on **every mail goes through [the filter](#the-filter), and without one all mail
 waits**. So one server needs the role filter, and control must know it: that is step 9. If you
@@ -813,7 +836,7 @@ edge, usually within seconds:
 ### Known limits
 
 - One user of the installation can write the name of another person of the same domain into the
-  `From` line. Only the domain is checked.
+  `From` line. Only the domain is checked. The lines `Sender` and `Resent-From` are not checked.
 - **Mail from outside is not refused if it names one of your own addresses as its sender.**
   Anybody can write to your users as one of their colleagues. The filter only takes the sender
   address away if [nothing confirms it](#mail-from-outside-whose-sender-is-not-confirmed). Tell your
