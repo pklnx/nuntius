@@ -2444,6 +2444,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Filter: seconds of a question to ClamAV | 60 | `clamd_timeout`, same file | The mail waits at the sender (`451`) |
 | Filter: seconds of a question to olefy | 120 | `olefy_timeout`, same file | As above |
 | Filter: seconds of a mail in rspamd | 240 | `task_timeout`, same file | As above |
+| Filter: seconds of a start or a reload of ClamAV | 600 | `longest`, `deploy/filter/clamav/nuntius-clamd` | A start goes on with the last signatures that loaded, then with those of the image. After a reload there is no copy of the new ones. Both write a `WARN` |
 | Memory / processes of `nuntius` | 256 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. `GOMEMLIMIT` and the CLI share it |
 | Memory / processes of `postgres` | 384 MiB / 256 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. One process per connection, 100 connections by default |
 | Memory / processes of `valkey` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
