@@ -5,8 +5,9 @@
 --   NUNTIUS_LOGIN    first: the login name without the edge's prefix
 --   NUNTIUS_SCAN     asks clamd about the mail and olefy about its Office files
 --   NUNTIUS_SENDER, NUNTIUS_CONFIRMED  in sender.lua: signs, and looks at who sends it
---   NUNTIUS_VERDICT  last: 554 for a virus or a wrong From line, 451 without an answer,
---                    or delivery, with the changes that both files want
+--   NUNTIUS_SPAM     in spam.lua: points for mail without a login, and mail in our name
+--   NUNTIUS_VERDICT  last: 554 for a virus, a wrong From line or spam, 451 without an answer,
+--                    or delivery, with the changes that all three files want
 --
 -- A check that ended without having seen everything (an encrypted file, a limit, a
 -- damaged file) lets the mail pass with the header X-Nuntius-Scan. Its text is one of
@@ -33,6 +34,11 @@ local clamd, olefy = endpoint(cfg.clamd), endpoint(cfg.olefy)
 local function later(task, why)
   log.errx(task, 'nuntius: not checked: %s', why)
   task:set_pre_result('soft reject', 'this mail could not be checked, try again later', 'nuntius', 0, 1000)
+end
+
+local function refuse(task, text)
+  log.infox(task, 'nuntius: refused: %s', text)
+  task:set_pre_result('reject', text, 'nuntius', 0, 1001)
 end
 
 -- Every function that rspamd calls runs in here: an error delays the mail.
@@ -92,8 +98,8 @@ local function ask_clamd(task, s, body, done, first, again)
         s.virus = name
         return done('virus')
       elseif name then
-        -- A guess is never a virus. Its name is in the log; the points for it come
-        -- with pklnx/nuntius#165.
+        -- A guess is never a virus. Its name is in the log. spam.lua has points for
+        -- phishing and for macros that start by themselves; other guesses go into Junk.
         if name:match('^Heuristics%.Encrypted%.') then
           mark(s, 'encrypted file')
         elseif name == 'Heuristics.Limits.Exceeded.MaxScanTime' then
@@ -101,6 +107,10 @@ local function ask_clamd(task, s, body, done, first, again)
           return done('time')
         elseif name:match('^Heuristics%.Limits%.Exceeded%.') then
           mark(s, 'above a limit')
+        elseif name:match('^Heuristics%.Phishing%.') then
+          s.phishing = true
+        elseif not name:match('^Heuristics%.OLE2%.ContainsMacros') then
+          s.possible_virus = true
         end
         return done('more')
       end
@@ -173,16 +183,32 @@ local olefy_errors = {
   ['olevba: time limit'] = 'time limit',
 }
 
+-- Whether olevba names a macro that starts by itself, and something that loads, writes or
+-- runs a file. Each alone is common in ordinary files.
+local function is_active(analysis)
+  local starts, acts
+  for _, found in ipairs(type(analysis) == 'table' and analysis or {}) do
+    local what = tostring(found.description)
+    if found.type == 'AutoExec' then
+      starts = true
+    elseif found.type == 'Suspicious' then
+      acts = acts or what:find('^May run') or what:find('^May write') or what:find('^May download') or what:find('^May create a text file')
+    end
+  end
+  return starts and acts
+end
+
 -- Reads olefy's answer: 'read', or nil and the reason for the mark, or nothing. An error
 -- counts more than a success beside it: olevba writes both for a file with a password
 -- and for macros that it cannot unpack.
-local function read_olefy(text)
+local function read_olefy(s, text)
   local parser = ucl.parser()
   local list = parser:parse_string(text) and parser:get_object()
   if type(list) ~= 'table' or #list == 0 then return end
   local read, reason
   for _, entry in ipairs(list) do
     if type(entry) ~= 'table' then return end
+    if is_active(entry.analysis) then s.macro = true end
     if entry.json_conversion_successful == true then
       read = true
     elseif entry.type == 'error' and tostring(entry.message):find('which cannot contain VBA Macros', 1, true) then
@@ -213,7 +239,7 @@ local function ask_olefy(task, s, body, done, again)
     data = { 'OLEFY/1.0\nMethod: oletools\nRspamd-ID: ' .. task:get_uid() .. '\n\n', body },
     callback = guard(task, 'answer of olefy', function(err, data)
       if err then return failed(tostring(err), tostring(err) == 'IO timeout') end
-      local read, reason = read_olefy(tostring(data))
+      local read, reason = read_olefy(s, tostring(data))
       if read then return done() end
       if not reason then return failed('an answer that is not known') end
       if reason ~= 'time limit' and not again and in_time(s) then return failed(reason) end
@@ -227,13 +253,20 @@ end
 
 local office = {}
 for name in ([[doc dot docx docm dotm dotx xls xlt xla xlsx xlsm xltx xltm xlsb xlam
-  ppt pps pot ppa pptx pptm potx potm ppsx ppsm ppam ole slk mht]]):gmatch('%S+') do
+  ppt pps pot ppa pptx pptm potx potm ppsx ppsm ppam ole slk mht pub]]):gmatch('%S+') do
   office[name] = true
 end
 
+-- Office files as one XML text, by the names of their formats.
+local office_xml = { 'office/word/2003/wordml', 'office/2006/xmlPackage' }
+
 local function is_office(part)
   local name = (part:get_filename() or ''):lower():gsub('[%s%.]+$', '')
-  return office[part:get_detected_ext() or ''] or office[name:match('%.(%w+)$') or '']
+  if office[part:get_detected_ext() or ''] or office[name:match('%.(%w+)$') or ''] then return true end
+  local text = part:get_content()
+  local head = text and #text > 0 and tostring(text:span(1, math.min(#text, 65536))) or ''
+  if not head:sub(1, 1024):find('<%?xml') then return false end
+  return head:find(office_xml[1], 1, true) ~= nil or head:find(office_xml[2], 1, true) ~= nil
 end
 
 -- The Office files, one after another: olefy looks at one file at a time, so other
@@ -281,6 +314,7 @@ local function check_archives(task, s)
 end
 
 local sender = dofile('/etc/nuntius/sender.lua')(guard)
+local spam = dofile('/etc/nuntius/spam.lua')(guard, sender)
 
 -- From the edge the login name comes as <8 hex digits>/<address>.
 rspamd_config:register_symbol({
@@ -323,14 +357,13 @@ rspamd_config:register_symbol({
       -- One from outside goes first.
       local reply = { remove_headers = { [HEADER] = 0 }, add_headers = {} }
       local answer, text = sender.verdict(task, reply)
-      if answer == 'refuse' then
-        log.infox(task, 'nuntius: refused: %s', text)
-        task:set_pre_result('reject', text, 'nuntius', 0, 1001)
-        return
-      end
+      if answer == 'refuse' then return refuse(task, text) end
       if answer then return later(task, text) end
       if not s.clamd then return later(task, s.why or 'no answer of clamd') end
       if not s.olefy then return later(task, s.why or 'no answer of olefy') end
+      answer, text = spam.verdict(task, sender, s, reply)
+      if answer == 'refuse' then return refuse(task, text) end
+      if answer then return later(task, text) end
       if s.mark then reply.add_headers[HEADER] = 'incomplete (' .. s.mark .. ')' end
       task:set_milter_reply(reply)
       log.infox(task, 'nuntius: checked%s', s.mark and ', incomplete: ' .. s.mark or '')
