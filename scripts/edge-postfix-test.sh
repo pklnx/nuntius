@@ -35,23 +35,22 @@ case $id_hex in
 esac
 export NUNTIUS_EDGE_TEST_IMAGE NUNTIUS_POSTFIX_TEST_IMAGE NUNTIUS_DOVECOT_TEST_IMAGE
 docker image inspect "$NUNTIUS_EDGE_TEST_IMAGE" "$NUNTIUS_POSTFIX_TEST_IMAGE" "$NUNTIUS_DOVECOT_TEST_IMAGE" --format '{{.Architecture}} {{.Id}}'
-out=$(mktemp)
-trap 'rm -f "$out"' EXIT
-GOMAXPROCS=2 go test -count=1 -v -timeout=10m -run '^(TestPostfixIntegration|TestReceiving|TestSubmission|TestSessions|TestSending|TestBans|TestMark|TestFilter|TestOldQueue|TestWaitingMail|TestEnds|TestNoOpenRelay|TestWayOut|TestOtherServers|TestOutage|TestNotices)$' ./tools/edge-postfix-probe | tee "$out"
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+# Two parts side by side, each about half of the time. Every test must be in one of them.
+one='TestPostfixIntegration TestSubmission TestBans TestSending TestOldQueue TestMark'
+two='TestReceiving TestFilter TestSessions TestEnds TestWaitingMail TestNoOpenRelay TestWayOut TestOtherServers TestOutage TestNotices'
+part() { # <name> <tests>
+  GOMAXPROCS=2 go test -count=1 -v -timeout=10m -run "^($(echo "$2" | tr ' ' '|'))\$" ./tools/edge-postfix-probe >"$out/$1" 2>&1
+}
+part one "$one" &
+first=$!
+failed=0
+part two "$two" || failed=1
+wait "$first" || failed=1
+cat "$out/one" "$out/two"
+[ "$failed" = 0 ]
 # The tests ran (no skip for a missing image).
-grep -q '^--- PASS: TestPostfixIntegration ' "$out"
-grep -q '^--- PASS: TestReceiving ' "$out"
-grep -q '^--- PASS: TestSubmission ' "$out"
-grep -q '^--- PASS: TestSessions ' "$out"
-grep -q '^--- PASS: TestSending ' "$out"
-grep -q '^--- PASS: TestBans ' "$out"
-grep -q '^--- PASS: TestMark ' "$out"
-grep -q '^--- PASS: TestFilter ' "$out"
-grep -q '^--- PASS: TestOldQueue ' "$out"
-grep -q '^--- PASS: TestWaitingMail ' "$out"
-grep -q '^--- PASS: TestEnds ' "$out"
-grep -q '^--- PASS: TestNoOpenRelay ' "$out"
-grep -q '^--- PASS: TestWayOut ' "$out"
-grep -q '^--- PASS: TestOtherServers ' "$out"
-grep -q '^--- PASS: TestOutage ' "$out"
-grep -q '^--- PASS: TestNotices ' "$out"
+for test in $one $two; do
+  grep -q "^--- PASS: $test " "$out/one" "$out/two"
+done
