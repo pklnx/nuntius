@@ -244,7 +244,7 @@ func newQuarantineShowCmd(o options) *cobra.Command {
 				if errors.Is(headerErr, quarantine.ErrNoCopy) {
 					headerErr = nil
 				}
-				if err := r.Store.LogRefusedMails(ctx, "quarantine.show", args[0], nil); err != nil {
+				if err := r.Store.LogRefusedMails(ctx, "quarantine.show", strconv.FormatInt(id, 10), nil); err != nil {
 					return err
 				}
 				if _, err := io.WriteString(cmd.OutOrStdout(), showText(m, d, header, more)); err != nil {
@@ -336,7 +336,7 @@ func newQuarantineExportCmd(o options) *cobra.Command {
 				if err != nil {
 					return fmt.Errorf("the refused mail %d cannot be exported: %w", id, err)
 				}
-				if err := r.Store.LogRefusedMails(ctx, "quarantine.export", args[0], nil); err != nil {
+				if err := r.Store.LogRefusedMails(ctx, "quarantine.export", strconv.FormatInt(id, 10), nil); err != nil {
 					return err
 				}
 				return r.Write(ctx, m, out)

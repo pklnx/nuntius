@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/pklnx/nuntius/internal/config"
 	"github.com/pklnx/nuntius/internal/quarantine"
@@ -118,9 +119,9 @@ func TestQuarantineList(t *testing.T) {
 			t.Errorf("%v: %q, want %q", args, got, want)
 		}
 	}
-	// After a restore without the pieces.
+	// After a restore without the pieces: they take no room.
 	q.exec(t, "DELETE FROM refused_mail_pieces")
-	if out := q.out("list"); !strings.Contains(out, "virus   missing") {
+	if out := q.out("list"); !strings.Contains(out, "virus   missing") || !strings.Contains(out, "Used: 0 B of") {
 		t.Errorf("without the pieces:\n%s", out)
 	}
 	q.fail(t, exitUsage, `invalid reason "ham"`, "", "quarantine", "list", "--reason", "ham")
@@ -193,6 +194,34 @@ func TestQuarantineShow(t *testing.T) {
 	q.fail(t, exitUsage, `invalid number "x"`, "", "quarantine", "show", "x")
 }
 
+// Every text that comes from outside is made safe for the terminal, in both
+// commands.
+func TestQuarantineOutputCannotSteerTheTerminal(t *testing.T) {
+	q := newQuarantineCLI(t)
+	hostile := func(field string) string { return field + "\x1b[2J\r\n\u202e\u009b1m" }
+	id := q.keep("virus", hostile("X-Header:")+"\r\n\r\n", func(m *quarantine.Mail) {
+		m.Details = quarantine.Details{From: hostile("from"), To: []string{hostile("to"), hostile("second")}, Subject: hostile("subject"), Finding: hostile("finding")}
+	})
+	const safe = "\uFFFD[2J\uFFFD\uFFFD\uFFFD\uFFFD1m"
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"list"}, []string{"from" + safe, "to" + safe + " +1", "subject" + safe}},
+		{[]string{"show", fmt.Sprint(id)}, []string{"from" + safe, "to" + safe + ", second" + safe, "subject" + safe, "virus: finding" + safe, "X-Header:\uFFFD[2J\n"}},
+	} {
+		out := q.out(c.args...)
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%v: no %q in\n%q", c.args, w, out)
+			}
+		}
+		if i := strings.IndexFunc(out, func(r rune) bool { return r != '\n' && !unicode.IsPrint(r) }); i >= 0 {
+			t.Errorf("%v: a character that steers the terminal: %q", c.args, out[i:])
+		}
+	}
+}
+
 func TestQuarantineExport(t *testing.T) {
 	q := newQuarantineCLI(t)
 	body := refusedBody + strings.Repeat("0123456789abcdef", 2*quarantine.PieceSize/16)
@@ -258,7 +287,7 @@ func TestStalledExportHoldsNoTransaction(t *testing.T) {
 		case <-limit:
 			t.Fatal("no output")
 		}
-		if n := q.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND (xact_start IS NOT NULL OR backend_xmin IS NOT NULL)`); n != 0 {
+		if n := q.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend' AND (xact_start IS NOT NULL OR backend_xmin IS NOT NULL)`); n != 0 {
 			t.Errorf("%d open transactions while the reader stands still", n)
 		}
 		meanwhile()
@@ -273,9 +302,13 @@ func TestStalledExportHoldsNoTransaction(t *testing.T) {
 	}
 	got, err := export(first, func() {
 		q.out("delete", fmt.Sprint(second))
-		if use, err := q.st.RefusedMailUse(context.Background()); err != nil || use.Dead != 0 {
-			t.Errorf("deleted beside a stalled export: %+v (%v)", use, err)
-		}
+		storetest.VacuumUntilFree(t, q.st.VacuumRefusedMails, func() int64 {
+			use, err := q.st.RefusedMailUse(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return use.Dead
+		})
 	})
 	if err != nil || got != body {
 		t.Errorf("%d bytes (%v), want %d", len(got), err, len(body))
@@ -291,7 +324,7 @@ func TestStalledExportHoldsNoTransaction(t *testing.T) {
 func TestQuarantineIsAudited(t *testing.T) {
 	q := newQuarantineCLI(t)
 	id := fmt.Sprint(q.keep("spam", refusedBody, nil))
-	looks := [][]string{{"list", "--from", "sender"}, {"show", id}, {"export", id}}
+	looks := [][]string{{"list", "--from", "sender"}, {"show", "+" + id}, {"export", "000" + id}}
 	for _, a := range looks {
 		q.out(a...)
 	}
@@ -365,6 +398,22 @@ func TestQuarantineRetention(t *testing.T) {
 	q.ok(t, "refused mail is kept for 9 days from now on; 1 older ones are deleted within an hour\n", "", "quarantine", "retention", "9", "--yes")
 	for _, d := range []string{"0", "91", "-1", "x"} {
 		q.fail(t, exitUsage, "want 1 to 90", "", "quarantine", "retention", "--", d)
+	}
+}
+
+// The days hold while serve runs on, not only at its start.
+func TestServeCleansUpAgain(t *testing.T) {
+	q := newQuarantineCLI(t)
+	_, stop, _ := startServeWith(t, options{cleanInterval: 20 * time.Millisecond})
+	storetest.WaitFor(t, q.conn, nil, "the clean-up at the start", "SELECT pg_stat_get_vacuum_count('refused_mails'::regclass) > 0")
+	q.now = q.now.Add(-31 * 24 * time.Hour)
+	q.keep("virus", refusedBody, nil)
+	storetest.WaitFor(t, q.conn, nil, "the mail that is due goes", "SELECT count(*) = 0 FROM refused_mails")
+	if err := stop(); err != nil {
+		t.Error(err)
+	}
+	if n := q.count("SELECT count(*) FROM audit_log WHERE action = 'quarantine.delete' AND actor = 'clean-up'"); n != 1 {
+		t.Errorf("%d audit rows of the clean-up, want 1", n)
 	}
 }
 

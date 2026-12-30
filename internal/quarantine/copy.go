@@ -130,6 +130,9 @@ func (k *Keeper) Keep(ctx context.Context, m Mail, body io.Reader) (string, erro
 		return state, err
 	}
 	if err := k.Store.WriteRefusedMail(ctx, id, k.pieces(bound, body)); err != nil {
+		// Also when the sender went away, which ends ctx.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
 		if use, useErr := k.Store.RefusedMailUse(ctx); useErr == nil {
 			k.Cleaner.wakeFor(use)
 		}

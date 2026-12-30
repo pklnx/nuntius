@@ -756,7 +756,8 @@ into it when somebody misses a mail. **Nothing is kept yet**: the filter is not 
 **How long.** A refused mail is deleted after 30 days, within an hour after that.
 `./nuntius quarantine retention 14` changes the days, for the mails that are there as well. If some
 of them have to go then, it says how many and needs `--yes`. Set the clock of the server
-right: if it is far ahead when Nuntius starts, all copies are deleted.
+right: if it is far ahead, all copies are deleted within an hour. A mail that arrives
+while it is ahead is kept longer, by as much as the clock was ahead.
 
 **How much.** A copy can have 25 MiB and all together 2 GiB. The data about a mail are kept for up
 to 50,000 mails. Above that:

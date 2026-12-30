@@ -58,6 +58,9 @@ type options struct {
 	// gateTicks, when set, replaces serve's hourly ticker of the gate
 	// writer.
 	gateTicks <-chan time.Time
+	// cleanInterval, when set, replaces the hour between two clean-ups of
+	// refused mails.
+	cleanInterval time.Duration
 	// tlsIssuer, when set, replaces the client of the ACME issuer.
 	tlsIssuer secrets.TLSIssuer
 }

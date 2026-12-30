@@ -53,7 +53,7 @@ token`, `server remove`, `server list`](#servers-and-join-tokens), [`secrets exp
 `secrets restore`, `secrets status`](#export-restore-and-status),
 `healthcheck`, `--version`, and the [operator CLI](#operator-cli)
 (`group`, `domain`, `alias-domain`, `mailbox`, `alias`, `send-as`, `dkim`,
-`sending-limit`, `trusted-sender`, `srs`, `ban`).
+`sending-limit`, `trusted-sender`, `srs`, `ban`, `quarantine`).
 
 ## Tests
 

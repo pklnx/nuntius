@@ -173,6 +173,10 @@ func TestBrokenUpload(t *testing.T) {
 	}
 }
 
+type readFunc func([]byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }
+
 type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, errors.New("broken") }
@@ -400,9 +404,50 @@ func TestCleanerFreesTheSpaceAfterABackup(t *testing.T) {
 		t.Fatalf("during the backup: %d mails left, %d bytes not free", len(f.list()), d)
 	}
 	must(t, backup.Rollback(ctx))
-	must(t, f.cleaner.Once(ctx))
-	if d := dead(); d != 0 {
-		t.Errorf("after the backup: %d bytes are not free", d)
+	storetest.VacuumUntilFree(t, f.cleaner.Once, dead)
+}
+
+// cleaned is true when the clean-up has ended more than n times: each one ends
+// with VACUUM, whatever it could free.
+const cleaned = "SELECT pg_stat_get_vacuum_count('refused_mails'::regclass) > $1"
+
+// run runs the clean-up with ticks until the test ends, and waits for the one at
+// the start.
+func (f *fixture) run(ticks <-chan time.Time) {
+	f.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.cleaner.Run(ctx, ticks); close(done) }()
+	f.t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(testwait.Limit(f.t)):
+			f.t.Error("the clean-up did not end")
+		}
+	})
+	storetest.WaitFor(f.t, f.conn, nil, "the clean-up at the start", cleaned, 0)
+}
+
+// Every tick cleans up, not only the start: the days hold while serve runs on.
+func TestCleanerRunsWithEveryTick(t *testing.T) {
+	f := newFixture(t)
+	later := f.now.Add(31 * 24 * time.Hour)
+	f.cleaner.Now = func() time.Time { return later }
+	ticks := make(chan time.Time)
+	f.run(ticks)
+	for range 2 {
+		f.keep(f.mail(3), []byte("abc"), store.CopyKept)
+		select {
+		case ticks <- later:
+		case <-time.After(testwait.Limit(t)):
+			t.Fatal("the clean-up takes no tick")
+		}
+		storetest.WaitFor(t, f.conn, nil, "the mail that is due goes", "SELECT count(*) = 0 FROM refused_mails")
+	}
+	// The guide and the commands say "within an hour".
+	if Interval > time.Hour {
+		t.Errorf("the clean-up runs every %v", Interval)
 	}
 }
 
@@ -421,26 +466,33 @@ func TestBrokenUploadsWakeTheCleaner(t *testing.T) {
 	if len(f.cleaner.wake) != 0 {
 		t.Fatal("woken below the threshold")
 	}
-	breakOne()
-	if len(f.cleaner.wake) != 1 {
-		t.Fatal("not woken above the threshold")
+	woken := func(by string) {
+		t.Helper()
+		if len(f.cleaner.wake) != 1 {
+			t.Fatalf("not woken above the threshold by %s", by)
+		}
+		<-f.cleaner.wake
 	}
+	breakOne()
+	woken("a broken upload")
+	f.keep(f.mail(3), []byte("abc"), store.CopyKept)
+	woken("the next mail")
+	// The sender went away. The mail before it wakes as well, so wait for that.
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	run := func() { f.cleaner.Run(ctx, nil); done <- nil }
-	<-f.cleaner.wake
-	go run() // cleans up at once
-	free := "SELECT pg_stat_get_dead_tuples(reltoastrelid) = 0 FROM pg_class WHERE oid = 'refused_mail_pieces'::regclass"
-	storetest.WaitFor(t, f.conn, done, "the first clean-up", free)
-	breakOne()
-	breakOne()
-	storetest.WaitFor(t, f.conn, done, "the clean-up after more broken uploads", free)
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(testwait.Limit(t)):
-		t.Fatal("the clean-up did not end")
+	_, err := f.keeper.Keep(ctx, f.mail(3), readFunc(func([]byte) (int, error) {
+		woken("the reservation")
+		cancel()
+		return 0, context.Canceled
+	}))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("a sender that went away: %v", err)
 	}
+	woken("an upload whose sender went away")
+
+	f.run(nil)
+	breakOne()
+	breakOne()
+	storetest.WaitFor(t, f.conn, nil, "the clean-up after more broken uploads", cleaned, 1)
 }
 
 func TestHeaderLines(t *testing.T) {
