@@ -242,6 +242,18 @@ func (i *identity) trust(name string) (heldTrust, bool) {
 	}
 	return heldTrust{}, false
 }
+
+// revoked tells whether a certificate of a gate is on the service list that this
+// agent has accepted.
+func (i *identity) revoked(leaf *x509.Certificate) bool {
+	held, ok := i.trust("service")
+	if !ok {
+		return false
+	}
+	_, list, e := parseTrust(held, time.Time{})
+	return e == nil && list.IsRevoked(leaf.SerialNumber)
+}
+
 func trustReceipts(trust []heldTrust) ([]TrustReceipt, error) {
 	rs := make([]TrustReceipt, 0, len(trust))
 	for _, tr := range trust {

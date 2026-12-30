@@ -515,7 +515,9 @@ func (a *Agent) ensureCertificates(ctx context.Context) error {
 			if e != nil {
 				return ErrRecovery
 			}
-			if !pki.NeedsRenewal(leaf, a.now()) {
+			// "server roles --remove filter" revokes the filter gate's certificate
+			// alone. When the role is back, the old one is of no use to any edge.
+			if !pki.NeedsRenewal(leaf, a.now()) && (kind != string(FilterGate) || !a.id.revoked(leaf)) {
 				continue
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/netip"
@@ -113,8 +114,11 @@ func (a *Agent) laterCertificate(kind string, e error) {
 	}
 	a.askAgain[kind] = a.now().Add(certificateWait)
 	cause := "control did not answer the request for the certificate of " + kind
-	if errors.Is(e, errForbidden) {
+	switch {
+	case errors.Is(e, errForbidden):
 		cause = "control refuses the certificate of " + kind
+	case errors.Is(e, errCertificateLimit):
+		cause = fmt.Sprintf("control issues no certificate of %s now: this server has got %d within ten days, see \"Too many certificates\" in docs/operations/agent.md", kind, pki.MaxNewCertificates)
 	}
 	a.warnFilter(slog.LevelWarn, "certificate "+kind, cause+"; mail waits until there is one, and the agent asks again")
 }
@@ -233,12 +237,12 @@ func (a *Agent) applyFilter(ctx context.Context, c *candidate, b agentprotocol.B
 	if name, _ := stageName(b.Kind); a.retireStage(name) != nil {
 		return ErrRecovery
 	}
-	if e != nil || len(raw) != b.Bytes || sum(raw) != b.SHA256 {
+	if e != nil {
 		return filterWaits("its bundle is refused")
 	}
-	p, e := desiredstate.DecodeFilter(raw, a.id.state.DeploymentID, a.id.state.ServerID, c.manifest.Generation, a.now())
-	if name, nameErr := pki.GateName(a.cfg.Name, roleFilter); e != nil || nameErr != nil || p.GateName != name || !c.trusts(p.Trust) {
-		return filterWaits("its bundle is refused")
+	p, e := a.acceptFilter(c, b, raw)
+	if e != nil {
+		return e
 	}
 	if a.writeFilterData(p) != nil {
 		return filterWaits("the volume filter-data cannot be written")
@@ -247,12 +251,31 @@ func (a *Agent) applyFilter(ctx context.Context, c *candidate, b agentprotocol.B
 	certs := slices.DeleteFunc(slices.Clone(p.Certificates), func(c desiredstate.Certificate) bool { return c.Purpose != string(pki.PurposeGate) })
 	leaf, key, e := a.matchCertificate(string(FilterGate), certs)
 	if e != nil {
+		// Control has none for a key that it certified before: that one was revoked
+		// since, or never stored. Without this the agent would not ask again.
+		delete(a.pendingSeen, string(FilterGate))
+		if refused := a.filterWarned["certificate "+string(FilterGate)]; refused != "" {
+			return filterWaits(refused)
+		}
 		return filterWaits("there is no certificate for its gate yet")
 	}
 	if c.filter, e = makeBundle(leaf, key, p.Trust); e != nil {
 		return filterWaits("the certificate for its gate is refused")
 	}
 	return a.publishFilterGate(ctx, c)
+}
+
+// acceptFilter checks the filter's bundle: the bytes that the manifest names, for
+// this server's gate, with the lists that the agent accepted.
+func (a *Agent) acceptFilter(c *candidate, b agentprotocol.Bundle, raw []byte) (desiredstate.FilterPayload, error) {
+	if len(raw) != b.Bytes || sum(raw) != b.SHA256 {
+		return desiredstate.FilterPayload{}, filterWaits("its bundle is refused")
+	}
+	p, e := desiredstate.DecodeFilter(raw, a.id.state.DeploymentID, a.id.state.ServerID, c.manifest.Generation, a.now())
+	if name, nameErr := pki.GateName(a.cfg.Name, roleFilter); e != nil || nameErr != nil || p.GateName != name || !c.trusts(p.Trust) {
+		return desiredstate.FilterPayload{}, filterWaits("its bundle is refused")
+	}
+	return p, nil
 }
 
 // trusts tells whether the candidate has exactly these anchors and lists: the

@@ -288,7 +288,15 @@ func TestAgentFilterComesAndGoes(t *testing.T) {
 		}))
 		return healthy, code
 	}
-	if healthy, code := reported(); !healthy || code != "" {
+	// applied is what control knows of the gate: the generation, 0 for none.
+	applied := func() (g int64) {
+		t.Helper()
+		must(t, w.st.PublicationTransaction(w.ctx, func(ctx context.Context, tx *store.PublicationTx) error {
+			return tx.Tx.QueryRow(ctx, "SELECT coalesce(applied_generation, 0) FROM agent_component_status WHERE component = 'filter-gate'").Scan(&g)
+		}))
+		return g
+	}
+	if healthy, code := reported(); !healthy || code != "" || applied() != s.HighestGeneration {
 		t.Fatalf("control knows the filter as healthy=%v %q", healthy, code)
 	}
 
@@ -342,13 +350,36 @@ func TestAgentFilterComesAndGoes(t *testing.T) {
 	if s = w.pass("the filter gate is down"); s.Volumes[FilterGate].Applied || s.Volumes[FilterGate].Reserved <= p.Reserved {
 		t.Errorf("a gate without an answer: %+v", s.Volumes[FilterGate])
 	}
+	if g := applied(); g >= s.HighestGeneration {
+		t.Errorf("the gate shows nothing, but control knows generation %d of %d as applied", g, s.HighestGeneration)
+	}
 	w.down = false
 	if s = w.pass("it is back"); !s.Volumes[FilterGate].Applied {
 		t.Error("the gate is not applied again")
 	}
 
+	// A copy of an older state on the volume is written again, above both counters.
+	older := map[string][]byte{}
+	for _, name := range []string{"bundle.pem", "generation"} {
+		raw, e := os.ReadFile(filepath.Join(w.cfg.Volumes[FilterGate], name))
+		must(t, e)
+		older[name] = raw
+	}
+	w.change("older")
+	before := w.pass("before the older copy").Volumes[FilterGate].Reserved
+	for name, raw := range older {
+		path := filepath.Join(w.cfg.Volumes[FilterGate], name)
+		info, e := os.Stat(path)
+		must(t, e)
+		must(t, os.Remove(path))
+		must(t, os.WriteFile(path, raw, info.Mode().Perm()))
+	}
+	if s = w.pass("an older copy"); !s.Volumes[FilterGate].Applied || s.Volumes[FilterGate].Reserved <= before {
+		t.Errorf("after an older copy: %+v, before %d", s.Volumes[FilterGate], before)
+	}
+
 	// It goes: nothing is written there any more, and the rest goes on.
-	before := s.Volumes[FilterGate].Reserved
+	before = s.Volumes[FilterGate].Reserved
 	logs = w.roles("control,edge,store")
 	w.change("three")
 	if s = w.pass("the role went"); s.Volumes[FilterGate].Reserved != before || digestOf(s, "filter") == "" || logs.count("COMPOSE_PROFILES has not") != 1 {
@@ -374,6 +405,172 @@ func TestAgentFilterComesAndGoes(t *testing.T) {
 	w.pass("control took the role")
 	if version, gates, _ := w.egress(); version != 1 || gates != nil || logs.count("control sends no bundle for it") != 1 {
 		t.Errorf("egress.json: version %d, %v\n%s", version, gates, logs.text())
+	}
+	must(t, w.st.PublicationTransaction(w.ctx, func(ctx context.Context, tx *store.PublicationTx) error {
+		var n int
+		if e := tx.Tx.QueryRow(ctx, "SELECT count(*) FROM agent_status WHERE role = 'filter'").Scan(&n); e != nil || n != 0 {
+			t.Errorf("control keeps %d reports of the role that went, %v", n, e)
+		}
+		return nil
+	}))
+}
+
+// Control takes the role and gives it back: the old certificate is revoked, so the
+// agent asks for one with a new key at once, also when it was off meanwhile.
+func TestAgentFilterAgainOnControl(t *testing.T) {
+	const all = "control,edge,store,filter"
+	for _, off := range []bool{false, true} {
+		w := newFilterWorld(t)
+		w.provision()
+		logs := w.roles(all)
+		w.pass("the role came")
+		must(t, w.a.ensureCertificates(w.ctx))
+		w.publish()
+		w.pass("certificates published")
+		held := map[string][]byte{}
+		for _, k := range w.a.id.state.Keys {
+			held[k.Kind] = k.Certificate
+		}
+		// More often than the limit of new certificates allows without a revocation.
+		for round := range pki.MaxNewCertificates + 1 {
+			first, e := gatebundle.Read(w.cfg.Volumes[FilterGate])
+			must(t, e)
+			_, revoked, e := pki.RemoveFilterRole(w.ctx, w.st, w.kr, w.cfg.Name, w.clock.Now())
+			must(t, e)
+			if revoked != 1 {
+				t.Fatalf("round %d: %d certificates revoked", round, revoked)
+			}
+			w.publish()
+			if !off {
+				w.pass("control took the role")
+			}
+			_, _, e = w.st.AddFilterRole(w.ctx, w.cfg.Name)
+			must(t, e)
+			must(t, w.st.ConfigureServer(w.ctx, w.cfg.Name, store.DesiredConfig{Mesh: w.cfg.Mesh, FilterIPv4: netip.MustParseAddr("10.8.0.50")}))
+			w.publish()
+			if off {
+				logs = w.roles(all) // the agent starts and finds the role as before
+			}
+			w.pass("the role is back")
+			must(t, w.a.ensureCertificates(w.ctx))
+			calls := w.calls.Load()
+			must(t, w.a.ensureCertificates(w.ctx))
+			if n := w.calls.Load() - calls; n > 1 {
+				t.Errorf("round %d: %d requests in one pass", round, n)
+			}
+			w.publish()
+			if s := w.pass("the new certificate"); !s.Volumes[FilterGate].Applied || s.Floors[filterFloor].Applied != s.HighestGeneration {
+				t.Fatalf("off %v, round %d: the filter gate has %+v\n%s", off, round, s.Volumes[FilterGate], logs.text())
+			}
+			b, e := gatebundle.Read(w.cfg.Volumes[FilterGate])
+			must(t, e)
+			if b.Leaf().SerialNumber.Cmp(first.Leaf().SerialNumber) == 0 || bytes.Equal(b.Leaf().RawSubjectPublicKeyInfo, first.Leaf().RawSubjectPublicKeyInfo) {
+				t.Fatalf("round %d: the old certificate or key", round)
+			}
+			calls = w.calls.Load()
+			must(t, w.a.ensureCertificates(w.ctx))
+			if n := w.calls.Load() - calls; n != 0 {
+				t.Errorf("round %d: %d requests with a good certificate", round, n)
+			}
+		}
+		for _, k := range w.a.id.state.Keys {
+			if same := bytes.Equal(held[k.Kind], k.Certificate); same != (k.Kind != string(FilterGate)) {
+				t.Errorf("certificate %s: still the first one: %v", k.Kind, same)
+			}
+		}
+	}
+}
+
+// A certificate that was published but never written is revoked with the role: the
+// agent does not wait for it.
+func TestAgentFilterAgainBeforeTheFirstWrite(t *testing.T) {
+	w := newFilterWorld(t)
+	w.provision()
+	logs := w.roles("control,edge,store,filter")
+	w.pass("the role came")
+	must(t, w.a.ensureCertificates(w.ctx))
+	w.publish()
+	good := w.a.cfg.Volumes[FilterGate]
+	w.a.cfg.Volumes[FilterGate] = ownDir(t)
+	must(t, os.Chmod(w.a.cfg.Volumes[FilterGate], 0o755)) // #nosec G302 -- the refused mode.
+	w.pass("the volume cannot be written")
+	w.a.cfg.Volumes[FilterGate] = good
+	_, _, e := pki.RemoveFilterRole(w.ctx, w.st, w.kr, w.cfg.Name, w.clock.Now())
+	must(t, e)
+	_, _, e = w.st.AddFilterRole(w.ctx, w.cfg.Name)
+	must(t, e)
+	w.publish()
+	w.pass("the role is back")
+	must(t, w.a.ensureCertificates(w.ctx))
+	w.publish()
+	if s := w.pass("the new certificate"); !s.Volumes[FilterGate].Applied {
+		t.Errorf("the filter gate has %+v\n%s", s.Volumes[FilterGate], logs.text())
+	}
+}
+
+// The limit of new certificates is reached: the log and the report's line name it.
+func TestAgentFilterAtTheCertificateLimit(t *testing.T) {
+	w := newFilterWorld(t)
+	w.provision()
+	for range pki.MaxNewCertificates {
+		key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		must(t, e)
+		_, e = pki.IssueForServer(w.ctx, w.st, w.kr, w.cfg.Name, pki.PurposeGate, roleFilter, key.Public(), w.clock.Now())
+		must(t, e)
+	}
+	w.publish()
+	logs := w.roles("control,edge,store,filter")
+	w.pass("the role came")
+	must(t, w.a.ensureCertificates(w.ctx))
+	w.clock.seconds.Add(31) // the next report is due
+	w.pass("no certificate")
+	const cause = "control issues no certificate of filter-gate now: this server has got 4 within ten days"
+	if logs.count(cause) != 2 || logs.count("component=filter-gate") == 0 {
+		t.Errorf("the cause is not in the log and the report:\n%s", logs.text())
+	}
+}
+
+// What the agent refuses in the filter's bundle, although control's form is right.
+func TestAgentRefusesTheFiltersBundle(t *testing.T) {
+	w := newFilterWorld(t)
+	w.provision()
+	w.roles("control,edge,store,filter")
+	w.pass("the role came")
+	pub, e := w.p.Current(w.ctx)
+	must(t, e)
+	raw, e := pub.Bundle("filter", w.a.id.state.ServerID, w.kr, w.clock.Now())
+	must(t, e)
+	good := agentprotocol.Bundle{Kind: "filter", Bytes: len(raw), SHA256: sum(raw)}
+	for _, tc := range []struct {
+		what   string
+		change func(*candidate, *agentprotocol.Bundle)
+		ok     bool
+	}{
+		{"as published", func(*candidate, *agentprotocol.Bundle) {}, true},
+		{"another digest", func(_ *candidate, b *agentprotocol.Bundle) { b.SHA256 = sum([]byte("x")) }, false},
+		{"another size", func(_ *candidate, b *agentprotocol.Bundle) { b.Bytes++ }, false},
+		{"another list", func(c *candidate, _ *agentprotocol.Bundle) {
+			for i := range c.trust {
+				c.trust[i].List = slices.Concat(c.trust[i].List, []byte{0})
+			}
+		}, false},
+		{"another anchor", func(c *candidate, _ *agentprotocol.Bundle) {
+			for i := range c.trust {
+				c.trust[i].Anchor = slices.Concat(c.trust[i].Anchor, []byte{0})
+			}
+		}, false},
+	} {
+		c, b := &candidate{manifest: w.manifest(), trust: slices.Clone(w.a.id.state.Trust)}, good
+		tc.change(c, &b)
+		var waits filterWaits
+		if _, e := w.a.acceptFilter(c, b, raw); (e == nil) != tc.ok || e != nil && !errors.As(e, &waits) {
+			t.Errorf("%s: %v", tc.what, e)
+		}
+	}
+	c := &candidate{manifest: w.manifest(), trust: w.a.id.state.Trust}
+	w.a.cfg.Name = "server-two"
+	if _, e := w.a.acceptFilter(c, good, raw); e == nil {
+		t.Error("the bundle for the gate of another server is accepted")
 	}
 }
 
