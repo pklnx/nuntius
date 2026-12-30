@@ -22,6 +22,8 @@ import threading
 import time
 
 MIRROR = pathlib.Path("/mirror")
+# All that it serves: a path that is not here gets 404.
+FILES = {f"/{name}.cvd": MIRROR / f"{name}.cvd" for name in ("main", "daily", "bytecode")}
 ADDRESS = sys.argv[1]
 
 
@@ -55,7 +57,7 @@ def answer(question):
 
 def names():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-        udp.bind(("0.0.0.0", 53))
+        udp.bind((ADDRESS, 53))
         while True:
             packet, peer = udp.recvfrom(4096)
             udp.sendto(answer(packet), peer)
@@ -66,8 +68,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path, now = self.path.partition("?")[0], mode()
         print("asked", self.command, path, flush=True)
         print("from", self.headers.get("User-Agent"), flush=True)
-        file = MIRROR / path.strip("/")
-        code = {"error": 500, "refused": 403}.get(now) or (200 if file.is_file() else 404)
+        file = FILES.get(path)
+        code = {"error": 500, "refused": 403}.get(now) or (200 if file else 404)
         if code != 200:
             self.send_response(code)
             self.send_header("Content-Length", "0")
@@ -89,8 +91,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 threading.Thread(target=names, daemon=True).start()
-server = http.server.ThreadingHTTPServer(("0.0.0.0", 443), Handler)
+server = http.server.ThreadingHTTPServer((ADDRESS, 443), Handler)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.minimum_version = ssl.TLSVersion.TLSv1_2
 context.load_cert_chain("/state/tls.pem")
 server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
 print("ready", flush=True)
