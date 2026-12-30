@@ -8,7 +8,9 @@
 #  1. After `./nuntius migrate` control runs the new release, and the edge of 0.2.0 still
 #     takes mail.
 #  2. After the update every mail has arrived, none twice, none was refused for good, the
-#     mail from before is there, and the test virus is refused.
+#     mail from before is there, and the test virus is refused. One exception: if Postfix
+#     is stopped after it took a mail and before it answered, the sender has to send it
+#     again. Then the sender's log names this mail, and it may be there once more.
 #  3. The same after the way back, and again the virus arrives, which shows that 0.2.0
 #     runs. A mailbox from after the backup is unknown then; made again, it has its mail.
 #
@@ -106,7 +108,7 @@ healthy_roles() { [ "$(sql "SELECT count(*) FROM agent_status a, desired_state_h
 again() { docker compose exec -T edge-postfix postqueue -f && false; }
 arrived() { has "$1" || again; }
 # stream <name>: the other server starts. settled <name>: it stops when all of its mail is
-# taken; then each has arrived once.
+# taken; then each has arrived once, or once more for each time that only the answer was lost.
 stream() {
 	mkfifo "$tmp/end"
 	client --name nuntius-update-sender -- stream "$EDGE_IPV4" "$to" "$1" <"$tmp/end" >"$tmp/stream.$1" 2>"$tmp/stream.$1.log" &
@@ -120,11 +122,21 @@ settled() {
 	wait "$sender" || die "the other server: $(tail -n 3 "$tmp/stream.$1.log")"
 	made=$(sed -n 's/^sent \([0-9]*\) .*/\1/p' "$tmp/stream.$1")
 	[ "${made:-0}" -gt 5 ] || die "the other server says [$(<"$tmp/stream.$1")]"
-	all_there() { [ "$(ids | grep -c "^$1-")" -ge "$2" ] || again; }
+	all_there() { [ "$(ids | uniq | grep -c "^$1-")" -ge "$2" ] || again; }
 	until_ok 300 "all $made mails have arrived ($(<"$tmp/stream.$1") s)" all_there "$1" "$made"
-	[ -z "$(ids | uniq -d)" ] || die "these are there twice: $(ids | uniq -d | xargs)"
-	pass "none is there twice"
+	doubles "$1"
 	echo "refusals: $(sed 's/^[^:]*:[^:]*:[^:]*: //' "$tmp/stream.$1.log" | cut -c1-60 | sort | uniq -c | xargs -d '\n')"
+}
+doubles() { # <name of the stream>
+	local n id lost
+	ids >"$tmp/ids"
+	while read -r n id; do
+		[ "$n" -gt 1 ] || continue
+		lost=$(grep -c " $id: down after the whole mail: " "$tmp/stream.$1.log" || true)
+		[ "$n" -le $((1 + lost)) ] || die "$id is there $n times, and the other server missed $lost answers for it"
+		echo "$id is there $n times: the other server missed $lost answers for it"
+	done < <(uniq -c "$tmp/ids")
+	pass "none is there twice without a reason"
 }
 running() { docker compose exec -T "$1" nuntius --version 2>/dev/null; }
 
@@ -160,6 +172,7 @@ head -c $(($(stat -c %s nuntius-0.2.0.dump) * 98 / 100)) nuntius-0.2.0.dump >"$t
 ! docker compose exec -T postgres pg_restore -f /dev/null <"$tmp/cut" || die "a cut backup passes the check"
 pass "the backup is whole, and a cut one is found"
 release NEW
+documented mail.md 'docker compose exec edge-postfix postqueue -p'
 documented mail.md './nuntius migrate' 2>&1 | tee "$tmp/migrate"
 grep -q 'so mail waits' "$tmp/migrate" || die "migrate does not warn"
 [ "$(running nuntius)" != "$old_version" ] && [ "$(running agent)" = "$old_version" ] || die "control runs $(running nuntius), the agent $(running agent)"
@@ -177,6 +190,7 @@ else
 	until_ok 180 "a mail passes" takes text after
 	settled up
 	until_ok 240 "every role is healthy" healthy_roles 5
+	documented mail.md 'docker compose exec edge-postfix postqueue -f'
 	got=$(documented mail.md "docker compose logs filter-gate | grep -E 'mail may pass|stopped listening' | tail -n 1")
 	[[ $got == *"mail may pass"* ]] || die "the filter gate's last line is [$got]"
 	[ "$(once eicar virus-new)" = "554 5.7.1 this mail contains a virus" ] || die "the test virus gets [$(once eicar virus-new)]"

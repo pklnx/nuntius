@@ -2,8 +2,10 @@
 scripts/update-test.sh: mails of mails.py to the published ports.
 
 once <address> <port> <mail> <id>...: one mail with each Message-ID. Prints the answer
-that decides: "250 ..." when it is taken, else the first refusal, or "down". On 465 and 587
-it logs in; stdin has the address and the password. It does not check the certificate.
+that decides: "250 ..." when it is taken, else the first refusal, or "down". "down after the
+whole mail" means that only the answer is missing: the server may have taken the mail. On
+465 and 587 it logs in; stdin has the address and the password. It does not check the
+certificate.
 queue <address> <mail> <recipient> <id>...: a server with a queue. It tries each mail on
 port 25 every 3 s until it is taken, and prints "<id> <tries> <answer>".
 stream <address> <recipient> <name>: the same with a new mail every 2 s, <name>-1, <name>-2 and
@@ -22,11 +24,19 @@ def send(address, port, mail, name, to, login=None):
     data = b"Message-ID: <" + name.encode() + b"@probe.example.test>\r\n" + mail
     kind = smtplib.SMTP
     more = {}
+    replies = 0
     trusting = ssl._create_unverified_context()
     if port == 465:
         kind, more = smtplib.SMTP_SSL, {"context": trusting}
     try:
         with kind(address, port, local_hostname="probe.example.test", timeout=330, **more) as smtp:
+            read = smtp.getreply
+
+            def counted():
+                nonlocal replies
+                replies += 1
+                return read()
+
             smtp.ehlo()
             if port == 587:
                 code, text = smtp.starttls(context=trusting)
@@ -36,6 +46,7 @@ def send(address, port, mail, name, to, login=None):
             if login:
                 smtp.login(*login)
             steps = [lambda: smtp.mail(login[0] if login else "sender@elsewhere.test"), lambda: smtp.rcpt(to), lambda: smtp.data(data)]
+            smtp.getreply = counted  # MAIL, RCPT, DATA, and the fourth is for the whole mail
             for step in steps:
                 code, text = step()
                 if code != 250:
@@ -44,7 +55,7 @@ def send(address, port, mail, name, to, login=None):
     except smtplib.SMTPResponseException as e:
         return f"{e.smtp_code} {e.smtp_error.decode()}"
     except (OSError, smtplib.SMTPException) as e:
-        return f"down: {type(e).__name__}"
+        return f"down{' after the whole mail' if replies == 4 else ''}: {type(e).__name__}"
 
 
 def main():
