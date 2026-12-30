@@ -49,6 +49,7 @@ COPY --chmod=0755 common/nuntius-watch-reload /usr/local/bin/nuntius-watch-reloa
 COPY --chmod=0755 postfix/nuntius-health /usr/local/bin/nuntius-health
 COPY --chmod=0755 postfix/nuntius-reload-ready /usr/local/bin/nuntius-reload-ready
 COPY --chmod=0755 postfix/nuntius-queue-start /usr/local/bin/nuntius-queue-start
+COPY --chmod=0755 postfix/nuntius-postfix-start /usr/local/bin/nuntius-postfix-start
 
 # The reload watcher (C15): a new generation file runs `postfix reload`,
 # the first time only once the master handles SIGHUP (#45).
@@ -56,6 +57,6 @@ ENV NUNTIUS_RELOAD_COMMAND="postfix reload"
 ENV NUNTIUS_READY_COMMAND=/usr/local/bin/nuntius-reload-ready
 EXPOSE 25
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/nuntius-watch-reload"]
-CMD ["nuntius-queue-start", "postfix", "start-fg"]
+CMD ["nuntius-queue-start", "nuntius-postfix-start"]
 HEALTHCHECK --interval=60s --timeout=5s --start-period=60s --start-interval=1s --retries=2 \
   CMD ["/usr/local/bin/nuntius-health"]

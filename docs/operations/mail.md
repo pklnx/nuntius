@@ -24,8 +24,7 @@ then some senders may try STARTTLS, get `454` and come later.
 
 - **`name+word@example.org` arrives at `name@example.org`**, for mailboxes and aliases.
   Nobody has to set it up. A login with `+word` does not work. A word with one of
-  `( ) < > [ ] : ; @ \ , "`, a dot at the end or two dots in a row is refused. One with a
-  space is put off (`451`).
+  `( ) < > [ ] : ; @ \ , "`, a space, a dot at the end or two dots in a row is refused.
 - One other server can have 10 connections at once, all together 40. More have to wait. It
   can open 60 in a minute; further ones get `421`, and it tries again.
 - `postmaster` without a domain means `postmaster@` your mail name, such as
