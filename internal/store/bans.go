@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -162,36 +161,16 @@ func (s *Store) ListBans(ctx context.Context, past bool, now time.Time) ([]Ban, 
 // RemoveBan ends every active ban that contains network. It makes no new
 // generation: the edges learn it with their next exchange.
 func (s *Store) RemoveBan(ctx context.Context, network netip.Prefix, now time.Time) error {
-	tx, err := s.pool.BeginTx(ctx, readCommitted)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }() // a no-op after the commit
-	q := db.New(tx)
-	if err := q.SetLockTimeout(ctx, pgDuration(s.lockTimeout)); err != nil {
-		return mapError(err)
-	}
-	if err := lockBans(ctx, q); err != nil {
-		return mapError(err)
-	}
-	n, err := q.LiftBansOf(ctx, db.LiftBansOfParams{AtTime: tstz(now), Network: network})
-	if err != nil {
-		return mapError(err)
-	}
-	if n == 0 {
-		return &refusal{ErrNotFound, fmt.Sprintf("no active ban for %s", network)}
-	}
-	details, err := json.Marshal(map[string]any{"bans": n})
-	if err != nil {
-		return err
-	}
-	if err := q.InsertAudit(ctx, db.InsertAuditParams{Actor: s.actor, Action: "ban.remove", Object: network.String(), Details: details}); err != nil {
-		return mapError(err)
-	}
-	if err := q.PurgeAudit(ctx); err != nil {
-		return mapError(err)
-	}
-	return mapError(tx.Commit(ctx))
+	return s.direct(ctx, "ban.remove", func(ctx context.Context, q *db.Queries) (audit, error) {
+		if err := lockBans(ctx, q); err != nil {
+			return audit{}, err
+		}
+		n, err := q.LiftBansOf(ctx, db.LiftBansOfParams{AtTime: tstz(now), Network: network})
+		if err == nil && n == 0 {
+			err = &refusal{ErrNotFound, fmt.Sprintf("no active ban for %s", network)}
+		}
+		return audit{object: network.String(), details: map[string]any{"bans": n}}, err
+	})
 }
 
 // AllowNetwork says that network is never banned, and ends the active bans
