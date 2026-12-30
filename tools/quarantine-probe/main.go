@@ -348,7 +348,7 @@ func (p *probe) load(ctx context.Context, filter *tls.Certificate, span time.Dur
 				cancel(err)
 				return
 			}
-			most = max(most, int64(states[store.CopyWriting]))
+			most = max(most, states[store.CopyWriting])
 			time.Sleep(100 * time.Millisecond)
 		}
 	})
