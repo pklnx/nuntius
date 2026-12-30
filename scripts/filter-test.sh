@@ -392,6 +392,14 @@ new_data() { # <file>
 	fail "rspamd does not read the new filter.json"
 }
 
+log_has() { local log; log=$(docker logs "$(id filter-rspamd)" 2>&1); grep -qF -- "$1" <<<"$log"; }
+# The middle of any line of a key that rspamd had.
+key_in_log() {
+	local log
+	log=$(docker logs "$(id filter-rspamd)" 2>&1)
+	grep -qF -f <(jq -r '.dkim_keys[].private_key' "$tmp/filter.json" | grep -v -e '^---' -e '^$' | cut -c10-40 | grep '.\{20\}') <<<"$log"
+}
+
 part_sender() {
 	echo "---- with a login"
 	who login
@@ -420,6 +428,20 @@ part_sender() {
 	head -c 500 "$tmp/filter.json" >"$tmp/half.json"
 	new_data "$tmp/half.json"
 	who login "a key: early"
+	# One letter of a key changed: the last good file stays, and no part of the key is in the log.
+	jq -c '(.dkim_keys[] | select(.domain == "early.example.test") | .private_key) |= sub("KEY-----\nM"; "KEY-----\nN")' "$tmp/filter.json" >"$tmp/damaged.json"
+	! cmp -s "$tmp/damaged.json" <(jq -c . "$tmp/filter.json") || fail "no key was damaged"
+	new_data "$tmp/damaged.json"
+	who login "a key: early"
+	log_has "filter.json is not used: the DKIM key of early.example.test cannot be read" && pass "the log names the domain of the damaged key" || fail "the log does not name the domain of the damaged key"
+	key_in_log && fail "a part of a key is in the log" || pass "no part of a key is in the log"
+	broken 's/^    if type(pem) .*$/    if false then/' sender
+	rspamd
+	docker exec "$client" python3 /test/sender.py login "a key: early" >/dev/null || true
+	key_in_log && pass "counter-proof: without a look at the key it is in the log" || fail "counter-proof: without a look at the key it is not in the log"
+	sender
+	cp "$tmp/filter.json" "$tmp/data/filter.json"
+	rspamd
 	jq -c '.dkim_keys |= map(select(.domain != "early.example.test"))' "$tmp/filter.json" >"$tmp/less.json"
 	new_data "$tmp/less.json"
 	who_fails "the key is gone" "a key: early: 451" login "a key: early"

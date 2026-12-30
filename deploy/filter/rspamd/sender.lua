@@ -22,6 +22,7 @@
 local log = require 'rspamd_logger'
 local ucl = require 'ucl'
 local spf = require 'rspamd_spf'
+local rsa = require 'rspamd_rsa_privkey'
 local bit = require 'bit'
 
 local cfg = rspamd_config:get_all_opt('nuntius')
@@ -48,7 +49,15 @@ local function read(text)
   for _, a in ipairs(file.alias_domains) do
     new.own[a.name], new.sends[a.name] = a.domain_id, a.active and domains[a.domain_id].active and a.sending
   end
-  for _, k in ipairs(file.dkim_keys) do new.keys[k.domain] = { selector = k.selector, key = k.private_key } end
+  for _, k in ipairs(file.dkim_keys) do
+    -- rspamd writes a key that it cannot load into its log, at every mail. So none may get
+    -- there: the last good file stays in use.
+    local pem = k.private_key
+    if type(pem) ~= 'string' or not pem:find('^%-%-%-%-%-BEGIN PRIVATE KEY%-%-%-%-%-\n') or not rsa.load_pem(pem) then
+      error('the DKIM key of ' .. k.domain .. ' cannot be read', 0)
+    end
+    new.keys[k.domain] = { selector = k.selector, key = pem }
+  end
   for _, a in ipairs(file.external_aliases) do new.outside[a.local_part .. '@' .. a.domain_id] = true end
   return new, #file.domains + #file.alias_domains, #file.dkim_keys
 end
