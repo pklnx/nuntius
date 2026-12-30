@@ -654,10 +654,14 @@ func TestOutage(t *testing.T) {
 		want = append(want, fmt.Sprintf("outage-%d@outside.test", i))
 		r.takes(user, want[i])
 	}
-	r.until("all wait", func() bool {
-		w := r.waiting()
-		return len(w) == 20 && !slices.ContainsFunc(w, func(w waiting) bool { return slices.Contains(w.reasons(), "") })
+	// Postfix soon tries only one at a time, and each try takes some seconds. The queue
+	// shows no reason for a mail that is due again, so the log says how many were tried.
+	r.until("8 of the 20 were tried", func() bool {
+		return strings.Count(r.must("logs", r.post), " status=deferred ") >= 8
 	})
+	if n := len(r.waiting()); n != 20 {
+		t.Errorf("%d mails wait, want 20", n)
+	}
 	r.must("kill", r.post)
 	r.must("start", r.post)
 	r.must("start", r.servers[0])
