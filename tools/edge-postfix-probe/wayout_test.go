@@ -511,11 +511,20 @@ func TestOtherServers(t *testing.T) {
 			}
 		},
 		"servers that cannot be reached", func(t *testing.T) {
-			// Many failures in a row for one server.
 			ids := []string{r.takes(user, "a@away.test"), r.takes(user, "b@CLOSED.test")}
 			for i := range 12 {
 				ids = append(ids, r.takes(user, fmt.Sprintf("a%d@closed.test", i)))
 			}
+			for _, id := range ids {
+				r.reasons(id)
+			}
+			// All at once: many failures in a row for one server.
+			tries := func() int {
+				return len(regexp.MustCompile(`(?mi)@closed\.test>.* status=deferred `).FindAllString(r.must("logs", r.post), -1))
+			}
+			before := tries()
+			r.must("exec", r.post, "postqueue", "-f")
+			r.until("each is tried again", func() bool { return tries() >= before+13 })
 			for i, id := range ids {
 				want := "no connection to the other server: Connection refused"
 				if i == 0 {
