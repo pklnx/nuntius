@@ -7,6 +7,7 @@
   sender.py repeats <header>... says of each what a mail with two such lines and a login gets
   sender.py arrives             the same two through Postfix, as they arrive
   sender.py no-data             filter.json is not there
+  sender.py too-slow            the check of the sender takes longer than task_timeout
   sender.py waits-for-key       our own resolver has the SPF record, but no way to the DKIM key
   sender.py waits-for-us        our own resolver is silent
 
@@ -331,6 +332,8 @@ def main():
         expect("without filter.json, with a login", LATER, login=f"0a1b2c3d/{A}", sender=A)
         expect("without filter.json, with a login, an empty sender and an alias domain", LATER, login=f"0a1b2c3d/{A}", sender="", whole=mail("From: ann@on-alias.example.test"))
         expect("without filter.json, no login", "confirmed", sender="a@pass.example.test")
+    elif mode == "too-slow":
+        expect("the check of the sender does not end in time", "451 4.7.1 timeout processing message", sender="a@silent.example.test", client=CLIENT)
     elif mode == "waits-for-key":
         expect("our resolver gets no DKIM key", LATER, sender="ann@fail.example.test", client=CLIENT, whole=other_key(signed_mail()))
     elif mode == "waits-for-us":

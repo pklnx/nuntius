@@ -432,6 +432,15 @@ part_sender() {
 	start test-login
 	healthy test-login
 	who arrives
+	echo "---- the check of the sender is not done at task_timeout (2 s in place of 240 s)"
+	settings "s/task_timeout = 240s/task_timeout = 2s/"
+	rspamd
+	who too-slow
+	settings "s/task_timeout = 240s/task_timeout = 2s/; s/^  soft_reject_on_timeout = true;$//"
+	rspamd
+	who_fails "without soft_reject_on_timeout" "in time: not confirmed" too-slow
+	settings
+	rspamd
 	echo "---- our own resolver still knows the SPF record, but does not get the DKIM key"
 	touch "$tmp/keys/no-arpa"
 	who waits-for-key
