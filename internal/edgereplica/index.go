@@ -136,7 +136,8 @@ func (l *Loader) begin() (*snapshot, bool) {
 	return l.current, l.current != nil && !l.closed
 }
 
-// Domain reports known canonical AND alias domains, including inactive ones.
+// Domain reports known canonical AND alias domains, including inactive ones, and the mail
+// name: return addresses of forwarded mail are there (forward.go).
 // Domain metadata is independent of store freshness.
 func (l *Loader) Domain(input string) Result {
 	s, ok := l.begin()
@@ -148,33 +149,34 @@ func (l *Loader) Domain(input string) Result {
 	if !ascii || !validHost(name, true) {
 		return result(Absent, s.generation)
 	}
-	if s.domainNames[name] != 0 || s.aliasDomains[name].ID != 0 {
+	if s.domainNames[name] != 0 || s.aliasDomains[name].ID != 0 || name == s.payload.MailName {
 		return result(Found, s.generation)
 	}
 	return result(Absent, s.generation)
 }
 
-// Resolve applies recipient precedence and returns a complete deduplicated list.
+// Resolve applies recipient precedence and returns a complete deduplicated list. An alias
+// that leads outside is Temporary: only its rewrites (Aliases) say where its mail goes.
 func (l *Loader) Resolve(input string) Result {
 	s, ok := l.begin()
 	defer l.mu.Unlock()
 	if !ok {
 		return result(Temporary, 0)
 	}
-	r, _ := l.resolveLocked(s, input, false)
+	r, _ := l.resolveLocked(s, input, nil)
 	return r
 }
 
-// resolveLocked with outside also gives the targets of an alias outside this
-// installation, and their number. Without it the mail of such an alias waits.
-func (l *Loader) resolveLocked(s *snapshot, input string, outside bool) (Result, int) {
+// find returns the domain of a recipient and what takes its mail: a mailbox, also a
+// disabled one, with its name, or an active alias. Both are 0 if nothing does.
+func (s *snapshot) find(input string) (d Domain, local string, mailbox int64, a Alias) {
 	local, base, name, valid := parseRecipient(input)
 	if !valid {
-		return result(Absent, s.generation), 0
+		return Domain{}, "", 0, Alias{}
 	}
 	d, active := s.recipientDomain(name)
 	if !active {
-		return result(Absent, s.generation), 0
+		return Domain{}, "", 0, Alias{}
 	}
 	// A mailbox or alias that has the plus in its own name comes first. No such
 	// name is valid today (validLocal).
@@ -184,6 +186,26 @@ func (l *Loader) resolveLocked(s *snapshot, input string, outside bool) (Result,
 		key.local = base
 	}
 	if id := s.addresses[key]; id != 0 {
+		return d, local, id, Alias{}
+	}
+	a = s.alias(key)
+	// Inactive exact alias is absent and may fall through. An ACTIVE alias with
+	// zero eligible targets stops below and may not be rescued by the catch-all.
+	if a.ID == 0 || !a.Active {
+		a = s.alias(addressKey{domain: d.ID})
+	}
+	if !a.Active {
+		a = Alias{}
+	}
+	return d, local, 0, a
+}
+
+// resolveLocked with outside also gives the targets of an alias outside this
+// installation, each in the form that outside makes, and their number. Without it the
+// mail of such an alias waits: a delivery to the targets inside alone would lose the others.
+func (l *Loader) resolveLocked(s *snapshot, input string, outside func(string) string) (Result, int) {
+	d, local, id, a := s.find(input)
+	if id != 0 {
 		m := s.mailbox(id)
 		if !s.eligible(m) {
 			return result(Absent, s.generation), 0
@@ -193,19 +215,11 @@ func (l *Loader) resolveLocked(s *snapshot, input string, outside bool) (Result,
 		}
 		return Result{Status: Found, Generation: s.generation, Recipients: []string{strings.Clone(address(d, local))}}, 0
 	}
-	a := s.alias(key)
-	// Inactive exact alias is absent and may fall through. An ACTIVE alias with
-	// zero eligible targets stops below and may not be rescued by the catch-all.
-	if a.ID == 0 || !a.Active {
-		a = s.alias(addressKey{domain: d.ID})
-	}
-	if a.ID == 0 || !a.Active {
+	if a.ID == 0 {
 		return result(Absent, s.generation), 0
 	}
-	// Mail from other servers waits until an edge can forward (pklnx/nuntius#166): a
-	// delivery to the targets inside alone would lose the others.
 	external := s.external(a.ID)
-	if len(external) > 0 && !outside {
+	if len(external) > 0 && outside == nil {
 		return result(Temporary, s.generation), 0
 	}
 	recipients := make([]string, 0, len(a.Targets)+len(external))
@@ -227,10 +241,11 @@ func (l *Loader) resolveLocked(s *snapshot, input string, outside bool) (Result,
 		recipients = append(recipients, strings.Clone(value))
 	}
 	for _, t := range external {
-		if n += len(t.Address) + 1; n > MaxResultBytes {
+		value := outside(t.Address)
+		if n += len(value) + 1; n > MaxResultBytes {
 			return result(Temporary, s.generation), 0
 		}
-		recipients = append(recipients, strings.Clone(t.Address))
+		recipients = append(recipients, strings.Clone(value))
 	}
 	if len(recipients) == 0 {
 		return result(Absent, s.generation), 0
@@ -242,26 +257,34 @@ func (l *Loader) resolveLocked(s *snapshot, input string, outside bool) (Result,
 	return Result{Status: Found, Generation: s.generation, Recipients: recipients}, len(external)
 }
 
-// Aliases returns only rewrites after complete recipient validation. A bare
-// @domain is never a fallback answer; canonical mailboxes need no rewrite.
+// Aliases returns only rewrites after complete recipient validation, for mail from
+// outside. A bare @domain is never a fallback answer; canonical mailboxes need no rewrite.
+// A target outside has the form of the second pass, and the whole alias is Temporary while
+// it cannot be forwarded. A return address of forwarded mail leads to the first sender.
 func (l *Loader) Aliases(input string) Result {
-	r, _ := l.aliases(input, false)
+	r, _ := l.aliases(input, func(s *snapshot) func(string) string { return s.secondPass(input) })
 	return r
 }
 
-// UserAliases is Aliases for the mail of our own users: it also gives the targets
-// outside this installation, and says how many of the recipients they are.
+// UserAliases is Aliases for the mail of our own users and for Postfix's own notices: the
+// targets outside are as they are. outside says how many of the recipients these are.
 func (l *Loader) UserAliases(input string) (r Result, outside int) {
-	return l.aliases(input, true)
+	return l.aliases(input, func(*snapshot) func(string) string { return func(target string) string { return target } })
 }
 
-func (l *Loader) aliases(input string, users bool) (Result, int) {
+func (l *Loader) aliases(input string, outside func(*snapshot) func(string) string) (Result, int) {
 	s, ok := l.begin()
 	defer l.mu.Unlock()
 	if !ok {
 		return result(Temporary, 0), 0
 	}
-	r, outside := l.resolveLocked(s, input, users)
+	if first, form, status := s.returnAddress(input, l.clock.Now()); form {
+		if status != Found {
+			return result(status, s.generation), 0
+		}
+		return Result{Status: Found, Generation: s.generation, Recipients: []string{first}}, 1
+	}
+	r, n := l.resolveLocked(s, input, outside(s))
 	if r.Status != Found {
 		return r, 0
 	}
@@ -271,7 +294,7 @@ func (l *Loader) aliases(input string, users bool) (Result, int) {
 	if len(r.Recipients) == 1 && r.Recipients[0] == local+"@"+name {
 		return result(Absent, s.generation), 0
 	}
-	return r, outside
+	return r, n
 }
 
 // SenderLogins returns canonical SMTP identities owning this envelope sender.
