@@ -1,5 +1,5 @@
 # scripts/filter-test.sh: the filter of docker-compose.yml with these changes.
-# The test's folder (FILTER_TEST_DIR) has rspamd.conf, scan.lua and sender.lua, so that the
+# The test's folder (FILTER_TEST_DIR) has rspamd.conf and the four files of the rule, so that the
 # script can change them, the signatures in the place of what freshclam fetches, filter.json
 # (data) and dkim-probe with the DNS records of its keys (keys). No container has a way out:
 # instead of filter-unbound a name server of the test answers, which writes down
@@ -141,6 +141,10 @@ configs:
     file: ${FILTER_TEST_DIR:-.}/scan.lua
   filter-rspamd-sender:
     file: ${FILTER_TEST_DIR:-.}/sender.lua
+  filter-rspamd-spam:
+    file: ${FILTER_TEST_DIR:-.}/spam.lua
+  filter-rspamd-points:
+    file: ${FILTER_TEST_DIR:-.}/points.lua
   test-postfix-main:
     file: ${FILTER_TEST_DIR:-.}/main.cf
   test-gates-main:

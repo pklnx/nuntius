@@ -21,6 +21,7 @@
 #     two signs in test 26 (scripts/compose-egress-test.sh) mean something;
 #   - the list of who may ask, as Unbound has read it, is exactly this one;
 #   - a signed name has its address, a broken signature gives SERVFAIL;
+#   - a name under `internal` does not exist, and nobody is asked about it;
 #   - private and metadata addresses are taken out of the answers, and a name
 #     server at such an address is not asked;
 #   - the resolver does not report its root key to the root servers (RFC 8145).
@@ -28,8 +29,9 @@
 # Counter-proofs, with the edge's configuration changed:
 #   - no private-address: the private addresses come. The name server at a private
 #     address is still not asked, which is do-not-query-address alone;
-#   - neither of the two lists, no validator, the whole network may ask: that name
-#     server is asked, the forged address comes, and Dovecot gets answers.
+#   - neither of the two lists, no validator, the whole network may ask, `internal` is
+#     no zone of its own: that name server is asked, the forged address comes, Dovecot
+#     gets answers, and a server outside hears of an internal name.
 #
 #   NUNTIUS_RESOLVER_TEST_IMAGE  verified nuntius-unbound image ID
 #
@@ -214,12 +216,19 @@ filtered() {
 	# With a signature the missing address breaks the proof.
 	answers SERVFAIL 10 "metadata.$issuer"
 }
+# internal: ours alone. The recording has the names that the resolver asks about.
+internal() {
+	answers NXDOMAIN 10 mail-one.filter.nuntius.internal
+	answers NXDOMAIN 10 _dmarc.internal
+}
+not_internal() { ! grep -qiE '^DNS .*internal' <<<"$record" || fail "$run: the resolver asks about internal names: $record"; }
 # inside: the name server at 10.1.2.3 is not asked, and nobody but the authority.
 inside() {
 	answers SERVFAIL 10 x.inside.example.net
 	record_stop
 	grep -Fxq "OUT udp $authority 53" <<<"$record" || fail "$run: the recording does not hold the name server: $record"
 	sent "OUT udp $authority 53" "OUT tcp $authority 53"
+	not_internal
 	! grep -q '^DNS _ta-' <<<"$record" || fail "$run: the resolver reports its root key: $record"
 }
 issuer=acme-v02.api.letsencrypt.org # a signed test zone, not the real one
@@ -233,6 +242,7 @@ refused 11 12
 resolves
 answers SERVFAIL 10 "forged.$issuer"
 filtered
+internal
 answers REFUSED 11 "$good"
 inside
 echo "PASS $run: only Postfix gets answers, with checked signatures and without private addresses; nobody is asked before"
@@ -249,17 +259,19 @@ answers 'NOERROR ::ffff:10.1.2.3' 10 mapped.example.net -6
 inside
 echo "PASS counter-proof: $run: the addresses come; the name server at one is still not asked"
 
-prepare 'without both lists and the validator, for the whole network'
-sed -i '/^	private-address:/d; /^	do-not-query-address:/d; s/"validator iterator"/"iterator"/' "$tmp/conf/resolver-unbound"
+prepare 'without both lists and the validator, for the whole network, and with internal names'
+sed -i '/^	local-zone: "internal."/d; /^	private-address:/d; /^	do-not-query-address:/d; s/"validator iterator"/"iterator"/' "$tmp/conf/resolver-unbound"
 sed -i 's|\.10/32 allow$|.0/24 allow|' "$tmp/conf/edge-unbound"
 start
 answers 'NOERROR 203.0.113.66' 10 "forged.$issuer"
 answers 'NOERROR 203.0.113.10' 11 "$good"
+docker exec "$p-asker-10" /probe/acme-probe -mode ask -resolver "$address" -name mail-one.filter.nuntius.internal >/dev/null || :
 # Nobody answers there, so the proof is the packet and not the resolver's answer.
 docker exec -d "$p-asker-10" /probe/acme-probe -mode ask -resolver "$address" -name x.inside.example.net
 wait_log recorder 'OUT udp 10.1.2.3 53'
 record_stop
-echo "PASS counter-proof: $run: the forged address comes, Dovecot gets answers, the name server at a private address is asked"
+grep -qi '^DNS .*internal' <<<"$record" || fail "$run: the recording does not hold the internal name: $record"
+echo "PASS counter-proof: $run: the forged address comes, Dovecot gets answers, an internal name goes out, the name server at a private address is asked"
 
 role filter-unbound filter-private filter-freshclam
 prepare 'as shipped'
@@ -270,5 +282,6 @@ resolves
 answers 'NOERROR 203.0.113.10' 2-12 "$good"
 answers SERVFAIL 10 "forged.$issuer"
 filtered
+internal
 inside
 echo "PASS $run: only rspamd and freshclam get answers, with checked signatures and without private addresses; nobody is asked before (${SECONDS}s)"

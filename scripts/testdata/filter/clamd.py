@@ -14,6 +14,7 @@ ANSWERS = {
     "time": b"stream: Heuristics.Limits.Exceeded.MaxScanTime FOUND\0",
     "macros": b"stream: Heuristics.OLE2.ContainsMacros.VBA FOUND\0",
     "phishing": b"stream: Heuristics.Phishing.Email.SpoofedDomain FOUND\0",
+    "guess": b"stream: Heuristics.Broken.Media.JPEG FOUND\0",
     "format": b"stream: Bad format or broken data ERROR\0",
     "parse": b"stream: Can't parse data ERROR\0",
     "unpack": b"stream: Can't unpack some data ERROR\0",

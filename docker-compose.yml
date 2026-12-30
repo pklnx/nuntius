@@ -772,6 +772,10 @@ services:
         target: /etc/nuntius/scan.lua
       - source: filter-rspamd-sender
         target: /etc/nuntius/sender.lua
+      - source: filter-rspamd-spam
+        target: /etc/nuntius/spam.lua
+      - source: filter-rspamd-points
+        target: /etc/nuntius/points.lua
     # A new filter-data gets its owner from the agent's image (as in edge-postfix).
     depends_on:
       agent:
@@ -1457,6 +1461,10 @@ configs:
     file: ./deploy/filter/rspamd/scan.lua
   filter-rspamd-sender:
     file: ./deploy/filter/rspamd/sender.lua
+  filter-rspamd-spam:
+    file: ./deploy/filter/rspamd/spam.lua
+  filter-rspamd-points:
+    file: ./deploy/filter/rspamd/points.lua
 
   # clamd reads no environment and has no include, so clamd.conf is here
   # whole. No LogFile: with /dev/stdout clamd exits (M2); in the

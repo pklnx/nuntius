@@ -8,7 +8,7 @@ SKIP = {b"C": 0x1, b"H": 0x2, b"M": 0x4, b"R": 0x8, b"B": 0x10, b"L": 0x20, b"N"
 SILENT = {b"L": 0x80, b"C": 0x1000, b"H": 0x2000, b"M": 0x4000, b"R": 0x8000, b"T": 0x10000, b"N": 0x40000, b"B": 0x80000}
 
 
-def ask(host, mail, port=11332, timeout=300, login=None, sender="a@example.test", to=("b@example.test",), client="192.0.2.1", changes=None):
+def ask(host, mail, port=11332, timeout=300, login=None, sender="a@example.test", to=("b@example.test",), client="192.0.2.1", changes=None, helo="client.example.test"):
     """Returns the answer, such as "250" or "554 5.7.1 text", and the headers added. With
     a dictionary as changes, "from" has the new sender in it and "removed" the headers."""
     with socket.create_connection((host, port), timeout=10) as connection:
@@ -34,8 +34,8 @@ def ask(host, mail, port=11332, timeout=300, login=None, sender="a@example.test"
             if not protocol & SILENT[step] and (reply := read()) != b"c":
                 raise ValueError(reply)
 
-        tell(b"C", b"client.example.test\x004" + struct.pack("!H", 1234) + client.encode() + b"\0")
-        tell(b"H", b"client.example.test\0")
+        tell(b"C", b"client.example.test\0" + ((b"6" if ":" in client else b"4") + struct.pack("!H", 1234) + client.encode() + b"\0" if client else b"U"))
+        tell(b"H", helo.encode() + b"\0")
         if login:
             send(b"D", b"M{auth_authen}\0" + login.encode() + b"\0")
         tell(b"M", b"<" + sender.encode() + b">\0")

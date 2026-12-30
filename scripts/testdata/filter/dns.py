@@ -1,5 +1,5 @@
-"""The name server of scripts/filter-test.sh. It knows the names of the senders in sender.py
-and no other, and writes down every question. The DKIM records are in /keys/records.json: name
+"""The name server of scripts/filter-test.sh. It knows the names of the senders in sender.py,
+ordinary.py and spam.py and no other, and writes down every question. The DKIM records are in /keys/records.json: name
 to text. A name with the label "broken" gets an error, one with "silent" no answer. With the
 file /keys/no-arpa the question for "arpa" gets an error, as from a resolver without a way out."""
 import json
@@ -8,7 +8,7 @@ import socket
 import struct
 import threading
 
-TXT, NS = 16, 2
+A, NS, PTR, MX, TXT = 1, 2, 12, 15, 16
 RECORDS = {
     "pass.example.test": "v=spf1 ip4:192.0.2.1 -all",
     "network.example.test": "v=spf1 ip4:10.0.0.0/8 -all",
@@ -25,12 +25,40 @@ RECORDS = {
     "itself.example.test": "v=spf1 include:itself.example.test ip4:192.0.2.1 -all",
     "into-silent.example.test": "v=spf1 include:silent.example.test ip4:192.0.2.1 -all",
     "no-spf.example.test": "another text",
+    # Of ordinary.py.
+    "partner.example.test": "v=spf1 mx -all", "_dmarc.partner.example.test": "v=DMARC1; p=none",
+    "big.example.test": "v=spf1 ip4:192.0.2.12 -all", "_dmarc.big.example.test": "v=DMARC1; p=reject",
+    "news.example.test": "v=spf1 ip4:192.0.2.14 ~all", "_dmarc.news.example.test": "v=DMARC1; p=quarantine",
+    "list.uni.example.test": "v=spf1 a -all",
+    # Ours: for a signed mail that another server passes on.
+    "_dmarc.on-alias.example.test": "v=DMARC1; p=reject",
+    # A key for the signature that a mailing list broke.
+    "s1._domainkey.big.example.test": "v=DKIM1; k=rsa; p=@KEY@",
 }
+# The addresses of servers, with their names, and the mail servers of domains.
+HOSTS = {
+    "mx1.partner.example.test": "192.0.2.11", "out.big.example.test": "192.0.2.12", "static.13.2.0.192.clients.host.example.test": "192.0.2.13",
+    "bulk.news.example.test": "192.0.2.14", "dsl-15.isp.example.test": "192.0.2.15", "list.uni.example.test": "192.0.2.16",
+    "forward.uni.example.test": "192.0.2.17", "smtp.club.example.test": "192.0.2.21",
+}
+NAMES = {".".join(reversed(address.split("."))) + ".in-addr.arpa": host for host, address in HOSTS.items()}
+MAIL = {
+    "partner.example.test": "mx1.partner.example.test", "big.example.test": "out.big.example.test", "news.example.test": "bulk.news.example.test",
+    "shop.example.test": "static.13.2.0.192.clients.host.example.test", "club.example.test": "smtp.club.example.test",
+}
+
+
+def packed(name):
+    return b"".join(bytes([len(label)]) + label.encode() for label in name.split(".")) + b"\0"
 
 
 def records():
     path = pathlib.Path("/keys/records.json")
-    return RECORDS | (json.loads(path.read_text()) if path.exists() else {})
+    keys = json.loads(path.read_text()) if path.exists() else {}
+    known = RECORDS | keys
+    # Any key will do for a signature that nothing fits.
+    some = next(iter(keys.values()), "p=").partition("p=")[2]
+    return {name: text.replace("@KEY@", some) for name, text in known.items()}
 
 
 def answer(question):
@@ -52,6 +80,14 @@ def answer(question):
         if kind == TXT:
             text = known[name].encode()
             data = b"".join(bytes([len(text[j:j + 255])]) + text[j:j + 255] for j in range(0, len(text), 255))
+    if name in HOSTS or name in NAMES or name in MAIL:
+        code = 0
+        if kind == A and name in HOSTS:
+            data = socket.inet_aton(HOSTS[name])
+        elif kind == PTR and name in NAMES:
+            data = packed(NAMES[name])
+        elif kind == MX and name in MAIL:
+            data = struct.pack("!H", 10) + packed(MAIL[name])
     # An answer to a question with EDNS has none: a server may leave it out.
     reply = question[:2] + bytes([0x81, 0x80 | code]) + question[4:6] + struct.pack("!HHH", data is not None, 0, 0) + question[12:i + 5]
     if data is not None:
