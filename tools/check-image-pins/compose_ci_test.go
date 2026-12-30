@@ -88,13 +88,15 @@ func TestComposeJobs(t *testing.T) {
 			"sh scripts/edge-postfix-test.sh", "sh scripts/edge-test.sh",
 			"bash scripts/edge-throughput-test.sh", "bash scripts/edge-workload-test.sh",
 		},
-		"template": {
+		"native": {
 			"sh scripts/edge-password-test.sh", "bash scripts/dovecot-primitives-test.sh", "bash scripts/dovecot-apply-test.sh",
 			"bash scripts/agent-postfix-test.sh", "bash scripts/acme-test.sh", "bash scripts/resolver-test.sh",
+			"bash scripts/egress-firewall-test.sh", "bash scripts/protection-contracts-test.sh",
+		},
+		"template": {
 			"bash scripts/compose-test.sh", "./nuntius migrate", "bash scripts/nuntius-cli-test.sh",
 			"sh scripts/nuntius-failure-cause.sh", "docker compose down --volumes",
 			"sh scripts/release-bundle.sh 99.0.0", `bash "$GITHUB_WORKSPACE/scripts/filter-way-test.sh" nuntius-bundle`, `bash "$GITHUB_WORKSPACE/scripts/store-only-test.sh" nuntius-bundle`, "docker compose -p nuntius-bundle down --volumes",
-			"bash scripts/protection-contracts-test.sh",
 		},
 		"two-stores": {"bash scripts/two-stores-test.sh"},
 		"tls":        {"bash scripts/tls-acceptance-test.sh"},
