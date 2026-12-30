@@ -214,8 +214,10 @@ read to its end, or that allows every server, confirms nothing.
 - A mail without this header is not proven to be genuine: SPF and DKIM say something about the
   sender address of the servers, not about the `From` line.
 
-If the DNS of the sender's domain does not work, the sender is not confirmed. Only if the
-filter's own DNS server does not answer, mail waits (`451`). The log of `filter-rspamd` then says
+If the DNS of the sender's domain does not work, the sender is not confirmed. Mail waits (`451`)
+only in two cases. In the first, the mail uses one of your own domains, the DNS does not answer about
+that domain, and the mail goes to an alias with a target outside. In the second, the filter's own DNS
+server does not answer. The log of `filter-rspamd` then says
 `our resolver does not answer`; check that the filter's server reaches port 53 of other servers.
 
 **If suddenly almost every mail has `X-Nuntius-Sender`, check port 53 too.** The filter's DNS server
