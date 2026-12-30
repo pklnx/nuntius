@@ -153,6 +153,12 @@ old_version=$(running nuntius)
 echo "---- update: to this tree"
 stream up
 documented mail.md '(umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-0.2.0.dump)'
+check='docker compose exec -T postgres pg_restore -f /dev/null < nuntius-0.2.0.dump'
+documented mail.md "$check"
+# The check finds a file whose end is missing.
+head -c $(($(stat -c %s nuntius-0.2.0.dump) * 98 / 100)) nuntius-0.2.0.dump >"$tmp/cut"
+! docker compose exec -T postgres pg_restore -f /dev/null <"$tmp/cut" || die "a cut backup passes the check"
+pass "the backup is whole, and a cut one is found"
 release NEW
 documented mail.md './nuntius migrate' 2>&1 | tee "$tmp/migrate"
 grep -q 'so mail waits' "$tmp/migrate" || die "migrate does not warn"
@@ -185,10 +191,24 @@ fi
 
 echo "---- update: back to 0.2.0"
 [ "$half" = half ] || { name=back && stream back; }
+documented agent.md "$check"
 documented agent.md 'docker compose stop nuntius'
-documented agent.md 'docker compose exec -T postgres pg_restore --list < nuntius-0.2.0.dump > /dev/null'
-documented agent.md "docker compose exec -T postgres psql -U nuntius -d nuntius -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'"
-documented agent.md 'docker compose exec -T postgres pg_restore -U nuntius -d nuntius --exit-on-error < nuntius-0.2.0.dump'
+documented agent.md '(umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-0.3.0.dump)'
+documented agent.md 'docker compose exec -T postgres pg_restore -f /dev/null < nuntius-0.3.0.dump'
+drop="docker compose exec -T postgres psql -U nuntius -d nuntius -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'"
+restore='docker compose exec -T postgres pg_restore -U nuntius -d nuntius --exit-on-error < nuntius-0.2.0.dump'
+documented agent.md "$drop"
+documented agent.md "$restore"
+if [ "$half" != half ]; then
+	# The step can be undone.
+	eval "$drop" && eval "${restore/0.2.0.dump/0.3.0.dump}"
+	documented agent.md 'docker compose start nuntius'
+	control_up() { [ "$(docker inspect -f '{{.State.Health.Status}}' nuntius-nuntius-1)" = healthy ]; }
+	until_ok 120 "undone: control runs with the database of 0.3.0" control_up
+	[ "$(sql "SELECT count(*) FROM mailboxes WHERE local_part = 'later'")" = 1 ] || die "the database of 0.3.0 is not back"
+	docker compose stop nuntius
+	eval "$drop" && eval "$restore"
+fi
 documented agent.md 'docker compose down'
 # After half an update there is no volume of the filter gate: an error, as the guide says.
 gates='docker volume rm nuntius_control-gate-pki nuntius_edge-gate-pki nuntius_store-gate-pki nuntius_filter-gate-pki'
