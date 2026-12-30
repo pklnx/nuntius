@@ -591,6 +591,7 @@ write), and the hash never appears in an audit row, an output or an error.
   while it writes, so a reader that stands still holds no transaction. What is dead in the table
   counts in the 2 GiB until a `VACUUM`; the clean-up in `serve` runs one every hour, and
   earlier above 256 MiB. It needs no key, so it runs while the secrets are locked.
+  The mails come in through [a port of the control gate](architecture.md#the-way-in-for-refused-mail).
 - **Limits.** One installation has at most 20,000 mailboxes and 20,000
   aliases, disabled ones included, an alias at most 100 targets, and all
   records together at most 95,904 (fewer if they are large,
