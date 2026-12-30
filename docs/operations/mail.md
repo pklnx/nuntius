@@ -52,7 +52,7 @@ minute. A line `warning:` tells you when you must do something:
 |---|---|
 | `mail for mailboxes here waits for …` | It has waited for more than 5 days. Look at the queue with the commands below: the reason names the mailbox or the store. Repair that before the 7 days are over |
 | `no mail gets out: there is no connection to … other servers` | No mail for other servers has found a connection for more than an hour. If the warning names several servers, the fault is most likely on your side: ask your provider to open port 25 for outgoing mail, and [load the firewall file](#load-the-firewall-file) of this version again. If it names one server, that one may just be away |
-| `the filter gate is closed since …` or `the way to the filter gate is closed since …` | [When mail waits for the filter](#when-mail-waits-for-the-filter) |
+| `the filter gate is closed since …`, `the way to the filter gate is closed since …` or `the filter gate or the way to it is closed since …` | [When mail waits for the filter](#when-mail-waits-for-the-filter). If another server has a filter too, mail can still go through that one |
 | `the waiting mail was last counted … ago` or `the waiting mail is not counted` | On that server: `docker compose ps edge-postfix`. It must be `healthy` |
 | `the last report is … old` or `no report about mail yet` | On that server: `docker compose logs agent` ([Agent](agent.md)) |
 
@@ -740,9 +740,16 @@ mail and shows an error. Nothing is lost, and nothing waits on the server.
 Somebody else sends mail with the password of one of your users. Do these steps in this order.
 The address is the one that the person logs in with.
 
-1. **On control, lock the mailbox:** `./nuntius mailbox set <address> --state disabled`. Within
-   seconds nobody can log in with it, and [open connections end](#when-you-disable-a-mailbox-or-change-a-password).
-   While it is locked, mail to this mailbox is refused, so do the other steps soon.
+1. **On control, set a new password:**
+
+   ```sh
+   ./nuntius mailbox set <address> --password-stdin
+   ```
+
+   It asks for the new password twice and does not show what you type; use at least 12 characters.
+   Within seconds the old password no longer works, and
+   [open connections end](#when-you-disable-a-mailbox-or-change-a-password). Mail to this person
+   still arrives.
 2. **On every server with the role edge, look at what still waits:**
 
    ```sh
@@ -755,8 +762,10 @@ The address is the one that the person logs in with.
 3. **Delete it:** the same command with `--delete` at the end. This cannot be undone, and it also
    deletes what the user wrote and what still waits. The command says how many mails are gone.
    To delete only some of them, use `docker compose exec edge-postfix postsuper -d <ID>`.
-4. **Give the user a new password**, and then let them in again:
-   `./nuntius mailbox set <address> --state active`.
+4. **Tell the person the new password** in a safe way, for example by phone, not by mail.
+
+To lock the mailbox at once instead, run `./nuntius mailbox set <address> --state disabled`: nobody
+can log in, but mail to this mailbox is refused until you run the same with `--state active`.
 
 Mail that has left the queue cannot be called back.
 
@@ -899,7 +908,7 @@ so for more than 1,000 in an hour raise that too:
 
 **When a limit is reached, the log of `nuntius-edge` says `sending limit reached`** with the
 mailbox, at most once an hour for each. Ask the user. If it was not the user, somebody else
-has the password: [lock the mailbox and delete what waits](#a-password-was-stolen). That also
+has the password: [set a new password and delete what waits](#a-password-was-stolen). That also
 ends the open connections. `limit=edge` means that all mailboxes together reached the limit.
 
 ### When you disable a mailbox or change a password

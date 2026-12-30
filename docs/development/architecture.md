@@ -619,9 +619,20 @@ the settings.
     found`, and `host`, `lost connection with` or `conversation with` a server whose name is not
     just its address. Edge Dovecot is always named by its address. Whoever changes a text of
     `main.cf` or adds a filter for the reasons changes `nuntius-queue` too.
+- **Whether a filter gate answers, the edge gate finds out by itself** (`internal/gate/filterway.go`,
+  pklnx/nuntius#163), so that also a server without mail knows it. It connects to all filter gates
+  of its list at once, with the certificates, waits for the filter's first answer, and ends the
+  connection before any mail. One answer is enough. It tries when the listener for the filter opens,
+  then every 60 s, and every 30 s after a try without an answer.
+  - **After two such tries in a row** its status says `no filter gate answers`, so one failure alone
+    changes nothing. Only the first try after the listener opened counts alone. One answer ends it.
+  - **It changes only what the gate says.** The listener stays open, and each mail still tries
+    every filter gate.
+  - The handshake alone would not do: in TLS 1.3 it ends at the edge before the filter gate has
+    checked the edge's certificate.
 - **`nuntius-queue <address>` shows the waiting mail of a mailbox, and with `--delete` deletes it.**
   It goes by the login that Postfix keeps in the queue file (`sasl_username`, after the prefix of
-  nuntius-edge), not by the sender: with a stolen password one can send with an empty sender or
+  nuntius-edge, before the line with the sender), not by the sender: with a stolen password one can send with an empty sender or
   as another address of the mailbox. Only mail without a login goes by its sender. Addresses are
   compared whole, never as patterns. `TestWaitingMail` shows it with the real Postfix.
 - **`name+word@` arrives at `name@`** (maintainer, 2026-12-24).
@@ -2464,6 +2475,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Edge and store gate: connections kept for mail | 36 | `deliveryReserve`, `internal/gate/limit.go` | IMAP and POP3 cannot take them, so logins never keep mail out |
 | Filter gate: connections | 128 | `DefaultMaxConns`, `internal/gate/config.go` | Closed at once: the mail waits (`451`) |
 | Edge gate: connections for the filter | 72 | `filterConns`, `internal/gate/limit.go` | As above. Postfix has 70 places for mail |
+| Edge gate: seconds between two tries of the filter gates | 60 | `wayOpen`, `internal/gate/filterway.go` | The longest time until the first try without an answer; 30 after one (`wayClosed`), and the second in a row counts |
 | Filter gate: connections of one edge | 80 | `filterServerConns`, same file | As above. More than the edge gate has, which gives a place on earlier |
 | Filter gate: size of a medium mail | 1 MiB | `mediumMail`, `internal/gate/large.go` | [Large mails](#large-mails) |
 | Filter gate: size of a large mail | 8 MiB | `largeMail`, same file | As above |

@@ -533,6 +533,7 @@ write), and the hash never appears in an audit row, an output or an error.
 | `dkim retire <domain>` | `--selector` (required), `--now` | the key is deleted, and which DNS record can go |
 | `domain sending <on\|off> <domain>` | | `sending is on for <domain>` |
 | `domain dns <domain>` | | the DNS records as lines of a zone file |
+| `status` | | for each server with the role edge or filter: how much mail waits and since when, whether the filter takes mail, the age of the edge's data; warnings on stderr, exit code 0 |
 | `sending-limit show` | | the limits, and the mailboxes with limits of their own |
 | `sending-limit set` | `--mailbox-hour`, `--mailbox-day`, `--edge-hour` | the limits that hold now |
 | `trusted-sender add\|remove <domain> <network>` | | `<network> may now send mail as an address of <domain>` |
