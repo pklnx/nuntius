@@ -214,7 +214,10 @@ part_rule() {
 	done
 	broken 's/^    program = 5,/    program = "5",/' points
 	rspamd_refuses "points that are no number"
+	# A container that is down starts so fast that on a Mac it can still see the old size of a file.
 	spam
+	sleep 2
+	rspamd
 	for at in \
 		's/^        check_head(task, s)$/        error("fault in the check for spam")/' \
 		"s/^  local unproved, trusted = own_addresses(.*\$/  error('fault in the look at our addresses')/" \
@@ -286,7 +289,7 @@ part_clamd() {
 
 part_olefy() {
 	local office="Office file with an error"
-	ask postfix docx=250 docx-three=250 docx-other-name=250 docx-empty=250 rtf-as-doc=250 \
+	ask postfix docx=250 doc-old=250 docx-three=250 docx-other-name=250 docx-empty=250 rtf-as-doc=250 \
 		"docx-large=mark:above a limit" "docx-many=mark:too many parts" "docx-tiny=250" \
 		"docx-damaged=mark:$office" "ole-damaged=mark:$office" "doc-dot=mark:$office" "doc-damaged-macros=mark:$office" \
 		"docx-password=mark:encrypted file" "docx-password-other-name=mark:encrypted file" \
@@ -446,7 +449,7 @@ repeated_headers() {
 	broken 's/^    for _, name in ipairs(ONCE) do$/    for _, name in ipairs({}) do/' sender
 	rspamd
 	theirs=$(docker exec "$client" python3 /test/sender.py repeats $names)
-	if [ "$(sed 's/ refused$/ broken/' <<<"$ours")" = "$theirs" ] && ! grep -v ' refused$\| good$' <<<"$ours" && grep -q ' broken$' <<<"$theirs"; then
+	if [ "$(sed 's/ refused$/ broken/' <<<"$ours")" = "$theirs" ] && ! grep -vE ' (refused|good)$' <<<"$ours" && grep -q ' broken$' <<<"$theirs"; then
 		pass "of $(wc -w <<<"$names" | xargs) signed headers we refuse those that rspamd wants once: $(sed -n 's/ refused$//p' <<<"$ours" | xargs)"
 	else
 		fail "signed headers twice, with our rule and without: $(diff <(echo "$ours") <(echo "$theirs") | xargs)"
@@ -765,8 +768,8 @@ part_names() {
 	local asked n
 	asked=$(questions)
 	# The domain of a sender with its records, the address of a client, and the question
-	# about our own resolver.
-	other=$(tr ' ' '\n' <<<"$asked" | grep -vE '^$|^arpa$|^([a-z0-9._-]+\.)?example\.test$|^[0-9a-f.]+\.(in-addr|ip6)\.arpa$' || true)
+	# about our own resolver. Some senders of the tests are at 192.0.2.1 or under example.org.
+	other=$(tr ' ' '\n' <<<"$asked" | grep -vE '^$|^arpa$|^([a-z0-9._-]+\.)?example\.test$|^[0-9a-f.]+\.(in-addr|ip6)\.arpa$|^192\.0\.2\.1$|^_dmarc\.((mail\.)?example\.)?org$' || true)
 	mails=$(tr ' ' '\n' <<<"$asked" | grep -E '^(link|other|mail)\.' || true)
 	[ -z "$other$mails" ] && pass "only the domains of senders and the addresses of clients were asked about: ${asked:0:200}" || fail "somebody asked for ${other:0:300} ${mails:0:300}"
 	start test-stock

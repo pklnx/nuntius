@@ -1696,7 +1696,8 @@ second counter-proof in every run.
 only our `rspamd.conf`, not the image's, and loads nothing else. So it asks no map
 server, no fuzzy storage and no block list; over DNS it asks only for the domains of senders
 and of DKIM signatures ([who sends a mail](#who-sends-a-mail)), the mail servers of the sender's
-domain and the name of the client's address ([points](#points)). Four of rspamd's modules
+domain, the name of the client's address, and for an empty sender the name in `HELO`
+([points](#points)). Four of rspamd's modules
 are loaded: `spf`, `dmarc`, `maillist` and `phishing`.
 
 - **A mail passes only if every check that it needs has finished.** ClamAV gets the

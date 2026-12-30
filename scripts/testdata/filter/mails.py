@@ -93,13 +93,12 @@ def with_password(document):
     return out.getvalue()
 
 
-def damaged_macros():
-    """An old Office file whose macros cannot be unpacked."""
+def old_office(streams, macros=False):
+    """An old Office file: one stream, or the three of a project with macros."""
     none, end, own = 0xffffffff, 0xfffffffe, 0xfffffffd
-    streams = [b'ID="{0}"\r\nModule=M1\r\nName="P"\r\n', b"\x01not packed", b"\xcc\x61\xff\xff\0\0"]
     # Sector 0 is the table of sectors, 1 and 2 are the directory, then 8 for each stream.
     table = [own, 2, end]
-    for i in range(3):
+    for i in range(len(streams)):
         table += [3 + 8 * i + n for n in range(1, 8)] + [end]
     table += [none] * (128 - len(table))
 
@@ -110,12 +109,18 @@ def damaged_macros():
 
     directory = [entry("Root Entry", 5, none, none, 2, end, 0), entry("PROJECT", 2, none, none, none, 3, 4096),
                  entry("VBA", 1, none, 1, 3, 0, 0), entry("dir", 2, none, 4, none, 11, 4096),
-                 entry("_VBA_PROJECT", 2, none, none, none, 19, 4096)]
-    directory += [bytes(68) + struct.pack("<III", none, none, none) + bytes(48)] * 3
+                 entry("_VBA_PROJECT", 2, none, none, none, 19, 4096)] if macros else [
+                     entry("Root Entry", 5, none, none, 1, end, 0), entry("WordDocument", 2, none, none, none, 3, 4096)]
+    directory += [bytes(68) + struct.pack("<III", none, none, none) + bytes(48)] * (8 - len(directory))
     head = (bytes.fromhex("d0cf11e0a1b11ae1") + bytes(16) + struct.pack("<HHHHH", 0x3e, 3, 0xfffe, 9, 6) + bytes(6)
             + struct.pack("<10I", 0, 1, 1, 0, 4096, end, 0, end, 0, 0) + struct.pack("<I", none) * 108)
     return (head + struct.pack("<128I", *table) + b"".join(directory)
             + b"".join(s.ljust(4096, b"\0") for s in streams))
+
+
+def damaged_macros():
+    """An old Office file whose macros cannot be unpacked."""
+    return old_office([b'ID="{0}"\r\nModule=M1\r\nName="P"\r\n', b"\x01not packed", b"\xcc\x61\xff\xff\0\0"], macros=True)
 
 
 def photos(number, *more):
@@ -232,6 +237,7 @@ MAILS = {
     "docx-password": lambda: attach("a.docx", with_password(docx())),
     "docx-password-other-name": lambda: attach("a.bin", with_password(docx())),
     "docx-password-virus": lambda: attach("a.docx", with_password(docx(("word/e.com", EICAR)))),
+    "doc-old": lambda: attach("a.doc", old_office([b"\xec\xa5text"])),
     "doc-damaged-macros": lambda: attach("a.doc", damaged_macros()),
     # Many parts. clamd.py calls the whole mail suspicious in the first two.
     "suspicious-20": lambda: texts(20, extra=b"X-Fake: phishing\r\n"),

@@ -106,7 +106,8 @@ or of the source.
   of the mail, its links and its files. It does not learn yet, and it asks no block list.
 - **Mail of your own users is checked for viruses, not for spam.**
 - **The filter asks the DNS for the domain of every sender from outside**, for its mail servers, for
-  the domains that signed the mail, and for the name of the address that the mail comes from. The name
+  the domains that signed the mail, and for the name of the address that the mail comes from. For a
+  notice without a sender it asks for the name with which the other server greets. The name
   servers of these can see that a mail has arrived, but not who gets it.
 - A large mail with many files can take up to three minutes until the sender gets the answer.
 - **The filter reads every mail in plain text.** For the time of the check ClamAV also keeps

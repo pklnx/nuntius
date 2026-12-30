@@ -17,6 +17,7 @@ With names, only these. Every mail has marks from outside, which must be gone.""
 import sys
 import time
 
+import mails
 import milter
 import ordinary
 import sender
@@ -116,6 +117,10 @@ def points_cases():
         **{f"a link to {a}": (PARTNER, link(f"http://{a}/x"), 0) for a in ("10.1.2.3", "172.20.1.1", "192.168.1.1", "127.0.0.1", "169.254.1.1", "100.64.1.1", "[fd00::1]", "[fe80::1]")},
         "a Cyrillic letter in a Latin word": (PARTNER, words("Ihr p\u0430ypal Konto"), 2),
         "a Cyrillic letter in the subject": (PARTNER, mail(KIM, "=?utf-8?Q?Ihr_p=D0=B0ypal_Konto?="), 2),
+        # The real olevba. It also reads the source of a macro that is saved as plain text.
+        "a macro that starts by itself and runs something": (PARTNER, attached(("a.doc", b'Sub AutoOpen()\r\nx = Shell("calc.exe", 1)\r\nEnd Sub\r\n', "application/msword")), 4),
+        "a macro that starts by itself": (PARTNER, attached(("a.doc", b'Sub AutoOpen()\r\nMsgBox "Hallo"\r\nEnd Sub\r\n', "application/msword")), 0),
+        "an old Office file": (PARTNER, attached(("a.doc", mails.old_office([b"\xec\xa5text"]), "application/msword")), 0),
         "hidden text": (PARTNER, html(KIM, "Protokoll", ordinary.PREVIEW * 3 + "<p>Text</p>"), 1),
         "hidden spaces": (PARTNER, html(KIM, "Protokoll", '<div style="display:none">&nbsp;&zwnj;&nbsp;</div><p>Text</p>'), 0),
         "all of what is inside": (PARTNER, attached(("a.exe", b"MZ" + bytes(500), "application/octet-stream"), ("a.html", b'<a href="http://198.51.100.99/">x</a>', "text/html")), 5),
