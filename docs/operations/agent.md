@@ -713,8 +713,8 @@ large` and change nothing. The message says which gates could not take the new l
 there the certificates would go on working. An agent with a token from before gets `join_refused`.
 
 1. **Cut the server off**, in your private network or firewall: no other server may accept
-   connections from its address. The most important ports are 7400 and 7401 of control
-   and the gate ports of the stores. Or switch the machine off. That is what locks it
+   connections from its address. The most important ports are 7400, 7401 and 7402 of
+   control, 7332 of the filters and the gate ports of the stores. Or switch the machine off. That is what locks it
    out now.
 2. **Wait** until enough of its certificates have expired (30 days at most) and repeat the
    command.

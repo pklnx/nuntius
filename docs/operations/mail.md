@@ -1196,10 +1196,14 @@ The line `X-Nuntius-Reason` in the header of the mail says why, with the points 
 
 ### Refused mail
 
-When the filter refuses a mail, for example because of a virus, the sender gets `554` and
-nobody receives the mail. The server with the role control keeps a copy, so that you can look
-into it when somebody misses a mail. **Nothing is kept yet**: the
-filter does not hand over refused mail yet.
+When the filter refuses a mail from outside, for example because of a virus, the sender gets
+`554` and nobody receives the mail. The server with the role control keeps a copy, so that you
+can look into it when somebody misses a mail. Mail that your own users send is refused without a
+copy: they see the error at once.
+
+**If control cannot be reached**, the mail is refused all the same. The filter tries for a few
+minutes to hand over the copy. After that there is none, and the log of `filter-rspamd` says
+`no copy of the refused mail`.
 
 ```sh
 ./nuntius quarantine list
@@ -1209,7 +1213,9 @@ filter does not hand over refused mail yet.
 ```
 
 - **`list`** shows the newest 50 and how much is used. `--limit`, `--reason virus|spam|rule`,
-  `--from` and `--to` choose others. `--to` knows only the first 20 recipients of a mail.
+  `--from` and `--to` choose others. `--to` knows at most the first 20 recipients of a mail.
+  The reason `rule` means: the mail uses one of your own addresses, and nothing shows that it
+  is from you.
 - **`show`** shows sender, recipients, subject, the address that sent the mail, what was found
   and the header lines. It never shows the text.
 - **`export`** writes the mail to a file, as it came. A mail with a virus also needs
