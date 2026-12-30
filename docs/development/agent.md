@@ -100,6 +100,11 @@ nothing.
   `filter-gate` or a role `filter` that is not healthy, and mail that waits. The edge and
   the store get the new generation. After a refused certificate the agent asks again
   after a minute.
+- **The role taken away on control and added again:** the removal revokes the filter gate's
+  certificate. The agent asks for a new one, with a new key, when the one it holds is on the
+  service list that it has accepted. Revoked certificates do not count for the limit of
+  four in ten days, and a request with the same key gets the same certificate, so this
+  cannot use up the limit.
 - **Keys:** `identity.json` holds up to five: `agent`, `edge-dovecot`, `gate` (store),
   `edge-gate` and `filter-gate`. An edge always asks for `edge-gate`, so that the first
   filter needs no second round.
