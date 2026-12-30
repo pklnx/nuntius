@@ -62,7 +62,7 @@ agent_checks() {
 		[store-gate-status]="agent:/var/lib/nuntius/store-gate-status:false store-gate:/var/lib/nuntius/gate-status:true"
 		[filter-gate-pki]="agent:/var/lib/nuntius/filter-gate:true filter-gate:/var/lib/nuntius/gate:false"
 		[filter-gate-status]="agent:/var/lib/nuntius/filter-gate-status:false filter-gate:/var/lib/nuntius/gate-status:true"
-		[filter-data]="agent:/var/lib/nuntius/filter-data:true"
+		[filter-data]="agent:/var/lib/nuntius/filter-data:true filter-rspamd:/var/lib/nuntius/filter-data:false"
 		[edge-acme]="agent:/var/lib/nuntius/edge-acme:true edge-acme:/var/lib/nuntius/edge-acme:false"
 		[edge-acme-status]="agent:/run/nuntius-acme-status:false edge-acme:/run/nuntius-acme-status:true"
 		[edge-dovecot]="agent:/var/lib/nuntius/edge-dovecot:true edge-dovecot:/var/lib/nuntius/edge-dovecot:false"

@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -207,8 +209,12 @@ func (a *Agent) egressFilter(c *candidate) (*egressFilter, string) {
 // other role. Only a failure of the agent's own state is an error; everything else
 // makes the filter unhealthy and is tried again in the next pass.
 func (a *Agent) filterStep(ctx context.Context, c *candidate) error {
+	if !slices.Contains(a.cfg.Roles, roleFilter) {
+		a.removeFilterData()
+		return nil
+	}
 	i := slices.IndexFunc(c.manifest.Bundles, func(b agentprotocol.Bundle) bool { return b.Kind == agentprotocol.KindFilter })
-	if i < 0 || !slices.Contains(a.cfg.Roles, roleFilter) {
+	if i < 0 {
 		return nil
 	}
 	e := a.applyFilter(ctx, c, c.manifest.Bundles[i])
@@ -311,6 +317,24 @@ func (a *Agent) writeFilterData(p desiredstate.FilterPayload) error {
 		return nil
 	}
 	return d.Write(filterFile, raw, 0o440)
+}
+
+// removeFilterData takes filter.json with the private DKIM keys away once this server's
+// own setting has no filter. A manifest without the bundle is no reason: control leaves it
+// out after a fault too, and the filter then keeps its last data.
+func (a *Agent) removeFilterData() {
+	cause := ""
+	if _, e := os.Lstat(filepath.Join(a.cfg.Volumes[FilterData], filterFile)); e == nil {
+		d, e := privatefile.OpenGroup(a.cfg.Volumes[FilterData], filterGroup)
+		if e == nil {
+			e = d.Remove(filterFile, 0o440)
+			_ = d.Close()
+		}
+		if e != nil {
+			cause = "this server has no filter any more, but filter.json with the DKIM keys cannot be removed from the volume filter-data"
+		}
+	}
+	a.warnFilter(slog.LevelError, "data", cause)
 }
 
 // publishFilterGate writes the gate's bundle once for each generation and looks at

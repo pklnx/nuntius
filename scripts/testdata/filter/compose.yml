@@ -1,6 +1,7 @@
 # scripts/filter-test.sh: the filter of docker-compose.yml with these changes.
-# The test's folder (FILTER_TEST_DIR) has rspamd.conf, scan.lua and clamd.conf, so
-# that the script can change them, and the signatures. No container has a way out:
+# The test's folder (FILTER_TEST_DIR) has rspamd.conf, scan.lua, sender.lua and clamd.conf,
+# so that the script can change them, the signatures, filter.json (data) and dkim-probe with
+# the DNS records of its keys (keys). No container has a way out:
 # instead of filter-unbound a name server of the test answers, which writes down
 # every question. Paths count from the root of the repository. The Python programs run in the olefy image, which has Python.
 name: nuntius-filter-test
@@ -25,6 +26,8 @@ services:
   filter-rspamd:
     cpus: 2
     restart: "no"
+    volumes:
+      - ${FILTER_TEST_DIR:-.}/data:/var/lib/nuntius/filter-data:ro
   filter-clamd:
     cpus: 2
     restart: "no"
@@ -47,6 +50,21 @@ services:
     networks:
       filter-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.40
+  # The same, but for the filter every mail has a login.
+  test-login:
+    image: ${NUNTIUS_POSTFIX_IMAGE:-unset}
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    mem_limit: 512m
+    stop_grace_period: 1s
+    configs:
+      - source: test-login-main
+        target: /etc/postfix/main.cf
+      - source: test-postfix-master
+        target: /etc/postfix/master.cf
+    networks:
+      filter-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.47
   # The same in front of the two gates, as on an edge server.
   test-gates:
     image: ${NUNTIUS_POSTFIX_IMAGE:-unset}
@@ -82,6 +100,9 @@ services:
   test-client:
     <<: *python
     entrypoint: ["sleep", "infinity"]
+    volumes:
+      - ./scripts/testdata/filter:/test:ro
+      - ${FILTER_TEST_DIR:-.}/keys:/keys:ro
     networks:
       filter-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.43
@@ -106,6 +127,9 @@ services:
     user: "0:0"
     cap_add: [NET_BIND_SERVICE]
     entrypoint: ["python3", "/test/dns.py"]
+    volumes:
+      - ./scripts/testdata/filter:/test:ro
+      - ${FILTER_TEST_DIR:-.}/keys:/keys:ro
     networks:
       filter-private:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.53
@@ -115,11 +139,15 @@ configs:
     file: ${FILTER_TEST_DIR:-.}/rspamd.conf
   filter-rspamd-scan:
     file: ${FILTER_TEST_DIR:-.}/scan.lua
+  filter-rspamd-sender:
+    file: ${FILTER_TEST_DIR:-.}/sender.lua
   filter-clamd: !override
     file: ${FILTER_TEST_DIR:-.}/clamd.conf
   test-postfix-main:
     file: ${FILTER_TEST_DIR:-.}/main.cf
   test-gates-main:
     file: ${FILTER_TEST_DIR:-.}/main-gates.cf
+  test-login-main:
+    file: ${FILTER_TEST_DIR:-.}/main-login.cf
   test-postfix-master:
     file: ./deploy/edge/postfix/master.cf

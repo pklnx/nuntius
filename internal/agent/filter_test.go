@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io/fs"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -385,6 +386,9 @@ func TestAgentFilterComesAndGoes(t *testing.T) {
 	if s = w.pass("the role went"); s.Volumes[FilterGate].Reserved != before || digestOf(s, "filter") == "" || logs.count("COMPOSE_PROFILES has not") != 1 {
 		t.Errorf("without the role: %+v\n%s", s.Volumes[FilterGate], logs.text())
 	}
+	if _, e := os.Lstat(data); !errors.Is(e, fs.ErrNotExist) {
+		t.Error("without the role filter.json with the DKIM keys is still there:", e)
+	}
 	// It comes back with new volumes: the counter does not go back.
 	for _, v := range []Volume{FilterGate, FilterData} {
 		clearDir(t, w.cfg.Volumes[v])
@@ -405,6 +409,10 @@ func TestAgentFilterComesAndGoes(t *testing.T) {
 	w.pass("control took the role")
 	if version, gates, _ := w.egress(); version != 1 || gates != nil || logs.count("control sends no bundle for it") != 1 {
 		t.Errorf("egress.json: version %d, %v\n%s", version, gates, logs.text())
+	}
+	// Control also leaves the bundle out after a fault of its own.
+	if _, e := os.Stat(data); e != nil {
+		t.Error("filter.json went although this server's setting has the filter:", e)
 	}
 	must(t, w.st.PublicationTransaction(w.ctx, func(ctx context.Context, tx *store.PublicationTx) error {
 		var n int

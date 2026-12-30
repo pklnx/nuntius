@@ -10,12 +10,14 @@
 #   olefy    Office files; olefy stopped and paused; a slow file and others beside it
 #   mails    the mark, and about 110 ways to send the test virus
 #   other    another rule wants another result
+#   sender   who sends: signatures and the From line with a login, confirmed senders
+#            without one, no filter.json, a silent resolver
 #   size     the largest mail, one byte more, and rspamd's memory
 #   load     ten costly mails and a small one beside them, with the real signatures
 #   gates    the same through the edge gate and the filter gate: a virus, the rule
 #            that becomes empty behind an open gate, no clamd, and memory with a
 #            series of the largest mails
-#   names    nobody is asked over DNS
+#   names    only the domains of the senders are asked about over DNS
 #
 # The parts before `gates` ask rspamd without the gates, so that a broken rule shows
 # itself and not only a closed port.
@@ -40,7 +42,7 @@ for image in "${NUNTIUS_IMAGE:?set the verified image ID}" "${NUNTIUS_POSTFIX_IM
 	[[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "expected a verified image ID (sha256:<64 hex>), got $image" >&2; exit 1; }
 done
 
-all="rule clamd olefy mails other size load gates names"
+all="rule clamd olefy mails other sender size load gates names"
 parts=${*:-$all}
 for part in $parts; do
 	case " $all " in *" $part "*) ;; *) echo "no part $part; there are: $all" >&2; exit 2 ;; esac
@@ -69,7 +71,7 @@ id() { compose ps -aq "$1"; }
 cleanup() {
 	local rc=$?
 	if [ "$rc" != 0 ]; then
-		for s in filter-rspamd filter-clamd filter-olefy test-postfix test-gates filter-gate edge-gate; do
+		for s in filter-rspamd filter-clamd filter-olefy test-postfix test-login test-gates filter-gate edge-gate; do
 			echo "---- log of $s"
 			compose logs --no-log-prefix --tail 40 "$s" 2>&1 | cut -c1-300 || true
 		done
@@ -90,6 +92,7 @@ ask() { docker exec "$client" python3 /test/ask.py "$@" || failed=$((failed + 1)
 # ---- the files that the test changes, written in place: a container sees them ----
 
 rule() { cat "${1:-deploy/filter/rspamd/scan.lua}" >"$tmp/scan.lua"; }
+sender() { cat "${1:-deploy/filter/rspamd/sender.lua}" >"$tmp/sender.lua"; }
 # rspamd's configuration with a change: a sed command.
 settings() {
 	sed "${1:-}" deploy/filter/rspamd/rspamd.conf >"$tmp/rspamd.conf"
@@ -99,11 +102,12 @@ signatures() {
 	grep -q "^DatabaseDirectory $1\$" "$tmp/clamd.conf" || { echo "clamd's configuration has no DatabaseDirectory" >&2; exit 1; }
 }
 # The rule with a change (a sed command), which must match exactly one place.
-broken() {
-	sed "$1" deploy/filter/rspamd/scan.lua >"$tmp/changed.lua"
-	[ "$(diff deploy/filter/rspamd/scan.lua "$tmp/changed.lua" | grep -c '^>')" = 1 ] ||
-		{ echo "the change does not match one place of scan.lua: $1" >&2; exit 1; }
-	rule "$tmp/changed.lua"
+broken() { # <sed command> [scan|sender]
+	local file=${2:-scan}.lua
+	sed "$1" "deploy/filter/rspamd/$file" >"$tmp/changed.lua"
+	[ "$(diff "deploy/filter/rspamd/$file" "$tmp/changed.lua" | grep -c '^>')" = 1 ] ||
+		{ echo "the change does not match one place of $file: $1" >&2; exit 1; }
+	cat "$tmp/changed.lua" >"$tmp/$file"
 }
 rspamd() {
 	docker restart -t 2 "$(id filter-rspamd)" >/dev/null
@@ -125,6 +129,11 @@ healthy() { # <service>
 }
 
 # ---- the parts --------------------------------------------------------------------
+
+start_without() { # <rule|sender>: it does not stay up
+	docker compose --env-file /dev/null --project-directory . -p "$project" -f docker-compose.yml -f "$data/compose.yml" -f "$data/compose-no-$1.yml" \
+		up -d --no-build --pull never --no-deps filter-rspamd >"$tmp/up.log" 2>&1 || cat "$tmp/up.log"
+}
 
 part_rule() {
 	local at
@@ -161,8 +170,28 @@ part_rule() {
 	rspamd_refuses "an error while it is loaded"
 	ask postfix text=down eicar=down
 	rule
-	docker compose --env-file /dev/null --project-directory . -p "$project" -f docker-compose.yml -f "$data/compose.yml" -f "$data/compose-no-rule.yml" \
-		up -d --no-build --pull never --no-deps filter-rspamd >"$tmp/up.log" 2>&1 || cat "$tmp/up.log"
+	echo "---- the same for sender.lua, which scan.lua loads"
+	: >"$tmp/sender.lua"
+	rspamd_refuses "sender.lua is empty"
+	echo 'this is ( not Lua' >"$tmp/sender.lua"
+	rspamd_refuses "a syntax error in sender.lua"
+	ask postfix text=down
+	sender
+	start_without sender
+	rspamd_refuses "sender.lua is not mounted"
+	start filter-rspamd
+	for at in \
+		's/^        if user then check_login(task, s, user) else$/        error("fault in the check of the sender") if user then else/' \
+		"s/^    flags = flags or 0\$/    error('fault in the answer of SPF')/" \
+		"s/^        s.finished = true\$/        error('fault in the confirmation')/" \
+		"s/^  reply.remove_headers\[HEADER\] = 0\$/  error('fault at the end of sender.lua')/"; do
+		broken "$at" sender
+		rspamd
+		echo "---- sender.lua with a $(sed "s/.*(['\"]\(.*\)['\"]).*/\1/" <<<"$at")"
+		ask postfix text=451
+	done
+	sender
+	start_without rule
 	rspamd_refuses "a rule that is not mounted"
 	ask postfix text=down eicar=down
 	start filter-rspamd
@@ -332,6 +361,84 @@ part_other() {
 	rspamd
 }
 
+who() { docker exec "$client" python3 /test/sender.py "$@" || failed=$((failed + 1)); }
+# Lines of sender.py must fail with rspamd as it is now, and one of them has the text.
+who_fails() { # <what> <text> <arguments of sender.py...>
+	local what=$1 text=$2 got
+	shift 2
+	got=$(docker exec "$client" python3 /test/sender.py "$@" | grep '^FAIL' || true)
+	if grep -qF -- "$text" <<<"$got"; then
+		pass "counter-proof: $what: $(grep -c . <<<"$got") fail, such as $(grep -m1 -F -- "$text" <<<"$got" | cut -d' ' -f2-)"
+	else
+		fail "counter-proof: $what: [$got]"
+	fi
+}
+changed_sender() { # <sed command> <what> <text> <arguments of sender.py...>
+	broken "$1" sender
+	rspamd
+	who_fails "${@:2}"
+}
+# Puts filter.json there as the agent does, and waits until rspamd has read it.
+new_data() { # <file>
+	local n seen
+	reads() { grep -c 'nuntius: filter.json' <<<"$(docker logs "$(id filter-rspamd)" 2>&1)" || true; }
+	seen=$(reads)
+	cp "$1" "$tmp/data/next"
+	mv "$tmp/data/next" "$tmp/data/filter.json"
+	for n in $(seq 300); do
+		[ "$(reads)" = "$seen" ] || { echo "     rspamd read it after $((n / 5)) s"; return; }
+		sleep 0.2
+	done
+	fail "rspamd does not read the new filter.json"
+}
+
+part_sender() {
+	echo "---- with a login"
+	who login
+	echo "---- without a login"
+	who outside
+	echo "---- through Postfix, whose logins are 0a1b2c3d/ann@on.example.test for one of the two"
+	start test-login
+	healthy test-login
+	who arrives
+	echo "---- our own resolver is silent, then gone"
+	docker pause "$(id test-dns)" >/dev/null
+	who waits-for-us
+	docker unpause "$(id test-dns)" >/dev/null
+	docker stop -t 1 "$(id test-dns)" >/dev/null
+	who waits-for-us
+	changed_sender 's/^  if s.temporary and not s.confirmed then .*$//' "without the question to our resolver" "silent, SPF: not confirmed" waits-for-us
+	start test-dns
+	echo "---- filter.json: none, then one, a damaged one, and one with other domains"
+	cp "$tmp/data/filter.json" "$tmp/filter.json"
+	rm "$tmp/data/filter.json"
+	sender
+	rspamd
+	who no-data
+	new_data "$tmp/filter.json"
+	who login "a key: early"
+	head -c 500 "$tmp/filter.json" >"$tmp/half.json"
+	new_data "$tmp/half.json"
+	who login "a key: early"
+	jq -c '.dkim_keys |= map(select(.domain != "early.example.test"))' "$tmp/filter.json" >"$tmp/less.json"
+	new_data "$tmp/less.json"
+	who_fails "the key is gone" "a key: early: 451" login "a key: early"
+	new_data "$tmp/filter.json"
+	echo "---- counter-proofs"
+	changed_sender 's/^    local ok = rspamd_plugins.dkim.sign(.*$/    local ok = true/' "without the signature" "a key: on: unsigned" login "a key: on"
+	changed_sender 's/^    local ok = rspamd_plugins.dkim.sign(.*$/    local ok = false/' "a signature that fails" "a key: on: 451" login "a key: on"
+	changed_sender 's/^  local key = data.keys\[domain\]$/  local key = data.sends[domain] and data.keys[domain]/' "a key only while the switch is on" "a key: early: 451" login "a key: early"
+	changed_sender 's/^  if data.sends\[domain\] then$/  if false then/' "no key and no question about the switch" "has no key: unsigned" login "a domain that is on and has no key"
+	changed_sender "s/^  return not id or data.outside.*\$/  return not id or data.outside[name .. '@' .. id] == true/" "aliases without the word behind +" "with a word: unsigned" login "off, an alias to outside with a word" "off, that alias of another domain"
+	changed_sender 's/^  s.confirmed = .*$/  s.confirmed = next(s.confirmed_domains)/' "a signature of any domain" "a domain below: confirmed" outside "DKIM: a domain below"
+	changed_sender 's/^      if found and policy .*$/      if found then s.confirmed_domains[s.domain] = true end/' "every answer of SPF" "SPF: fail: confirmed" outside "SPF: fail" "SPF: soft"
+	changed_sender 's/^    elseif record and bit.band(flags, wrong) == 0 then$/    elseif record then/' "without a look at errors in the record" "confirmed" outside "SPF: gone" "SPF: itself" "SPF: everybody"
+	changed_sender "s/^  reply.change_from = ''\$//" "without the empty sender" "SPF: fail" outside "SPF: fail"
+	changed_sender 's/^  reply.remove_headers\[HEADER\] = 0$//' "without removing the header from outside" "with the forged header" outside "SPF: pass"
+	sender
+	rspamd
+}
+
 part_size() {
 	echo "---- the largest mail"
 	ask postfix largest=250 above-largest=552
@@ -451,13 +558,16 @@ part_gates() {
 questions() {
 	local log
 	log=$(docker logs "$(id test-dns)" 2>&1)
-	sed -n 's/^question //p' <<<"$log" | sort -u | paste -sd ' ' -
+	sed -nE 's/^question ([^ ]*) .*/\1/p' <<<"$log" | sort -u | paste -sd ' ' -
 }
 
 part_names() {
 	local asked n
 	asked=$(questions)
-	[ -z "$asked" ] && pass "no question for any name in the whole run" || fail "somebody asked for ${asked:0:300}"
+	# The domain of a sender, its DKIM key, and the question about our own resolver.
+	other=$(tr ' ' '\n' <<<"$asked" | grep -vE '^$|^arpa$|^([a-z0-9._-]+\.)?example\.test$' || true)
+	mails=$(tr ' ' '\n' <<<"$asked" | grep -E '^(link|other|mail)\.' || true)
+	[ -z "$other$mails" ] && pass "only the domains of senders were asked about: ${asked:0:200}" || fail "somebody asked for ${other:0:300} ${mails:0:300}"
 	start test-stock
 	for n in $(seq 120); do
 		asked=$(questions)
@@ -472,14 +582,23 @@ part_names() {
 # ---- the run ----------------------------------------------------------------------
 
 rule
+sender
 settings
-mkdir "$tmp/signatures"
+mkdir "$tmp/signatures" "$tmp/data" "$tmp/keys"
+# The keys are made here. filter.json has them, but for the last.
+CGO_ENABLED=0 go build -trimpath -o "$tmp/dkim-probe" ./tools/dkim-probe
+"$tmp/dkim-probe" keys one {on,on-alias,early,locked,other-key}.example.test |
+	docker run --rm -i --pull never --network none --user "$(command id -u):$(command id -g)" -e FILTER_NET=unused -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD/$data:/test:ro" -v "$tmp/data:/out" \
+		--entrypoint python3 "$NUNTIUS_OLEFY_IMAGE" /test/sender.py files
+mv "$tmp/data/records.json" "$tmp/keys/records.json"
+CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$tmp/keys/dkim-probe" ./tools/dkim-probe
 # At the start of a file, as ClamAV's own signature: not anywhere in a mail.
 printf 'Test.Eicar-1:0:0:%s\n' "$(printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EIC' 'AR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' | od -An -tx1 | tr -d ' \n')" >"$tmp/signatures/test.ndb"
 signatures /signatures
 postfix_main() { sed "s/@NET@/$NUNTIUS_SUBNET4/; s/@MILTER@/$1/" "$data/main.cf"; }
 postfix_main "$net.10:11332" >"$tmp/main.cf"
 postfix_main "$NUNTIUS_SUBNET4.2.20:7332" >"$tmp/main-gates.cf"
+{ postfix_main "$net.10:11332"; echo 'milter_macro_defaults = auth_authen=0a1b2c3d/ann@on.example.test'; } >"$tmp/main-login.cf"
 chmod -R a+rX "$tmp"
 start test-dns test-sink test-clamd test-client test-postfix test-olefy filter-olefy filter-clamd filter-rspamd
 client=$(id test-client)

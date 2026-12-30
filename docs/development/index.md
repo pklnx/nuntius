@@ -560,8 +560,9 @@ write), and the hash never appears in an audit row, an output or an error.
   A `set` needs at least one change flag. A disabled mailbox has no login
   and its mail is refused as for an unknown address (maintainer decision on
   #95 Q1; #99 implements it).
-- **Sending to the internet** (pklnx/nuntius#159). These commands store the data;
-  nothing is signed or sent with it yet. In `dkim`, `domain sending` and
+- **Sending to the internet** (pklnx/nuntius#159). These commands store the data.
+  The filter signs with it ([who sends a mail](architecture.md#who-sends-a-mail)); nothing is
+  sent to other servers yet. In `dkim`, `domain sending` and
   `domain dns`, `<domain>` may also be an alias domain, which has keys and a
   switch of its own.
   - The way for a domain: `dkim add`, publish the record, `dkim activate`,
@@ -993,13 +994,13 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   for store Dovecot, read-only there), `rspamd-data` and `sogo-spool`, the
   agent's own `agent-identity`, `agent-journal`, `agent-staging` and
   `agent-token` (mounted nowhere else), and what it writes for one service each:
-  `edge-replica`, `edge-gate-pki`, `edge-dovecot`, `postfix-config` and
-  `store-gate-pki` (all read-only in that service). `edge-status`,
+  `edge-replica`, `edge-gate-pki`, `edge-dovecot`, `postfix-config`,
+  `store-gate-pki`, `filter-gate-pki` and `filter-data` (all read-only in that service). `edge-status`,
   `edge-gate-status`, `store-gate-status` and `edge-acme-status` hold status
   sockets, `edge-auth-http` and `edge-socketmaps` those of `nuntius-edge`, and
   `edge-acme` the challenge. A new volume gets its owner from the first
   container created with it, so the services whose own image does not have the
-  mount point (both Dovecots and Postfix) depend on `agent` with
+  mount point (both Dovecots, Postfix and rspamd) depend on `agent` with
   `service_started`; they never wait for its health. Each
   Dovecot also has a tmpfs volume for the agent's doveadm socket
   (`edge-dovecot-api`, `store-dovecot-api`). Mail is in `store-mail` at exactly `/srv/vmail`, the

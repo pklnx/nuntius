@@ -41,8 +41,8 @@ look healthy. The log of `edge-postfix` then says `Insufficient system storage`.
 If a mailbox is full or its store is away, the mail waits on the edge, in the volume
 `postfix-spool`. Nuntius tries again after 5 minutes, later about every hour, for
 **7 days**. Then the mail is deleted, and the log of `edge-postfix` says `status=expired`. A
-sender with a mailbox here gets a notice. **A sender at another server is not told**, so look
-at the queue when something was away:
+sender with a mailbox here gets a notice if the mail was sent with a login. **A sender at
+another server is not told**, so look at the queue when something was away:
 
 ```sh
 docker compose exec edge-postfix postqueue -p          # all waiting mail, with size and reason
@@ -82,6 +82,7 @@ their mail.
 |---|---|
 | Nothing | The mail arrives |
 | A virus | The mail is refused: `554 5.7.1 this mail contains a virus`. The server or mail program of the sender shows that |
+| One of your users sends with a `From` line of another domain | The mail is refused: `554 5.7.1 the From line must hold one address of the domain of the sender` ([below](#mail-from-your-own-users)) |
 | It cannot check the mail now | The mail waits at the sender: `451`, for example `451 4.7.1 this mail could not be checked, try again later` |
 | It cannot look into all of the mail | The mail arrives, with a line in its header (below) |
 
@@ -96,11 +97,58 @@ or of the source.
   in Office files are no reason to refuse a mail.
 - **The virus signatures are those of the release.** Nuntius does not fetch newer ones yet.
 - It does not look for spam yet.
+- **The filter asks the DNS for the domain of every sender from outside**, and for the domains that
+  signed the mail. The name servers of these domains can see that a mail has arrived, but not who
+  gets it.
 - A large mail with many files can take up to three minutes until the sender gets the answer.
 - **The filter reads every mail in plain text.** For the time of the check ClamAV also keeps
   it in temporary files on the disk of that server, so encrypt that disk too. The log
   of `filter-rspamd` has the message ID, sender, recipients and login name of each mail, the IP
   address that it came from, and the name of a virus. It does not have the text or the subject.
+
+### Mail from your own users
+
+Mail that comes in on 465 or 587 with a login gets two more checks:
+
+- **The `From` line that people see must hold exactly one address, of the same domain as the sender
+  address** that the mail program gives to the server. Another name before the `@` is allowed.
+  Otherwise the mail is refused with the `554` above. An address in an unusual form is refused
+  too, for example with quotes or spaces in the address itself.
+  - **"Redirect" in a mail program is refused.** It sends a mail on and keeps the first author in
+    `From`. "Forward" works.
+  - **Some programs send a mail without a sender address**, for example a receipt that a mail was
+    read. Then the domain of the login counts. If a program sends as an address of an alias domain
+    and logs in with the main domain, such a mail is refused. Let it log in with the address
+    that it sends as.
+- **The mail is signed with the DKIM key of that domain**, if the domain has one that is active,
+  also while sending is still off. If a domain that sends has no key, its mail waits (`451`) and never goes out
+  without a signature. The log of `filter-rspamd` then says `there is no DKIM key for` and the
+  domain.
+
+A new key is used some seconds after the server has got it from control.
+
+### Mail from outside whose sender is not confirmed
+
+Everybody can write any sender address on a mail. The filter asks the DNS of the sender's domain
+whether the mail is really from there. One of these is enough: SPF allows the server that brought the mail,
+or the mail has a valid DKIM signature of exactly that domain. An SPF record that cannot be
+read to its end, or that allows every server, confirms nothing.
+
+**If nothing confirms the sender, the mail still arrives, but without its sender address:**
+
+- The header `Return-Path` is empty, and the old address is in **`X-Nuntius-Sender`**. The
+  `From` line that people see does not change.
+- So nobody writes a notice to an address that perhaps has nothing to do with the mail. That
+  also means: if such a mail cannot be delivered for 7 days, it ends **without telling anybody**.
+  Only the log of `edge-postfix` shows it, with `from=<>` and `status=expired`. The log of `filter-rspamd` has the old
+  address.
+- `X-Nuntius-Sender` comes only from the filter. A header of that name from outside is removed.
+- A mail without this header is not proven to be genuine: SPF and DKIM say something about the
+  sender address of the servers, not about the `From` line.
+
+If the DNS of the sender's domain does not work, the sender is not confirmed. Only if the
+filter's own DNS server does not answer, mail waits (`451`). The log of `filter-rspamd` then says
+`our resolver does not answer`; check that the filter's server reaches port 53 of other servers.
 
 ### When mail waits for the filter
 
@@ -760,11 +808,12 @@ edge, usually within seconds:
 
 ### Known limits
 
-- Nuntius checks the sender address that the servers use, not the `From` line that
-  people see. One user of the installation can still write another name there.
-- **Until 0.3.0 nothing checks whether mail from outside is genuine if it names one of your
-  own addresses as its sender.** Anybody can write to your users as one of their colleagues.
-  Tell them not to trust the sender alone.
+- One user of the installation can write the name of another person of the same domain into the
+  `From` line. Only the domain is checked.
+- **Mail from outside is not refused if it names one of your own addresses as its sender.**
+  Anybody can write to your users as one of their colleagues. The filter only takes the sender
+  address away if [nothing confirms it](#mail-from-outside-whose-sender-is-not-confirmed). Tell your
+  users not to trust the sender alone.
 - A broken program that sends its login without waiting for the answer to `EHLO` is
   refused with `554`, and the log of `edge-postfix` then holds the start of what it sent,
   the password included. Usual mail programs wait. Look for

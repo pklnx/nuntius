@@ -462,7 +462,7 @@ sequenceDiagram
   S->>P: AUTH PLAIN or LOGIN
   P->>K: SASL over a unix socket of nuntius-edge
   K-->>P: OK, wrong password, or connection closed (454)
-  P->>F: milter (DKIM signing, 0.3.0)
+  P->>F: milter (check of From, DKIM signature)
 
   Note over S,T: IMAP, POP3 or ManageSieve login
   S->>D: LOGIN user password
@@ -1318,7 +1318,7 @@ internal hop"), as revised by the plan in Revision 4 to one gate per role.
   Its list names single containers, because a question can carry data out past
   every firewall file: on the edge only Postfix may ask, never edge Dovecot,
   which holds the edge's key for the stores; on the filter only
-  rspamd, whose configuration asks no third party (pklnx/nuntius#160). It listens on IPv4 only:
+  rspamd, whose configuration asks only for the domains of senders (pklnx/nuntius#163). It listens on IPv4 only:
   over IPv6 a container can send with another one's address. One agent per server joins the private
   network of every role on that server (reload signals; the doveadm API is
   a Unix socket, see [Dovecot reload and apply](#dovecot-reload-and-apply)) and
@@ -1693,7 +1693,8 @@ second counter-proof in every run.
 
 `deploy/filter/rspamd/scan.lua` decides about a mail (pklnx/nuntius#160). rspamd reads
 only our `rspamd.conf`, not the image's, and loads nothing else. So it asks no map
-server, no fuzzy storage and no block list.
+server, no fuzzy storage and no block list; over DNS it asks only for the domains of senders
+and of DKIM signatures ([who sends a mail](#who-sends-a-mail)).
 
 - **A mail passes only if every check that it needs has finished.** ClamAV gets the
   whole mail, and then the parts singly, also after a clean answer. olefy gets the
@@ -1721,6 +1722,47 @@ server, no fuzzy storage and no block list.
   sender's IP address and the name of a virus.
 
 `scripts/filter-test.sh` shows all this with the real programs.
+
+### Who sends a mail
+
+`deploy/filter/rspamd/sender.lua` (pklnx/nuntius#163) is loaded by `scan.lua` and runs under its
+guard. It only notes what it finds; `scan.lua` has the last word and sends one answer with the
+changes of both. A login is what Postfix names (`{auth_authen}`), never an address: a client
+address that looks like one of ours, such as that of the bridge, counts for nothing.
+
+**With a login:**
+
+| Check | If not |
+|---|---|
+| Exactly one `From` line with one plain address; its domain is the sender's, or the login's if the sender is empty | `554` |
+| `filter.json` was read | `451` |
+| The domain has a key: the mail is signed, whatever its switch says | `451` |
+| No key: the domain does not send | `451`, never without a signature |
+| No key, and it does not send: every recipient is here, and no alias leads outside | `451` |
+
+- **The `From` line is read by our own code**, not by rspamd's, which reads unusual addresses
+  differently from version to version. What two programs could read in two ways is refused.
+- **Edge and filter get the data at different times.** So a key is used although the switch is
+  still off here, and an alias is compared in every spelling that the edge accepts (`+word`,
+  alias domains, capitals). What is left: a filter whose data are from before the key itself lets
+  a mail that is only for people here go on without a signature.
+
+**Without a login** nothing is ever signed. The sender is *confirmed* if SPF passes for its
+domain and rspamd reports no error in the record, or if a valid DKIM signature has exactly that
+domain. A record that allows everybody confirms nothing. If the sender is not confirmed, the
+mail gets the empty sender and the header `X-Nuntius-Sender`, so no notice goes to somebody who
+never wrote it.
+
+- **`451` only if our own resolver is away.** rspamd cannot tell this from a broken server of the
+  sender. So after a temporary error the rule asks `filter-unbound` for the name servers of
+  `arpa`, a zone on the root servers. With an answer the sender is not confirmed; without one the
+  mail waits. After some time of work the answer comes from Unbound's cache, which is fine: the
+  question finds a resolver that is off or never had a way out.
+- **`filter.json`** has the private keys. rspamd reads it again by itself within some seconds. A
+  file that cannot be used changes nothing. The agent removes it when `COMPOSE_PROFILES` of the
+  server has no filter any more.
+- **For later rules** `sender.lua` keeps what it found in the task (`nuntius_sender`): the
+  login, whether the sender is confirmed, and every domain that SPF or DKIM has shown.
 
 ### The proof of the filter
 

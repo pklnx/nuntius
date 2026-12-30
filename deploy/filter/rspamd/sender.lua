@@ -1,0 +1,265 @@
+-- Nuntius, filter role: who sends a mail (pklnx/nuntius#163). scan.lua loads this file and
+-- has the last word; without it, or if it is empty or broken, rspamd does not start.
+--
+-- With a login (Postfix names it; ports 465 and 587):
+--   * The From line holds exactly one plain address, of the sender's domain. If the sender
+--     is empty, of the login's domain. Otherwise 554.
+--   * A domain that has a DKIM key in filter.json is signed for, also while sending is off:
+--     the edge can know earlier than this server that it is on. Mail that has no signature
+--     goes on only if its domain does not send and everybody is here. Otherwise 451.
+-- Without a login:
+--   * Never signed, whatever address it comes from.
+--   * The sender is confirmed if SPF passes for its domain, or a valid DKIM signature is of
+--     exactly that domain. If not, the mail gets the empty sender, so that nobody writes a
+--     notice to it, and the header X-Nuntius-Sender has the old one.
+--   * 451 only if our own resolver does not answer. A sender's broken DNS means "not
+--     confirmed".
+--
+-- For other rules (pklnx/nuntius#165), after NUNTIUS_CONFIRMED: task:cache_get('nuntius_sender')
+-- has `login` (true or nil), `confirmed` (true or nil, for the sender), `confirmed_domains`
+-- (a set: the domains that SPF or DKIM has shown, also when the sender is empty), and
+-- `leads_outside` is the function below. A later rule is a postfilter with a priority below 5.
+local log = require 'rspamd_logger'
+local ucl = require 'ucl'
+local spf = require 'rspamd_spf'
+local bit = require 'bit'
+
+local cfg = rspamd_config:get_all_opt('nuntius')
+local STATE = 'nuntius_sender'
+local HEADER = 'X-Nuntius-Sender'
+local FROM_TEXT = 'the From line must hold one address of the domain of the sender'
+
+-- ---- what control says: filter.json, written by the agent -------------------------
+
+local data -- nil until the file was read once
+
+-- Builds everything before it returns, so a file that cannot be used changes nothing.
+local function read(text)
+  local parser = ucl.parser()
+  local ok, err = parser:parse_string(text)
+  local file = ok and parser:get_object()
+  if type(file) ~= 'table' or file.version ~= 1 then error(err or 'not version 1', 0) end
+  local new = { own = {}, sends = {}, keys = {}, outside = {} }
+  local domains = {}
+  for _, d in ipairs(file.domains) do
+    domains[d.id] = d
+    new.own[d.name], new.sends[d.name] = d.id, d.active and d.sending
+  end
+  for _, a in ipairs(file.alias_domains) do
+    new.own[a.name], new.sends[a.name] = a.domain_id, a.active and domains[a.domain_id].active and a.sending
+  end
+  for _, k in ipairs(file.dkim_keys) do new.keys[k.domain] = { selector = k.selector, key = k.private_key } end
+  for _, a in ipairs(file.external_aliases) do new.outside[a.local_part .. '@' .. a.domain_id] = true end
+  return new, #file.domains + #file.alias_domains, #file.dkim_keys
+end
+
+rspamd_config:add_map({
+  type = 'callback', url = cfg.data, description = 'the domains and DKIM keys of Nuntius',
+  callback = function(text)
+    local ok, new, names, keys = pcall(read, text)
+    if not ok then return log.errx(rspamd_config, 'nuntius: filter.json is not used: %s', new) end
+    data = new
+    log.infox(rspamd_config, 'nuntius: filter.json: %s domains, %s keys', names, keys)
+  end,
+})
+
+-- ---- addresses --------------------------------------------------------------------
+
+-- The domain and the name of an address of the SMTP commands. nil: not readable in one way.
+local function split(address)
+  local name, domain = (address or ''):match('^([^%s%c"()<>,;:@\\%[%]]+)@([%w.-]+)$')
+  if name then return domain:lower(), name:lower() end
+end
+
+-- Whether mail to this address leaves, itself or through an alias: every spelling that the
+-- edge accepts (parseRecipient in internal/edgereplica). An address that is not readable
+-- here counts as outside.
+local function leads_outside(address)
+  local domain, name = split(address)
+  local id = domain and data.own[domain]
+  return not id or data.outside[name:match('^[^+]*') .. '@' .. id] == true
+end
+
+-- The domain of the one address of a From line, or nil. This does not use rspamd's own
+-- reading of addresses, which changes between versions. Whatever two programs could read in
+-- two ways gives nil: a group, a second address, also as a name without quotes, a quoted
+-- name in the address, spaces or comments inside it, and comments with a comment, a quote
+-- or a backslash in them.
+local WORD = '[^%s%c"()<>,;:@\\%[%]]+'
+local ADDRESS = '(' .. WORD .. ')@([%w.-]+)'
+local function from_domain(line)
+  line = line:gsub('^[^:]*:', ''):gsub('\r?\n$', ''):gsub('\r?\n([ \t])', '%1')
+  if line:find('[%z\1-\8\10-\31\127]') then return end
+  local i, name, domain = 1, false, nil
+  while true do
+    i = line:match('^[ \t]*()', i)
+    if i > #line then return domain and domain:lower() end
+    local c, after = line:sub(i, i), nil
+    if c == '(' then
+      after = line:match('^%([^()"\\]*%)()', i)
+    elseif domain then
+      return -- something behind the address
+    elseif c == '<' then
+      _, domain, after = line:match('^<' .. ADDRESS .. '>()', i)
+    elseif c == '"' then
+      after = i + 1
+      repeat
+        after = line:match('^[^"\\]*()', after)
+        local pair = line:sub(after, after) == '\\'
+        after = after + (pair and 2 or 1)
+      until not pair
+      if after > #line + 1 then return end
+      name = true
+    else
+      if not name then _, domain, after = line:match('^' .. ADDRESS .. '()', i) end
+      -- Brackets are common in names, such as "[Shop] Ann".
+      if not after then after, name = line:match('^[^%s"()<>,;:@\\]+()', i), true end
+    end
+    if not after then return end
+    i = after
+  end
+end
+
+-- ---- the checks -------------------------------------------------------------------
+
+-- The From line as it came, or nil if there is not exactly one. "From :" counts too, and
+-- one behind a single CR: some programs read these as one.
+local function one_from(task)
+  local lines = {}
+  for line in ('\n' .. tostring(task:get_raw_headers())):gmatch('[\r\n]([Ff][Rr][Oo][Mm][ \t]*:[^\n]*)') do table.insert(lines, line) end
+  local froms = task:get_header_full('From') or {}
+  return #lines == 1 and #froms == 1 and froms[1].raw or nil
+end
+
+local function check_login(task, s, user)
+  local from = one_from(task)
+  -- For an empty sender the login decides. NUNTIUS_LOGIN has cut the edge's prefix.
+  local domain = split(s.sender ~= '' and s.sender or user)
+  if not domain or not from or from_domain(from) ~= domain then
+    s.refuse = FROM_TEXT
+    return
+  end
+  if not data then
+    s.why = 'filter.json was not read yet'
+    return
+  end
+  local key = data.keys[domain]
+  if key then
+    local ok = rspamd_plugins.dkim.sign(task, { domain = domain, selector = key.selector, rawkey = key.key })
+    if ok ~= true then
+      s.why = 'no signature could be made for ' .. domain
+    else
+      log.infox(task, 'nuntius: signed for %s', domain)
+    end
+    return
+  end
+  if data.sends[domain] then
+    s.why = 'there is no DKIM key for ' .. domain
+    return
+  end
+  -- rspamd leaves an address out that it cannot read. The edge accepts none like that.
+  if #s.recipients == 0 then s.why = 'no recipient is readable' end
+  for _, r in ipairs(s.recipients) do
+    if leads_outside(r) then
+      s.why = 'sending is off for ' .. domain .. ', but a recipient is outside'
+      return
+    end
+  end
+end
+
+-- Sets s.confirmed_domains from SPF, or s.temporary.
+local wrong = bit.bor(spf.flags.temp_fail, spf.flags.perm_fail, spf.flags.na, spf.flags.plusall)
+local function ask_spf(task, s, guard)
+  local ip = task:get_from_ip()
+  if not s.domain or not ip or not ip:is_valid() then return end
+  s.asked = true
+  spf.resolve(task, guard(task, 'answer of SPF', function(record, flags)
+    flags = flags or 0
+    if bit.band(flags, spf.flags.temp_fail) ~= 0 then
+      s.temporary = true
+    elseif record and bit.band(flags, wrong) == 0 then
+      -- An error that rspamd reports counts, also when the address was found. It steps over
+      -- a word that it does not know.
+      local found, policy = record:check_ip(ip)
+      if found and policy == spf.policy.pass then s.confirmed_domains[s.domain] = true end
+    end
+    s.asked = nil
+  end))
+end
+
+-- A sender's broken name server and our own broken resolver look the same. So ask ours for
+-- the name servers of "arpa", which only the root servers know: it has asked them, or it
+-- has no way out. (rspamd cannot ask for the name "." itself.)
+local function ask_resolver(task, s, guard)
+  s.asked = true
+  task:get_resolver():resolve_ns({
+    task = task, name = 'arpa', forced = true,
+    callback = guard(task, 'answer of the resolver', function(_, _, results)
+      if type(results) ~= 'table' or #results == 0 then s.why = 'our resolver does not answer' end
+      s.asked = nil
+    end),
+  })
+end
+
+local function confirm(task, s, guard)
+  for _, r in ipairs(task:get_dkim_results() or {}) do
+    local domain = (r.domain or ''):lower()
+    if r.result == 'allow' then
+      s.confirmed_domains[domain] = true
+    elseif r.result == 'tempfail' and domain == s.domain then
+      s.temporary = true
+    end
+  end
+  s.confirmed = s.domain and s.confirmed_domains[s.domain]
+  if s.temporary and not s.confirmed then ask_resolver(task, s, guard) end
+end
+
+-- What scan.lua asks at the end: 'refuse' and the text for the sender, 'later' and the
+-- reason for the log, or nothing. Then the changes are in reply.
+local function verdict(task, reply)
+  local s = task:cache_get(STATE)
+  if s and s.refuse then return 'refuse', s.refuse end
+  if not s or not s.checked or not s.finished or s.asked then return 'later', 'the check of the sender did not end' end
+  if s.why then return 'later', s.why end
+  reply.remove_headers[HEADER] = 0
+  if s.login or s.confirmed then return end
+  -- Also if rspamd saw no sender: it could be one that it cannot read.
+  reply.change_from = ''
+  if s.sender ~= '' then
+    reply.add_headers[HEADER] = s.shown
+    log.infox(task, 'nuntius: the sender is not confirmed')
+  end
+end
+
+return function(guard)
+  rspamd_config:register_symbol({
+    name = 'NUNTIUS_SENDER', type = 'normal', score = 0.0, flags = 'empty,nostat,ignore_passthrough',
+    callback = function(task)
+      guard(task, 'check of the sender', function()
+        local user = task:get_user()
+        local from = (task:get_from({ 'smtp', 'orig' }) or {})[1]
+        local s = { login = user and true, sender = from and from.addr or '', confirmed_domains = {}, recipients = {} }
+        s.shown = from and (from.raw or from.addr):gsub('^<(.*)>$', '%1'):gsub('%c', '?'):sub(1, 320)
+        task:cache_set(STATE, s)
+        for _, r in ipairs(task:get_recipients({ 'smtp', 'orig' }) or {}) do table.insert(s.recipients, r.addr or '') end
+        if user then check_login(task, s, user) else
+          s.domain = split(s.sender)
+          ask_spf(task, s, guard)
+        end
+        s.checked = true
+      end)()
+    end,
+  })
+  -- After all answers of the symbol before and of rspamd's own check of DKIM.
+  rspamd_config:register_symbol({
+    name = 'NUNTIUS_CONFIRMED', type = 'postfilter', priority = 5, flags = 'empty,nostat,ignore_passthrough',
+    callback = function(task)
+      guard(task, 'confirmation of the sender', function()
+        local s = task:cache_get(STATE)
+        if not s.login then confirm(task, s, guard) end
+        s.finished = true
+      end)()
+    end,
+  })
+  return { verdict = verdict, leads_outside = leads_outside }
+end

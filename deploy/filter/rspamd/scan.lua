@@ -4,7 +4,9 @@
 -- "try again later" (451), also an error in this file: silence is never "clean".
 --   NUNTIUS_LOGIN    first: the login name without the edge's prefix
 --   NUNTIUS_SCAN     asks clamd about the mail and olefy about its Office files
---   NUNTIUS_VERDICT  last: 554 for a virus, 451 without an answer, or delivery
+--   NUNTIUS_SENDER, NUNTIUS_CONFIRMED  in sender.lua: signs, and looks at who sends it
+--   NUNTIUS_VERDICT  last: 554 for a virus or a wrong From line, 451 without an answer,
+--                    or delivery, with the changes that both files want
 --
 -- A check that ended without having seen everything (an encrypted file, a limit, a
 -- damaged file) lets the mail pass with the header X-Nuntius-Scan. Its text is one of
@@ -278,6 +280,8 @@ local function check_archives(task, s)
   end
 end
 
+local sender = dofile('/etc/nuntius/sender.lua')(guard)
+
 -- From the edge the login name comes as <8 hex digits>/<address>.
 rspamd_config:register_symbol({
   name = 'NUNTIUS_LOGIN', type = 'prefilter', priority = 10, flags = 'empty,nostat,ignore_passthrough',
@@ -316,12 +320,19 @@ rspamd_config:register_symbol({
         task:set_pre_result('reject', 'this mail contains a virus', 'nuntius', 0, 1001)
         return
       end
+      -- One from outside goes first.
+      local reply = { remove_headers = { [HEADER] = 0 }, add_headers = {} }
+      local answer, text = sender.verdict(task, reply)
+      if answer == 'refuse' then
+        log.infox(task, 'nuntius: refused: %s', text)
+        task:set_pre_result('reject', text, 'nuntius', 0, 1001)
+        return
+      end
+      if answer then return later(task, text) end
       if not s.clamd then return later(task, s.why or 'no answer of clamd') end
       if not s.olefy then return later(task, s.why or 'no answer of olefy') end
-      -- One from outside goes first.
-      local headers = { remove_headers = { [HEADER] = 0 } }
-      if s.mark then headers.add_headers = { [HEADER] = 'incomplete (' .. s.mark .. ')' } end
-      task:set_milter_reply(headers)
+      if s.mark then reply.add_headers[HEADER] = 'incomplete (' .. s.mark .. ')' end
+      task:set_milter_reply(reply)
       log.infox(task, 'nuntius: checked%s', s.mark and ', incomplete: ' .. s.mark or '')
     end)()
   end,
