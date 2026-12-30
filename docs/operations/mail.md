@@ -334,9 +334,11 @@ and a second control.
 
    ```sh
    (umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-0.2.0.dump)
+   docker compose exec -T postgres pg_restore -f /dev/null < nuntius-0.2.0.dump
    ```
 
-   It must print nothing. Keep a copy on another machine. Then unpack the new release and run
+   The second command reads the whole file again. Both must print nothing; if one prints an error,
+   do not go on. Keep a copy on another machine. Then unpack the new release and run
    `docker compose pull`, as its `README.txt` says.
 4. Copy the new file over the old one and put your own changes in again:
 
