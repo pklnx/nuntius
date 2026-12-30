@@ -161,7 +161,9 @@ ODD = {f"odd line {i}": line for i, line in enumerate((
     "Anna <anna@(\\))on.example.test>", "x:anna@(\\))on.example.test;", "<@a.example.test,@b.example.test:anna@(\\))on.example.test>", f"anna@(a\\)b)on.example.test, {OTHER}",
     "anna@=?utf-8?q??=on.example.test", "anna@on (x).example.test", f"anna@on.example (x).test, {OTHER}", 'anna@on".example.test"', "anna@on. example. test", "anna@[on.example.test]",
     "anna@\u00a0on.example.test", "anna@\udcffon.example.test", "anna@\von.example.test", "anna@on\f.example.test", f"{OTHER}\r, {ANNA}",
-    "anna@on(\\)x).example.test", "anna@on(\\(x).example.test", "Anna <anna@(\\)x)on.example.test>", f"anna@on{'(' * 11}x{')' * 11}.example.test", 'Anna <anna@on. example.test"x">'), 1)}
+    "anna@on(\\)x).example.test", "anna@on(\\(x).example.test", "Anna <anna@(\\)x)on.example.test>", f"anna@on{'(' * 11}x{')' * 11}.example.test", 'Anna <anna@on. example.test"x">',
+    f"=?utf-8?q? <{OTHER}> (?=<{ANNA}>)", f'=?utf-8?q? "?=<{ANNA}>," <{OTHER}>', f"=?utf-8?q?anna=40on.example.test=2C?= =?x {OTHER}",
+    "anna@.on.example.test", "anna@on..example.test", f"anna@on{' .' * 10} example.test", 'anna@on"x".example.test'), 1)}
 
 
 def rules_cases():

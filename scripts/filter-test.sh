@@ -623,10 +623,15 @@ part_spam() {
 	changed_spam spam 's/^      if sender.outside_alias(r) then$/      if false then/' "without the rule for aliases" "to an alias outside: junk" rules "to an alias outside"
 	changed_spam spam 's/^  reply.remove_headers\[JUNK\], .*$//' "without removing the marks from outside" "with marks from outside" rules "to an alias outside, from others"
 	changed_spam spam 's/^      if not add_domains(task, line, all).*$//' "without a look at the whole odd line" "odd line 27: inbox" rules "From: odd line 27"
-	changed_spam spam 's/^      if not add_domains(task, header.decoded.*$//' "without the decoded line" "odd line 12: inbox" rules "From: odd line 12"
+	changed_spam spam 's/^      if not add_domains(task, text, all).*$//' "without the decoded line" "odd line 12: inbox" rules "From: odd line 12"
 	changed_spam spam "s/:gsub('\[.r.n\](\[ .t\])', '%1')$//" "without joining a line in two parts" "odd line 28: inbox" rules "From: odd line 28"
 	changed_spam spam 's/^  if hides then .*$//' "without the rule for a line that can hide an address" "odd line 29: inbox" rules "From: odd line 25" "From: odd line 29"
 	changed_spam spam "s/^      elseif sign == '.' or /      elseif /" "without a look at what follows a name" "odd line 40: junk, looks like spam" rules "From: odd line 40"
+	changed_spam spam 's/^    local whole = .*$/    local whole = true/' "without a look for encoded words that are not whole" "odd line 53: inbox" rules "From: odd line 53"
+	changed_spam spam "s/ or text:find('=?', 1, true) then/ then/" "without the rule for an encoded word that rspamd could not read" "odd line 55: inbox" rules "From: odd line 55"
+	changed_spam spam "s/:gsub('%.+', '.'):gsub('^%.', '')//" "without the rule for a dot too many" "odd line 56: inbox" rules "From: odd line 56"
+	changed_spam spam "s/^      local ends, after = text:match('^(\[ .t<>/      local ends, after = text:match('^([ \\\\t>/" "without < as a plain end" "From: @<@>: junk" ordinary-places "From: @<@>"
+	changed_spam spam 's/^      e = text:match(.*$//' "without the rule for a simple comment" "From: @ (Shop) <@>: junk" ordinary-places "From: @ (Shop) <@>"
 	changed_spam spam "s/^  elseif not add_domains(task, state.shown.*$/  elseif false then/" "without a look at a sender in an odd form" "the sender alone, in quotes: inbox" rules "the sender alone, in quotes"
 	changed_spam spam "s/^  if asked and all.asked. then/  if asked ~= false then/" "without the rule for a domain that rspamd reads in another way" "a foreign address that goes on after a space: None points" points "a foreign address that goes on after a space"
 	changed_spam spam 's/^  if #head > sender.most_head then .*$//' "without the rule for very long header lines" "very long header lines: inbox" rules "very long header lines"
@@ -644,14 +649,7 @@ part_spam() {
 	got=$(questions | tr ' ' '\n' | grep -E 'login\.example\.test$|^77\.2\.0\.192\.' | paste -sd ' ' - || true)
 	[ -n "$got" ] && pass "counter-proof: with points for a mail with a login: questions about $got" || fail "counter-proof: with points for a mail with a login nobody is asked"
 	changed_spam spam "s/^  while e > 0 and text:find(pattern, e) do .*$/  text = text:gsub(pattern:sub(2) .. '+$', ''); e = #text/" "with a pattern in place of cut" "names in a ZIP, spaces: " slow-small "names in a ZIP, spaces" "the name of a file, dots"
-	spam
-	broken 's/^  if #line > MOST_FROM then return end$//' sender
-	broken "s/^  while e > 0 and text:find(pattern, e) do .*$/  text = text:gsub(pattern:sub(2) .. '+$', ''); e = #text/" spam
-	got=$(sed 's/^    if #line > sender.most_from then .*$//' "$tmp/spam.lua")
-	cat <<<"$got" >"$tmp/spam.lua"
-	rspamd
-	places_fail "with a pattern in place of cut and no limit for the line" "From, dots behind an at sign: " slow-small "From, dots behind an at sign"
-	sender
+	changed_spam spam 's/^    if #line > sender.most_from then .*$//' "without the limit for a line" "odd line 25: inbox" rules "From: odd line 25"
 	changed_spam points 's/^    other_link = 1,/    other_link = 6,/' "as many points for a link as for a forgery" "a mailing list that broke the signature: junk" ordinary-places
 	# The next two show themselves in the points.
 	spam

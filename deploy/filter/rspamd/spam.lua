@@ -130,7 +130,7 @@ local function in_dns(task, name)
     if not util.is_valid_utf8(name) then return end
     name = tostring(task:get_resolver():idna_convert_utf8(name) or '')
   end
-  name = cut(name:lower(), '^%.')
+  name = name:lower():gsub('%.+', '.'):gsub('^%.', ''):gsub('%.$', '') -- without a dot too many
   return name:match('^[%w._-]+$')
 end
 
@@ -155,12 +155,14 @@ local function add_domains(task, text, all)
         add(name)
         if n == 10 then plain = false end
       end
-      local ends, after = text:match('^([ \t>,;"\'%)%]]+)()', e)
+      -- A simple comment in front of the address in < > is plain too.
+      e = text:match('^[ \t]*%([^()"\\]*%)[ \t]*()<', e) or e
+      local ends, after = text:match('^([ \t<>,;"\'%)%]]+)()', e)
       local sign = after and text:sub(after, after) or ''
       if not ends then
         plain = plain and e > #text
-      elseif sign == '.' or not ends:find('[>,;]') and sign:find('^[(\\]')
-        or not ends:find('[ \t>,;]') and sign:find('^[%w_\128-\255-]') then
+      elseif sign == '.' or not ends:find('[<>,;]') and sign:find('^[(\\]')
+        or not ends:find('[ \t<>,;]') and sign:find('^[%w_\128-\255-]') then
         plain = false
       end
     else
@@ -173,8 +175,8 @@ end
 -- The domains of all From lines. sender.lua reads a line that has only one meaning. Programs
 -- read others in different ways, so then every name behind an @ counts, also in the names of
 -- people: too many rather than too few. Returns whether every line had one meaning, and
--- whether one can hide an address: it is too long, has a single CR in it, or an @ that is
--- not plain.
+-- whether one can hide an address: it is too long, has a single CR in it, an @ that is not
+-- plain, or an encoded word that rspamd could not read.
 local function from_domains(task, sender, all)
   local head = task:get_raw_headers()
   if #head > sender.most_head then return false, true end
@@ -184,9 +186,12 @@ local function from_domains(task, sender, all)
     if head:find('^\r+[^\r\n]', e) then hides = true end
     if #line > sender.most_from then return false, true end
     lines = lines + 1
-    local domain = sender.from_domain(line)
+    -- An encoded word that is not whole: programs that decode first read another line.
+    local rest = line:gsub('=%?[^?%s]+%?[QqBb]%?[^?%s()<>,;:"\\]*%?=', '')
+    local whole = not rest:find('=?', 1, true) and not rest:find('?=', 1, true)
+    local domain = whole and sender.from_domain(line)
     if domain then
-      all[cut(domain, '^%.')] = true
+      all[in_dns(task, domain) or domain] = true
     else
       odd = true
       if not add_domains(task, line, all) then hides = true end
@@ -194,7 +199,8 @@ local function from_domains(task, sender, all)
   end
   if odd then
     for _, header in ipairs(task:get_header_full('From') or {}) do
-      if not add_domains(task, header.decoded or header.value or '', all) then hides = true end
+      local text = header.decoded or header.value or ''
+      if not add_domains(task, text, all) or text:find('=?', 1, true) then hides = true end
     end
   end
   return not odd and lines == 1, hides

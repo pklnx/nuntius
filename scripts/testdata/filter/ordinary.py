@@ -86,7 +86,7 @@ NAMES = (
     "Hans Müller <@>;", "Hans Müller<@>", "Hans Müller <@> (Kasse)", "Müller & Söhne <@>", "Max O'Brien <@>", "Info | Firma <@>", "Firma.de Kundenservice <@>", "Hans Müller <@>,",
     "<@>", "@", '"Müller, Hans" <@>', "Hans (Müller, Kasse) <@>", 'Hans "der Kassierer" Müller <@>', "Verein e.V. <@>", "Hans Müller < @ >", "Hans Müller <@ >", "Kasse(at)Club <@>",
     "noreply via Dienst <@>", "=?utf-8?Q?M=C3=BCller=2C_Hans?= <@>", "=?iso-8859-1?Q?M=FCller?=, Hans <@>", "Hans =?utf-8?Q?M=C3=BCller?= <@>", '"Hans Müller"<@>', "undisclosed-recipients:;",
-    "'@' <@>", "'@' via Seminar <@>", "Hans [@] <@>", "Hans (@), Kasse <@>")
+    "'@' <@>", "'@' via Seminar <@>", "Hans [@] <@>", "@<@>", "@ (Shop) <@>", "=?utf-8?Q?M=C3=BCller_(Shop)?= <@>", "=?utf-8?Q?Hans Meier?= <@>", "Hans (@), Kasse <@>")
 FORMS = {f"From: {n}": n.replace("@", "kasse@club.example.test") for n in NAMES} | {f"From: {n}": n for n in ("Kasse@Club <kasse@club.example.test>", "Kasse @ Fa. Müller <kasse@club.example.test>")}
 
 MAILS = {
