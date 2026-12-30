@@ -108,15 +108,19 @@ sub plain {
 	return $address;
 }
 
-sub login { # of a waiting mail, undef without one
+# The login of a waiting mail, undef without one; first whether the mail could be read.
+# Postfix writes the login before the sender. What comes after it does not count, and two
+# different logins are no answer.
+sub login {
 	my $id = shift;
 	open(my $in, '-|', "postcat -eq $id 2>/dev/null") or die "$me: cannot read a mail: $!\n";
-	my $login;
+	my ($sender, %logins);
 	while (my $line = <$in>) {
+		$sender ||= $line =~ /^sender: /;
 		# nuntius-edge puts eight characters before the address.
-		$login = $1 if $line =~ m{^named_attribute: sasl_username=(?:[0-9a-f]{8}/)?(.*)$};
+		$logins{$1} = 1 if !$sender && $line =~ m{^named_attribute: sasl_username=(?:[0-9a-f]{8}/)?(.*)$};
 	}
-	return (close($in), $login);
+	return (close($in) && $sender && keys %logins < 2, keys %logins);
 }
 
 sub waits {
