@@ -303,6 +303,8 @@ part_olefy() {
 		olefy:unknown=451 olefy:read-unknown=451 olefy:not-read=451 olefy:head=451 olefy:empty-list=451 \
 		olefy:object=451 olefy:word=451 olefy:garbage=451 olefy:nothing=451 olefy:half=451 olefy:half-list=451 \
 		olefy:no-end=451 olefy:closed=451 olefy:silent=451
+	# Office files with another ending or as XML: olefy is asked about them too.
+	ask postfix word-2003-xml=451 office-xml=451 publisher=451 other-xml=250
 	second_try test-olefy "" "\$" "2 1"
 	local log
 	log=$(docker logs "$(id test-olefy)" 2>&1)

@@ -123,6 +123,11 @@ def damaged_macros():
     return old_office([b'ID="{0}"\r\nModule=M1\r\nName="P"\r\n', b"\x01not packed", b"\xcc\x61\xff\xff\0\0"], macros=True)
 
 
+def xml(kind):
+    # olefy.py gives an answer to it that makes a mail wait. So the mail shows whether it was asked.
+    return b'<?xml version="1.0"?>\r\n<a xmlns="http://schemas.microsoft.com/' + kind + b'">\r\nX-Fake: word\r\n</a>'
+
+
 def photos(number, *more):
     # What a camera's picture is to a scanner: a short head and then noise.
     picture = b"\xff\xd8\xff\xe0\0\x10JFIF\0\1\1\0\0\1\0\1\0\0"
@@ -237,6 +242,10 @@ MAILS = {
     "docx-password": lambda: attach("a.docx", with_password(docx())),
     "docx-password-other-name": lambda: attach("a.bin", with_password(docx())),
     "docx-password-virus": lambda: attach("a.docx", with_password(docx(("word/e.com", EICAR)))),
+    "word-2003-xml": lambda: attach("a.xml", xml(b"office/word/2003/wordml")),
+    "office-xml": lambda: attach("a.bin", xml(b"office/2006/xmlPackage")),
+    "other-xml": lambda: attach("a.xml", xml(b"invoice")),
+    "publisher": lambda: attach("a.pub", b"X-Fake: word\r\n"),
     "doc-old": lambda: attach("a.doc", old_office([b"\xec\xa5text"])),
     "doc-damaged-macros": lambda: attach("a.doc", damaged_macros()),
     # Many parts. clamd.py calls the whole mail suspicious in the first two.
