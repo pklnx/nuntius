@@ -406,8 +406,8 @@ func TestServeCleansUpAgain(t *testing.T) {
 	q := newQuarantineCLI(t)
 	_, stop, _ := startServeWith(t, options{cleanInterval: 20 * time.Millisecond})
 	storetest.WaitFor(t, q.conn, nil, "the clean-up at the start", "SELECT pg_stat_get_vacuum_count('refused_mails'::regclass) > 0")
-	q.now = q.now.Add(-31 * 24 * time.Hour)
-	q.keep("virus", refusedBody, nil)
+	// It gets old only now: a clean-up during the upload would give it up.
+	q.exec(t, "UPDATE refused_mails SET received_at = received_at - interval '31 days' WHERE id = $1", q.keep("virus", refusedBody, nil))
 	// The audit row comes last. A stop between both could leave it out.
 	storetest.WaitFor(t, q.conn, nil, "the mail that is due goes", "SELECT NOT EXISTS (SELECT 1 FROM refused_mails) AND EXISTS (SELECT 1 FROM audit_log WHERE action = 'quarantine.delete' AND actor = 'clean-up')")
 	if err := stop(); err != nil {
