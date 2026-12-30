@@ -211,7 +211,7 @@ def envelope():
 def series(large, medium, small):
     # One after another each, so that these are the numbers at the same time.
     done = threading.Event()
-    slowest = {}
+    passed, tried = {}, {}
 
     def loop(size, times):
         mail = mails.text(mails.links(size), kind=b"text/html")
@@ -221,9 +221,12 @@ def series(large, medium, small):
                 got = through_postfix("gates", mail, True)
             except (OSError, smtplib.SMTPException) as error:
                 got = repr(error)
+            took = time.monotonic() - start
+            tried[size] = tried.get(size, 0) + 1
             if got != ("250", []):
-                report(False, f"a mail of {size} bytes in the series: {got}")
-            slowest.setdefault(size, []).append(time.monotonic() - start)
+                report(False, f"a mail of {size} bytes in the series: {got} at {time.strftime('%X', time.gmtime())} after {took:.1f} s")
+            else:
+                passed.setdefault(size, []).append(took)
             times -= times > 0
             if times == 0 and size == mails.SERIES[0]:
                 return
@@ -237,8 +240,12 @@ def series(large, medium, small):
     done.set()
     for thread in threads:
         thread.join()
-    for size, times in sorted(slowest.items()):
+    # A thread that ended with an error of its own would only leave mails out.
+    if tried.get(mails.SERIES[0]) != large or len(tried) != len(mails.SERIES):
+        report(False, f"the series sent only {tried}")
+    for size, times in sorted(passed.items()):
         report(True, f"{len(times)} mails of {size / mails.MIB:.1f} MiB passed, the slowest after {max(times):.1f} s")
+    print("     the largest ones one after another: " + ", ".join(f"{t:.1f} s" for t in passed.get(mails.SERIES[0], [])))
 
 
 command, arguments = sys.argv[1], sys.argv[2:]
