@@ -625,3 +625,10 @@ jobs:
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: bash scripts/filter-test.sh
+      # Fresh virus signatures (pklnx/nuntius#165), with ClamAV's server played by a test
+      # server: nothing here asks the real one.
+      - name: Virus signatures are fetched, loaded and kept
+        env:
+          NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
+          NUNTIUS_OLEFY_IMAGE: ${{ steps.olefy.outputs.image }}
+        run: bash scripts/signatures-test.sh

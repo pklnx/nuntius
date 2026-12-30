@@ -271,6 +271,7 @@ until_ok 30 "the name server" logs authority 'start of service'
 
 (
 	./nuntius migrate
+	sh scripts/no-signature-update.sh
 	docker compose up -d --no-build --pull never
 	(umask 077 && ./nuntius server add mail-one --roles control,edge,store,filter >"$tmp/token")
 	./nuntius server configure mail-one --store-gate-ipv4 "$(address store-gate mesh)" --edge-gate-ipv4 "$(address edge-gate edge-private)" \

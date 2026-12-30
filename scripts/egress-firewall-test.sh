@@ -8,7 +8,7 @@
 #
 #   containers  nuntius, control-unbound (bridge nuntius-egress), edge-postfix,
 #               edge-dovecot, edge-acme, edge-unbound (bridge nuntius-edge),
-#               filter-unbound and the later freshclam (bridge nuntius-filter),
+#               filter-unbound and filter-freshclam (bridge nuntius-filter),
 #               as in docker-compose.yml
 #   outside     public addresses, a local network, cloud metadata services
 #

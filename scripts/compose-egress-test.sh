@@ -6,7 +6,7 @@
 # contacts the ACME issuer or a name server.
 #
 # 26  on control-egress are exactly nuntius and control-unbound, on filter-egress
-#     only filter-unbound, and nothing of theirs listens there (test 8); on
+#     filter-unbound and filter-freshclam, and nothing of theirs listens there (test 8); on
 #     edge-public are Postfix, Dovecot, the ACME responder and edge-unbound. A
 #     listener on the host's own edge addresses is reachable from these, over IPv4
 #     and IPv6, and from no other container. The bridges of the three
@@ -22,7 +22,8 @@
 #     asked any server. edge-unbound and filter-unbound run the shipped
 #     configuration (scripts/resolver-test.sh tests its answers), and at the end of
 #     the whole run neither has asked any server: rspamd may ask,
-#     but its configuration has no reason to (resolvers_silent).
+#     but its configuration has no reason to, and the time of freshclam's first
+#     check is put off (scripts/no-signature-update.sh; resolvers_silent).
 
 egress_checks() {
 	local c s n got want net bridge a port pid listener line members reached=() ok
@@ -35,7 +36,7 @@ egress_checks() {
 	done <<-'EOF'
 		control-egress nuntius control-unbound
 		edge-public edge-postfix edge-dovecot edge-acme edge-unbound
-		filter-egress filter-unbound
+		filter-egress filter-unbound filter-freshclam
 	EOF
 	for s in edge-postfix:02:6e:75:6e:03:10 edge-unbound:02:6e:75:6e:03:53; do
 		want=${s#*:} s=${s%%:*}
@@ -57,11 +58,9 @@ egress_checks() {
 		($c[] | "\(.n)4 \(.ipv4_address)", "\(.n)6 \(.ipv6_address)"), ($c[] | "\(.n)_mac \(.mac_address)")' <<<"$config")
 	[ "$got" = "$want" ] && pass "test 26: the edge's egress.nft names the template's bridge, IP and MAC addresses" ||
 		fail "test 26: the edge's egress.nft defines [$(xargs <<<"$got")], the template has [$(xargs <<<"$want")]"
-	# freshclam's address is only planned (docker-compose.yml, configs, filter-unbound).
 	got=$(sed -n 's/^define \([a-z0-9_]*\) = "\{0,1\}\([^"]*\)"\{0,1\}$/\1 \2/p' deploy/filter/egress.nft)
-	want=$(jq -r '.networks["filter-egress"] as $n | .services["filter-unbound"].networks["filter-egress"]
-		| "filter_bridge " + $n.driver_opts["com.docker.network.bridge.name"], "unbound4 \(.ipv4_address)", "unbound6 \(.ipv6_address)",
-		($n.ipam.config[].subnet | if endswith(".0/24") then "freshclam4 " + sub("0/24$"; "12") else "freshclam6 " + sub("/64$"; "12") end)' <<<"$config")
+	want=$(jq -r '"filter_bridge " + .networks["filter-egress"].driver_opts["com.docker.network.bridge.name"],
+		(("unbound", "freshclam") as $n | .services["filter-" + $n].networks["filter-egress"] | "\($n)4 \(.ipv4_address)", "\($n)6 \(.ipv6_address)")' <<<"$config")
 	[ "$got" = "$want" ] && pass "test 26: the filter's egress.nft names the template's bridge and addresses" ||
 		fail "test 26: the filter's egress.nft defines [$(xargs <<<"$got")], the template has [$(xargs <<<"$want")]"
 	for s in control-egress edge-public filter-egress; do
@@ -99,8 +98,8 @@ signal.pause()' "$EDGE_IPV4" "$EDGE_IPV6" >"$listener/port" &
 			[ "$line" = "$s" ] || reached+=("$line")
 		done
 		got=$(printf '%s\n' "${reached[@]}" | sort)
-		want=$(printf "%s $EDGE_IPV4 $EDGE_IPV6\n" nuntius control-unbound edge-postfix edge-dovecot edge-acme edge-unbound filter-unbound | sort)
-		[ "$got" = "$want" ] && pass "test 26: only nuntius, the resolvers and the containers of edge-public have a way out of their networks" ||
+		want=$(printf "%s $EDGE_IPV4 $EDGE_IPV6\n" nuntius control-unbound edge-postfix edge-dovecot edge-acme edge-unbound filter-unbound filter-freshclam | sort)
+		[ "$got" = "$want" ] && pass "test 26: only nuntius, the resolvers, freshclam and the containers of edge-public have a way out of their networks" ||
 			fail "test 26: a listener on the host is reached by [$(paste -sd ';' - <<<"$got")], want [$(paste -sd ';' - <<<"$want")]"
 	else
 		fail "test 26: no listener on $EDGE_IPV4 and $EDGE_IPV6"
@@ -122,10 +121,13 @@ signal.pause()' "$EDGE_IPV4" "$EDGE_IPV6" >"$listener/port" &
 	# The same for every service on edge-public and filter-egress, also one that
 	# comes later.
 	for n in edge-public:edge filter-egress:filter; do
-		want=$(jq -r --arg r "${n#*:}" '.services[$r + "-unbound"].networks[$r + "-private"].ipv4_address' <<<"$config")
 		line=$(jq -r --arg n "${n%:*}" '.services | to_entries[] | select(.value.networks | objects | has($n)) | .key' <<<"$config")
 		[ -n "$line" ] || fail "test 26: nobody is on ${n%:*}"
 		for s in $line; do
+			# The role's resolver, which freshclam reaches on their own network.
+			net=${n#*:}-private
+			[ "$s" != filter-freshclam ] || net=$s
+			want=$(jq -r --arg s "${n#*:}-unbound" --arg n "$net" '.services[$s].networks[$n].ipv4_address' <<<"$config")
 			got=$(docker inspect "$(container "$s")" | jq -r '.[0].HostConfig.Dns // [] | join(" ")')
 			[ "$got" = "$want" ] && pass "test 26: $s asks no resolver of the host" || fail "test 26: the resolver of $s is [$got], want $want"
 		done

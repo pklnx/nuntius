@@ -104,7 +104,7 @@ Prototype files are cited by their path in this repository's `prototypes/`.
 | **control** | `nuntius` (`nuntius serve`: API, admin UI, the internal anchors (section 5a), the key-encryption key and the sealed secrets (section 5), ACME client, desired-state API for agents), `postgres`, `valkey` | The only authoritative state. |
 | **edge** | `postfix` (MX 25, submission 587/465), `dovecot` (proxy only: IMAP, POP3, ManageSieve, LMTP proxy), `nuntius-edge` (`nuntius edge`: Postfix socketmap, Dovecot auth backend, bans, HTTPS front for autoconfig/autodiscover, MTA-STS, reverse proxy to admin UI and webmail), `edge-acme` (`nuntius acme-responder`: the ACME TLS-ALPN-01 challenge on 443, open only while there is one; pklnx/nuntius#99) | Internet-facing; stateless apart from the Postfix queue. |
 | **store** | `dovecot` (mail storage, LMTP, Sieve/Pigeonhole, mail_crypt and mail_compress) | Holds the mailboxes placed on it. |
-| **filter** | `rspamd` (normal workers), `clamd` (with freshclam), `olefy` | Scanning, DKIM signing, Bayes, greylisting, rate limits. |
+| **filter** | `rspamd` (normal workers), `clamd`, `freshclam` (fetches the virus signatures), `olefy` | Scanning, DKIM signing, Bayes, greylisting, rate limits. |
 | **groupware** | `sogo`, `memcached`, `groupware-web` (static files, in front of `sogod`) | Webmail, CalDAV/CardDAV, vacation and filters through ManageSieve. Reached only through the edge's HTTPS front, which authenticates (section 4a). |
 | every role | `gate` (`nuntius gate`, section 5a) | The role's only listener for other roles: mTLS with per-purpose anchors. |
 | edge, filter, control | `unbound` (one per role, validating resolver) | DNSSEC and DNSBL resolution for that role only (section 5a). |
@@ -1244,7 +1244,7 @@ comment 6812459586; it adds no new requirement):
 | Dovecot | doveadm HTTP API from the agent, as above; no watcher | 0.2.0 |
 | rspamd | data by path template needs no reload; config reload goes through the controller, decided together with rspamd's agent config | 0.3.0 |
 | SOGo | watcher with a `sogod` restart, once the agent writes SOGo's config | 0.5.0 |
-| clamd | freshclam `NotifyClamd`; no agent-written config | 0.3.0 |
+| clamd | its start script looks at the signatures once a minute and sends `RELOAD` ([below](#fresh-virus-signatures)); no agent-written config | 0.3.0 |
 
 The watcher exits the container when either the service or the watcher stops
 (`wait -n`), so a dead watcher cannot silently drop reloads.
@@ -1293,9 +1293,9 @@ internal hop"), as revised by the plan in Revision 4 to one gate per role.
     `deploy/edge/egress.nft` leaves only these two open. On the
     filter and control it carries outbound
     internet (rspamd maps and DNSBL, freshclam, ACME) and the role's
-    `unbound`. The filter's is `filter-egress` (network 10), so far only for
-    `filter-unbound` (pklnx/nuntius#158); `deploy/filter/egress.nft` limits it to port 53,
-    and to port 443 for the later freshclam. Store and groupware have none. Control's is there since 0.2.0
+    `unbound`. The filter's is `filter-egress` (network 10), only for
+    `filter-unbound` (pklnx/nuntius#158) and `filter-freshclam` (pklnx/nuntius#165);
+    `deploy/filter/egress.nft` limits the first to port 53 and the second to port 443. Store and groupware have none. Control's is there since 0.2.0
     (`control-egress`: only `nuntius` and `control-unbound`, for the ACME issuer;
     [Public mail TLS](public-tls.md#the-way-out));
   - the inter-role network (`mesh`): gates only. On several servers each gate
@@ -1767,6 +1767,47 @@ never wrote it.
 - **For later rules** `sender.lua` keeps what it found in the task (`nuntius_sender`): the
   login, whether the sender is confirmed, and every domain that SPF or DKIM has shown.
 
+### Fresh virus signatures
+
+`filter-freshclam` fetches the signatures and `filter-clamd` loads them (pklnx/nuntius#165).
+clamd reads every mail and has no way out; freshclam has one and never sees a mail. Between
+them is only the volume `clamav-signatures`, which clamd's container cannot write. freshclam
+needs only DNS and the way out, so it shares its internal network `filter-freshclam`
+(network 11) with `filter-unbound` alone and reaches no port of clamd, rspamd, olefy or the gate.
+
+- **12 checks a day, never more.** `deploy/filter/clamav/nuntius-freshclam` runs freshclam once
+  for each check. The time of the next one stands in the volume and is set *before* the server
+  is asked. So a failed check, a crash loop or a full disk brings no question before its time.
+  If the server refuses this address (403), the next check is a day later. freshclam as a
+  daemon was rejected: it checks at every start, and it ends after a refusal. One real update
+  (2026-12-30) over 30 versions of `daily.cvd` took 5 s and 239 KB.
+- **freshclam does not load the files to test them** (`TestDatabases no`): that needs as much
+  memory as clamd itself. It checks ClamAV's own signature on each file. clamd is the test:
+  if a set does not load, clamd keeps what it has.
+- **The last set that loaded is kept** in `clamav-kept` by
+  `deploy/filter/clamav/nuntius-clamd`. The new copy is made beside the old one, written to the
+  disk and compared, and a link moves to it in one step. A stop at any point, or a full disk,
+  leaves one whole copy. A start tries the fetched set, then the copy, then the image's.
+- **A reload does not stop mail.** clamd loads the new set beside the old one, which needs
+  most of its memory for some seconds. If costly mails come at the same time and the limit is
+  reached, clamd starts again by itself with the new set. Mail waits for these seconds, and
+  none passes unchecked. `ConcurrentDatabaseReload` stays `yes`: with `no` all mail stands still
+  at each update, and after a set that does not load clamd has no signatures at all.
+- **Parts of mails do not stay.** clamd unpacks mails into a folder of its own. If it was killed
+  during a check, the start script empties that folder before clamd starts again.
+- **Each wait for clamd ends.** If it says nothing about a reload for 10 minutes, the script logs
+  that, keeps no copy of that set, and goes on with the next one. If it does not answer 10 minutes
+  after a start (measured: about 12 s), the script ends it and tries the copy, then the image's
+  signatures. Only for those it waits without an end: nothing comes after them. Only ordinary
+  files count as signatures.
+- **Known limit:** clamd trusts what stands in freshclam's volume. Whoever controls that
+  volume decides what clamd finds.
+- **Known and accepted:** a set that loads and makes clamd crash later. Then mail waits, and the
+  [operator goes back](../operations/mail.md#the-virus-signatures) to the image's signatures.
+
+`scripts/signatures-test.sh` shows this with the real programs and a test server in place of
+ClamAV's, without the internet.
+
 ### The proof of the filter
 
 The filter gate lets mail in only while rspamd refuses a test virus (pklnx/nuntius#160).
@@ -1902,18 +1943,18 @@ takes a place without a mail:
   ```sh
   docker version --format '{{.Server.Version}}'    # 28.0.0 or later
   docker network inspect -f '{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}} {{index .Options "com.docker.network.bridge.gateway_mode_ipv6"}}' nuntius_filter-private    # isolated isolated
-  ip -o addr show | grep -E ' (172\.29\.[1245678]\.|fd7c:3b9e:5a21:[1245678]::)'    # nothing
+  ip -o addr show | grep -E ' (172\.29\.([1245678]|11)\.|fd7c:3b9e:5a21:([1245678]|11)::)'    # nothing
   ```
 
-  The last line matches only the internal subnets: networks 1, 2, 4, 5, 6
-  7 and 8 of `docker-compose.yml` (`<prefix>.<n>.0/24`,
+  The last line matches only the internal subnets: networks 1, 2, 4, 5, 6,
+  7, 8 and 11 of `docker-compose.yml` (`<prefix>.<n>.0/24`,
   `<prefix>:<n>::/64`). **edge-public (network 3, `172.29.3.0/24`,
   `fd7c:3b9e:5a21:3::/64`), control-egress (network 9) and filter-egress
   (network 10) are the exceptions:** they are not internal and keep the gateway
   mode `nat`, because outbound mail, the published ports and `edge-unbound`'s
   questions go through the gateway of the first, control's requests to the ACME
-  issuer through the second's, and `filter-unbound`'s questions through the
-  third's. So the host holds `172.29.3.1`, `172.29.9.1`, `172.29.10.1` and their
+  issuer through the second's, and `filter-unbound`'s questions and
+  `filter-freshclam`'s fetches through the third's. So the host holds `172.29.3.1`, `172.29.9.1`, `172.29.10.1` and their
   IPv6 counterparts on every Engine, and the pattern leaves networks 3, 9 and 10
   out. With other subnets, or after a change to the networks, take the
   internal subnets from the template (`--profile '*'` reads every
@@ -2231,9 +2272,9 @@ control 896 MiB, edge 1056 MiB, store 1024 MiB, filter 4864 MiB, groupware
     512 MiB for the store's and 128 MiB for Postfix (pklnx/nuntius#5), so the
     0.2.0 template totals 8096 MiB. Without the profile `acme` it is 8064 MiB.
   - For 0.3.0 (pklnx/nuntius#160) rspamd got 1024 MiB more, `filter-gate` 96 MiB and
-    `edge-gate` 32 MiB more: the template totals **9248 MiB**.
-  - The groupware gate (32 MiB), groupware-web (64 MiB) and freshclam (128 MiB) add
-    224 MiB later. There is no `rspamd-proxy` on the edge (128 MiB in the first plan): the
+    `edge-gate` 32 MiB more, and pklnx/nuntius#165 adds freshclam (128 MiB): the
+    template totals **9376 MiB**.
+  - The groupware gate (32 MiB) and groupware-web (64 MiB) add 96 MiB later. There is no `rspamd-proxy` on the edge (128 MiB in the first plan): the
     edge gate brings the mails to the filter.
 
   The one-shot `edge-addresses` (16 MiB, #61) runs only for a moment at
@@ -2448,6 +2489,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Filter: seconds of a question to ClamAV | 60 | `clamd_timeout`, same file | The mail waits at the sender (`451`) |
 | Filter: seconds of a question to olefy | 120 | `olefy_timeout`, same file | As above |
 | Filter: seconds of a mail in rspamd | 240 | `task_timeout`, same file | As above |
+| Filter: seconds of a start or a reload of ClamAV | 600 | `longest`, `deploy/filter/clamav/nuntius-clamd` | A start goes on with the last signatures that loaded, then with those of the image. After a reload there is no copy of the new ones. Both write a `WARN` |
 | Memory / processes of `nuntius` | 256 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. `GOMEMLIMIT` and the CLI share it |
 | Memory / processes of `postgres` | 384 MiB / 256 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. One process per connection, 100 connections by default |
 | Memory / processes of `valkey` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
@@ -2462,6 +2504,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `store-dovecot` | 1024 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. One process per session |
 | Memory / processes of `filter-rspamd` | 1536 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Mail waits until it is back. [Large mails](#large-mails) come one at a time, so that they fit |
 | Memory / processes of `filter-clamd` | 2944 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. The daily reload needs most of it |
+| Memory / processes of `filter-freshclam` | 128 MiB / 32 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If it is away, mail still passes with the signatures from before |
 | Memory / processes of `filter-olefy` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `filter-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `groupware-sogo` | 512 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
@@ -2647,7 +2690,10 @@ the maintainer's OK):
   server's address and the name. No provider's resolver stands in between, and
   without a question nobody is asked (pklnx/nuntius#158). CI asks test zones on an internal
   network;
-- ClamAV signature updates;
+- ClamAV signature updates: approved for 0.3.0 (pklnx/nuntius#8), always on.
+  `filter-freshclam` asks `database.clamav.net` over HTTPS and `current.cvd.clamav.net` over
+  DNS, 12 times a day. The server sees the server's address, ClamAV's version, the kind of
+  system and freshclam's random number. CI asks a test server;
 - rspamd map updates;
 - DNS blocklist providers;
 - GHCR and the upstream image registries (#5).

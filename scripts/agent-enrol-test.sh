@@ -153,6 +153,7 @@ queue_empty() { [ -z "$(docker compose exec -T edge-postfix postqueue -j)" ]; }
 
 echo "---- 15b: start, not enrolled"
 ./nuntius migrate
+sh "$checkout/scripts/no-signature-update.sh"
 docker compose up -d --no-build --pull never
 until_ok 60 "the agent waits for its token" agent_log 'not enrolled: ' || die "no waiting agent"
 got=$(deliver early)

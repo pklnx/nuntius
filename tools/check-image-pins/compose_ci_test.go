@@ -100,7 +100,7 @@ func TestComposeJobs(t *testing.T) {
 		},
 		"two-stores": {"bash scripts/two-stores-test.sh"},
 		"tls":        {"bash scripts/tls-acceptance-test.sh", "bash scripts/quarantine-test.sh"},
-		"filter":     {"bash scripts/filter-test.sh"},
+		"filter":     {"bash scripts/filter-test.sh", "bash scripts/signatures-test.sh"},
 	}
 	// Steps that also run after a failure; no other step has a condition.
 	conditions := map[string]string{

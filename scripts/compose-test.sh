@@ -124,12 +124,12 @@ die() {
 	exit 1
 }
 
-# The planned services: the 21 containers of the five roles, including four gates and the agent.
+# The planned services: the 22 containers of the five roles, including four gates and the agent.
 expected_services=(
 	nuntius control-gate postgres valkey control-unbound
 	nuntius-edge edge-postfix edge-dovecot edge-unbound edge-gate edge-acme
 	store-dovecot store-gate
-	filter-rspamd filter-clamd filter-olefy filter-unbound filter-gate
+	filter-rspamd filter-clamd filter-freshclam filter-olefy filter-unbound filter-gate
 	groupware-sogo groupware-memcached
 	agent
 )
@@ -159,8 +159,9 @@ declare -A want_networks=(
 	[store-dovecot]="store-private"
 	[filter-rspamd]="filter-olefy filter-private"
 	[filter-clamd]="filter-private"
+	[filter-freshclam]="filter-egress filter-freshclam"
 	[filter-olefy]="filter-olefy"
-	[filter-unbound]="filter-egress filter-private"
+	[filter-unbound]="filter-egress filter-freshclam filter-private"
 	[groupware-sogo]="groupware-private"
 	[groupware-memcached]="groupware-private"
 )
@@ -330,6 +331,7 @@ imap_login() {
 # until then: start without waiting, run test 12, provision it (test-only),
 # then wait for every service.
 echo "---- start: project $project"
+sh scripts/no-signature-update.sh || fail "start: the check for new signatures is not put off"
 docker compose up -d --no-build --pull never || fail "start: up -d failed"
 edge_unprovisioned
 up_rc=0
@@ -679,6 +681,16 @@ for probe in filter-rspamd:filter-private:11332 filter-clamd:filter-private:3310
 	else
 		pass "test 9: the host cannot reach $s at $a:$port; a container on $n can"
 	fi
+done
+# freshclam reaches its resolver and nobody else inside. scripts/signatures-test.sh has the
+# counter-proof.
+from=$(container filter-freshclam)
+for probe in filter-unbound:filter-freshclam:53:yes filter-unbound:filter-private:53:no filter-clamd:filter-private:3310:no \
+	filter-rspamd:filter-private:11332:no filter-gate:filter-private:7400:no filter-olefy:filter-olefy:10050:no; do
+	IFS=: read -r s n port want <<<"$probe"
+	a=$(jq -r --arg s "$s" --arg n "$n" '.services[$s].networks[$n].ipv4_address' <<<"$config")
+	got=$(docker exec "$from" bash -c 'timeout 3 bash -c "</dev/tcp/$0/$1" 2>/dev/null && echo yes || echo no' "$a" "$port")
+	[ "$got" = "$want" ] && pass "test 9: freshclam reaches $s at $a:$port: $want" || fail "test 9: freshclam reaches $s at $a:$port: [$got], want $want"
 done
 for s in "${expected_services[@]}"; do
 	c=$(container "$s")

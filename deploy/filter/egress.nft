@@ -1,13 +1,10 @@
 #!/usr/sbin/nft -f
 # Limits the filter's way out (the Compose network filter-egress) on this host:
-# filter-unbound may ask name servers on port 53, and freshclam, which fetches the
-# virus signatures, may open connections to port 443, both only at public
+# filter-unbound may ask name servers on port 53, and filter-freshclam, which fetches
+# the virus signatures, may open connections to port 443, both only at public
 # addresses. Nothing on that network reaches this host, its local networks, other
 # containers or a cloud's metadata service. Docker cannot filter this itself.
 # Recommended, not required.
-#
-# freshclam comes with a later version (pklnx/nuntius#165). Until then no container
-# has its address.
 #
 # How to install and check it: docs/operations/mail.md, "The firewall file of the
 # filter". Copy the file first: an upgrade of Nuntius replaces this one.

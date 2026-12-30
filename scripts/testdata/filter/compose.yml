@@ -1,7 +1,7 @@
 # scripts/filter-test.sh: the filter of docker-compose.yml with these changes.
-# The test's folder (FILTER_TEST_DIR) has rspamd.conf, scan.lua, sender.lua and clamd.conf,
-# so that the script can change them, the signatures, filter.json (data) and dkim-probe with
-# the DNS records of its keys (keys). No container has a way out:
+# The test's folder (FILTER_TEST_DIR) has rspamd.conf, scan.lua and sender.lua, so that the
+# script can change them, the signatures in the place of what freshclam fetches, filter.json
+# (data) and dkim-probe with the DNS records of its keys (keys). No container has a way out:
 # instead of filter-unbound a name server of the test answers, which writes down
 # every question. Paths count from the root of the repository. The Python programs run in the olefy image, which has Python.
 name: nuntius-filter-test
@@ -141,8 +141,6 @@ configs:
     file: ${FILTER_TEST_DIR:-.}/scan.lua
   filter-rspamd-sender:
     file: ${FILTER_TEST_DIR:-.}/sender.lua
-  filter-clamd: !override
-    file: ${FILTER_TEST_DIR:-.}/clamd.conf
   test-postfix-main:
     file: ${FILTER_TEST_DIR:-.}/main.cf
   test-gates-main:

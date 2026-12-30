@@ -1,0 +1,47 @@
+# scripts/signatures-test.sh, on top of docker-compose.yml and ../filter/compose.yml:
+# filter-freshclam as it is, with ClamAV's server played by test-mirror. No container has
+# a way out. Paths count from the root of the repository.
+services:
+  filter-freshclam:
+    environment:
+      NUNTIUS_LOOK_SECONDS: "1"
+      # The certificate of test-mirror counts instead of the real ones.
+      CURL_CA_BUNDLE: /state/ca.pem
+    dns: !override ["${NUNTIUS_SUBNET4:-172.29}.10.47"]
+    depends_on: !reset {}
+    volumes:
+      - ${FILTER_TEST_DIR:-.}/state:/state:ro
+  # Its own signatures, not those of the filter's test.
+  filter-clamd:
+    environment:
+      NUNTIUS_LOOK_SECONDS: "1"
+    volumes:
+      - clamav-signatures:/signatures:ro
+  test-mirror:
+    image: ${NUNTIUS_OLEFY_IMAGE:-unset}
+    # Ports 53 and 443.
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    stop_grace_period: 1s
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    entrypoint: ["python3", "/test/mirror.py", "${NUNTIUS_SUBNET4:-172.29}.10.47"]
+    volumes:
+      - ./scripts/testdata/signatures:/test:ro
+      - ${FILTER_TEST_DIR:-.}/state:/state:ro
+      - ${FILTER_TEST_DIR:-.}/mirror:/mirror:ro
+    networks:
+      filter-egress:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.10.47
+
+networks:
+  filter-egress:
+    internal: true
+
+configs:
+  filter-freshclam: !override
+    file: ${FILTER_TEST_DIR:-.}/freshclam.conf
