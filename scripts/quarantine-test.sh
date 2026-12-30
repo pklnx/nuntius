@@ -120,9 +120,9 @@ if probe -mode through -gate "$NUNTIUS_SUBNET4.5.20" >"$tmp/through" 2>&1; then 
 grep -q 'connection refused' "$tmp/through" || fail "$(cat "$tmp/through")"
 pass "with a certificate of the purpose edge the filter gate takes nothing"
 with_files filter
-before=$(nuntius quarantine list | grep -c 'virus' || true)
+before=$(nuntius quarantine list 2>/dev/null | grep -c 'virus' || true)
 probe -mode through -gate "$NUNTIUS_SUBNET4.5.20"
-[ "$(nuntius quarantine list | grep -c 'virus' || true)" -gt "$before" ] || fail "the mail is not in the list"
+[ "$(nuntius quarantine list 2>/dev/null | grep -c 'virus' || true)" -gt "$before" ] || fail "the mail is not in the list"
 compose rm -sf filter-gate >/dev/null 2>&1
 
 echo "---- load"
