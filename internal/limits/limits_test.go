@@ -118,6 +118,11 @@ var sources = map[string]struct{ file, expr string }{
 	"Gates: receive buffer, each side":                     {gateBuffers, `recvBuffer = (\d+) << 10`},
 	"Gates: send buffer, each side":                        {gateBuffers, `sendBuffer = (\d+) << 10`},
 	"Control: agent connections":                           {"internal/agentapi/service.go", `agentSlots: make\(chan struct\{\}, (\d+)\)`},
+	"Filter gate: connections with copies of refused mail": {gateLimits, `(?m)^const copiesConns = (\d+)$`},
+	"Filter: copies of refused mail that wait for control": {filterConf, constant("max_copies")},
+	"Filter: bytes of these copies":                        {filterConf, constant("max_copies_size")},
+	"Filter: seconds of one try to hand over a copy":       {filterConf, seconds("copy_timeout")},
+	"Filter: seconds of all tries":                         {filterConf, seconds("copy_time")},
 	"Control gate: connections with refused mail":          {gateLimits, `(?m)^const quarantineConns = (\d+)$`},
 	"Control gate: seconds of one with refused mail":       {gateLimits, `(?m)^const quarantineLifetime = (\d+) \* time\.Second$`},
 	"Control: refused mails that come in at once":          {intake, constant("Uploads")},
@@ -357,6 +362,18 @@ func TestRefusedMailTimes(t *testing.T) {
 	most := handshake + (conns+places-1)/places*upload
 	if got := number(gateLimits, sources["Control gate: seconds of one with refused mail"].expr); got <= most {
 		t.Errorf("the gate ends a connection after %d s, an upload can need %d", got, most)
+	}
+	// The filter waits as long as control may need, sends what control keeps, and has a
+	// place for the largest one while another is on its way.
+	if got := number(filterConf, seconds("copy_timeout")); got <= upload {
+		t.Errorf("the filter waits %d s for control, an upload can need %d", got, upload)
+	}
+	largest := number(copies, `Copy: (\d+) << 20,`) << 20
+	if got := number(filterConf, constant("max_copy")); got != largest {
+		t.Errorf("the filter sends copies up to %d bytes, control keeps up to %d", got, largest)
+	}
+	if got := number(filterConf, constant("max_copies_size")); got < 2*largest {
+		t.Errorf("the filter keeps %d bytes of copies, want two of %d", got, largest)
 	}
 }
 

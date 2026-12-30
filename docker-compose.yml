@@ -755,9 +755,9 @@ services:
     read_only: true
     # One mail of 100 MiB of HTML with very many links needs up to 930 MiB, a series
     # of them one after another up to 1100 MiB. filter-gate lets large mails in one
-    # at a time, and the smaller ones beside them need the rest
-    # (architecture section 9).
-    mem_limit: 1536m
+    # at a time, and the smaller ones beside them and the copies of refused mail
+    # that wait for control need the rest (architecture section 9).
+    mem_limit: 1664m
     pids_limit: 512
     # Our own configuration, whole: the image's is not read (rspamd.conf says why).
     command: ["rspamd", "-f", "-c", "/etc/nuntius/rspamd.conf"]
@@ -767,6 +767,8 @@ services:
       RSPAMD_CLAMD: ${NUNTIUS_SUBNET4:-172.29}.5.11:3310
       RSPAMD_OLEFY: ${NUNTIUS_SUBNET4:-172.29}.7.11:10050
       RSPAMD_DNS: ${NUNTIUS_SUBNET4:-172.29}.5.53
+      # The filter gate, which brings the copies of refused mail to control.
+      RSPAMD_QUARANTINE: ${NUNTIUS_SUBNET4:-172.29}.5.20:7402
     configs:
       - source: filter-rspamd
         target: /etc/nuntius/rspamd.conf
@@ -778,6 +780,8 @@ services:
         target: /etc/nuntius/spam.lua
       - source: filter-rspamd-points
         target: /etc/nuntius/points.lua
+      - source: filter-rspamd-quarantine
+        target: /etc/nuntius/quarantine.lua
     # A new filter-data gets its owner from the agent's image (as in edge-postfix).
     depends_on:
       agent:
@@ -1507,6 +1511,8 @@ configs:
     file: ./deploy/filter/rspamd/spam.lua
   filter-rspamd-points:
     file: ./deploy/filter/rspamd/points.lua
+  filter-rspamd-quarantine:
+    file: ./deploy/filter/rspamd/quarantine.lua
 
   # clamd reads no environment and has no include, so clamd.conf is here
   # whole. No LogFile: with /dev/stdout clamd exits (M2); in the

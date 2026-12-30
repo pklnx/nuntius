@@ -1554,12 +1554,14 @@ names. Control also binds 7400 and 7401 on control-private.
 | edge | edge-private | P / P+1 / P+2 | keyless passthrough to store mesh:7143 / :7110 / :7024 |
 | filter | mesh | 7332 | verified edge mTLS to rspamd:11332, only with [the proof](#the-proof-of-the-filter) |
 | filter | filter-private | 7400 / 7401 | as store and edge |
+| filter | filter-private | 7402 | rspamd's copies of [refused mail](#the-way-in-for-refused-mail), plain, over mTLS to control mesh:7402; only with a certificate `filter` |
 | edge | edge-private | 7332 | mTLS to filter mesh:7332 ([the way](#the-way-to-the-filter)) |
 
 Store and edge Dovecot answer POP3 since pklnx/nuntius#5.
 The edge's routes are `egress.json`, published before `generation`. Its
 material has a private key only in the part for the filter, which the agent writes while
-a filter exists. Without a certificate `filter-gate` lets nothing in and is healthy. Gate volumes are read-only in
+a filter exists. Without a certificate `filter-gate` lets nothing in and is healthy. Its files also have
+the client certificate `filter`, in `quarantine.pem`. Gate volumes are read-only in
 readers, with mode 0700 roots owned by 65532. Only nuntius writes
 `control-gate-pki`; the agent supplies the other writers in #98. No release
 falls between gate integration and that agent integration.
@@ -1575,12 +1577,36 @@ Join and store backends receive plain application bytes without this header.
 
 ### The way in for refused mail
 
-A filter will send a copy of each mail that it refuses to control (pklnx/nuntius#164; the
-filter's side is pklnx/nuntius#167, and until then no server gets a certificate `filter`):
+A filter sends a copy of each mail from outside that it refuses to control
+(pklnx/nuntius#164, pklnx/nuntius#167):
 
 ```
-rspamd → filter gate → control gate, mesh:7402 → nuntius, control-private:8083
+rspamd → filter gate, filter-private:7402 → control gate, mesh:7402 → nuntius, control-private:8083
 ```
+
+**On the filter** (`deploy/filter/rspamd/quarantine.lua`, `internal/gate/quarantine.go`):
+
+- **The copy never changes the answer.** `scan.lua` sets the refusal first and then hands the
+  mail over. The sender does not wait for control, and an error in `quarantine.lua`, also a file
+  that is missing, leaves only a line in the log.
+- **Which mail:** every one that is refused with `554` for a virus, for spam, or because it uses
+  one of our addresses without a proof and goes to an alias outside. Not mail with a login: the
+  user sees the error. Not the test virus of the filter gate.
+- **A waiting copy owns its bytes.** The mail has long gone when its request runs. With rspamd's
+  own text of the mail another mail would be sent, or rspamd would end.
+- **When control is away** it tries again after 5, 20 and 60 s, at most 240 s in all, and only
+  after silence, a broken connection or `failed`. Then the log says that there is no copy, with
+  the reason and the ID of the mail in the log, never an address or a subject. A mail that
+  control has stored but could not answer comes twice; that does no harm.
+- **Bounds:** 10 copies and 50 MiB together, two on their way at once. Above that there is no
+  copy, and the log says so. A stop or a reload of rspamd loses the copies that wait.
+- **The filter gate** connects to control's gate only: it checks the service anchor, its list, the
+  purpose and the name `control.nuntius.internal`. A certificate of another gate at that address
+  is refused. The port has four places of its own. A fault of `quarantine.pem`, or no certificate, closes
+  only this port: mail goes on, and the gate stays healthy. A new certificate is used without a
+  restart.
+
+**On control:**
 
 - **One route:** `POST /quarantine/v1/mails`. The body is one line of JSON (`Upload`,
   `internal/quarantine/intake.go`), at most 64 KiB, and then the mail as it came. It needs a
@@ -1606,7 +1632,8 @@ rspamd → filter gate → control gate, mesh:7402 → nuntius, control-private:
   for the handshake, a wait for a place and the upload, at most 34 s each.
 - **Distance:** the gates' small buffers bound the rate ([budget](#9-resource-budget)). At 2.2 MB/s,
   measured with a round trip of 10 ms, 25 MiB take 12 s. From about 25 ms the largest mails
-  no longer fit into 30 s, and only the data about them are kept.
+  no longer fit into 30 s, and only the data about them are kept. At about 50 ms no copy of 25 MiB
+  does.
 - **Slow disk:** uploads of one filter do not wait for each other's commits: the check of the
   certificate takes no lock, and the place for a copy is committed without waiting for the disk.
   A crash can lose such a place, never a copy that was answered with `kept`. A disk that cannot
@@ -2013,7 +2040,8 @@ takes a place without a mail:
   its sender tries again.
 - What is not the milter protocol, or a packet above 256 KiB, ends the connection, and
   the mail waits. Postfix's largest packet has 64 KiB.
-- **rspamd gets 1536 MiB.** It keeps 250 to 340 MiB after such a mail, so with 1024 MiB a
+- **rspamd gets 1664 MiB**, 128 MiB of them since it keeps copies of refused mail
+  ([bounds](#the-way-in-for-refused-mail)). It keeps 250 to 340 MiB after such a mail, so with 1024 MiB a
   series of nine reached the limit. Measured on arm64, always one large mail at a time: a series
   alone needs up to 1095 MiB and then grows no more; with six mails of 7.9 MiB and twenty
   of 0.9 MiB beside it all the time, 1495 MiB without the two places, and with them 1346
@@ -2292,7 +2320,7 @@ cached yet).
 | edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak; pklnx/nuntius#112 frees each array before its worker takes the next login ([Edge service](edge-service.md), "Throughput tuning"). | 384 MiB |
 | edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
 | store | dovecot | measured idle 7.4 MiB (#26); 200 IMAP sessions hold 391 MiB after the login and up to 653 MiB under load (pklnx/nuntius#5, "The store limit scales with sessions" below) | 1 GiB for 200 IMAP, 20 POP3 and 20 LMTP sessions |
-| filter | rspamd | measured: about 900 MiB for one mail of 100 MiB, HTML with very many links; not all of it is given back, and a series of such mails reached 1024 MiB (pklnx/nuntius#160) | 1536 MiB |
+| filter | rspamd | measured: about 900 MiB for one mail of 100 MiB, HTML with very many links; not all of it is given back, and a series of such mails reached 1024 MiB (pklnx/nuntius#160). A series with other large mails beside it: 1313 to 1414 MiB in CI. With two copies of 24.9 MiB always waiting for control about 120 MiB more, on arm64 (pklnx/nuntius#167) | 1664 MiB |
 | filter | clamd + freshclam | measured 956 MiB for clamd with its signatures loaded (#26); upstream: 1.2 GiB for the engine, about 2.4 GiB during the daily concurrent reload; 3 GiB minimum, 4 GiB preferred | 3 GiB (clamd 2944 MiB, freshclam 128 MiB) |
 | filter | olefy | measured: one 20 MB attachment is OOM-killed at 128 MiB and handled at 256 MiB (#44); idle 13.5 MiB (#26) | 256 MiB |
 | groupware | sogo | measured idle 24 MiB without a database (#26) | 512 MiB |
@@ -2403,15 +2431,15 @@ a machine that does not count it to the containers:
   (before 33). Without delay there is no loss.
 
 Per role (sum of the limits above, without gate, agent and `unbound`):
-control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 4864 MiB, groupware
+control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 4992 MiB, groupware
 640 MiB.
 
-- **All roles on one server:** the sum of the limits is **9536 MiB, about
-  9.3 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
+- **All roles on one server:** the sum of the limits is **9664 MiB, about
+  9.4 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
   of it.
 
-  Arithmetic: per role 896 + 1120 + 1024 + 4864 + 640 = 8544, plus gates
-  2 × 32 + 96 + 224 + 128 = 512, the agent 96 and `unbound` 3 × 128 = 384, gives 9536.
+  Arithmetic: per role 896 + 1120 + 1024 + 4992 + 640 = 8672, plus gates
+  2 × 32 + 96 + 224 + 128 = 512, the agent 96 and `unbound` 3 × 128 = 384, gives 9664.
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
@@ -2422,8 +2450,9 @@ control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 4864 MiB, groupware
     0.2.0 template totals 8096 MiB. Without the profile `acme` it is 8064 MiB.
   - For 0.3.0 (pklnx/nuntius#160) rspamd got 1024 MiB more, `filter-gate` 96 MiB and
     `edge-gate` 32 MiB more, and pklnx/nuntius#165 adds freshclam (128 MiB),
-    and Postfix got 64 MiB more for the mail to other servers (pklnx/nuntius#163): the
-    template totals **9440 MiB**.
+    Postfix got 64 MiB more for the mail to other servers (pklnx/nuntius#163), and rspamd
+    128 MiB more for the copies of refused mail (pklnx/nuntius#167): the
+    template totals **9568 MiB**.
   - The groupware gate (32 MiB) and groupware-web (64 MiB) add 96 MiB later. There is no `rspamd-proxy` on the edge (128 MiB in the first plan): the
     edge gate brings the mails to the filter.
 
@@ -2498,7 +2527,7 @@ control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 4864 MiB, groupware
   reached and nothing was killed. While all 200 read, `edge-gate` needed up to 34 MiB
   (its limit was 192 then). Test 29 prints these figures in every CI run.
 - **Without ClamAV** (clamd and freshclam left out) the same server needs
-  about 6.4 GiB (6528 MiB, predicted from the limits). Option kept here:
+  about 6.4 GiB (6592 MiB, predicted from the limits). Option kept here:
   `ConcurrentDatabaseReload no` saves about 1.2 GiB (upstream) but blocks
   scans during the reload, which would defer mail; not chosen.
 - **CPU:** idle 0.00–0.02 % per Dovecot and Postfix container (measured,
@@ -2611,6 +2640,11 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Gates: receive buffer, each side | 32 KiB | `recvBuffer`, `internal/gate/buffers.go` | Linux doubles it. The sender waits until the reader goes on |
 | Gates: send buffer, each side | 32 KiB | `sendBuffer`, same file | As above |
 | Control: agent connections | 32 | `agentSlots`, `internal/agentapi/service.go` | Further ones wait |
+| Filter gate: connections with copies of refused mail | 4 | `copiesConns`, `internal/gate/limit.go` | Closed at once; rspamd tries again. They do not count in the 128 |
+| Filter: copies of refused mail that wait for control | 10 | `max_copies`, `deploy/filter/rspamd/rspamd.conf` | No copy, and the log says `too many copies at once`. The mail is refused all the same |
+| Filter: bytes of these copies | 52428800 | `max_copies_size`, same file | As above: two of the largest |
+| Filter: seconds of one try to hand over a copy | 40 | `copy_timeout`, same file | The next try. Longer than control's 34 s for a wait and an upload |
+| Filter: seconds of all tries | 240 | `copy_time`, same file | No copy, and the log says why |
 | Control gate: connections with refused mail | 8 | `quarantineConns`, `internal/gate/limit.go` | Closed at once. They do not count in the 128. One address without a certificate gets half of them |
 | Control gate: seconds of one with refused mail | 90 | `quarantineLifetime`, same file | Closed. Longer than a wait for a place and an upload |
 | Control: refused mails that come in at once | 4 | `Uploads`, `internal/quarantine/intake.go` | Further ones wait |
@@ -2660,7 +2694,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `edge-dovecot` | 384 MiB / 200 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If a login process ends, up to 64 connections end with it |
 | Memory / processes of `edge-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `store-dovecot` | 1024 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. One process per session |
-| Memory / processes of `filter-rspamd` | 1536 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Mail waits until it is back. [Large mails](#large-mails) come one at a time, so that they fit |
+| Memory / processes of `filter-rspamd` | 1664 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Mail waits until it is back. [Large mails](#large-mails) come one at a time, so that they fit |
 | Memory / processes of `filter-clamd` | 2944 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. The daily reload needs most of it |
 | Memory / processes of `filter-freshclam` | 128 MiB / 32 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If it is away, mail still passes with the signatures from before |
 | Memory / processes of `filter-olefy` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
