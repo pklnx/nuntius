@@ -344,10 +344,8 @@ func newServerListCmd(o options) *cobra.Command {
 			if err := warnUnpublished(ctx, cmd.ErrOrStderr(), e.st, time.Now()); err != nil {
 				return err
 			}
-			if waits, err := e.st.EdgeWithoutFilter(ctx); err != nil {
+			if err := warnWithoutFilter(ctx, cmd.ErrOrStderr(), e.st); err != nil {
 				return err
-			} else if waits {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning: no server that has joined has the role filter and an address for its filter gate, so mail waits: nuntius server roles <name> --add filter, then nuntius server configure <name> --filter-gate-ipv4 <address>")
 			}
 			servers, err := e.st.ListServers(ctx)
 			if err != nil {
@@ -385,6 +383,18 @@ func newServerListCmd(o options) *cobra.Command {
 			return w.Flush()
 		},
 	}
+}
+
+// warnWithoutFilter warns while an edge has joined but no filter: Postfix then takes
+// no mail. `migrate` has it too, because the update from 0.2.0 comes past it before the
+// new edge starts.
+func warnWithoutFilter(ctx context.Context, stderr io.Writer, st *store.Store) error {
+	waits, err := st.EdgeWithoutFilter(ctx)
+	if err != nil || !waits {
+		return err
+	}
+	_, err = fmt.Fprintln(stderr, "warning: no server that has joined has the role filter and an address for its filter gate, so mail waits: nuntius server roles <name> --add filter, then nuntius server configure <name> --filter-gate-ipv4 <address>")
+	return err
 }
 
 // warnUnpublished warns while the servers do not get the current data: a
