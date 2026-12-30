@@ -97,7 +97,11 @@ func TestEnds(t *testing.T) {
 	}
 
 	r.must("exec", r.dove, "sh", "-c", "echo 451 4.2.0 later >/tmp/answer")
-	r.changed("maximal_queue_lifetime = 30d", "maximal_queue_lifetime = 3s\nqueue_run_delay = 1s\nminimal_backoff_time = 1s\nmaximal_backoff_time = 1s")
+	// The next try is not in the next second: the delivery agent may still hold the
+	// lock of the queue file then. qmgr moves such a mail to `incoming` and looks at it
+	// again only after 60 s, at its wakeup every 300 s (master.cf). With the product's
+	// 300 s between two tries the lock is long gone.
+	r.changed("maximal_queue_lifetime = 30d", "maximal_queue_lifetime = 3s\nqueue_run_delay = 1s\nminimal_backoff_time = 3s\nmaximal_backoff_time = 3s")
 	senders := []string{"outside@sender.test", `"a b"@sender.test`, "\"a\tb\"@sender.test", "\"a\rb\"@sender.test", `" "@sender.test`, `"a b"@example.test`, `"one "@example.test`}
 	sent := map[string]string{}
 	for _, from := range senders {
