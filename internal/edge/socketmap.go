@@ -58,6 +58,7 @@ func storeReady(l *edgereplica.Loader) bool { return l.Health().StoreReady }
 // mapReply answers one request. The lookups decide about every address: one that
 // nothing here can have, such as a quoted name with a space, is NOTFOUND. Postfix
 // also asks `aliases_user` for the sender of a mail when it writes a failure notice.
+// `forward_sender` is the sender of forwarded mail.
 func (s *service) mapReply(data []byte) string {
 	name, key, ok := strings.Cut(string(data), " ")
 	if !ok || key == "" {
@@ -80,6 +81,8 @@ func (s *service) mapReply(data []byte) string {
 	case "aliases_user":
 		r, _ = l.UserAliases(key)
 		value = strings.Join(r.Recipients, ",")
+	case "forward_sender":
+		value, r.Status = l.ForwardSender(key)
 	case "way_out":
 		value, r.Status = wayOut(l, key)
 	case "sender_logins":
@@ -116,6 +119,11 @@ func wayOut(l *edgereplica.Loader, sender string) (string, edgereplica.Status) {
 			return "discard:no notice while sending is off", edgereplica.Found
 		}
 		return "smtp:", status
+	}
+	// Forwarded mail, also with a return address that `srs rotate` has made invalid. The
+	// second pass has asked for the domain of the alias.
+	if _, form, _ := l.ReturnAddress(sender); form {
+		return "smtp:", l.AnySending()
 	}
 	return "smtp:", l.Sending(sender[strings.LastIndexByte(sender, '@')+1:])
 }

@@ -21,6 +21,9 @@ const (
 // sending counts the recipients of the mails that the login ports took, only in
 // memory: a restart starts from zero, and each edge counts for itself. Minutes
 // are those since the start of the process, so the time of day does not matter.
+// Forwarded mail and notices to return addresses have counters of their own, so a flood
+// from outside takes nothing from the users: there a "mailbox" is the alias, or the first
+// sender.
 type sending struct {
 	mu        sync.Mutex
 	mailboxes map[string]*sender
@@ -68,6 +71,15 @@ func (s *sender) drop(minutes, now int) {
 // counts nothing and names that limit; warn is true once an hour for each mailbox,
 // and once for the edge. elapsed is the time since the start of the process.
 func (s *sending) take(elapsed time.Duration, mailbox string, n, hour, day, edge int) (reached string, warn bool) {
+	return s.count(elapsed, mailbox, n, hour, day, edge, true)
+}
+
+// full is take for a mail to one recipient that it does not count.
+func (s *sending) full(elapsed time.Duration, mailbox string, hour, day, edge int) (reached string, warn bool) {
+	return s.count(elapsed, mailbox, 1, hour, day, edge, false)
+}
+
+func (s *sending) count(elapsed time.Duration, mailbox string, n, hour, day, edge int, add bool) (reached string, warn bool) {
 	now := int(elapsed / time.Minute)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -85,9 +97,11 @@ func (s *sending) take(elapsed time.Duration, mailbox string, n, hour, day, edge
 	case s.edge.last(minutesOfHour, now)+n > edge:
 		reached, who = limitEdge, &s.edge
 	default:
-		m.add(n, now)
-		s.edge.add(n, now)
-		s.mailboxes[mailbox] = m
+		if add {
+			m.add(n, now)
+			s.edge.add(n, now)
+			s.mailboxes[mailbox] = m
+		}
 		return "", false
 	}
 	if now < who.quiet {

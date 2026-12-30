@@ -3,6 +3,8 @@ package edge
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -263,4 +265,57 @@ func TestSocketmapsWayOut(t *testing.T) {
 	ask("the domain not active", map[string]string{"way_out <>": "OK discard:no notice while sending is off", "way_out one@alias.test": "NOTFOUND", "way_out one@example.test": "NOTFOUND"})
 	f.s.loader.Store(nil)
 	ask("no data", map[string]string{"way_out <>": "TEMP unavailable", "way_out one@example.test": "TEMP unavailable", "way_out x@outside.test": "TEMP unavailable", "aliases_user one@example.test": "TEMP unavailable"})
+}
+
+// The maps of forwarded mail (pklnx/nuntius#166).
+func TestSocketmapsForward(t *testing.T) {
+	f, _ := forwardFixture(t)
+	c := dialMap(t, mapSocket(t, f.s))
+	wants := func(question, want string) {
+		t.Helper()
+		if got := mapRequest(t, c, question); got != want {
+			t.Errorf("%s: %q, want %q", question, got, want)
+		}
+	}
+	address := func(sender string) string {
+		t.Helper()
+		got, found := strings.CutPrefix(mapRequest(t, c, "forward_sender "+sender), "OK ")
+		if !found || !strings.HasSuffix(got, "@mail.example.test") {
+			t.Fatalf("the return address of %s: %q", sender, got)
+		}
+		return got
+	}
+	good, quoted := address("x@second.test"), address(`"a, b"@second.test`)
+	wants("forward_sender "+good, "NOTFOUND")
+	wants("forward_sender x@"+strings.Repeat("a.", 110)+"test", "OK <>")
+	wants("domains mail.example.test", "OK 1")
+	wants("domains example.org", "NOTFOUND")
+	for _, table := range []string{"aliases", "aliases_user"} {
+		wants(table+" "+good, "OK x@second.test")
+		wants(table+" "+quoted, `OK "a, b"@second.test`)
+		wants(table+" "+strings.Replace(good, "=x@", "=y@", 1), "NOTFOUND")
+	}
+	wants("mailboxes "+good, "NOTFOUND")
+	wants("aliases away@example.test", "OK a#outside.test#away@example.test.forward.invalid,b#outside.test#away@example.test.forward.invalid")
+	wants("aliases_user away@example.test", "OK a@outside.test,b@outside.test")
+	wants("way_out "+good, "OK smtp:")
+	wants("way_out x@mail.example.test", "NOTFOUND")
+
+	// After a new key the mail in the queue still goes out.
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	f.p.Role.SRSKeys = []string{base64.RawURLEncoding.EncodeToString(key)}
+	f.publish(t, 3, f.clock.Now())
+	wants("aliases "+good, "NOTFOUND")
+	wants("way_out "+good, "OK smtp:")
+	f.p.Domains[0].Sending = false
+	f.publish(t, 4, f.clock.Now())
+	wants("way_out "+good, "NOTFOUND")
+	wants("aliases away@example.test", "TEMP unavailable")
+	f.p.Role.SRSKeys = []string{}
+	f.publish(t, 5, f.clock.Now())
+	wants("forward_sender x@second.test", "TEMP unavailable")
+	wants("aliases "+good, "TEMP unavailable")
+	f.s.loader.Store(nil)
+	wants("forward_sender x@second.test", "TEMP unavailable")
 }

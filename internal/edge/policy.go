@@ -15,12 +15,14 @@ import (
 
 // The policy service of edge Postfix (edge-service.md, "Sending limits"): on the
 // login ports Postfix asks at each recipient whether the mail may go there, and
-// before the text of each mail whether the mailbox may send to so many recipients. A
-// closed connection is 451 for the client.
+// before the text of each mail whether the mailbox may send to so many recipients. On
+// port 25 and in the second pass of forwarded mail it asks at each recipient (forward.go).
+// A closed connection is 451 for the client.
 const (
 	policySocketName = "policy.sock"
-	// maxPolicyConnections: one per smtpd of the ports 465 and 587 (master.cf).
-	maxPolicyConnections = 64
+	// maxPolicyConnections: one per smtpd of master.cf, and room for those that are
+	// just ending.
+	maxPolicyConnections = 96
 	// maxPolicyLine and maxPolicyQuestion hold what the client chose, each at most
 	// 2048 bytes in Postfix: the name in EHLO, the sender and one recipient.
 	maxPolicyLine     = 4096
@@ -40,10 +42,11 @@ type policyQuestion struct {
 }
 
 // policyMail is the mail that Postfix asks about on one connection. more is what its
-// aliases add to the number of its recipients.
+// aliases add to the number of its recipients. marked: a forwarded mail has its header.
 type policyMail struct {
 	instance string
 	more     int
+	marked   bool
 }
 
 func (s *service) servePolicy(ctx context.Context, l net.Listener) error {
@@ -118,10 +121,10 @@ func readPolicyQuestion(r *bufio.Reader) (policyQuestion, bool) {
 // aliases add, and at DATA that counts too. Without the note, because this connection
 // is newer than the mail, the mail has to come again.
 func (s *service) answerPolicy(q policyQuestion, mail *policyMail) string {
-	if q.login == "" {
-		return policyGoOn // the last restriction refuses it (master.cf)
-	}
 	if q.state == "DATA" {
+		if q.login == "" {
+			return policyGoOn // the last restriction refuses it (master.cf)
+		}
 		if q.instance != mail.instance {
 			return policyUnavailable
 		}
@@ -130,9 +133,30 @@ func (s *service) answerPolicy(q policyQuestion, mail *policyMail) string {
 	if q.instance != mail.instance {
 		*mail = policyMail{instance: q.instance}
 	}
+	q.recipient = plainRecipient(q.recipient)
+	if answer := s.forwardAnswer(q, mail); answer != "" {
+		return answer
+	}
+	if q.login == "" {
+		return policyGoOn
+	}
 	answer, more := s.recipientAnswer(q)
 	mail.more += more
 	return answer
+}
+
+// plainRecipient is the address that Postfix asks the maps about: it takes off a source
+// route and one dot at the end.
+func plainRecipient(to string) string {
+	if strings.HasPrefix(to, "@") {
+		if _, address, route := strings.Cut(to, ":"); route {
+			to = address
+		}
+	}
+	if short, dot := strings.CutSuffix(to, "."); dot && !strings.HasSuffix(short, ".") && !strings.HasSuffix(short, "@") {
+		to = short
+	}
+	return to
 }
 
 // recipientAnswer is Postfix's action for one recipient, and the number that its alias
@@ -148,11 +172,7 @@ func (s *service) recipientAnswer(q policyQuestion) (answer string, more int) {
 	if from == "" {
 		from = q.login
 	}
-	// Postfix takes one dot off the end before it asks the maps.
 	to := q.recipient
-	if short, dot := strings.CutSuffix(to, "."); dot && !strings.HasSuffix(short, ".") && !strings.HasSuffix(short, "@") {
-		to = short
-	}
 	alias, outside := l.UserAliases(to)
 	domain := l.Domain(to[strings.LastIndexByte(to, '@')+1:])
 	sending := l.Sending(from[strings.LastIndexByte(from, '@')+1:])
