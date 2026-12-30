@@ -30,7 +30,16 @@ type sealer struct {
 }
 
 func newSealer(k *KEK) (*sealer, error) {
-	key, err := hkdf.Key(sha256.New, k.key[:], nil, labelSecrets, 32)
+	aead, err := k.derive(labelSecrets)
+	if err != nil {
+		return nil, err
+	}
+	return &sealer{id: k.id, aead: aead}, nil
+}
+
+// derive is AES-256-GCM with a random nonce under the KEK's key for label.
+func (k *KEK) derive(label string) (cipher.AEAD, error) {
+	key, err := hkdf.Key(sha256.New, k.key[:], nil, label, 32)
 	if err != nil {
 		return nil, err
 	}
@@ -38,11 +47,7 @@ func newSealer(k *KEK) (*sealer, error) {
 	if err != nil {
 		return nil, err
 	}
-	aead, err := cipher.NewGCMWithRandomNonce(block)
-	if err != nil {
-		return nil, err
-	}
-	return &sealer{id: k.id, aead: aead}, nil
+	return cipher.NewGCMWithRandomNonce(block)
 }
 
 // aad binds a sealed value to its row: nuntius/v1/secret ‖ 0x00 ‖ name
