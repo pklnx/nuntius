@@ -173,7 +173,7 @@ func tlsMatrix(ctx context.Context, s settings) error {
 			continue
 		}
 		_, port, _ := net.SplitHostPort(r.Address)
-		control := port == "7400" || port == "7401"
+		control := port == "7400" || port == "7401" || port == "7402"
 		join := port == "7401"
 		imap := port == "7143" || port == "20000"
 		lmtp := port == "7024" || port == "20002"

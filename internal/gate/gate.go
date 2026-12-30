@@ -186,6 +186,8 @@ func (grp *group) class() class {
 		return classAgent
 	case PortJoin:
 		return classJoin
+	case PortQuarantine:
+		return classQuarantine
 	}
 	return classOther
 }

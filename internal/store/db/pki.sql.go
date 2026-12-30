@@ -481,6 +481,26 @@ func (q *Queries) RevokedCertificatesLimit(ctx context.Context, arg RevokedCerti
 	return items, nil
 }
 
+const serverByID = `-- name: ServerByID :one
+SELECT id, name, roles, joined_at, removed_at, created_at
+FROM servers WHERE id = $1
+`
+
+// Without a lock: a transaction that only reads writes nothing to the disk.
+func (q *Queries) ServerByID(ctx context.Context, id int64) (Server, error) {
+	row := q.db.QueryRow(ctx, serverByID, id)
+	var i Server
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Roles,
+		&i.JoinedAt,
+		&i.RemovedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const setServerJoined = `-- name: SetServerJoined :exec
 UPDATE servers SET joined_at = $1 WHERE id = $2
 `

@@ -7,13 +7,14 @@ import (
 	"strconv"
 
 	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/gatehttp"
 	"github.com/pklnx/nuntius/internal/store"
 )
 
 // authorizeEdge authorizes the peer as a joined server with the role edge.
 func (s *Service) authorizeEdge(r *http.Request, fn func(context.Context, *store.AgentTx, store.Server) error) error {
 	return s.transaction(r.Context(), func(ctx context.Context, tx *store.AgentTx) error {
-		sv, err := s.authorize(ctx, tx.PKI, peer(r))
+		sv, err := s.authorize(ctx, tx.PKI, gatehttp.Peer(r))
 		if err != nil {
 			return err
 		}

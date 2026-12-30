@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"bytes"
 	"crypto/tls"
 	"io"
 	"net"
@@ -117,6 +118,7 @@ func controlPorts(t *testing.T) (h *harness, freed chan struct{}) {
 	h = newHarness(t, RoleControl, withMaxConns(8))
 	h.target(8081)
 	h.target(8082)
+	h.target(8083)
 	freed = make(chan struct{}, 64)
 	h.g.hooks.released = func() { freed <- struct{}{} }
 	h.startWith()
@@ -147,16 +149,36 @@ func (h *harness) join(source string) (*tls.Conn, error) {
 // the target sends back.
 func (h *harness) agentOf(source string, leaf issued) (*tls.Conn, error) {
 	h.t.Helper()
-	c := tls.Client(h.from(source, PortAgentAPI), sendCert(h.clientConfig(nil), leaf.tlsCert()))
+	return h.withHeader(source, PortAgentAPI, leaf)
+}
+
+// filterOf is agentOf for a filter that brings refused mail.
+func (h *harness) filterOf(source string, leaf issued) (*tls.Conn, error) {
+	h.t.Helper()
+	return h.withHeader(source, PortQuarantine, leaf)
+}
+
+func (h *harness) withHeader(source string, port uint16, leaf issued) (*tls.Conn, error) {
+	h.t.Helper()
+	c := tls.Client(h.from(source, port), sendCert(h.clientConfig(nil), leaf.tlsCert()))
 	if _, err := io.WriteString(c, "held\r\n"); err != nil {
 		return nil, err
 	}
-	if _, err := proxyproto.Read(c); err != nil {
+	header, err := proxyproto.Read(c)
+	if err != nil {
 		return nil, err
 	}
+	if !bytes.Equal(header.LeafDER, leaf.cert.Raw) {
+		h.t.Error("the PROXY header has another certificate")
+	}
 	buf := make([]byte, len("held\r\n"))
-	_, err := io.ReadFull(c, buf)
+	_, err = io.ReadFull(c, buf)
 	return c, err
+}
+
+func (h *harness) serviceLeaf(p pki.Purpose, id int64) issued {
+	h.t.Helper()
+	return issue(h.t, h.f.service, clientLeaf(h.t, p, id), h.fc.Now())
 }
 
 func (h *harness) agentLeaf(id int64) issued {
@@ -296,6 +318,94 @@ func TestControlPortsEndOnEgress(t *testing.T) {
 	}
 }
 
+// Only a filter brings refused mail, and only with a certificate that holds.
+func TestOnlyFiltersBringRefusedMail(t *testing.T) {
+	h, _ := controlPorts(t)
+	revoked := h.serviceLeaf(pki.PurposeFilter, 8)
+	lists := h.f.lists(RoleControl, 2, h.fc.Now())
+	lists[pki.AnchorService] = listDER(t, h.f.service, 2, h.fc.Now(), revoked.cert)
+	h.provide(2, h.f.bundle(RoleControl, lists))
+	h.log.waitFor(t, `msg="applied generation 2"`, 1)
+	for name, leaf := range map[string]issued{
+		"edge": h.serviceLeaf(pki.PurposeEdge, 7), "store": h.serviceLeaf(pki.PurposeStore, 7),
+		"control": h.serviceLeaf(pki.PurposeControl, 7), "groupware": h.serviceLeaf(pki.PurposeGroupware, 7),
+		"agent": h.agentLeaf(7), "edge-dovecot": h.f.edgeDovecot(7, h.fc.Now()), "revoked": revoked,
+	} {
+		if _, err := h.filterOf("127.0.0.2", leaf); err == nil {
+			t.Errorf("a certificate %s got through", name)
+		}
+	}
+	h.log.waitFor(t, "reason=revoked", 1)
+	if _, err := h.filterOf("127.0.0.2", h.serviceLeaf(pki.PurposeFilter, 7)); err != nil {
+		t.Errorf("a filter: %v", err)
+	}
+	if _, err := h.agentOf("127.0.0.2", h.serviceLeaf(pki.PurposeFilter, 7)); err == nil {
+		t.Error("a filter got to the agent API")
+	}
+}
+
+// Refused mail, agents and joins never take each other's places. An upload has
+// more time than a connection of an agent.
+func TestRefusedMailHasPlacesOfItsOwn(t *testing.T) {
+	h, freed := controlPorts(t) // eight places without those for refused mail
+	filter := h.serviceLeaf(pki.PurposeFilter, 7)
+	var uploads []net.Conn
+	upload := func() {
+		t.Helper()
+		c, err := h.filterOf("127.0.0.2", filter)
+		if err != nil {
+			t.Fatalf("upload %d: %v", len(uploads)+1, err)
+		}
+		uploads = append(uploads, c)
+	}
+	for range quarantineConns - 1 {
+		upload()
+	}
+	for i := range 6 {
+		if _, err := h.agentOf("127.0.0.2", h.agentLeaf(int64(10+i))); err != nil {
+			t.Fatalf("agent %d beside the uploads: %v", i+1, err)
+		}
+	}
+	for i, from := range []string{"127.0.0.2", "127.0.0.3"} {
+		if _, err := h.join(from); err != nil {
+			t.Fatalf("join %d beside the uploads: %v", i+1, err)
+		}
+	}
+	upload() // also beside agents and joins at their caps
+	closed(t, h.from("127.0.0.3", PortQuarantine))
+	h.log.waitLine(t, "the connection cap is reached", "listener=quarantine", `"port max"=8`)
+
+	h.fc.Advance(quarantineLifetime - time.Second)
+	waitFreed(t, freed, 8) // the agents and joins
+	for _, c := range uploads {
+		if err := echo(c, "still\r\n"); err != nil {
+			t.Fatalf("an upload ended early: %v", err)
+		}
+	}
+	h.fc.Advance(time.Second)
+	for _, c := range uploads {
+		closed(t, c)
+	}
+	waitFreed(t, freed, quarantineConns)
+	uploads = nil
+	upload()
+}
+
+// One address without a certificate holds half of the places for refused mail.
+func TestHandshakesLeaveRoomForRefusedMail(t *testing.T) {
+	h, freed := controlPorts(t)
+	for range quarantineConns / 2 {
+		h.from("127.0.0.2", PortQuarantine)
+	}
+	for range quarantineConns / 2 {
+		closed(t, h.from("127.0.0.2", PortQuarantine))
+	}
+	waitFreed(t, freed, quarantineConns/2)
+	if _, err := h.filterOf("127.0.0.3", h.serviceLeaf(pki.PurposeFilter, 7)); err != nil {
+		t.Fatalf("an upload beside eight connections without a certificate: %v", err)
+	}
+}
+
 func TestClientMaxAndPorts(t *testing.T) {
 	for role, want := range map[Role]int64{RoleStore: 220, RoleEdge: 476} {
 		if got := (&connCap{max: int64(DefaultMaxConns[role])}).clientMax(); got != want {
@@ -307,7 +417,7 @@ func TestClientMaxAndPorts(t *testing.T) {
 			t.Errorf("--max-conns %d: %d join connections, want %d", limit, got, want)
 		}
 	}
-	for port, want := range map[uint16]class{PortIMAP: classClient, PortPOP3: classClient, PortLMTP: classOther, PortAgentAPI: classAgent, PortJoin: classJoin,
+	for port, want := range map[uint16]class{PortIMAP: classClient, PortPOP3: classClient, PortLMTP: classOther, PortAgentAPI: classAgent, PortJoin: classJoin, PortQuarantine: classQuarantine,
 		20000: classClient, 20005: classClient, 20006: classOther, 20007: classOther} {
 		if got := (&group{spec: Spec{Port: port}}).class(); got != want {
 			t.Errorf("port %d: %v", port, got)
