@@ -1497,8 +1497,9 @@ rspamd → filter gate → control gate, mesh:7402 → nuntius, control-private:
 - **Slow disk:** uploads of one filter do not wait for each other's commits: the check of the
   certificate takes no lock, and the place for a copy is committed without waiting for the disk.
   A crash can lose such a place, never a copy that was answered with `kept`. A disk that cannot
-  write four mails of 25 MiB in 30 s, twice because of PostgreSQL's log, loses copies: 20 MB/s is
-  too slow, 40 MB/s was enough. The refusal of the mail stays.
+  store four mails of 25 MiB in 25 s, each byte twice because of PostgreSQL's log, loses copies,
+  and the answer is `failed`. In tests 40 MB/s was enough; 20 MB/s was not, nor was a fast disk
+  with 400 ms for each sync. The refusal of the mail stays.
 - **Locked:** without the key-encryption key `nuntius` does not listen on 8083.
 
 `internal/gatehttp` has what this API and the agent API share: the gate's addresses, the
