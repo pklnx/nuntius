@@ -56,19 +56,21 @@ func encode(b *Bundle) ([]byte, error) {
 }
 
 // EncodeClient is the same form for a gate's client certificate: the edge gate's
-// for the filter, which stands in egress.json (pklnx/nuntius#160). The service
-// anchor and its list are the whole trust.
-func EncodeClient(b *Bundle) ([]byte, error) { return encodeAs(b, edgeLeaf) }
+// for the filter, which stands in egress.json (pklnx/nuntius#160), and the filter
+// gate's for the copies of refused mail, in quarantine.pem (pklnx/nuntius#167). The
+// service anchor and its list are the whole trust.
+func EncodeClient(b *Bundle) ([]byte, error) { return encodeAs(b, clientLeaf) }
 
-// DecodeClient reads what EncodeClient wrote, with the checks of Read.
+// DecodeClient reads what EncodeClient wrote, with the checks of Read. Which of the
+// two purposes it is, the gate checks.
 func DecodeClient(raw []byte) (*Bundle, error) {
 	if len(raw) > maxBundle {
 		return nil, fmt.Errorf("%w: more than %d bytes", ErrRefused, maxBundle)
 	}
-	return decode(raw, edgeLeaf)
+	return decode(raw, clientLeaf)
 }
 
-// serverLeaf and edgeLeaf check the structure of a bundle's leaf against its service
+// serverLeaf and clientLeaf check the structure of a bundle's leaf against its service
 // anchor, at the leaf's NotBefore: its validity is left to the holder.
 func serverLeaf(leaf, service *x509.Certificate) error {
 	if len(leaf.DNSNames) != 1 {
@@ -78,8 +80,8 @@ func serverLeaf(leaf, service *x509.Certificate) error {
 	return err
 }
 
-func edgeLeaf(leaf, service *x509.Certificate) error {
-	return pki.CheckClientChain([]*x509.Certificate{leaf}, service, []pki.Purpose{pki.PurposeEdge}, leaf.NotBefore)
+func clientLeaf(leaf, service *x509.Certificate) error {
+	return pki.CheckClientChain([]*x509.Certificate{leaf}, service, []pki.Purpose{pki.PurposeEdge, pki.PurposeFilter}, leaf.NotBefore)
 }
 
 func encodeAs(b *Bundle, leaf func(leaf, service *x509.Certificate) error) ([]byte, error) {
@@ -152,7 +154,7 @@ func sortedNames(m map[pki.AnchorName]*x509.Certificate) []pki.AnchorName {
 // check is what Read accepts (X108-1, X108-3): the key belongs to the
 // leaf; the leaf chains to the bundle's service anchor, which is the
 // presented chain's second certificate, and passes verify (serverLeaf, any
-// name: callers check it; or edgeLeaf); every anchor is a known one and
+// name: callers check it; or clientLeaf); every anchor is a known one and
 // has exactly one list, signed by it with its subject as the issuer. It
 // checks neither the leaf's validity nor the lists' nextUpdate: the
 // holder does, with its own clock and its held lists.

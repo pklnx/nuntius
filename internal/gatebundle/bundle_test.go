@@ -197,13 +197,16 @@ func TestClientBundle(t *testing.T) {
 		return b
 	}
 	good := bundle(pki.PurposeEdge)
-	raw, err := EncodeClient(good)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := DecodeClient(raw)
-	if err != nil || !got.Leaf().Equal(good.Leaf()) || !good.Key.(*ecdsa.PrivateKey).Equal(got.Key) {
-		t.Fatalf("DecodeClient: %v", err)
+	var raw []byte
+	for _, b := range []*Bundle{bundle(pki.PurposeFilter), good} {
+		var err error
+		if raw, err = EncodeClient(b); err != nil {
+			t.Fatal(err)
+		}
+		got, err := DecodeClient(raw)
+		if err != nil || !got.Leaf().Equal(b.Leaf()) || !b.Key.(*ecdsa.PrivateKey).Equal(got.Key) {
+			t.Fatalf("DecodeClient: %v", err)
+		}
 	}
 	if _, err := Write(t.TempDir(), good); !errors.Is(err, ErrRefused) {
 		t.Errorf("a gate takes a client certificate: %v", err)
@@ -211,7 +214,7 @@ func TestClientBundle(t *testing.T) {
 	other := bundle(pki.PurposeEdge)
 	other.Key = bundle(pki.PurposeEdge).Key
 	for name, b := range map[string]*Bundle{
-		"a server certificate": controlBundle(t, keys), "purpose filter": bundle(pki.PurposeFilter), "another key": other,
+		"a server certificate": controlBundle(t, keys), "purpose store": bundle(pki.PurposeStore), "another key": other,
 	} {
 		if _, err := EncodeClient(b); !errors.Is(err, ErrRefused) {
 			t.Errorf("%s: %v, want ErrRefused", name, err)

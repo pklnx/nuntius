@@ -217,17 +217,17 @@ func TestGateBundleEncodedWriteBound(t *testing.T) {
 	}
 }
 
-// The removal of 25 servers with one role within 30 days, or of 12 with the roles
+// The removal of 25 servers with one role within 30 days, or of 9 with the roles
 // edge, store and filter, each with the most certificates it can have, still fits
 // into both gates' files and into the 32 KiB of a published list.
 func TestListsHoldTheCertificatesOfManyServers(t *testing.T) {
 	keys := pkitest.NewKeys(t, testNow)
-	for _, tc := range []struct{ servers, service int }{{25, 1}, {12, 3}} {
+	for _, tc := range []struct{ servers, service int }{{25, 1}, {9, 4}} {
 		b := controlBundle(t, keys)
 		for name := range b.Anchors {
 			n := tc.servers * pki.MaxServerCertificates
 			if name == pki.AnchorService {
-				n *= tc.service // the store gate, the filter gate and the purpose edge
+				n *= tc.service // the store gate, the filter gate and the purposes edge and filter
 			}
 			der := pkitest.List(t, keys, name, n, testNow)
 			if n > pki.MaxPublicationCRLEntries || len(der) > pki.MaxListBytes {
