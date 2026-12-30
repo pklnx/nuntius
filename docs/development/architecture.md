@@ -1736,12 +1736,15 @@ address that looks like one of ours, such as that of the bridge, counts for noth
 |---|---|
 | Exactly one `From` line with one plain address; its domain is the sender's, or the login's if the sender is empty | `554` |
 | `filter.json` was read | `451` |
+| The domain has a key: the mail does not have `To`, `Cc`, `Subject` or `Message-ID` twice | `554` |
 | The domain has a key: the mail is signed, whatever its switch says | `451` |
 | No key: the domain does not send | `451`, never without a signature |
 | No key, and it does not send: every recipient is here, and no alias leads outside | `451` |
 
 - **The `From` line is read by our own code**, not by rspamd's, which reads unusual addresses
   differently from version to version. What two programs could read in two ways is refused.
+- **Two lines of `To`, `Cc`, `Subject` or `Message-ID`:** rspamd then breaks its own signature on
+  purpose and still says that it signed. Nobody could verify it, so the mail is refused.
 - **Edge and filter get the data at different times.** So a key is used although the switch is
   still off here, and an alias is compared in every spelling that the edge accepts (`+word`,
   alias domains, capitals). What is left: a filter whose data are from before the key itself lets

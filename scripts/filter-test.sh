@@ -400,9 +400,32 @@ key_in_log() {
 	grep -qF -f <(jq -r '.dkim_keys[].private_key' "$tmp/filter.json" | grep -v -e '^---' -e '^$' | cut -c10-40 | grep '.\{20\}') <<<"$log"
 }
 
+# Every header that rspamd signs, from the list in its program, twice in a mail: our rule must
+# refuse those, and only those, for which rspamd breaks the signature.
+repeated_headers() {
+	local names ours theirs
+	names=$(docker exec "$(id filter-rspamd)" sh -c 'cat /usr/lib/rspamd/*.so /usr/bin/rspamd | grep -aoE "\(o\)from:[()a-z:-]+"' |
+		grep -v ':dkim-signature:' | sort -u)
+	[ "$(grep -c . <<<"$names")" = 1 ] || { fail "rspamd's list of signed headers: [$names]"; return; }
+	names=$(sed 's/([a-z])//g' <<<"$names" | tr : '\n' | grep -vx from)
+	ours=$(docker exec "$client" python3 /test/sender.py repeats $names)
+	broken 's/^    for _, name in ipairs(ONCE) do$/    for _, name in ipairs({}) do/' sender
+	rspamd
+	theirs=$(docker exec "$client" python3 /test/sender.py repeats $names)
+	if [ "$(sed 's/ refused$/ broken/' <<<"$ours")" = "$theirs" ] && ! grep -v ' refused$\| good$' <<<"$ours" && grep -q ' broken$' <<<"$theirs"; then
+		pass "of $(wc -w <<<"$names" | xargs) signed headers we refuse those that rspamd wants once: $(sed -n 's/ refused$//p' <<<"$ours" | xargs)"
+	else
+		fail "signed headers twice, with our rule and without: $(diff <(echo "$ours") <(echo "$theirs") | xargs)"
+	fi
+	who_fails "without the look at repeated headers" "two lines: To: on.example.test one the header was changed" login "two lines: To" "two lines: Cc" "two lines: Subject" "two lines: Message-ID"
+	sender
+	rspamd
+}
+
 part_sender() {
 	echo "---- with a login"
 	who login
+	repeated_headers
 	echo "---- without a login"
 	who outside
 	echo "---- through Postfix, whose logins are 0a1b2c3d/ann@on.example.test for one of the two"

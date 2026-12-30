@@ -29,6 +29,10 @@ local cfg = rspamd_config:get_all_opt('nuntius')
 local STATE = 'nuntius_sender'
 local HEADER = 'X-Nuntius-Sender'
 local FROM_TEXT = 'the From line must hold one address of the domain of the sender'
+local TWICE_TEXT = 'the mail must not have the same header line twice: '
+-- If a mail has two lines of one of these, rspamd says "signed" and breaks the signature on
+-- purpose. The list is inside rspamd's program: filter-test.sh compares the two.
+local ONCE = { 'To', 'Cc', 'Subject', 'Message-ID' }
 
 -- ---- what control says: filter.json, written by the agent -------------------------
 
@@ -154,6 +158,14 @@ local function check_login(task, s, user)
   end
   local key = data.keys[domain]
   if key then
+    local twice = {}
+    for _, name in ipairs(ONCE) do
+      if #(task:get_header_full(name) or {}) > 1 then table.insert(twice, name) end
+    end
+    if #twice > 0 then
+      s.refuse = TWICE_TEXT .. table.concat(twice, ', ')
+      return
+    end
     local ok = rspamd_plugins.dkim.sign(task, { domain = domain, selector = key.selector, rawkey = key.key })
     if ok ~= true then
       s.why = 'no signature could be made for ' .. domain

@@ -83,6 +83,7 @@ their mail.
 | Nothing | The mail arrives |
 | A virus | The mail is refused: `554 5.7.1 this mail contains a virus`. The server or mail program of the sender shows that |
 | One of your users sends with a `From` line of another domain | The mail is refused: `554 5.7.1 the From line must hold one address of the domain of the sender` ([below](#mail-from-your-own-users)) |
+| One of your users sends a mail that has the line `To`, `Cc`, `Subject` or `Message-ID` twice | The mail is refused: `554 5.7.1 the mail must not have the same header line twice: To`, with the name of the line ([below](#mail-from-your-own-users)) |
 | It cannot check the mail now | The mail waits at the sender: `451`, for example `451 4.7.1 this mail could not be checked, try again later` |
 | It cannot look into all of the mail | The mail arrives, with a line in its header (below) |
 
@@ -124,6 +125,10 @@ Mail that comes in on 465 or 587 with a login gets two more checks:
   also while sending is still off. If a domain that sends has no key, its mail waits (`451`) and never goes out
   without a signature. The log of `filter-rspamd` then says `there is no DKIM key for` and the
   domain.
+- **A mail that is signed must not have the line `To`, `Cc`, `Subject` or `Message-ID` twice**:
+  nobody could verify its signature. Usual mail programs write each once. A script or a device
+  that writes one `To` line for each recipient gets `554`. It must put all addresses into
+  one line, with commas between them.
 
 A new key is used some seconds after the server has got it from control.
 

@@ -4,6 +4,7 @@
                                 the DNS records into /out
   sender.py login [<name>...]   what a mail with a login gets, and its signature
   sender.py outside [<name>...] which senders are confirmed without a login
+  sender.py repeats <header>... says of each what a mail with two such lines and a login gets
   sender.py arrives             the same two through Postfix, as they arrive
   sender.py no-data             filter.json is not there
   sender.py waits-for-us        our own resolver is silent
@@ -26,6 +27,7 @@ import milter
 NET = os.environ["FILTER_NET"]
 RSPAMD = NET + ".10"
 REFUSED = "554 5.7.1 the From line must hold one address of the domain of the sender"
+TWICE = "554 5.7.1 the mail must not have the same header line twice: "
 LATER = "451 4.7.1 this mail could not be checked, try again later"
 CLIENT = "192.0.2.1"
 
@@ -135,6 +137,16 @@ def login_cases():
         "a domain that is not in the file, to us": ("ann@new.example.test", "From: ann@new.example.test", [here], "unsigned"),
     }
     off = "ann@off.example.test"
+    for n, lines, want in (
+        ("To", "To: x@off.example.test", TWICE + "To"), ("To, the same address", "To: b@off.example.test", TWICE + "To"),
+        ("To, in small letters", "to: x@off.example.test", TWICE + "To"), ("Cc", "Cc: a@off.example.test\r\nCc: b@off.example.test", TWICE + "Cc"),
+        ("Subject", "Subject: b", TWICE + "Subject"), ("Message-ID", "Message-ID: <a@on.example.test>\r\nMessage-Id: <b@on.example.test>", TWICE + "Message-ID"),
+        ("To and Subject", "Subject: b\r\nTo: x@off.example.test", TWICE + "To, Subject"),
+        ("Date", "Date: Mon, 1 Jan 2024 00:00:00 +0000\r\nDate: Mon, 1 Jan 2024 00:00:01 +0000", name("on")),
+        ("Received", "Received: from a by b; Mon, 1 Jan 2024 00:00:00 +0000\r\nReceived: from b by c; Mon, 1 Jan 2024 00:00:00 +0000", name("on")),
+    ):
+        cases[f"two lines: {n}"] = (A, f"From: {A}\r\n{lines}", [here], want)
+    cases["two lines: To, a domain without a key"] = (off, f"From: {off}\r\nTo: x@off.example.test", [here], "unsigned")
     for n, to, want in (
         ("one here", [here], "unsigned"), ("two here", [here, "x@on.example.test"], "unsigned"), ("one of an alias domain", ["b@off-alias.example.test"], "unsigned"),
         ("one outside", [outside], LATER), ("one here and one outside", [here, outside], LATER),
@@ -171,6 +183,15 @@ def login(only):
         report(got == want, f"login, {what}: {got[:60]}" + ("" if got == want else f"; want {want}"))
 
     side_by_side(one, login_cases(), only)
+
+
+def repeats(names):
+    for header in names:
+        value = {"mime-version": "1.0", "content-type": "text/plain", "content-transfer-encoding": "7bit"}.get(header, "<a@on.example.test>")
+        whole = mail(extra=f"{header}: {value}\r\n" * 2)
+        got, added = milter.ask(RSPAMD, whole, login=f"0a1b2c3d/{A}", sender=A, to=["b@off.example.test"])
+        found = signatures(with_headers(whole, added), name("on")) if got == "250" else []
+        print(header, "good" if len(found) == 1 and found[0].endswith(" good") else "broken" if found else "refused" if got.lower() == (TWICE + header).lower() else got)
 
 
 def signed_mail(domain="on", **more):
@@ -286,6 +307,8 @@ def main():
         login(only)
     elif mode == "outside":
         outside(only)
+    elif mode == "repeats":
+        repeats(only)
     elif mode == "arrives":
         arrives()
     elif mode == "no-data":
