@@ -366,13 +366,22 @@ func TestQuarantineDelete(t *testing.T) {
 			t.Errorf("%d mails left, want %d", n, want)
 		}
 	}
+	// The space of a copy is free again when the command ends, not an hour later.
+	freed := func(want int) {
+		t.Helper()
+		if n := q.count("SELECT pg_stat_get_vacuum_count('refused_mail_pieces'::regclass)"); n != want {
+			t.Errorf("VACUUM ran %d times, want %d", n, want)
+		}
+	}
 	q.ok(t, "refused mails that fit: 2; nothing is deleted without --yes\n", "", "quarantine", "delete", "--reason", "virus")
 	q.ok(t, "refused mails that fit: 0; nothing is deleted\n", "", "quarantine", "delete", "--reason", "rule", "--yes")
 	left(3)
+	freed(0)
 	q.ok(t, "refused mails deleted: 1\n", "", "quarantine", "delete", "--reason", "virus", "--before", day, "--yes")
 	left(2)
 	q.ok(t, "refused mails deleted: 1\n", "", "quarantine", "delete", "--before", day, "--yes")
 	left(1)
+	freed(2)
 	if n := q.count("SELECT count(*) FROM audit_log WHERE action = 'quarantine.delete' AND object = 'several' AND details->>'before' = '" + day + "'"); n != 2 {
 		t.Errorf("%d audit rows, want 2", n)
 	}
@@ -385,6 +394,9 @@ func TestQuarantineDelete(t *testing.T) {
 	} {
 		q.fail(t, exitUsage, strings.TrimSpace(part), "", append([]string{"quarantine", "delete"}, args...)...)
 	}
+	q.ok(t, "refused mail 3 deleted\n", "", "quarantine", "delete", "3")
+	left(0)
+	freed(3)
 }
 
 func TestQuarantineRetention(t *testing.T) {
