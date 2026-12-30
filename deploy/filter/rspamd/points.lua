@@ -13,8 +13,9 @@ return {
   sender = {
     most = 6,
     own_address = 6, -- one of our addresses, and nothing shows that the mail is from us
-    DMARC_POLICY_REJECT = 4, -- the sender's domain asks to refuse such a mail
+    DMARC_POLICY_REJECT = 6, -- the sender's domain asks to refuse such a mail
     DMARC_POLICY_QUARANTINE = 3, -- it asks to put it aside
+    several_from = 6, -- several addresses in From, so no DMARC, and not all are confirmed
     R_SPF_FAIL = 1,
     broken_signature = 1,
   },
@@ -40,8 +41,9 @@ return {
     mixed_letters = 2, -- a Cyrillic letter inside a Latin word
     hidden_text = 1,
   },
-  -- A mailing list changes mails, so what the sender's domain asks for counts less by this.
-  through_list = 1,
+  -- A mailing list changes mails, so what the sender's domain asks for counts less: the
+  -- points in place of those above. With a link that a newsletter also has it stays below junk.
+  through_list = { DMARC_POLICY_REJECT = 4, DMARC_POLICY_QUARANTINE = 2 },
 
   -- Program files: only what Windows, macOS or Android start with a double click.
   programs = [[

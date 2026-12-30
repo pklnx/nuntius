@@ -17,8 +17,9 @@
 --     confirmed".
 --
 -- spam.lua uses what this file returns and, after NUNTIUS_CONFIRMED, task:cache_get('nuntius_sender'):
--- `login` (true or nil), `confirmed` (true or nil, for the sender) and `confirmed_domains` (a set:
--- the domains that SPF or DKIM has shown, also when the sender is empty). A later rule is a
+-- `login` (true or nil), `confirmed` (true or nil, for the sender), `confirmed_domains` (a set:
+-- the domains that SPF or DKIM has shown, also when the sender is empty) and `temporary` (a set:
+-- the domains whose SPF or DKIM record got an error or no answer). A later rule is a
 -- postfilter with a priority below 5.
 local log = require 'rspamd_logger'
 local ucl = require 'ucl'
@@ -155,6 +156,9 @@ end
 -- encoded word are allowed only if there is no @ around the address.
 local WORD = '[^%s%c"()<>,;:@\\%[%]]+'
 local ADDRESS = '(' .. WORD .. ')@([%w.-]+)'
+-- Of one From line and of all header lines, bytes. More is not read: no mail program writes it.
+local MOST_FROM = 4096
+local MOST_HEAD = 1048576
 
 -- Whether a text has an @, also inside its encoded words. One that cannot be decoded, or
 -- that programs could decode in two ways, counts as yes.
@@ -181,6 +185,7 @@ local function has_at(text)
 end
 
 local function from_domain(line)
+  if #line > MOST_FROM then return end
   line = line:gsub('^[^:]*:', ''):gsub('\r?\n$', ''):gsub('\r?\n([ \t])', '%1')
   if line:find('[%z\1-\8\10-\31\127]') then return end
   local i, name, mailbox, domain, brackets, plain = 1, false, nil, nil, false, true
@@ -229,8 +234,9 @@ end
 -- The From line as it came, or nil if there is not exactly one. "From :" counts too, and
 -- one behind a single CR: some programs read these as one.
 local function one_from(task)
-  local lines = {}
-  for line in ('\n' .. tostring(task:get_raw_headers())):gmatch('[\r\n]([Ff][Rr][Oo][Mm][ \t]*:[^\n]*)') do table.insert(lines, line) end
+  local lines, head = {}, task:get_raw_headers()
+  if #head > MOST_HEAD then return end
+  for line in ('\n' .. tostring(head)):gmatch('[\r\n]([Ff][Rr][Oo][Mm][ \t]*:[^\n]*)') do table.insert(lines, line) end
   local froms = task:get_header_full('From') or {}
   return #lines == 1 and #froms == 1 and froms[1].raw or nil
 end
@@ -389,5 +395,6 @@ return function(guard)
       end)()
     end,
   })
-  return { verdict = verdict, own = own, proved = proved, outside_alias = outside_alias, split = split }
+  return { verdict = verdict, own = own, proved = proved, outside_alias = outside_alias, split = split,
+    from_domain = from_domain, most_from = MOST_FROM, most_head = MOST_HEAD }
 end

@@ -5,7 +5,8 @@
 -- Mail with a login gets no points. For all other mail:
 --   * One of our addresses, in the From line or as the sender, needs a proof: SPF or DKIM of
 --     that domain, or a trusted sender. Without one the mail goes into the folder Junk; to an
---     alias that leads outside it is refused, because Junk is only here.
+--     alias that leads outside it is refused, because Junk is only here. If the DNS record for
+--     the proof got an error, it waits there.
 --   * A program file or something that ClamAV thinks could be a virus: into Junk too.
 --   * Otherwise the points decide.
 -- The mark for the store is the header X-Nuntius-Junk, the text for people X-Nuntius-Reason.
@@ -13,7 +14,12 @@
 --
 -- NUNTIUS_SPAM looks at the mail and asks the DNS for the name of the client and the mail
 -- server of the sender's domain. An error in it delays the mail, as everywhere in the rule.
--- Without an answer of the DNS there are no points for it.
+-- Without an answer of the DNS there are no points for it. The gate's proof has no client
+-- address, and nobody is asked about it.
+--
+-- rspamd checks all mails in one process. So no pattern here may need more than a time that
+-- grows with the length of the text: at the end of a text use cut(), not a pattern with "$"
+-- behind a repetition, and no %b.
 local log = require 'rspamd_logger'
 local util = require 'rspamd_util'
 local regexp = require 'rspamd_regexp'
@@ -40,6 +46,7 @@ for _, kind in ipairs(KINDS) do
   table.sort(names[kind])
 end
 assert(points.refuse and points.junk and points.through_list, 'points.lua is not complete')
+for name, number in pairs(points.through_list) do assert(known[name] and type(number) == 'number', 'points.lua: through_list') end
 
 local function set(text)
   local all = {}
@@ -47,6 +54,13 @@ local function set(text)
   return all
 end
 local programs, parts_of_programs, documents = set(points.programs), set(points.parts_of_programs), set(points.documents)
+
+-- Removes from the end what the pattern (of one sign, with ^) finds there.
+local function cut(text, pattern)
+  local e = #text
+  while e > 0 and text:find(pattern, e) do e = e - 1 end
+  return text:sub(1, e)
+end
 
 -- A name that points.lua does not have is an error of ours.
 local function find(s, name)
@@ -75,9 +89,7 @@ end
 -- Words in the names that providers give to private connections.
 local dial_up = set('dsl adsl vdsl xdsl dyn dynamic dial dialin dialup dip ppp pppoe pool dhcp cable broadband')
 
-local function check_client(task, s, guard)
-  local ip = task:get_from_ip()
-  if not ip or not ip:is_valid() then return end
+local function check_client(task, s, guard, ip)
   local helo = task:get_helo() or ''
   local literal = helo:gsub('^%[', ''):gsub('%]$', ''):gsub('^[Ii][Pp][Vv]6:', '')
   local named = (literal:find('^[%d.]+$') or literal:find(':', 1, true)) and addresses.from_string(literal)
@@ -112,45 +124,92 @@ local function check_domain(task, s, guard, domain)
   ask(1)
 end
 
--- The domains of a text with addresses, in small letters and as in the DNS.
-local function add_domains(task, text, all)
-  local some = false
-  for name in text:gmatch('@[ \t]*([%w._\128-\255-]+)') do
-    if name:find('[\128-\255]') then name = task:get_resolver():idna_convert_utf8(name) end
-    name = name and tostring(name):lower():gsub('%.+$', '')
-    if name and name ~= '' then all[name], some = true, true end
-  end
-  return some
+-- A name as in the DNS, or nil if it cannot be one: the conversion leaves some signs in it.
+local function in_dns(task, name)
+  if not name:find('[\128-\255]') then return name end
+  return tostring(task:get_resolver():idna_convert_utf8(name) or ''):match('^[%w._-]+$')
 end
 
--- The domains of all addresses in all From lines. Programs read odd lines in different ways,
--- so this takes too many rather than too few. The names of people do not count: they are in
--- quotes, in brackets or encoded, and much ordinary mail has an address there.
-local function from_domains(task, all)
-  local head = ('\n' .. tostring(task:get_raw_headers())):gsub('\r?\n([ \t])', '%1')
-  for line in head:gmatch('[\r\n][Ff][Rr][Oo][Mm][ \t]*:([^\r\n]*)') do
-    local text = line:gsub('\\.', ''):gsub('"[^"]*"', ' '):gsub('%b()', ' '):gsub('=%?[^?]*%?[QqBb]%?[^?]*%?=', ' ')
-    if text:find('["()]') then text = line end
-    if not add_domains(task, text, all) then
-      -- An address that is encoded as a whole. Some programs show it.
-      for _, header in ipairs(task:get_header_full('From') or {}) do
-        add_domains(task, header.decoded or header.value or '', all)
-      end
+-- Every name behind an @ in a text, in small letters and as in the DNS.
+local function add_domains(task, text, all)
+  local function add(name) if name and name ~= '' then all[cut(name:lower(), '^%.')] = true end end
+  for name in text:gmatch('@[ \t]*([%w._\128-\255-]+)') do
+    local real = in_dns(task, name)
+    add(real)
+    if not real then
+      -- A program can stop at the sign that does not belong there.
+      add(name:match('^[%w._-]+'))
+      add(in_dns(task, cut(name, '^[\128-\255]')))
     end
   end
 end
 
--- Whether one of our addresses has no proof, and whether one comes from a trusted sender.
-local function own_addresses(task, sender, state)
-  local all, unproved, trusted = {}, false, false
-  from_domains(task, all)
+-- The same, and once more without what can stand inside an address: spaces, comments,
+-- quotes and backslashes.
+local function add_all_domains(task, text, all)
+  add_domains(task, text, all)
+  for _ = 1, 10 do -- a comment can have comments in it
+    local found
+    text, found = text:gsub('%([^()]*%)', '')
+    if found == 0 then break end
+  end
+  add_domains(task, (text:gsub('[%s"\\]', '')), all)
+end
+
+-- The domains of all From lines. sender.lua reads a line that has only one meaning. Programs
+-- read others in different ways, so then every name behind an @ counts, also in the names of
+-- people: too many rather than too few. Returns whether every line had one meaning, and
+-- whether something is too long to be read.
+local function from_domains(task, sender, all)
+  local head = task:get_raw_headers()
+  if #head > sender.most_head then return false, true end
+  head = ('\n' .. tostring(head)):gsub('\r\n', '\n'):gsub('[\r\n]([ \t])', '%1')
+  local lines, odd = 0, false
+  for line in head:gmatch('[\r\n]([Ff][Rr][Oo][Mm][ \t]*:[^\r\n]*)') do
+    if #line > sender.most_from then return false, true end
+    lines = lines + 1
+    local domain = sender.from_domain(line)
+    if domain then
+      all[cut(domain, '^%.')] = true
+    else
+      odd = true
+      add_all_domains(task, line, all)
+    end
+  end
+  if odd then
+    for _, header in ipairs(task:get_header_full('From') or {}) do
+      add_all_domains(task, header.decoded or header.value or '', all)
+    end
+  end
+  return not odd and lines == 1, false
+end
+
+-- rspamd asks for the DMARC record only if it reads exactly one address in From. If there are
+-- several, SPF or DKIM must have confirmed the domain of each.
+local function several_from(task, state, all)
+  local from = task:get_from({ 'mime', 'orig' }) or {}
+  if from[1] and (from[1].domain or '') ~= '' and not from[2] then return false end
+  for domain in pairs(all) do
+    if not state.confirmed_domains[domain] then return true end
+  end
+  return false
+end
+
+-- What is wrong with our addresses: nil, 'unproved', or 'later' if only the DNS could not say
+-- it. And whether one comes from a trusted sender.
+local function own_addresses(task, sender, state, s)
+  local all, wrong, trusted, waits = {}, nil, false, {}
+  local clear, too_long = from_domains(task, sender, all)
+  if too_long then wrong = 'unproved' end
+  if not clear and several_from(task, state, all) then find(s, 'several_from') end
   if state.domain then all[state.domain] = true else add_domains(task, state.shown or '', all) end
+  for domain in pairs(state.temporary) do waits[sender.own(domain) or ''] = true end
   for domain in pairs(all) do
     local id = sender.own(domain)
     if id and state.trusted[id] then trusted = true end
-    if id and not sender.proved(state, id) then unproved = true end
+    if id and not sender.proved(state, id) then wrong = wrong ~= 'unproved' and waits[id] and 'later' or 'unproved' end
   end
-  return unproved, trusted
+  return wrong, trusted
 end
 
 -- ---- what is in the mail ----------------------------------------------------------
@@ -204,9 +263,10 @@ local function check_texts(task, s)
   end
 end
 
--- The last two endings of a file name. Windows ignores dots and spaces behind it.
+-- The last two endings of a file name, without dots and white space behind it: Windows
+-- ignores some of them, and people see none. The bytes are those of such signs in UTF-8.
 local function endings(name)
-  local plain = name:lower():gsub('[%s%.]+$', '')
+  local plain = cut(name:lower(), '^[%s%c%.\194\160\226\128-\143\175]')
   local before, last = plain:match('%.(%w+)%s*%.(%w+)$')
   return last or plain:match('%.(%w+)$') or '', before or ''
 end
@@ -229,10 +289,22 @@ local function archive_has_program(archive)
   return files > 0 and files == parts
 end
 
+-- Whether an attached file is one, by its name. A name such as "Buchung bei example.com" is
+-- no file ending: Windows starts such a file only if it begins as a program.
+local function is_program_file(part, name)
+  local last, before = endings(name)
+  if last ~= 'com' or documents[before] then return programs[last] end
+  local text = part:get_content()
+  return text and #text > 1 and tostring(text:span(1, 2)) == 'MZ'
+end
+
 local function check_files(task, s)
   for _, part in ipairs(task:get_parts() or {}) do
     local archive = part:is_archive() and part:get_archive()
-    if programs[endings(part:get_filename() or '')] or archive and archive_has_program(archive) then find(s, 'program') end
+    -- The name can stand in two places, and programs differ in which one they take.
+    local _, _, type_has = part:get_type_full()
+    if is_program_file(part, part:get_filename() or '') or is_program_file(part, (type_has or {}).name or '')
+      or archive and archive_has_program(archive) then find(s, 'program') end
   end
 end
 
@@ -247,7 +319,7 @@ local function sum(task, s, trusted)
     for _, name in ipairs(names[kind]) do
       if s.found[name] or name:find('^%u') and task:has_symbol(name) then
         local value = points[kind][name]
-        if list and name:find('^DMARC_') then value = value - points.through_list end
+        if list then value = points.through_list[name] or value end
         number = number + value
         table.insert(said, name .. ' ' .. value)
       end
@@ -272,7 +344,7 @@ local function verdict(task, sender, scan, reply)
   -- The highest weight of all links: 0.5 if the names have nothing in common.
   local link = (task:get_symbol('PHISHING') or {})[1]
   if link then find(s, (link.score or 0) > 0.5 and 'similar_link' or 'other_link') end
-  local unproved, trusted = own_addresses(task, sender, state)
+  local unproved, trusted = own_addresses(task, sender, state, s)
   if unproved then
     find(s, 'own_address')
     trusted = false
@@ -287,7 +359,10 @@ local function verdict(task, sender, scan, reply)
   log.infox(task, 'nuntius: %s points: %s', total, said)
   if unproved then
     for _, r in ipairs(state.recipients) do
-      if sender.outside_alias(r) then return 'refuse', 'the sender address could not be confirmed' end
+      if sender.outside_alias(r) then
+        if unproved == 'later' then return 'later', 'the DNS did not answer about our own domain' end
+        return 'refuse', 'the sender address could not be confirmed'
+      end
     end
   end
   if total >= points.refuse then return 'refuse', 'this mail looks like spam' end
@@ -310,8 +385,11 @@ return function(guard, sender)
         if task:get_user() then return end
         local from = (task:get_from({ 'smtp', 'orig' }) or {})[1]
         local domain = sender.split(from and from.addr)
-        check_client(task, s, guard)
-        if domain then check_domain(task, s, guard, domain) end
+        local ip = task:get_from_ip()
+        if ip and ip:is_valid() then
+          check_client(task, s, guard, ip)
+          if domain then check_domain(task, s, guard, domain) end
+        end
         check_head(task, s)
         check_links(task, s)
         check_texts(task, s)
@@ -320,5 +398,5 @@ return function(guard, sender)
       end)()
     end,
   })
-  return { verdict = verdict }
+  return { verdict = verdict, endings = endings }
 end

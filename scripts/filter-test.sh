@@ -596,6 +596,15 @@ part_spam() {
 	touch "$tmp/keys/no-arpa"
 	places waits
 	rm "$tmp/keys/no-arpa"
+	echo "---- who is asked about over DNS"
+	places asks
+	got=$(questions | tr ' ' '\n' | grep -E '(login|proof)\.example\.test$|^77\.2\.0\.192\.' | paste -sd ' ' - || true)
+	[ -z "$got" ] && pass "nobody is asked about a mail with a login or without a client address" || fail "questions about a mail with a login or without a client address: $got"
+	got=$(questions | tr ' ' '\n' | grep -E 'outside\.example\.test$|^78\.2\.0\.192\.' | sort | paste -sd ' ' - || true)
+	[ "$got" = "78.2.0.192.in-addr.arpa _dmarc.outside.example.test helo.outside.example.test outside.example.test s1._domainkey.signed.outside.example.test" ] &&
+		pass "counter-proof: about the same mail from outside: $got" || fail "the questions about a mail from outside: $got"
+	echo "---- mails that a pattern could need very long for"
+	places slow
 	echo "---- what ClamAV and olevba say"
 	settings "s|{= env.CLAMD =}|$net.41:3310|"
 	rspamd
@@ -611,10 +620,37 @@ part_spam() {
 
 	echo "---- counter-proofs"
 	changed_spam spam 's/^    if id and not sender.proved(state, id) then .*$//' "without the rule for our addresses" "From: plain: inbox" rules "From: plain" "to an alias outside"
-	changed_spam spam 's/^      if sender.outside_alias(r) then .*$//' "without the rule for aliases" "to an alias outside: junk" rules "to an alias outside"
+	changed_spam spam 's/^      if sender.outside_alias(r) then$/      if false then/' "without the rule for aliases" "to an alias outside: junk" rules "to an alias outside"
 	changed_spam spam 's/^  reply.remove_headers\[JUNK\], .*$//' "without removing the marks from outside" "with marks from outside" rules "to an alias outside, from others"
-	changed_spam spam "s/^    if text:find('\[\"()\]') then .*\$//" "without a look at the whole odd line" "an odd number of quotes: inbox" rules "From: an odd number of quotes"
-	changed_spam spam 's/^    if name:find(.*) then name = task:get_resolver.*$//' "without the names of the DNS" "special letters: inbox" rules "From: special letters"
+	changed_spam spam 's/^      add_all_domains(task, line, all)$//' "without a look at the whole odd line" "odd line 27: inbox" rules "From: odd line 27"
+	changed_spam spam 's/^      add_all_domains(task, header.decoded.*$//' "without the decoded line" "odd line 12: inbox" rules "From: odd line 12"
+	changed_spam spam "s/:gsub('\[.r.n\](\[ .t\])', '%1')$//" "without joining a line in two parts" "odd line 28: inbox" rules "From: odd line 28"
+	changed_spam spam 's/^  if too_long then .*$//' "without the rule for a line that is too long" "odd line 25: inbox" rules "From: odd line 25"
+	changed_spam spam 's/^  if #head > sender.most_head then .*$//' "without the rule for very long header lines" "very long header lines: inbox" rules "very long header lines"
+	changed_spam spam "s/^  if not name:find('\[.128-.255\]') then return name end$/  if true then return name end/" "without the names of the DNS" "special letters: inbox" rules "From: special letters"
+	changed_spam spam "s/^      add(name:match('^\[%w._-\]+'))$//" "without the beginning of a name that is none" "odd line 26: inbox" rules "From: odd line 26"
+	changed_spam spam "s/cut(name, '^\[.128-.255\]')/name/" "without its end cut off" "odd line 22: inbox" rules "From: odd line 22"
+	changed_spam spam "s/^        if unproved == 'later' then .*$//" "without a wait for the DNS" "gets an error: 554" rules "to an alias outside, signed, but our key gets an error"
+	spam
+	broken "s/ or s.trusted\[own(s.domain) or ''\])$/)/" sender
+	rspamd
+	places_fail "a trusted sender that does not confirm its address" "its address stays: , want None" rules "a trusted sender: its address stays"
+	sender
+	spam
+	broken 's/^        if task:get_user() then return end$//' spam
+	rspamd
+	places asks
+	got=$(questions | tr ' ' '\n' | grep -E 'login\.example\.test$|^77\.2\.0\.192\.' | paste -sd ' ' - || true)
+	[ -n "$got" ] && pass "counter-proof: with points for a mail with a login: questions about $got" || fail "counter-proof: with points for a mail with a login nobody is asked"
+	changed_spam spam "s/^  while e > 0 and text:find(pattern, e) do .*$/  text = text:gsub(pattern:sub(2) .. '+$', ''); e = #text/" "with a pattern in place of cut" "names in a ZIP, spaces: " slow-small "names in a ZIP, spaces" "the name of a file, dots"
+	spam
+	broken 's/^  if #line > MOST_FROM then return end$//' sender
+	broken "s/^    text, found = text:gsub('%(\[^()\]\*%)', '')$/    text, found = text:gsub('%b()', '')/" spam
+	got=$(sed 's/^    if #line > sender.most_from then .*$//' "$tmp/spam.lua")
+	cat <<<"$got" >"$tmp/spam.lua"
+	rspamd
+	places_fail "with a pattern for whole brackets and no limit for the line" "From, round brackets: " slow-small "From, round brackets"
+	sender
 	changed_spam points 's/^    other_link = 1,/    other_link = 6,/' "as many points for a link as for a forgery" "a mailing list that broke the signature: junk" ordinary-places
 	# The next two show themselves in the points.
 	spam
@@ -773,6 +809,7 @@ part_names() {
 	# about our own resolver. Some senders of the tests are at 192.0.2.1 or under example.org.
 	other=$(tr ' ' '\n' <<<"$asked" | grep -vE '^$|^arpa$|^([a-z0-9._-]+\.)?example\.test$|^[0-9a-f.]+\.(in-addr|ip6)\.arpa$|^192\.0\.2\.1$|^_dmarc\.((mail\.)?example\.)?org$' || true)
 	mails=$(tr ' ' '\n' <<<"$asked" | grep -E '^(link|other|mail)\.' || true)
+	[[ $asked != *internal* ]] && pass "no name under internal was asked about" || fail "a name under internal was asked about: $(tr ' ' '\n' <<<"$asked" | grep internal | xargs)"
 	[ -z "$other$mails" ] && pass "only the domains of senders and the addresses of clients were asked about: ${asked:0:200}" || fail "somebody asked for ${other:0:300} ${mails:0:300}"
 	start test-stock
 	for n in $(seq 120); do

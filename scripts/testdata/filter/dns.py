@@ -30,6 +30,8 @@ RECORDS = {
     "big.example.test": "v=spf1 ip4:192.0.2.12 -all", "_dmarc.big.example.test": "v=DMARC1; p=reject",
     "news.example.test": "v=spf1 ip4:192.0.2.14 ~all", "_dmarc.news.example.test": "v=DMARC1; p=quarantine",
     "list.uni.example.test": "v=spf1 a -all",
+    # Ours: for a signed mail that another server passes on.
+    "_dmarc.on-alias.example.test": "v=DMARC1; p=reject",
     # A key for the signature that a mailing list broke.
     "s1._domainkey.big.example.test": "v=DKIM1; k=rsa; p=@KEY@",
 }

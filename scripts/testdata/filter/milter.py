@@ -34,7 +34,7 @@ def ask(host, mail, port=11332, timeout=300, login=None, sender="a@example.test"
             if not protocol & SILENT[step] and (reply := read()) != b"c":
                 raise ValueError(reply)
 
-        tell(b"C", b"client.example.test\0" + (b"6" if ":" in client else b"4") + struct.pack("!H", 1234) + client.encode() + b"\0")
+        tell(b"C", b"client.example.test\0" + ((b"6" if ":" in client else b"4") + struct.pack("!H", 1234) + client.encode() + b"\0" if client else b"U"))
         tell(b"H", helo.encode() + b"\0")
         if login:
             send(b"D", b"M{auth_authen}\0" + login.encode() + b"\0")

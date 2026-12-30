@@ -2,7 +2,8 @@
 --
 -- A mail passes only if every check that it needs has finished. Everything else is
 -- "try again later" (451), also an error in this file: silence is never "clean".
---   NUNTIUS_LOGIN    first: the login name without the edge's prefix
+--   NUNTIUS_LOGIN    first: the login name without the edge's prefix, and no question to the
+--                    DNS about mail with a login and about the gate's proof
 --   NUNTIUS_SCAN     asks clamd about the mail and olefy about its Office files
 --   NUNTIUS_SENDER, NUNTIUS_CONFIRMED  in sender.lua: signs, and looks at who sends it
 --   NUNTIUS_SPAM     in spam.lua: points for mail without a login, and mail in our name
@@ -251,6 +252,9 @@ local function ask_olefy(task, s, body, done, again)
   if not sent then failed('no connection') end
 end
 
+local sender = dofile('/etc/nuntius/sender.lua')(guard)
+local spam = dofile('/etc/nuntius/spam.lua')(guard, sender)
+
 local office = {}
 for name in ([[doc dot docx docm dotm dotx xls xlt xla xlsx xlsm xltx xltm xlsb xlam
   ppt pps pot ppa pptx pptm potx potm ppsx ppsm ppam ole slk mht pub]]):gmatch('%S+') do
@@ -261,8 +265,8 @@ end
 local office_xml = { 'office/word/2003/wordml', 'office/2006/xmlPackage' }
 
 local function is_office(part)
-  local name = (part:get_filename() or ''):lower():gsub('[%s%.]+$', '')
-  if office[part:get_detected_ext() or ''] or office[name:match('%.(%w+)$') or ''] then return true end
+  local ending = spam.endings(part:get_filename() or '')
+  if office[part:get_detected_ext() or ''] or office[ending] then return true end
   local text = part:get_content()
   local head = text and #text > 0 and tostring(text:span(1, math.min(#text, 65536))) or ''
   if not head:sub(1, 1024):find('<%?xml') then return false end
@@ -313,10 +317,11 @@ local function check_archives(task, s)
   end
 end
 
-local sender = dofile('/etc/nuntius/sender.lua')(guard)
-local spam = dofile('/etc/nuntius/spam.lua')(guard, sender)
+-- rspamd's own checks that ask the DNS who sends a mail.
+local ask_dns = { 'SPF_CHECK', 'DKIM_CHECK', 'DMARC_CHECK' }
 
--- From the edge the login name comes as <8 hex digits>/<address>.
+-- From the edge the login name comes as <8 hex digits>/<address>. Only the gate's proof has no
+-- address of a client: it comes from a name of our own, which nobody outside should hear.
 rspamd_config:register_symbol({
   name = 'NUNTIUS_LOGIN', type = 'prefilter', priority = 10, flags = 'empty,nostat,ignore_passthrough',
   callback = function(task)
@@ -324,6 +329,10 @@ rspamd_config:register_symbol({
       local user = task:get_user()
       local name = user and user:match('^' .. ('%x'):rep(8) .. '/(.+)$')
       if name then task:set_user(name) end
+      local ip = task:get_from_ip()
+      if user or not ip or not ip:is_valid() then
+        for _, check in ipairs(ask_dns) do task:disable_symbol(check) end
+      end
     end)()
   end,
 })

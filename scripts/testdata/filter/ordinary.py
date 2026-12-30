@@ -93,6 +93,17 @@ MAILS = {
     "Russian with Latin words": (PARTNER, mail(KIM, "=?UTF-8?B?0J/RgNC40LLQtdGC?=", "Привет Anna, вот PDF-файл и USB-кабель, SMSка пришла, IT-отдел проверит Word-документ.\n"), 0),
     "a link in a signature": (PARTNER, html(KIM, "Angebot", f"<p>Gruß Kim</p>{TRACKED}"), 1),
     "a link rewritten by a scanner": (BIG, html(KIM_BIG, "AW: Angebot", f"<p>Siehe {WRAPPED}</p>"), 0),
+    # Names of people in every form.
+    "a name in quotes with a comma": (PARTNER, mail('"Berger, Kim (Einkauf)" <kim@partner.example.test>', "Protokoll"), 0),
+    "a name with a comment": (PARTNER, mail("Kim (Einkauf) <kim@partner.example.test>", "Protokoll"), 0),
+    "a comment behind the address": (PARTNER, mail("kim@partner.example.test (Kim Berger)", "Protokoll", ident="3"), 0),
+    "a name with umlauts, not encoded": (PARTNER, mail("Käthe Müller-Lüdenscheid <kim@partner.example.test>", "Protokoll"), 0),
+    "a name with signs, not in quotes": (PARTNER, mail("Kim Berger, Partner GmbH <kim@partner.example.test>", "Protokoll"), 0),
+    "the address as the name": (PARTNER, mail("kim@partner.example.test <kim@partner.example.test>", "Protokoll"), 0),
+    "the address as the name, in quotes": (PARTNER, mail('"kim@partner.example.test" <kim@partner.example.test>', "Protokoll"), 0),
+    "a name with an at sign": (PARTNER, mail("Kim @ Partner <kim@partner.example.test>", "Protokoll"), 0),
+    "an encoded name with an at sign": (PARTNER, mail("=?utf-8?Q?Kim_=40_M=C3=BCller?= <kim@partner.example.test>", "Protokoll"), 0),
+    "two people of one office": (PARTNER, mail("Kim <kim@partner.example.test>, Toni <toni@partner.example.test>", "Protokoll"), 0),
     # Devices, services and web servers.
     "a scanner of another office": (DEVICE, scan("mfp@office.example.test"), 3),
     "our scanner, a trusted sender": (TRUSTED | {"helo": "localhost", "sender": "scanner@on.example.test"}, scan("scanner@on.example.test"), 0),
@@ -105,8 +116,8 @@ MAILS = {
     "a bounce": (PARTNER | {"sender": ""}, mail("MAILER-DAEMON@partner.example.test (Mail Delivery System)", "Undelivered Mail Returned to Sender", "user unknown\n", head="Auto-Submitted: auto-replied\n"), 0),
     # Many recipients, and mail that another server passes on.
     "a newsletter": (NEWS, html('"Baumarkt News" <news@news.example.test>', "=?UTF-8?Q?=F0=9F=8E=89_Nur_bis_Sonntag!?=", f"{PREVIEW}<p>Jetzt sparen: {TRACKED}</p>", head=BULK), 2),
-    "a mailing list": (LIST, mail(KIM_BIG, "[Seminar] Raum im Januar", head=LIST_HEAD, to="seminar@list.uni.example.test"), 3),
-    "a mailing list that broke the signature": (LIST, raw(BROKEN) + html(KIM_BIG, "[Seminar] Raum", f"<p>Raum: {TRACKED}</p>", head=LIST_HEAD), 4),
+    "a mailing list": (LIST, mail(KIM_BIG, "[Seminar] Raum im Januar", head=LIST_HEAD, to="seminar@list.uni.example.test"), 4),
+    "a mailing list that broke the signature": (LIST, raw(BROKEN) + html(KIM_BIG, "[Seminar] Raum", f"<p>Raum: {TRACKED}</p>", head=LIST_HEAD), 5),
     "passed on": (FORWARD, mail(KIM, "Protokoll", to="anna@uni.example.test"), 1),
 }
 
@@ -123,11 +134,12 @@ def files():
         "plugin.zip": zipped(("plugin.xml", b"<a/>"), ("lib/a.jar", b"PK")), "Lohn_12.zip": mails.encrypted(zipped(("Lohn.pdf", PDF))),
         "logo.svg": b'<svg xmlns="http://www.w3.org/2000/svg"></svg>', "Fax.html": b"<html><body>Fax</body></html>", "Link.url": b"[InternetShortcut]\r\n",
         "daten.mdb": b"some text here\n", "messung.mat": b"some text here\n", "skript.pl": b"some text here\n", "drucker.inf": b"some text here\n",
-        "abbild.iso": bytes(4096), "smime.p7m": b"0\x80abc", "notizen.txt": b"some text here\n", "skript.ps1": b"some text here\n",
+        "abbild.iso": bytes(4096), "smime.p7m": b"0\x80abc", "Ihre Buchung bei example.com": b"some text here\n", "notizen.txt": b"some text here\n", "skript.ps1": b"some text here\n",
     }
     program = b"MZ" + bytes(500)
     bad = {
-        "rechnung.exe": program, "Rechnung.pdf.exe": program, "RECHNUNG.EXE": program, "rechnung.exe. ": program, "start.bat": b"echo hi\r\n",
+        "rechnung.exe": program, "Rechnung.pdf.exe": program, "RECHNUNG.EXE": program, "rechnung.exe. ": program, "start.bat": b"echo hi\r\n", "start.com": program, "Rechnung.pdf.com": b"some text here\n",
+        "rechnung.exe\u00a0": program, "rechnung.exe\u2003": program, "rechnung.exe\t": program,
         "Ordner.lnk": b"L\0\0\0", "skript.js": b"var a=1;", "makro.vbs": b"a=1", "app.apk": program, "Paket.pkg": program, "lauf.command": b"ls",
         "Setup.zip": zipped(("setup.exe", program)), "Rechnung.zip": zipped(("Rechnung.js", b"var a=1;")),
         "Bilder.zip": zipped(("a.jpg", JPEG), ("Rechnung.pdf.js", b"var a=1;")), "Programm.zip": zipped(("Rechnung.app/Contents/MacOS/Rechnung", program)),
