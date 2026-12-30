@@ -166,7 +166,7 @@ func compose(t *testing.T) map[string]service {
 var lowUsers = map[string]string{
 	"service postgres 999":      "the official image's user; docs/operations/agent.md tells the operator",
 	"service valkey 999":        "the official image's user; docs/operations/agent.md tells the operator",
-	"service filter-clamd 1000": "the official image's user, which alone may read the signatures; holds no mail before 0.3.0",
+	"service filter-clamd 1000": "the official image's user, which alone may read the signatures; it reads every mail, and docs/operations/agent.md tells the operator",
 	"service edge-dovecot 0":    "root of the host can read everything anyway; the processes drop to vmail and dovenull",
 	"service edge-postfix 0":    "root of the host can read everything anyway; the processes drop to postfix (10025)",
 	"image dovecot user 2527":   "dovenull, the edge's login processes: the privilege split keeps the key files from it; useradd reaches the number only after 1,500 accounts",

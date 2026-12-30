@@ -586,10 +586,10 @@ the settings.
     refused for good. Postfix asks at the start of a session, so everything in it fails for
     now: `MAIL` gets `451`, and `STARTTLS` and `AUTH` get `454`. That is not the answer to a
     wrong password, so `nuntius-edge` counts no guess.
-  - **The greeting waits for the filter too:** about 3 s while the edge gate is gone, and up
-    to 30 s once after it went or while no filter gate answers. The health check and the
-    agent want only the greeting, so for their two addresses `smtpd_milter_maps` leaves the
-    filter out, and `smtpd_client_restrictions` refuses every recipient from them. A filter
+  - **The greeting waits for the filter too:** up to 30 s while no filter gate answers and in
+    the first minute after the edge gate went, later about 3 s while that is gone. The health
+    check and the agent want only the greeting, so for their two addresses
+    `smtpd_milter_maps` leaves the filter out, and `smtpd_client_restrictions` refuses every recipient from them. A filter
     that is away therefore does not make the edge look broken.
   - **Postfix's own notices** are made behind the filter and do not go through it.
   - `TestFilter` (`tools/edge-postfix-probe`) shows this with the real Postfix, and
@@ -1658,8 +1658,8 @@ server, no fuzzy storage and no block list.
   certificate, and no way to the stores, to control's data or to the edge's keys. Like
   everything on filter-private it reaches control's agent and join port through
   `filter-gate` (7400, 7401), and those want a certificate or a join token.
-- **Its log has names from mails**: the message ID, sender, recipients, login name and
-  the name of a virus.
+- **Its log has names from mails**: the message ID, sender, recipients, login name, the
+  sender's IP address and the name of a virus.
 
 `scripts/filter-test.sh` shows all this with the real programs.
 
