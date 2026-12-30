@@ -54,10 +54,10 @@ docker compose exec edge-postfix postsuper -d <ID>     # delete one mail for goo
 A `*` behind the ID means that Postfix is trying this mail now. After `postqueue -f` wait a
 minute and look again: only then the list shows the new reasons.
 
-**Was the edge off for more than 7 days?** Mail older than that is deleted if its first try
-after the start fails, so run `docker compose stop edge-postfix` as soon as the machine is up, and
-`docker compose start edge-postfix` about a minute after everything else is healthy, the stores
-too. Postfix starts with the machine, so this only makes the loss less likely.
+**Do you switch an edge off for some days?** Run `docker compose stop edge-postfix` first. Then
+Postfix does not start with the machine. Later run `docker compose start edge-postfix` about a
+minute after everything else is healthy, the stores too. Without this, mail older than 7 days is
+deleted in the first second after the start if its store is not ready yet.
 
 The queue and the log of `edge-postfix` show the mailbox that a mail goes to, not the
 alias or `name+word@` that the sender wrote. One mail to several names of a mailbox
