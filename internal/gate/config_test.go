@@ -2,6 +2,7 @@ package gate
 
 import (
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 
@@ -118,7 +119,7 @@ func TestRoleTable(t *testing.T) {
 		proxy  bool
 	}
 	want := map[Role][]row{
-		RoleControl: {{"agent-api", 7400, "agent", 8081, true}, {"join", 7401, "", 8082, false}},
+		RoleControl: {{"agent-api", 7400, "agent", 8081, true}, {"join", 7401, "", 8082, false}, {"quarantine", 7402, "service", 8083, true}},
 		RoleStore: {{"imap", 7143, "store-client", 143, false}, {"pop3", 7110, "store-client", 110, false},
 			{"lmtp", 7024, "store-client", 24, false}, {"egress-agent-api", 7400, "", 7400, false}, {"egress-join", 7401, "", 7401, false}},
 		RoleEdge: {{"egress-agent-api", 7400, "", 7400, false}, {"egress-join", 7401, "", 7401, false}},
@@ -136,6 +137,9 @@ func TestRoleTable(t *testing.T) {
 				t.Errorf("%s %d: %+v, want %+v", role, i, s, r)
 			}
 			if s.Milter != (r.port == PortFilter) || s.Milter && (len(s.Purposes) != 1 || s.Purposes[0] != pki.PurposeEdge) {
+				t.Errorf("%s: %+v", s.Name, s)
+			}
+			if s.Port == PortQuarantine && (s.on != onMesh || !slices.Equal(s.Purposes, []pki.Purpose{pki.PurposeFilter})) {
 				t.Errorf("%s: %+v", s.Name, s)
 			}
 			if s.Mode == Egress && (s.Anchor != "" || s.Purposes != nil) {

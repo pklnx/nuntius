@@ -14,6 +14,11 @@ SELECT id, name, roles, joined_at, removed_at, created_at
 FROM servers WHERE id = sqlc.arg(id)
 FOR UPDATE;
 
+-- Without a lock: a transaction that only reads writes nothing to the disk.
+-- name: ServerByID :one
+SELECT id, name, roles, joined_at, removed_at, created_at
+FROM servers WHERE id = sqlc.arg(id);
+
 -- FOR SHARE: an issuance waits for a concurrent removal and then sees
 -- removed_at.
 -- name: LockServerForShare :one

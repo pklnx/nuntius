@@ -329,7 +329,7 @@ func TestJoinListenerNeedsNoList(t *testing.T) {
 	dialRefused(t, h.addr(h.priv, PortAgentAPI))
 	join(h.mesh, "after expiry")
 	join(h.priv, "after expiry")
-	h.health(http.StatusServiceUnavailable, "list of agent expired")
+	h.health(http.StatusServiceUnavailable, "list of service expired, list of agent expired")
 }
 
 // U18 (G9): the agent API's target gets a PROXY v2 header with the

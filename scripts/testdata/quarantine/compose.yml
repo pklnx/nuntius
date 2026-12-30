@@ -1,0 +1,35 @@
+# On top of docker-compose.yml for scripts/quarantine-test.sh.
+x-probe: &probe
+  image: ${NUNTIUS_IMAGE:-unset}
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  stop_grace_period: 5s
+  environment:
+    NUNTIUS_DATABASE_URL: postgres://nuntius:${NUNTIUS_POSTGRES_PASSWORD:-}@${NUNTIUS_SUBNET4:-172.29}.1.11:5432/nuntius?sslmode=disable
+    NUNTIUS_CONTROL_PRIVATE_IPS: ${NUNTIUS_SUBNET4:-172.29}.1.10,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::10
+    NUNTIUS_CONTROL_GATE_IPS: ${NUNTIUS_SUBNET4:-172.29}.1.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::20
+  volumes:
+    - ${QUARANTINE_TEST_DIR:-.}/quarantine-probe:/quarantine-probe:ro
+    - nuntius-kek:/var/lib/nuntius/kek:ro
+
+services:
+  # The filters and the agents, in the mesh. Its way to the database is only for its
+  # certificates.
+  test-probe:
+    <<: *probe
+    entrypoint: ["/quarantine-probe", "-gate", "${NUNTIUS_SUBNET4:-172.29}.8.10,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:8::10"]
+    networks:
+      control-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.60
+      mesh:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.8.60
+  # In the place of nuntius, with a smaller limit for all copies.
+  test-intake:
+    <<: *probe
+    entrypoint: ["/quarantine-probe", "-mode", "intake"]
+    networks:
+      control-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.10
+        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::10

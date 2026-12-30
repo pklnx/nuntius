@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/gatehttp"
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/store"
 )
@@ -44,7 +45,7 @@ func (n releaseNote) due(next store.AgentRelease) bool {
 // holds the place of the peer's server like every other request, and does without
 // when that is taken.
 func (s *Service) recordRefused(r *http.Request) {
-	id, known := pki.ClientServerID(peer(r))
+	id, known := pki.ClientServerID(gatehttp.Peer(r))
 	if !known || !s.claim(id) {
 		return
 	}
@@ -57,7 +58,7 @@ func (s *Service) recordRefused(r *http.Request) {
 // no answer, and the next request tries again. Nothing is recorded without a
 // certificate that is valid now. compatible is the answer that the request gets.
 func (s *Service) recordRelease(r *http.Request, compatible bool) {
-	leaf := peer(r)
+	leaf := gatehttp.Peer(r)
 	claimed, known := pki.ClientServerID(leaf)
 	if !known {
 		return

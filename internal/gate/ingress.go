@@ -120,12 +120,12 @@ func (g *Gate) accept(grp *group, ln net.Listener) {
 		}
 		g.wg.Add(1)
 		class := grp.class()
-		control := class == classAgent || class == classJoin
+		limited := class.lifetime() != 0
 		switch grp.spec.Mode {
 		case Egress:
 			go func() {
-				if control {
-					defer g.endLater(c)()
+				if limited {
+					defer g.endLater(c, class.lifetime())()
 				}
 				g.serveEgress(grp, c)
 			}()
@@ -135,7 +135,7 @@ func (g *Gate) accept(grp *group, ln net.Listener) {
 			continue
 		}
 		free := func() {}
-		if control {
+		if limited {
 			var ok bool
 			// Every listener is TCP.
 			from := c.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()
@@ -148,17 +148,17 @@ func (g *Gate) accept(grp *group, ln net.Listener) {
 			}
 		}
 		go func() {
-			if control {
-				defer g.endLater(c)()
+			if limited {
+				defer g.endLater(c, class.lifetime())()
 			}
 			g.serveIngress(grp, c, free)
 		}()
 	}
 }
 
-// endLater closes c after controlLifetime, unless stop is called before.
-func (g *Gate) endLater(c net.Conn) (stop func()) {
-	t := g.clock.AfterFunc(controlLifetime, func() { _ = c.Close() })
+// endLater closes c after d, unless stop is called before.
+func (g *Gate) endLater(c net.Conn, d time.Duration) (stop func()) {
+	t := g.clock.AfterFunc(d, func() { _ = c.Close() })
 	return func() { t.Stop() }
 }
 
@@ -266,8 +266,8 @@ func refusalClass(err error) string {
 }
 
 // serveIngress terminates mTLS on raw and forwards the session (G4). free gives
-// the address's place back: on the agent port when the handshake is done, else at
-// the end, before the place of the cap.
+// the address's place back: on a port that asks for a certificate when the
+// handshake is done, else at the end, before the place of the cap.
 func (g *Gate) serveIngress(grp *group, raw net.Conn, free func()) {
 	defer g.wg.Done()
 	defer g.release(grp)
@@ -288,7 +288,7 @@ func (g *Gate) serveIngress(grp *group, raw net.Conn, free func()) {
 		g.rate.warn(grp.spec.Name, "handshake refused", "peer", peer, "reason", h.reason(err, cause))
 		return
 	}
-	if grp.class() == classAgent {
+	if h.chain != nil {
 		free()
 	}
 	p := newProxied(grp, raw)

@@ -99,7 +99,7 @@ func TestComposeJobs(t *testing.T) {
 			"sh scripts/release-bundle.sh 99.0.0", `bash "$GITHUB_WORKSPACE/scripts/filter-way-test.sh" nuntius-bundle`, `bash "$GITHUB_WORKSPACE/scripts/store-only-test.sh" nuntius-bundle`, "docker compose -p nuntius-bundle down --volumes",
 		},
 		"two-stores": {"bash scripts/two-stores-test.sh"},
-		"tls":        {"bash scripts/tls-acceptance-test.sh"},
+		"tls":        {"bash scripts/tls-acceptance-test.sh", "bash scripts/quarantine-test.sh"},
 		"filter":     {"bash scripts/filter-test.sh"},
 	}
 	// Steps that also run after a failure; no other step has a condition.

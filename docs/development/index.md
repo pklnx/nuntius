@@ -591,6 +591,7 @@ write), and the hash never appears in an audit row, an output or an error.
   while it writes, so a reader that stands still holds no transaction. What is dead in the table
   counts in the 2 GiB until a `VACUUM`; the clean-up in `serve` runs one every hour, and
   earlier above 256 MiB. It needs no key, so it runs while the secrets are locked.
+  The mails come in through [a port of the control gate](architecture.md#the-way-in-for-refused-mail).
 - **Limits.** One installation has at most 20,000 mailboxes and 20,000
   aliases, disabled ones included, an alias at most 100 targets, and all
   records together at most 95,904 (fewer if they are large,
@@ -1101,7 +1102,8 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   - `template`: the Compose template and everything that needs it running, then the
     release bundle, the filter and a store server (about 20 minutes).
   - `two-stores`: one edge and two mail stores (test 29, about 7 minutes).
-  - `tls`: public TLS on the whole template against Pebble (about 5 minutes).
+  - `tls`: public TLS on the whole template against Pebble (about 5 minutes), and refused
+    mail through the control gate (`scripts/quarantine-test.sh`, about 3 minutes).
   - `filter`: the filter's rule with the real programs behind Postfix, and the same through
     the edge gate and the filter gate (`scripts/filter-test.sh`).
 
