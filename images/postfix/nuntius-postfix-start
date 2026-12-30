@@ -38,7 +38,8 @@ checked=$?
 [ "$stopping" = 0 ] || exit 143 # the signal ends the check too
 [ "$checked" = 0 ] || exit 1
 log "starting the Postfix mail system"
-# The environment that `postfix start-fg` gives the master. It makes a session of its
+# A small fixed environment, nothing of the container's. `postfix start-fg` also gives
+# the master the variables of its own shell script. The master makes a session of its
 # own, which it can only do because this script has no job control.
 env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C MAIL_CONFIG=/etc/postfix MAIL_LOGTAG=postfix \
 	/usr/lib/postfix/sbin/master -s &

@@ -34,7 +34,7 @@ func (r *receiving) logs() string { return r.must("logs", r.post) }
 
 // TestEnds: mail and Postfix come to an end. A stopped container finishes the
 // delivery that is under way, and a mail that cannot be delivered leaves the queue
-// after its lifetime, whatever its sender is called.
+// after its lifetime, also from a sender that no address here can have.
 func TestEnds(t *testing.T) {
 	r := newReceiving(t)
 	r.publish("1")

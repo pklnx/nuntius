@@ -200,8 +200,8 @@ func TestSocketmapsTempfailAtStoreDeadline(t *testing.T) {
 	}
 	queries := []struct{ input, before string }{
 		{"domains example.test", "OK 1"}, {"domains foreign.test", "NOTFOUND"},
-		{"mailboxes one@example.test", "OK 1"}, {"mailboxes missing@foreign.test", "NOTFOUND"},
-		{"aliases list@example.test", "OK one@example.test"}, {"aliases one@example.test", "NOTFOUND"},
+		{"mailboxes one@example.test", "OK 1"}, {"mailboxes missing@foreign.test", "NOTFOUND"}, {"mailboxes a b@example.test", "NOTFOUND"},
+		{"aliases list@example.test", "OK one@example.test"}, {"aliases one@example.test", "NOTFOUND"}, {"aliases a b@example.test", "NOTFOUND"},
 		{"sender_logins send@example.test", "OK " + f.name(0)}, {"sender_logins list@example.test", "NOTFOUND"},
 		{"smtp_session " + f.name(0), "OK DUNNO"}, {"smtp_session one@example.test", "OK " + sessionEnds},
 	}
