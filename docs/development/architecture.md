@@ -1700,7 +1700,8 @@ domain, the name of the client's address, and for an empty sender the name in `H
 ([points](#points)). It asks nothing about mail with a login, nor about the gate's proof, which has
 no client address. A name under `internal` in a mail from outside ends at `filter-unbound`, which
 says that it does not exist and asks nobody. Four of rspamd's modules
-are loaded: `spf`, `dmarc`, `maillist` and `phishing`.
+are loaded: `spf`, `dmarc`, `maillist` and `phishing`. The first two ask the DNS, so `scan.lua` loads
+them: without the rule they do not run.
 
 - **A mail passes only if every check that it needs has finished.** ClamAV gets the
   whole mail, and then the parts singly, also after a clean answer. olefy gets the

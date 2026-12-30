@@ -317,7 +317,9 @@ local function check_archives(task, s)
   end
 end
 
--- rspamd's own checks that ask the DNS who sends a mail.
+-- rspamd's own checks that ask the DNS who sends a mail. The files are loaded here and not by
+-- rspamd.conf: if this file were empty, they would ask about the gate's proof.
+for _, name in ipairs({ 'spf', 'dmarc' }) do dofile('/usr/share/rspamd/plugins/' .. name .. '.lua') end
 local ask_dns = { 'SPF_CHECK', 'DKIM_CHECK', 'DMARC_CHECK' }
 
 -- From the edge the login name comes as <8 hex digits>/<address>. Only the gate's proof has no
