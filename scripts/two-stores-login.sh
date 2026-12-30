@@ -6,7 +6,7 @@
 #     mail waits, its text is in Postfix's queue; once it is delivered, no volume of
 #     the edge holds the text of any mail [13].
 #  2. A wrong password gets 535, a sender address of somebody else 553, a recipient
-#     at another server 450 4.4.1, and nothing of it stays in the queue [4].
+#     at another server 450 4.7.1, and nothing of it stays in the queue [4].
 #  3. Each user reads the own mail over IMAP and POP3. With POP3 switched off for a
 #     mailbox, IMAP still works; switched on again, POP3 does too [5].
 #  4. 50 users, 25 on each store, with 4 IMAP connections each [16]: all wait in IDLE,
@@ -77,7 +77,7 @@ for port in 465 587; do
 	[[ $got == "553 "* ]] && pass "$port, the sender address of another group: $got" || fail "$port, a foreign sender: want 553, got [$got]"
 	refusals+=("553 bob@example.test")
 	got=$(smtp "$port" alice "$password" "MAIL FROM:<alice@example.test>" "RCPT TO:<someone@elsewhere.test>" | grep '^[45]' || true)
-	[[ $got == "450 4.4.1 "* ]] && pass "$port, a recipient at another server: $got" || fail "$port, a recipient at another server: want 450 4.4.1, got [$got]"
+	[[ $got == "450 4.7.1 "* ]] && pass "$port, a recipient at another server: $got" || fail "$port, a recipient at another server: want 450 4.7.1, got [$got]"
 done
 queue_empty && pass "nothing of it is in the queue" || fail "the queue: $(docker compose exec -T edge-postfix postqueue -p)"
 

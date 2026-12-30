@@ -40,8 +40,9 @@ look healthy. The log of `edge-postfix` then says `Insufficient system storage`.
 
 If a mailbox is full or its store is away, the mail waits on the edge, in the volume
 `postfix-spool`. Nuntius tries again after 5 minutes, later about every hour, for
-**30 days**. Then the mail is deleted. Until 0.3.0 a sender at another server is
-not told about that, so look at the queue when something was away:
+**7 days**. Then the mail is deleted, and the log of `edge-postfix` says `status=expired`. A
+sender with a mailbox here gets a notice. **A sender at another server is not told**, so look
+at the queue when something was away:
 
 ```sh
 docker compose exec edge-postfix postqueue -p          # all waiting mail, with size and reason
@@ -50,12 +51,20 @@ docker compose exec edge-postfix postqueue -i <ID>     # try one mail now
 docker compose exec edge-postfix postsuper -d <ID>     # delete one mail for good
 ```
 
+A `*` behind the ID means that Postfix is trying this mail now. After `postqueue -f` wait a
+minute and look again: only then the list shows the new reasons.
+
+**Do you switch an edge off for some days?** Run `docker compose stop edge-postfix` first. Then
+Postfix does not start with the machine. Later run `docker compose start edge-postfix` about a
+minute after everything else is healthy, the stores too. Without this, mail older than 7 days is
+deleted in the first second after the start if its store is not ready yet.
+
 The queue and the log of `edge-postfix` show the mailbox that a mail goes to, not the
 alias or `name+word@` that the sender wrote. One mail to several names of a mailbox
 arrives once.
 
 Large mail in the queue needs space on the disk; the second column of `postqueue -p`
-is the size in bytes. With 0.3.0 the 30 days become 7.
+is the size in bytes.
 
 If one store hangs (it accepts connections and does not answer), mail for the other
 stores can be late too. If its server is just off, they hardly notice.
@@ -276,13 +285,35 @@ file limits it. So put both files in place **before** `docker compose up`:
    No mail program loses its connection.
 6. [Set the source check](#set-the-source-check), and with the role filter install
    [the filter's file](#the-firewall-file-of-the-filter).
-7. `./nuntius migrate`, then `docker compose up -d --no-build`. **No `docker compose down`:** the
+7. **Look at the mail that waits**, while 0.2.0 still runs:
+
+   ```sh
+   docker compose exec edge-postfix postqueue -p
+   ```
+
+   From 0.3.0 on, mail waits 7 days, not 30. **Mail that is older is deleted when its next try
+   fails, and a sender at another server is not told.** So if you see mail older than 7 days,
+   first remove the reason that stands under it: make room in the full mailbox, or bring the
+   store back. Then run `docker compose exec edge-postfix postqueue -f`, wait a minute and look
+   again.
+
+   Mail from `MAILER-DAEMON` with the reason `mail to other servers is not available yet` is a
+   failure notice that 0.2.0 could not send. You need not do anything: the update deletes it.
+8. `./nuntius migrate`, then `docker compose up -d --no-build`. **No `docker compose down`:** the
    networks of 0.2.0 stay as they are.
-8. [Check both files](#check-the-firewall-file).
+9. **Try all waiting mail once**, about a minute after `docker compose ps` shows everything as
+   healthy, and before you switch on sending for the first domain. A store on another server must
+   be healthy too: mail older than 7 days is deleted if this try fails.
+
+   ```sh
+   docker compose exec edge-postfix postqueue -f
+   docker compose exec edge-postfix postqueue -p          # after a minute: what still waits, and why
+   ```
+10. [Check both files](#check-the-firewall-file).
 
 **Back to 0.2.0:** you can keep the new files. The edge's lets nothing out there, as the old one.
 
-**From a version before 0.2.0** run `docker compose down` before step 7. An `up` alone removes
+**From a version before 0.2.0** run `docker compose down` before step 8. An `up` alone removes
 the old network, fails, and leaves mail down; `down` and `up` repair that too.
 
 ### Check the firewall file
@@ -661,7 +692,7 @@ edge, usually within seconds:
   volumes.
 - **Mail that waits is not encrypted.** Every mail goes through the volume `postfix-spool`
   of the edge with its whole text and all attachments. Usually that takes a moment, but
-  while a mailbox is full or its store is away it can be up to 30 days
+  while a mailbox is full or its store is away it can be up to 7 days
   ([Mail that waits](#mail-that-waits)).
 - For a moment, while it is delivered, every mail is also in plain text in the volume
   `edge-lmtp-temp`, and a large one on the disk of the store, there probably also while a

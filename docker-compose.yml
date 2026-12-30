@@ -402,7 +402,7 @@ services:
     # runs, however it was started (#61). The check sees the addresses this
     # container was created with, the same ones as its port bindings.
     entrypoint: ["/usr/bin/tini", "--", "sh", "/etc/nuntius/check-edge-addresses.sh", "/usr/local/bin/nuntius-watch-reload"]
-    command: ["postfix", "start-fg"]
+    command: ["nuntius-queue-start", "postfix", "start-fg"]
     environment:
       NUNTIUS_HEALTH_ADDR: ${NUNTIUS_SUBNET4:-172.29}.2.10
       # The agent's volume with the certificate. Nothing to reload: every
@@ -1242,10 +1242,14 @@ configs:
       relay_domains =
       mynetworks =
       smtpd_relay_restrictions = reject_unauth_destination
-      smtpd_recipient_restrictions = reject_unlisted_recipient
+      # The last two are for a mail with an empty sender that a user sends to
+      # another server, such as a read receipt: without them Postfix would take it
+      # and drop it like its own notices (below).
+      smtpd_recipient_restrictions = reject_unlisted_recipient, permit_auth_destination,
+        check_sender_access inline:{ {<> = 450 4.7.1 sending to other servers is off for this domain} }
       # Postfix asks none of these restrictions about two recipients, on no port:
       # `postmaster` without a domain, and its own double-bounce address. Their
-      # mail would wait here for 30 days. So `postmaster` gets the domain that
+      # mail would wait here for 7 days. So `postmaster` gets the domain that
       # Postfix would add later, and is a name like any other: accepted if it
       # exists. Postfix also reads `postmaster` out of quotes, comments and other
       # odd spellings; therefore only an address that Postfix cannot read in two
@@ -1276,8 +1280,13 @@ configs:
       # this server's IP address has no mailbox; other servers wait for 0.3.0.
       virtual_transport = lmtp:inet:[${NUNTIUS_SUBNET4:-172.29}.2.11]:24
       local_transport = error:5.1.1 no such mailbox
-      default_transport = retry:4.4.1 mail to other servers is not available yet
+      # Never the text of 0.2.0, "mail to other servers is not available yet":
+      # nuntius-queue-start (images/postfix) deletes notices that have it.
+      default_transport = retry:4.7.1 sending to other servers is off for this domain
       relay_transport = $$default_transport
+      # Postfix's own failure notices to other servers are dropped, with a line in
+      # the log. Notices to mailboxes here arrive.
+      sender_dependent_default_transport_maps = inline:{ {<> = discard:no notice while sending is off} }
       # The same 8 as in master.cf, which has the reason. The timeout must stay
       # above the 30 s that edge Dovecot waits for a store.
       lmtp_destination_concurrency_limit = 8
@@ -1295,10 +1304,10 @@ configs:
       # store still have room: the 70 connections of master.cf can each receive
       # one more mail after this check, and 8 deliveries hold a copy each.
       queue_minfree = 8589934592
-      # Mail that cannot be delivered is kept 30 days until Nuntius can send
-      # failure notices to other servers (0.3.0), then 7 days (architecture
-      # section 13). The second line covers mail with an empty sender.
-      maximal_queue_lifetime = 30d
+      # Mail that cannot be delivered is kept 7 days (architecture section 13), the
+      # same number as in nuntius-queue-start. The second line covers mail with an
+      # empty sender.
+      maximal_queue_lifetime = 7d
       bounce_queue_lifetime = $$maximal_queue_lifetime
       # No reports of Postfix to a postmaster mailbox, which does not exist.
       notify_classes =

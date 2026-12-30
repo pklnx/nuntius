@@ -56,6 +56,9 @@ func TestReceivingNumbers(t *testing.T) {
 	}
 	// Both lifetimes: the second is for mail with an empty sender.
 	days := number(t, compose, `(?m)^ +maximal_queue_lifetime = (\d+)d$`)
+	if n := number(t, file(t, "images/postfix/nuntius-queue-start"), `(?m)^days=(\d+)$`); n != days {
+		t.Errorf("nuntius-queue-start counts mails older than %d days, main.cf keeps them %d", n, days)
+	}
 	if !strings.Contains(compose, "\n      bounce_queue_lifetime = $$maximal_queue_lifetime\n") {
 		t.Error("bounce_queue_lifetime does not follow maximal_queue_lifetime")
 	}
@@ -111,8 +114,8 @@ func TestReceivingSettings(t *testing.T) {
 		{"cleanup unix", cleanup, "  -o mime_header_checks="},
 		// Other lines refuse foreign mail too, so "no relay" passes without these.
 		{"main.cf", main, "      mynetworks ="},
-		{"main.cf", main, "      smtpd_recipient_restrictions = reject_unlisted_recipient"},
-		{"main.cf", main, "      default_transport = retry:4.4.1 mail to other servers is not available yet"},
+		{"main.cf", main, "      smtpd_recipient_restrictions = reject_unlisted_recipient, permit_auth_destination,"},
+		{"main.cf", main, "      default_transport = retry:4.7.1 sending to other servers is off for this domain"},
 		{"main.cf", main, "      relay_transport = $$default_transport"},
 		{"main.cf", main, "      smtp_dns_support_level = disabled"},
 		{"main.cf", main, "      smtpd_client_ipv6_prefix_length = 64"},
