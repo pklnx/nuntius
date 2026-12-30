@@ -938,6 +938,8 @@ or closes. It has five seconds, never fails the pass, and stores nothing on disk
   the file the report has no numbers. A file that cannot be right counts as none and is logged.
 - **The age of the edge's data** comes from `store_deadline` in the status of nuntius-edge.
 - **The filter** is open if the gate of each role here answers, is ready and says `ready` in `mail`.
+  The edge gate says so only while a filter gate of its list answers its own tries
+  ([Architecture](architecture.md), "Whether a filter gate answers").
 - If control does not take the report, the next try is a minute later. `nuntius status` warns when
   a report is older than 10 minutes.
 

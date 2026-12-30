@@ -132,7 +132,7 @@ new generation, no audit row.
   `{mails,oldest_age_seconds}`, the age at the count. `no_connection` is how many mails of
   `outside` got no connection at all, `servers` to how many different servers there was none.
 - `data_age_seconds` is the age of the signed data that the edge works with, null if not known.
-- `filter_open`: at an edge that its gate has a way to a filter gate, at a filter that its own gate
+- `filter_open`: at an edge that a filter gate of its list answers its gate, at a filter that its own gate
   is open. A server with both roles says yes only if both are. Control notes since when it is so.
 - All times are ages, so a wrong clock of a server does no harm. There is no field for an
   address, and an unknown field refuses the request (400). A server with neither role gets 403,
