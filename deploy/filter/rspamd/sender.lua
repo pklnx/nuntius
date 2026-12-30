@@ -9,20 +9,23 @@
 --     goes on only if its domain does not send and everybody is here. Otherwise 451.
 -- Without a login:
 --   * Never signed, whatever address it comes from.
---   * The sender is confirmed if SPF passes for its domain, or a valid DKIM signature is of
---     exactly that domain. If not, the mail gets the empty sender, so that nobody writes a
---     notice to it, and the header X-Nuntius-Sender has the old one.
+--   * The sender is confirmed if SPF passes for its domain, a valid DKIM signature is of
+--     exactly that domain, or the mail comes from a trusted sender of it. If not, the mail
+--     gets the empty sender, so that nobody writes a notice to it, and the header
+--     X-Nuntius-Sender has the old one.
 --   * 451 only if our own resolver does not answer. A sender's broken DNS means "not
 --     confirmed".
 --
--- For other rules (pklnx/nuntius#165), after NUNTIUS_CONFIRMED: task:cache_get('nuntius_sender')
--- has `login` (true or nil), `confirmed` (true or nil, for the sender), `confirmed_domains`
--- (a set: the domains that SPF or DKIM has shown, also when the sender is empty), and
--- `leads_outside` is the function below. A later rule is a postfilter with a priority below 5.
+-- spam.lua uses what this file returns and, after NUNTIUS_CONFIRMED, task:cache_get('nuntius_sender'):
+-- `login` (true or nil), `confirmed` (true or nil, for the sender), `confirmed_domains` (a set:
+-- the domains that SPF or DKIM has shown, also when the sender is empty) and `temporary` (a set:
+-- the domains whose SPF or DKIM record got an error or no answer). A later rule is a
+-- postfilter with a priority below 5.
 local log = require 'rspamd_logger'
 local ucl = require 'ucl'
 local spf = require 'rspamd_spf'
 local rsa = require 'rspamd_rsa_privkey'
+local addresses = require 'rspamd_ip'
 local util = require 'rspamd_util'
 local bit = require 'bit'
 
@@ -39,13 +42,20 @@ local ONCE = { 'To', 'Cc', 'Subject', 'Message-ID' }
 
 local data -- nil until the file was read once
 
+-- The domain above the mail name counts as ours too, if somebody can own it: of
+-- mail.example.org that is example.org, of example.org none.
+local function above(name)
+  local parent, owned = name:match('^[^.]+%.(.+)$'), util.get_tld(name)
+  if parent and owned ~= name and ('.' .. parent):sub(-#owned - 1) == '.' .. owned then return parent end
+end
+
 -- Builds everything before it returns, so a file that cannot be used changes nothing.
 local function read(text)
   local parser = ucl.parser()
   local ok, err = parser:parse_string(text)
   local file = ok and parser:get_object()
   if type(file) ~= 'table' or file.version ~= 1 then error(err or 'not version 1', 0) end
-  local new = { own = {}, sends = {}, keys = {}, outside = {} }
+  local new = { own = {}, names = {}, trusted = {}, sends = {}, keys = {}, outside = {} }
   local domains = {}
   for _, d in ipairs(file.domains) do
     domains[d.id] = d
@@ -64,6 +74,19 @@ local function read(text)
     new.keys[k.domain] = { selector = k.selector, key = pem }
   end
   for _, a in ipairs(file.external_aliases) do new.outside[a.local_part .. '@' .. a.domain_id] = true end
+  if (file.mail_name or '') ~= '' then
+    local parent = above(file.mail_name)
+    new.names[file.mail_name] = true
+    if parent then new.names[parent] = true end
+  end
+  for _, t in ipairs(file.trusted_senders or {}) do
+    local net, bits = t.network:match('^([%x:.]+)/(%d+)$')
+    net = net and addresses.from_string(net)
+    net = net and net:is_valid() and net:apply_mask(tonumber(bits))
+    if not net then error('the trusted sender ' .. t.network .. ' cannot be read', 0) end
+    new.trusted[t.domain_id] = new.trusted[t.domain_id] or {}
+    table.insert(new.trusted[t.domain_id], { version = net:get_version(), bits = tonumber(bits), net = tostring(net) })
+  end
   return new, #file.domains + #file.alias_domains, #file.dkim_keys
 end
 
@@ -79,19 +102,50 @@ rspamd_config:add_map({
 
 -- ---- addresses --------------------------------------------------------------------
 
+-- Which of our domains a name belongs to: its id, the name itself if it is that of the mail
+-- server or the domain above it, or nil. Also nil while filter.json was not read.
+local function own(domain) return data and (data.own[domain] or data.names[domain] and domain) or nil end
+
+-- The ids of our domains for which the client is a trusted sender.
+local function trusted(ip)
+  local ids = {}
+  if not data or not ip or not ip:is_valid() then return ids end
+  for id, networks in pairs(data.trusted) do
+    for _, n in ipairs(networks) do
+      if n.version == ip:get_version() and tostring(ip:apply_mask(n.bits)) == n.net then ids[id] = true end
+    end
+  end
+  return ids
+end
+
+-- Whether a mail is really from one of our domains (what own() says): under any of its names.
+local function proved(s, id)
+  if s.trusted[id] then return true end
+  for domain in pairs(s.confirmed_domains) do
+    if own(domain) == id then return true end
+  end
+  return false
+end
+
 -- The domain and the name of an address of the SMTP commands. nil: not readable in one way.
-local function split(address)
-  local name, domain = (address or ''):match('^([^%s%c"()<>,;:@\\%[%]]+)@([%w.-]+)$')
+local function split(text)
+  local name, domain = (text or ''):match('^([^%s%c"()<>,;:@\\%[%]]+)@([%w.-]+)$')
   if name then return domain:lower(), name:lower() end
 end
 
 -- Whether mail to this address leaves, itself or through an alias: every spelling that the
 -- edge accepts (parseRecipient in internal/edgereplica). An address that is not readable
 -- here counts as outside.
-local function leads_outside(address)
-  local domain, name = split(address)
+local function leads_outside(text)
+  local domain, name = split(text)
   local id = domain and data.own[domain]
   return not id or data.outside[name:match('^[^+]*') .. '@' .. id] == true
+end
+
+-- Whether an address is an alias of ours that leads outside, also in part.
+local function outside_alias(text)
+  local domain = split(text)
+  return domain ~= nil and data ~= nil and data.own[domain] ~= nil and leads_outside(text)
 end
 
 -- The domain of the one address of a From line, or nil. This does not use rspamd's own
@@ -102,6 +156,9 @@ end
 -- encoded word are allowed only if there is no @ around the address.
 local WORD = '[^%s%c"()<>,;:@\\%[%]]+'
 local ADDRESS = '(' .. WORD .. ')@([%w.-]+)'
+-- Of one From line and of all header lines, bytes. More is not read: no mail program writes it.
+local MOST_FROM = 4096
+local MOST_HEAD = 1048576
 
 -- Whether a text has an @, also inside its encoded words. One that cannot be decoded, or
 -- that programs could decode in two ways, counts as yes.
@@ -128,6 +185,7 @@ local function has_at(text)
 end
 
 local function from_domain(line)
+  if #line > MOST_FROM then return end
   line = line:gsub('^[^:]*:', ''):gsub('\r?\n$', ''):gsub('\r?\n([ \t])', '%1')
   if line:find('[%z\1-\8\10-\31\127]') then return end
   local i, name, mailbox, domain, brackets, plain = 1, false, nil, nil, false, true
@@ -176,8 +234,9 @@ end
 -- The From line as it came, or nil if there is not exactly one. "From :" counts too, and
 -- one behind a single CR: some programs read these as one.
 local function one_from(task)
-  local lines = {}
-  for line in ('\n' .. tostring(task:get_raw_headers())):gmatch('[\r\n]([Ff][Rr][Oo][Mm][ \t]*:[^\n]*)') do table.insert(lines, line) end
+  local lines, head = {}, task:get_raw_headers()
+  if #head > MOST_HEAD then return end
+  for line in ('\n' .. tostring(head)):gmatch('[\r\n]([Ff][Rr][Oo][Mm][ \t]*:[^\n]*)') do table.insert(lines, line) end
   local froms = task:get_header_full('From') or {}
   return #lines == 1 and #froms == 1 and froms[1].raw or nil
 end
@@ -236,7 +295,7 @@ local function check_login(task, s, user)
   end
 end
 
--- Sets s.confirmed_domains from SPF, or s.temporary.
+-- Sets s.confirmed_domains from SPF, or s.temporary (a set of domains).
 local wrong = bit.bor(spf.flags.temp_fail, spf.flags.perm_fail, spf.flags.na, spf.flags.plusall)
 local function ask_spf(task, s, guard)
   local ip = task:get_from_ip()
@@ -245,7 +304,7 @@ local function ask_spf(task, s, guard)
   spf.resolve(task, guard(task, 'answer of SPF', function(record, flags)
     flags = flags or 0
     if bit.band(flags, spf.flags.temp_fail) ~= 0 then
-      s.temporary = true
+      s.temporary[s.domain] = true
     elseif record and bit.band(flags, wrong) == 0 then
       -- An error that rspamd reports counts, also when the address was found. It steps over
       -- a word that it does not know.
@@ -275,12 +334,17 @@ local function confirm(task, s, guard)
     local domain = (r.domain or ''):lower()
     if r.result == 'allow' then
       s.confirmed_domains[domain] = true
-    elseif r.result == 'tempfail' and domain == s.domain then
-      s.temporary = true
+    elseif r.result == 'tempfail' and (domain == s.domain or own(domain)) then
+      s.temporary[domain] = true
     end
   end
-  s.confirmed = s.domain and s.confirmed_domains[s.domain]
-  if s.temporary and not s.confirmed then ask_resolver(task, s, guard) end
+  s.confirmed = s.domain and (s.confirmed_domains[s.domain] or s.trusted[own(s.domain) or ''])
+  local open
+  for domain in pairs(s.temporary) do
+    local id = own(domain)
+    open = open or not (domain == s.domain and s.confirmed or id and proved(s, id))
+  end
+  if open then ask_resolver(task, s, guard) end
 end
 
 -- What scan.lua asks at the end: 'refuse' and the text for the sender, 'later' and the
@@ -307,10 +371,11 @@ return function(guard)
       guard(task, 'check of the sender', function()
         local user = task:get_user()
         local from = (task:get_from({ 'smtp', 'orig' }) or {})[1]
-        local s = { login = user and true, sender = from and from.addr or '', confirmed_domains = {}, recipients = {} }
+        local s = { login = user and true, sender = from and from.addr or '', confirmed_domains = {}, temporary = {}, recipients = {} }
         s.shown = from and (from.raw or from.addr):gsub('^<(.*)>$', '%1'):gsub('%c', '?'):sub(1, 320)
         task:cache_set(STATE, s)
         for _, r in ipairs(task:get_recipients({ 'smtp', 'orig' }) or {}) do table.insert(s.recipients, r.addr or '') end
+        s.trusted = trusted(not user and task:get_from_ip())
         if user then check_login(task, s, user) else
           s.domain = split(s.sender)
           ask_spf(task, s, guard)
@@ -330,5 +395,6 @@ return function(guard)
       end)()
     end,
   })
-  return { verdict = verdict, leads_outside = leads_outside }
+  return { verdict = verdict, own = own, proved = proved, outside_alias = outside_alias, split = split,
+    from_domain = from_domain, most_from = MOST_FROM, most_head = MOST_HEAD }
 end

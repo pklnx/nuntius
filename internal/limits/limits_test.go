@@ -178,6 +178,12 @@ var sources = map[string]struct{ file, expr string }{
 	"Filter: seconds of a question to olefy":               {filterConf, seconds("olefy_timeout")},
 	"Filter: seconds of a mail in rspamd":                  {filterConf, seconds("task_timeout")},
 	"Filter: seconds of a start or a reload of ClamAV":     {"deploy/filter/clamav/nuntius-clamd", `(?m)^longest=\$\{NUNTIUS_LONGEST_SECONDS:-(\d+)\}$`},
+
+	"Filter: points for the folder Junk":                                      {"deploy/filter/rspamd/points.lua", `(?m)^  junk = (\d+),`},
+	"Filter: length of a `From` line that is read":                            {"deploy/filter/rspamd/sender.lua", `(?m)^local MOST_FROM = (\d+)$`},
+	"Filter: length of all header lines that are read":                        {"deploy/filter/rspamd/sender.lua", `(?m)^local MOST_HEAD = (\d+)$`},
+	"Filter: points for a refusal":                                            {"deploy/filter/rspamd/points.lua", `(?m)^  refuse = (\d+),`},
+	"Filter: text of a mail in which letters of two alphabets are looked for": {"deploy/filter/rspamd/spam.lua", `(?m)^local MOST_TEXT = (\d+)$`},
 }
 
 func read(t *testing.T, name string) string {

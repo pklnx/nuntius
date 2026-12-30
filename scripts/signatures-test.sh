@@ -316,6 +316,14 @@ keep_other() {
 	rmdir "$tmp/other/other.ndb"
 	says "$c" "$kept" 3
 	check "freshclam's own folder does not matter" "$(finds "$c" three)" yes
+	# Its name has no second dot. One that has it could end like a signature file.
+	mkdir "$tmp/other/tmp.1.ndb"
+	signature four | put "$tmp/other" four.ndb
+	says "$c" "WARN not every signature file is an ordinary file" 4
+	check "a folder with the ending of a signature file: the signatures from before stay in use" "$(finds "$c" three) $(finds "$c" four)" "yes no"
+	rmdir "$tmp/other/tmp.1.ndb"
+	says "$c" "$kept" 4
+	check "without it the new ones count" "$(finds "$c" four)" yes
 }
 keep_step() { # <step> <old|new>
 	at_step "step-${1/ /-}" "$1" "$2 1 yes" "a stop before step $1 leaves the whole $2 copy, and the next start uses it"
@@ -487,7 +495,7 @@ part_fetch() {
 		-nodes -days 2 -subj /CN=database.clamav.net -addext subjectAltName=DNS:database.clamav.net -keyout /state/key.pem -out /state/ca.pem 2>/dev/null
 	cat "$tmp/state/key.pem" "$tmp/state/ca.pem" >"$tmp/state/tls.pem"
 	cat deploy/filter/clamav/freshclam.conf >"$tmp/freshclam.conf"
-	for n in rspamd.conf scan.lua sender.lua; do cp "deploy/filter/rspamd/$n" "$tmp/$n"; done
+	for n in rspamd.conf scan.lua sender.lua spam.lua points.lua; do cp "deploy/filter/rspamd/$n" "$tmp/$n"; done
 	sed "s/@NET@/$NUNTIUS_SUBNET4/; s/@MILTER@/$NUNTIUS_SUBNET4.5.10:11332/" scripts/testdata/filter/main.cf >"$tmp/main.cf"
 	mode ok
 	chmod -R a+rX "$tmp/mirror" "$tmp/state" "$tmp"/*.conf "$tmp/main.cf" "$tmp"/*.lua "$tmp/data" "$tmp/keys"

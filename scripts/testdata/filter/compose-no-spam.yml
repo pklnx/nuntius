@@ -1,0 +1,12 @@
+# scripts/filter-test.sh: spam.lua is not mounted.
+services:
+  filter-rspamd:
+    configs: !override
+      - source: filter-rspamd
+        target: /etc/nuntius/rspamd.conf
+      - source: filter-rspamd-scan
+        target: /etc/nuntius/scan.lua
+      - source: filter-rspamd-sender
+        target: /etc/nuntius/sender.lua
+      - source: filter-rspamd-points
+        target: /etc/nuntius/points.lua

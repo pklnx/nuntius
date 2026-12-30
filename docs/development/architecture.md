@@ -1405,7 +1405,8 @@ internal hop"), as revised by the plan in Revision 4 to one gate per role.
   Its list names single containers, because a question can carry data out past
   every firewall file: on the edge only Postfix may ask, never edge Dovecot,
   which holds the edge's key for the stores; on the filter only
-  rspamd, whose configuration asks only for the domains of senders (pklnx/nuntius#163). It listens on IPv4 only:
+  rspamd, whose configuration asks only for the domains of senders, their mail servers and the
+  name of a client's address (pklnx/nuntius#163, pklnx/nuntius#165). It listens on IPv4 only:
   over IPv6 a container can send with another one's address. One agent per server joins the private
   network of every role on that server (reload signals; the doveadm API is
   a Unix socket, see [Dovecot reload and apply](#dovecot-reload-and-apply)) and
@@ -1781,7 +1782,13 @@ second counter-proof in every run.
 `deploy/filter/rspamd/scan.lua` decides about a mail (pklnx/nuntius#160). rspamd reads
 only our `rspamd.conf`, not the image's, and loads nothing else. So it asks no map
 server, no fuzzy storage and no block list; over DNS it asks only for the domains of senders
-and of DKIM signatures ([who sends a mail](#who-sends-a-mail)).
+and of DKIM signatures ([who sends a mail](#who-sends-a-mail)), the mail servers of the sender's
+domain, the name of the client's address, and for an empty sender the name in `HELO`
+([points](#points)). It asks nothing about mail with a login, nor about the gate's proof, which has
+no client address. A name under `internal` in a mail from outside ends at `filter-unbound`, which
+says that it does not exist and asks nobody. Four of rspamd's modules
+are loaded: `spf`, `dmarc`, `maillist` and `phishing`. The first two ask the DNS, so `scan.lua` loads
+them: without the rule they do not run.
 
 - **A mail passes only if every check that it needs has finished.** ClamAV gets the
   whole mail, and then the parts singly, also after a clean answer. olefy gets the
@@ -1807,6 +1814,11 @@ and of DKIM signatures ([who sends a mail](#who-sends-a-mail)).
   `filter-gate` (7400, 7401), and those want a certificate or a join token.
 - **Its log has names from mails**: the message ID, sender, recipients, login name, the
   sender's IP address and the name of a virus.
+
+- **Two defaults of rspamd 4.3.3.** A worker that does not answer the main process is
+  ended after about 4 minutes (`heartbeats_loss_max`). A mail that has hung a
+  worker twice within an hour gets "try again later" for a day, with one try now and then
+  (`hang_blacklist_strikes`). Both fit the rule: such a mail waits and never passes unchecked.
 
 `scripts/filter-test.sh` shows all this with the real programs.
 
@@ -1839,7 +1851,7 @@ address that looks like one of ours, such as that of the bridge, counts for noth
 
 **Without a login** nothing is ever signed. The sender is *confirmed* if SPF passes for its
 domain and rspamd reports no error in the record, or if a valid DKIM signature has exactly that
-domain. A record that allows everybody confirms nothing. If the sender is not confirmed, the
+domain, or if the client is a trusted sender of it (`filter.json`). A record that allows everybody confirms nothing. If the sender is not confirmed, the
 mail gets the empty sender and the header `X-Nuntius-Sender`, so no notice goes to somebody who
 never wrote it.
 
@@ -1852,7 +1864,57 @@ never wrote it.
   file that cannot be used changes nothing. The agent removes it when `COMPOSE_PROFILES` of the
   server has no filter any more.
 - **For later rules** `sender.lua` keeps what it found in the task (`nuntius_sender`): the
-  login, whether the sender is confirmed, and every domain that SPF or DKIM has shown.
+  login, whether the sender is confirmed, every domain that SPF or DKIM has shown, and the domains
+  for which the client is a trusted sender.
+
+### Points
+
+`deploy/filter/rspamd/spam.lua` (pklnx/nuntius#165) finds signs of spam, and `points.lua` beside it
+says how many points each has. `scan.lua` asks it last, after ClamAV and olefy, so there is still one
+answer with all changes. Mail with a login gets no points.
+
+| Points | What happens |
+|---|---|
+| 15 or more | `554 5.7.1 this mail looks like spam` |
+| 6 or more | Delivered with `X-Nuntius-Junk: yes`; the store puts it into the folder Junk |
+| fewer | Delivered |
+
+- **Each kind has a most:** the sender 6, the form 3, the content 5. Signs of one kind often come
+  together, and an ordinary small server has several of them. Together they are 14, so what is
+  here refuses no mail by its points alone. Learning and block lists come later and add their own.
+- **Always Junk, whatever the points:** one of our addresses without a proof, a program file, and a
+  guess of ClamAV (`Heuristics.*`; not its marks for encrypted files, limits, macros and phishing).
+- **Our addresses** are those of every domain and alias domain, of the mail name, and of the domain
+  above it if somebody can own that. The rule looks at the sender and at every address in every
+  `From` line. The strict reader of `sender.lua` takes a line that has only one meaning; there a name in
+  quotes, in a comment or encoded does not count, because much ordinary mail has an address in it. In
+  any other line every name behind an `@` counts, also in names: rather too many than too few. There an
+  `@` must be plain: a name of letters, digits, dots and hyphens behind it, and a plain end. If one is not, the
+  line counts as ours without a proof, and so does a line of more than 4,096 bytes, or more than
+  1 MiB of header lines. The proof is SPF or
+  DKIM of the same domain under any of its names, or a trusted sender. To an alias that leads outside such a
+  mail is refused: Junk is only here. If the DNS record for the proof gets an error or no answer, it
+  waits there (`451`), and a second try can succeed; a local mailbox gets it in Junk.
+- **What the sender's domain asks for:** if DMARC fails, `reject` gives 6 points, so the mail goes
+  into Junk, and `quarantine` 3. Through a mailing list it is 4 and 2, because lists change mails: a
+  link as in a newsletter still fits below 6. rspamd checks DMARC only for exactly one address in
+  `From`. With several, or if programs can read another domain than rspamd did, SPF or DKIM must confirm
+  the domain of each, or the mail gets 6 points.
+- **A trusted sender** also takes away the points for sender and form. Those for the content stay.
+- **A sender's broken DNS is no proof.** Only if our own resolver is away the mail waits, as
+  [above](#who-sends-a-mail). A missing answer about the client's name or the mail servers gives no points.
+- **Before `filter.json` was read** nobody knows our domains, so this rule cannot apply; mail from
+  outside still arrives.
+- **`points.lua` that is missing, broken or not complete** keeps rspamd from starting. An error in
+  a check delays the mail.
+- **The headers `X-Nuntius-Junk` and `X-Nuntius-Reason` from outside are removed.**
+- **Time:** rspamd checks all mails in one process. So the patterns of the rule need a time that grows
+  only with the length of the text. `spam.py slow` sends mails with long names and lines and
+  compares them with plain mails of the same size.
+- **The table is ours**, not rspamd's list of scores: that one is made for all its modules together,
+  and some of them ask servers of others.
+- **Ordinary mails as a test:** `scripts/testdata/filter/ordinary.py` has mails of programs, devices, shops
+  and lists with the points that each gets. None may reach Junk. Who changes a number sees there what it does.
 
 ### Fresh virus signatures
 
@@ -2580,6 +2642,11 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Filter: seconds of a question to ClamAV | 60 | `clamd_timeout`, same file | The mail waits at the sender (`451`) |
 | Filter: seconds of a question to olefy | 120 | `olefy_timeout`, same file | As above |
 | Filter: seconds of a mail in rspamd | 240 | `task_timeout`, same file | As above |
+| Filter: points for the folder Junk | 6 | `junk`, `deploy/filter/rspamd/points.lua` | From here on the mail goes into the folder Junk ([points](#points)) |
+| Filter: points for a refusal | 15 | `refuse`, same file | From here on `554` |
+| Filter: length of all header lines that are read | 1048576 | `MOST_HEAD`, `deploy/filter/rspamd/sender.lua` | Bytes, for the `From` line. More: as in the next row |
+| Filter: length of a `From` line that is read | 4096 | `MOST_FROM`, same file | Bytes. Longer: with a login `554`; from outside it counts as our address without a proof |
+| Filter: text of a mail in which letters of two alphabets are looked for | 1048576 | `MOST_TEXT` in bytes, `deploy/filter/rspamd/spam.lua` | The rest is not looked at for this one sign |
 | Filter: seconds of a start or a reload of ClamAV | 600 | `longest`, `deploy/filter/clamav/nuntius-clamd` | A start goes on with the last signatures that loaded, then with those of the image. After a reload there is no copy of the new ones. Both write a `WARN` |
 | Memory / processes of `nuntius` | 256 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. `GOMEMLIMIT` and the CLI share it |
 | Memory / processes of `postgres` | 384 MiB / 256 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. One process per connection, 100 connections by default |

@@ -4,9 +4,20 @@ import socket
 import sys
 import threading
 
+def macro(*found):
+    """An answer about a macro in which olevba found these: type and description."""
+    found = b", ".join(b'{"type": "%s", "keyword": "x", "description": "%s"}' % pair for pair in found)
+    return b'[ {"json_conversion_successful": true, "type": "OLE", "analysis": [' + found + b"]} ]" + END
+
+
+STARTS, RUNS = (b"AutoExec", b"Runs when the Word document is opened"), (b"Suspicious", b"May run an executable file or a system command")
 READ = b'{"json_conversion_successful": true, "type": "OLE"}'
 END = b"\t\n\n\t"
 ANSWERS = {
+    # Only the last does something without being asked.
+    "macro-starts": macro(STARTS, (b"Suspicious", b"May open a file")),
+    "macro-runs": macro(RUNS, (b"Suspicious", b"Hex-encoded strings were detected")),
+    "macro-active": macro(STARTS, RUNS),
     "read": b"[ " + READ + b" ]" + END,
     # An error beside a success, in both orders: not everything was read.
     "error-read": b'[ {"type": "msg", "level": "ERROR", "msg": "x"}, ' + READ + b" ]" + END,

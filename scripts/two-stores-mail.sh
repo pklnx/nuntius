@@ -19,8 +19,9 @@
 #  7. At the end: exactly the expected names were refused for good, no mail was
 #     returned to its sender, and the queue is empty.
 #
-# Every mail through port 25 is from dave@example.test, so a returned mail would lie in his mailbox,
-# and the list of all mail files (lies) would show it.
+# Every mail through port 25 is from another domain: with an address of ours it would go into
+# the folder Junk (pklnx/nuntius#165). The filter takes the sender away, because nothing
+# confirms it, so a returned mail could only be in the log and the queue of Postfix.
 
 both=("mail-one alice" "store-two bob")
 
@@ -42,7 +43,7 @@ smtp25() {
 		say() { printf '%s\r\n' "$1" >&3; reply; }
 		reply
 		say "EHLO probe.example.test"
-		say "MAIL FROM:<dave@example.test>"
+		say "MAIL FROM:<dave@elsewhere.test>"
 		for m; do
 			say "RCPT TO:<$m>"
 			echo "RCPT $m $r"
