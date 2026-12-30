@@ -447,8 +447,9 @@ func TestOtherServers(t *testing.T) {
 		},
 		"connections", func(t *testing.T) {
 			files("touch /tmp/hold")
-			for i := range 24 {
-				r.takes(user, fmt.Sprintf("n%d@%s.test", i, []string{"outside", "second"}[i%2]))
+			// More to one server, so that it alone has mail left at the end.
+			for i := range 32 {
+				r.takes(user, fmt.Sprintf("n%d@%s.test", i, []string{"second", "outside", "outside", "outside"}[i%4]))
 			}
 			count := func() (n int) {
 				for _, m := range []string{r.servers[0], r.servers[1]} {
@@ -670,6 +671,7 @@ func TestNotices(t *testing.T) {
 			for i, c := range []struct{ to, answer, want string }{
 				{"list@example.test", "451 4.3.0 <one@example.test> the store is away", "the mailbox could not take this mail: 451 4.3.0 <(address)> the store is away"},
 				{"postbox@example.test", "452 4.2.2 one@example.test: over quota at " + r.net4 + ".2.30", "the mailbox could not take this mail"},
+				{"list@example.test", "451 4.4.0 Proxy failed (connect, session=abc)", "the server of the mailbox was not reached"},
 				{"one@alias.test", "closed", "the server of the mailbox was not reached"},
 			} {
 				if c.answer == "closed" {

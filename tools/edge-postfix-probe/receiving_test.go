@@ -196,7 +196,8 @@ func newReceiving(t *testing.T, without ...string) *receiving {
 	_, _ = rand.Read(b[:])
 	r.prefix = "nuntius-receiving-" + hex.EncodeToString(b[:])
 	r.net4 = fmt.Sprintf("10.%d", 100+int(b[0])%100)
-	r.net6 = fmt.Sprintf("fd%02x:%02x%02x:%02x%02x", b[1], b[2], b[3], b[4], b[5])
+	// %x and not %02x at the start of a group: as an address is written in a log.
+	r.net6 = fmt.Sprintf("fd%02x:%x:%x", b[1], int(b[2])<<8|int(b[3]), int(b[4])<<8|int(b[5]))
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o755); err != nil { // #nosec G302 -- public configuration
 		t.Fatal(err)

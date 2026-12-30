@@ -115,12 +115,14 @@ submission inet        n       -       n      -      15      smtpd
 # from behind; it is tried again until its lifetime ends.
 #
 # lmtp_delivery_status_filter: the reason goes into the notice to the sender, so it
-# names no address behind an alias and nothing of our networks. These rules are fixed
+# names no address behind an alias and nothing of our networks. "Proxy failed" is what edge
+# Dovecot says when it does not reach the store. These rules are fixed
 # text, never a table that somebody has to answer for: without an answer Postfix would
 # deliver a mail again that has arrived.
 lmtp       unix        -       -       n      -      8       lmtp
   -o soft_bounce=yes
   -o { lmtp_delivery_status_filter = regexp:{
+    {/^([45][^ ]*) host [^ ]+ said: 451 4\.4\.0 Proxy failed/ $$1 the server of the mailbox was not reached}
     {/^([45][^ ]*) host [^ ]+ said: .*([0-9]\.[0-9]+\.[0-9]+\.[0-9]|[0-9a-f]*:[0-9a-f]*:|\.internal)/ $$1 the mailbox could not take this mail}
     {/^([45][^ ]*) host [^ ]+ said: ([0-9]{3})[ -]([^@]*)$$/ $$1 the mailbox could not take this mail: $$2 $$3}
     {/^([45][^ ]*) host [^ ]+ said: ([0-9]{3})[ -](([^@]*[] <>(),:;"[])?)[^] @<>(),:;"[]+@[^] @<>(),:;"[]+([^@]*)$$/ $$1 the mailbox could not take this mail: $$2 $$3(address)$$5}
