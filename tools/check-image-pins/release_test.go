@@ -1044,15 +1044,15 @@ func TestBuildKitModuleComparison(t *testing.T) {
 		image  string
 		want   bool
 	}{
-		{"match", buildkitModule{Path: "github.com/moby/buildkit", Version: "v0.35.1"}, buildkitImage, true},
-		{"module path", buildkitModule{Path: "example.org/buildkit", Version: "v0.35.1"}, buildkitImage, false},
+		{"match", buildkitModule{Path: "github.com/moby/buildkit", Version: "v0.35.2"}, buildkitImage, true},
+		{"module path", buildkitModule{Path: "example.org/buildkit", Version: "v0.35.2"}, buildkitImage, false},
 		{"module version", buildkitModule{Path: "github.com/moby/buildkit", Version: "v0.36.0"}, buildkitImage, false},
 		{"missing version", buildkitModule{Path: "github.com/moby/buildkit"}, buildkitImage, false},
-		{"replacement", buildkitModule{Path: "github.com/moby/buildkit", Version: "v0.35.1", Replace: &buildkitModule{Path: "../local"}}, buildkitImage, false},
-		{"image version", buildkitModule{Path: "github.com/moby/buildkit", Version: "v0.35.1"}, strings.Replace(buildkitImage, "v0.35.1", "v0.36.0", 1), false},
-		{"image name", buildkitModule{Path: "github.com/moby/buildkit", Version: "v0.35.1"}, strings.Replace(buildkitImage, "moby/", "example/", 1), false},
-		{"image missing digest", buildkitModule{Path: "github.com/moby/buildkit", Version: "v0.35.1"}, "moby/buildkit:v0.35.1", false},
-		{"image nonrelease", buildkitModule{Path: "github.com/moby/buildkit", Version: "latest"}, strings.Replace(buildkitImage, "v0.35.1", "latest", 1), false},
+		{"replacement", buildkitModule{Path: "github.com/moby/buildkit", Version: "v0.35.2", Replace: &buildkitModule{Path: "../local"}}, buildkitImage, false},
+		{"image version", buildkitModule{Path: "github.com/moby/buildkit", Version: "v0.35.2"}, strings.Replace(buildkitImage, "v0.35.2", "v0.36.0", 1), false},
+		{"image name", buildkitModule{Path: "github.com/moby/buildkit", Version: "v0.35.2"}, strings.Replace(buildkitImage, "moby/", "example/", 1), false},
+		{"image missing digest", buildkitModule{Path: "github.com/moby/buildkit", Version: "v0.35.2"}, "moby/buildkit:v0.35.2", false},
+		{"image nonrelease", buildkitModule{Path: "github.com/moby/buildkit", Version: "latest"}, strings.Replace(buildkitImage, "v0.35.2", "latest", 1), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := checkBuildkitModule(tc.module, tc.image)
