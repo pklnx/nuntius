@@ -27,13 +27,13 @@ days=7
 look() (
 	export LC_ALL=C
 	[ -d /var/spool/postfix/deferred ] || return 0 # the first start
-	if ! queue=$(timeout 20 postqueue -j 2> >(grep -v 'Mail system is down' >&2)); then
+	if ! queue=$(timeout -k 5 20 postqueue -j 2> >(grep -v 'Mail system is down' >&2)); then
 		log "cannot read the queue; nothing was deleted"
 		return
 	fi
 	ids=$(sed -nE "s/$notice/\1/p" <<<"$queue")
 	if [ -n "$ids" ]; then
-		if timeout 20 postsuper -d - <<<"$ids"; then
+		if timeout -k 5 20 postsuper -d - <<<"$ids"; then
 			log "failure notices of 0.2.0 to other servers, deleted: $(wc -l <<<"$ids")"
 		else
 			log "not all failure notices of 0.2.0 are deleted; the next start tries again"

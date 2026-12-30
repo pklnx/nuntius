@@ -51,6 +51,14 @@ docker compose exec edge-postfix postqueue -i <ID>     # try one mail now
 docker compose exec edge-postfix postsuper -d <ID>     # delete one mail for good
 ```
 
+A `*` behind the ID means that Postfix is trying this mail now. After `postqueue -f` wait a
+minute and look again: only then the list shows the new reasons.
+
+**Was the edge off for more than 7 days?** Mail older than that is deleted if its first try
+after the start fails, so run `docker compose stop edge-postfix` as soon as the machine is up, and
+`docker compose start edge-postfix` about a minute after everything else is healthy, the stores
+too. Postfix starts with the machine, so this only makes the loss less likely.
+
 The queue and the log of `edge-postfix` show the mailbox that a mail goes to, not the
 alias or `name+word@` that the sender wrote. One mail to several names of a mailbox
 arrives once.
@@ -286,19 +294,20 @@ file limits it. So put both files in place **before** `docker compose up`:
    From 0.3.0 on, mail waits 7 days, not 30. **Mail that is older is deleted when its next try
    fails, and a sender at another server is not told.** So if you see mail older than 7 days,
    first remove the reason that stands under it: make room in the full mailbox, or bring the
-   store back. Then run `docker compose exec edge-postfix postqueue -f` and look again.
+   store back. Then run `docker compose exec edge-postfix postqueue -f`, wait a minute and look
+   again.
 
    Mail from `MAILER-DAEMON` with the reason `mail to other servers is not available yet` is a
    failure notice that 0.2.0 could not send. You need not do anything: the update deletes it.
 8. `./nuntius migrate`, then `docker compose up -d --no-build`. **No `docker compose down`:** the
    networks of 0.2.0 stay as they are.
-9. **Try all waiting mail once**, as soon as `docker compose ps` shows everything as healthy, and
-   before you switch on sending for the first domain. A store on another server must be healthy
-   too: mail older than 7 days is deleted if this try fails.
+9. **Try all waiting mail once**, about a minute after `docker compose ps` shows everything as
+   healthy, and before you switch on sending for the first domain. A store on another server must
+   be healthy too: mail older than 7 days is deleted if this try fails.
 
    ```sh
    docker compose exec edge-postfix postqueue -f
-   docker compose exec edge-postfix postqueue -p          # what still waits, and why
+   docker compose exec edge-postfix postqueue -p          # after a minute: what still waits, and why
    ```
 10. [Check both files](#check-the-firewall-file).
 

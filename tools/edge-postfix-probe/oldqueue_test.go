@@ -225,6 +225,15 @@ func TestOldQueue(t *testing.T) {
 				t.Errorf("with a broken %s: %q", name, got)
 			}
 		}
+		// A call that hangs, also after SIGTERM, ends. The limits are 100 times shorter here.
+		for _, name := range []string{"postqueue", "postsuper"} {
+			got := r.onQueue(`mkdir /tmp/bin && printf '#!/bin/bash\ntrap "" TERM\nwhile :; do sleep 0.1; done\n' >"/tmp/bin/$1" &&
+				printf '#!/bin/bash\n[ "$1 $2 $3" = "-k 5 20" ] || echo "wrong limits: $*" >&2\nexec /usr/bin/timeout -k 0.05 0.2 "${@:4}"\n' >/tmp/bin/timeout &&
+				chmod 755 /tmp/bin/* && PATH=/tmp/bin:$PATH nuntius-queue-start echo started`, name)
+			if !slices.Contains(strings.Split(got, "\n"), "started") || strings.Contains(got, "wrong limits") || !strings.Contains(got, "nuntius-queue-start: ") {
+				t.Errorf("with a %s that hangs: %q", name, got)
+			}
+		}
 		if got := ids(r.stopped()); !slices.Equal(got, ids(all)) {
 			t.Fatalf("after errors %v wait, want %v", got, ids(all))
 		}

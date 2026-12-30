@@ -150,7 +150,7 @@ grep -q '^  docker compose down ' "$b/README.txt" && pass || fail "README" "no d
 # firewall files. After it: one try of all waiting mail.
 upgrade=$(sed -n '/^Upgrade: /,$p' "$b/README.txt" | tr '\n' ' ')
 case $upgrade in
-*"network 10"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"postqueue -p"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"docker compose up -d --no-build"*"healthy"*"postqueue -f"*) pass ;;
+*"network 10"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"on an edge, look"*"postqueue -p"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"docker compose up -d --no-build"*"on an edge: about a minute after"*"healthy"*"postqueue -f"*) pass ;;
 *) fail "README" "the upgrade does not name the network, both firewall files and the waiting mail in order: $upgrade" ;;
 esac
 grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/mail.md#update-from-020$' "$b/README.txt" && pass || fail "README" "no link to the update of the firewall files"
