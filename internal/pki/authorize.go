@@ -22,8 +22,9 @@ func AuthorizeClient(ctx context.Context, tx *store.PKITx, leaf *x509.Certificat
 }
 
 // CheckClient is AuthorizeClient without the lock, for a caller that ends tx
-// before it acts. It writes nothing and waits for nobody. A removal that was
-// complete before the check is always seen.
+// before it acts. It writes nothing and waits for nobody. A removal, a revocation
+// or a lost role that was committed before the check is always seen, and one that is
+// committed during it is as if it came just after: the lock would end there as well.
 func CheckClient(ctx context.Context, tx *store.PKITx, leaf *x509.Certificate, anchor *Anchor, purpose Purpose, now func() time.Time) (store.Server, error) {
 	return authorizeClient(ctx, tx, tx.ServerByID, leaf, anchor, purpose, now)
 }

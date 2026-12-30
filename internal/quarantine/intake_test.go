@@ -248,6 +248,9 @@ func TestIntakeRefusesOtherRequests(t *testing.T) {
 			t.Errorf("GET %s: %d %q", path, status, b)
 		}
 	}
+	if status, b := f.send(f.leaf, "OPTIONS * HTTP/1.1\r\nHost: control.nuntius.internal\r\n\r\n", nil); status != 404 || b != "not_found\n" {
+		t.Errorf("OPTIONS *: %d %q", status, b)
+	}
 	// A body of unknown length ends the connection.
 	c := f.dial(f.addr, f.leaf)
 	_, err := io.WriteString(c, "POST /quarantine/v1/mails HTTP/1.1\r\nHost: control.nuntius.internal\r\nTransfer-Encoding: chunked\r\n\r\n")
@@ -476,6 +479,26 @@ func TestIntakeNeedsTheCleaner(t *testing.T) {
 	f.keeper.Cleaner = nil
 	if _, err := f.intake.Start(context.Background(), loopback, loopback); err == nil || !strings.Contains(err.Error(), "clean-up") {
 		t.Errorf("%v", err)
+	}
+}
+
+// Whatever happens to a mail, the log has nothing of it.
+func TestLogHasNothingOfAMail(t *testing.T) {
+	f := newIntake(t)
+	const mark = "Marker7f3a"
+	line := fmt.Sprintf(`{"reason":"virus","size":%d,"from":"%[2]s@example.org","to":["%[2]s@example.net"],"recipients":1,"subject":"%[2]s","client":"192.0.2.1","finding":"%[2]s"}`+"\n", len(mark), mark)
+	mail := []byte(mark)
+	f.want(f.leaf, line, mail, 200, "kept")
+	f.want(f.sign(pki.PurposeEdge, f.server), line, mail, 403, "forbidden")
+	f.want(f.leaf, strings.Replace(line, "virus", "mood", 1), mail, 400, "invalid_request")
+	f.want(f.leaf, line[1:], mail, 400, "invalid_request")
+	f.keeper.Limits.Total = 1
+	f.want(f.leaf, line, mail, 200, "full")
+	f.keeper.Limits.Total = Limits.Total
+	f.exec("ALTER TABLE refused_mails ADD CONSTRAINT nothing CHECK (false) NOT VALID")
+	f.want(f.leaf, line, mail, 503, "failed")
+	if log := f.log.String(); strings.Contains(log, mark) || !strings.Contains(log, "no copy of a refused mail was kept") {
+		t.Errorf("the log: %s", log)
 	}
 }
 
