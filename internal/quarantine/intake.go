@@ -66,7 +66,7 @@ func (i *Intake) Start(ctx context.Context, bind, peers []netip.Addr) (<-chan er
 func (i *Intake) server(places int) *gatehttp.Server {
 	return &gatehttp.Server{
 		Handler: i.handle, Places: make(chan struct{}, places), Proxy: true,
-		MaxBody: maxLine + i.Keeper.Limits.Copy, ReadTime: uploadTime, Time: uploadTime,
+		MaxBody: maxLine + i.Keeper.Limits.Copy, ReadBuffer: 256 << 10, ReadTime: uploadTime, Time: uploadTime,
 	}
 }
 

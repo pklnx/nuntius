@@ -37,6 +37,9 @@ type Server struct {
 	KeepAlive bool
 	// MaxBody is the longest body. A longer one ends the connection.
 	MaxBody int64
+	// ReadBuffer is the kernel's buffer for what a connection receives, which Linux
+	// counts to the container; 0 lets it grow.
+	ReadBuffer int
 	// ReadTime is for reading a request, and Time for all of it: then the
 	// request's context ends, and with it the connection.
 	ReadTime, Time time.Duration
@@ -73,6 +76,7 @@ type listener struct {
 	allowed []netip.Addr
 	proxy   bool
 	maxBody int64
+	buffer  int
 	slots   chan struct{}
 	done    chan struct{}
 	once    sync.Once
@@ -95,6 +99,9 @@ func (l *listener) Accept() (net.Conn, error) {
 			_ = c.Close()
 			<-l.slots
 			continue
+		}
+		if l.buffer != 0 {
+			_ = c.(*net.TCPConn).SetReadBuffer(l.buffer)
 		}
 		return &connection{Conn: c, release: func() { <-l.slots }, proxy: l.proxy, maxBody: l.maxBody, reader: bufio.NewReaderSize(c, headerLimit), first: true}, nil
 	}
@@ -201,7 +208,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, allowed []netip.Add
 			return errors.New("invalid control gate address")
 		}
 	}
-	l := &listener{Listener: ln, allowed: slices.Clone(allowed), proxy: s.Proxy, maxBody: s.MaxBody, slots: s.Places, done: make(chan struct{})}
+	l := &listener{Listener: ln, allowed: slices.Clone(allowed), proxy: s.Proxy, maxBody: s.MaxBody, buffer: s.ReadBuffer, slots: s.Places, done: make(chan struct{})}
 	var sessions sync.WaitGroup
 	srv := &http.Server{
 		Handler:           http.HandlerFunc(s.handle),
