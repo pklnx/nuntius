@@ -21,7 +21,7 @@ const (
 
 	// wayOpen and wayClosed are the times between two tries: after one that was
 	// answered, and after one that was not.
-	wayOpen   = time.Minute
+	wayOpen   = 60 * time.Second
 	wayClosed = 30 * time.Second
 	// wayTries is how many in a row must fail before the gate says so: a filter that
 	// starts again or is busy for a moment is no fault. The first try after the

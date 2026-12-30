@@ -2475,7 +2475,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Edge and store gate: connections kept for mail | 36 | `deliveryReserve`, `internal/gate/limit.go` | IMAP and POP3 cannot take them, so logins never keep mail out |
 | Filter gate: connections | 128 | `DefaultMaxConns`, `internal/gate/config.go` | Closed at once: the mail waits (`451`) |
 | Edge gate: connections for the filter | 72 | `filterConns`, `internal/gate/limit.go` | As above. Postfix has 70 places for mail |
-| Edge gate: seconds between two tries of the filter gates | 60 | `wayOpen`, `internal/gate/filterway.go` | The longest time until the first try without an answer; 30 after one (`wayClosed`), and the second in a row counts |
+| Edge gate: seconds between two tries of the filter | 60 | `wayOpen`, `internal/gate/filterway.go` | The longest time until the first try without an answer; 30 after one (`wayClosed`), and the second in a row counts |
 | Filter gate: connections of one edge | 80 | `filterServerConns`, same file | As above. More than the edge gate has, which gives a place on earlier |
 | Filter gate: size of a medium mail | 1 MiB | `mediumMail`, `internal/gate/large.go` | [Large mails](#large-mails) |
 | Filter gate: size of a large mail | 8 MiB | `largeMail`, same file | As above |
