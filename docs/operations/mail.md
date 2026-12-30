@@ -1098,7 +1098,7 @@ The line `X-Nuntius-Reason` in the header of the mail says why, with the points 
 | Text | Why |
 |---|---|
 | `looks like spam` | Several signs together gave 6 points or more |
-| `own address not confirmed` | It uses one of your addresses [without a proof](#devices-and-services-that-send-as-you) |
+| `own address not confirmed` | It uses one of your addresses [without a proof](#devices-and-services-that-send-as-you), or its `From` line cannot be read clearly |
 | `program file attached` | A file that starts a program, also in an archive |
 | `possible virus` | ClamAV has a suspicion, but knows no virus of that kind |
 
