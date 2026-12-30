@@ -290,7 +290,7 @@ freshclam() {
 	local name=$1
 	shift
 	docker run -d --pull never --name "$p-$name" --network none --cap-drop ALL --security-opt no-new-privileges:true --user 1000:1000 --read-only \
-		-e NUNTIUS_LOOK_SECONDS=1 -v "$PWD/deploy/filter/clamav/nuntius-freshclam:/etc/nuntius/nuntius-freshclam:ro" -v "$tmp/asks:/asks:ro" \
+		-e NUNTIUS_LOOK_SECONDS=1 -v "$loop:/etc/nuntius/nuntius-freshclam:ro" -v "$tmp/asks:/asks:ro" \
 		-e PATH=/asks:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@" --entrypoint bash "$clamav" /etc/nuntius/nuntius-freshclam >/dev/null
 }
 next=/var/lib/clamav/.next-check
@@ -298,7 +298,7 @@ hours() { docker exec "$1" bash -c 'echo $((($(stat -c %Y "$0") - $(date +%s) + 
 part_time() {
 	local c n
 	mkdir "$tmp/asks" "$tmp/locked"
-	printf '#!/bin/bash\necho "a question"\n' >"$tmp/asks/freshclam"
+	printf '#!/bin/bash\necho "a question"\n[ -z "${HANG:-}" ] || exec sleep infinity\n' >"$tmp/asks/freshclam"
 	chmod 755 "$tmp/asks/freshclam"
 	c=$p-time
 	freshclam time --tmpfs /var/lib/clamav:uid=1000,gid=1000,size=64k
@@ -357,6 +357,7 @@ part_fetch() {
 	says "$mirror" ready
 	ask ready "$NUNTIUS_SUBNET4.5.10"
 	first=$(docker inspect -f '{{.State.StartedAt}}' "$clamd")
+loop=$PWD/deploy/filter/clamav/nuntius-freshclam
 	check "clamd has only the old file, no version of daily.cvd" "$(daily "$clamd")" ""
 	check "nobody was asked" "$(asked) $(said "$mirror" "name ")" "0 0"
 
@@ -366,6 +367,22 @@ part_fetch() {
 	due
 	says "$clamd" "$kept" 2
 	check "clamd has the version of daily.cvd that the server has" "$(daily "$clamd")" "$(head -c 60 "$tmp/mirror/daily.cvd" | cut -d: -f3)"
+# killed_inside <name> <what> <want>: the container is killed four times. Its freshclam
+# never ends, so each kill is in the middle of a check if there is one.
+killed_inside() {
+	local c=$p-$1 n
+	mkdir "$tmp/$1"
+	chmod 777 "$tmp/$1"
+	freshclam "$1" -v "$tmp/$1:/var/lib/clamav" -e HANG=1
+	says "$c" "a question"
+	for n in 1 2 3 4; do
+		docker kill -s KILL "$c" >/dev/null
+		docker start "$c" >/dev/null
+		# One of the two comes at each start.
+		timeout 60 bash -c 'until [ "$(docker logs "$0" 2>&1 | grep -c "a question\|the next check is in")" -gt "$1" ]; do sleep 0.1; done' "$c" "$n" || fail "$1: no line after start $n"
+	done
+	check "$2" "$(said "$c" "a question")" "$3"
+}
 	ask postfix eicar=554
 	touch "$tmp/enough"
 	wait "$pid"
@@ -384,13 +401,16 @@ part_fetch() {
 	again "bytecode.cvd database is up-to-date"
 	check "nothing new: only DNS is asked" "$(($(asked) - before))" 0
 
+	killed_inside inside "four kills in the middle of a check: one question in all" 1
+	sed 's#^\t\tif after "$every"; then#\t\tif true; then#; s#^\t\t\tcase $? in#\t\t\tset -- $?; after "$every"; case $1 in#' "$loop" >"$tmp/late"
+	[ "$(diff "$loop" "$tmp/late" | grep -c '^>')" = 2 ] || fail "the counter-proof does not match nuntius-freshclam"
+	loop=$tmp/late killed_inside inside-proof "counter-proof: with the time set only after the check each start asks" 5
 	echo "---- a server with a fault"
 	mode error
 	docker exec "$fresh" bash -c 'mkdir ~/tmp.old && mv ~/daily.cvd ~/tmp.old/'
 	before=$(asked)
 	again "WARN this check failed"
-	n=$(($(asked) - before))
-	[ "$n" -ge 1 ] && [ "$n" -le 3 ] && pass "a check that fails asks $n times" || fail "a check that fails asks $n times, want 1 to 3"
+	check "a check that fails asks once" "$(($(asked) - before))" 1
 	check "the container runs on, and the next check is two hours later" "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$fresh") $(hours "$fresh")" "true 0 2"
 	before=$(asked)
 	for n in 1 2 3 4 5; do
@@ -416,6 +436,8 @@ part_fetch() {
 	n=$(said "$clamd" "$kept")
 	again "daily.cvd updated"
 	says "$clamd" "$kept" $((n + 1))
+	check "the template lets clamd only read what freshclam has fetched" \
+		"$(jq -c '.services["filter-clamd"].volumes[] | select(.target == "/signatures") | [.source, .read_only]' <<<"$config")" '["clamav-signatures",true]'
 
 	echo "---- a reload beside costly mails"
 	docker exec "$clamd" bash -c 'max=0; until [ -e /tmp/enough ]; do read -r _ now </sys/fs/cgroup/memory.stat; [ "$now" -le "$max" ] || max=$now; sleep 0.1; done; echo $((max >> 20))' >"$tmp/memory" &
@@ -479,6 +501,25 @@ for part in $parts; do
 	{ SECONDS=0; "part_$part"; echo "     ($part: $SECONDS s)"; } >"$tmp/out.$part" 2>&1 &
 	jobs+=("$part:$!")
 done
+	echo "---- a stop in the middle of a check"
+	mode silent
+	before=$(asked)
+	due
+	for n in $(seq 300); do [ "$(asked)" = "$before" ] || break; sleep 0.2; done
+	for n in 1 2 3 4; do
+		c=$(said "$fresh" "the next check is in")
+		docker kill -s KILL "$fresh" >/dev/null
+		docker start "$fresh" >/dev/null
+		says "$fresh" "the next check is in" $((c + 1))
+	done
+	check "four kills while the server does not answer: one question in all" "$(($(asked) - before))" 1
+	mode error
+	sed 's/^MaxAttempts 1$/MaxAttempts 3/' deploy/filter/clamav/freshclam.conf >"$tmp/freshclam.conf"
+	before=$(asked)
+	again "WARN this check failed"
+	check "counter-proof: with MaxAttempts 3 a check that fails asks more often" "$(($(asked) - before))" 3
+	cat deploy/filter/clamav/freshclam.conf >"$tmp/freshclam.conf"
+
 failed=0
 for job in "${jobs[@]}"; do
 	wait "${job#*:}" || { echo "FAIL the part ${job%:*} ended early" >>"$tmp/out.${job%:*}"; }

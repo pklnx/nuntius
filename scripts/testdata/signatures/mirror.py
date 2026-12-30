@@ -4,10 +4,10 @@ It serves the files of /mirror over HTTPS as database.clamav.net and tells their
 versions over DNS as current.cvd.clamav.net does. The file /state/mode says how:
 
   ok        as it should be
-  newer     the name server speaks of a version of `daily` that is not there yet
   error     500 for every file
   refused   403, as for an address that asked too often
   damaged   one byte in the middle of `daily` is another one
+  silent    no answer for a file; the connection stays open
 
 Each question is a line in the log: `asked <method> <path>` or `name <type> <name>`. A
 further line, `from <text>`, has what freshclam says of itself.
@@ -48,8 +48,7 @@ def answer(question):
     if (name, kind) == ("database.clamav.net", 1):
         data = socket.inet_aton(ADDRESS)
     elif (name, kind) == ("current.cvd.clamav.net", 16):
-        daily = version("daily") + (mode() == "newer")
-        text = f"1.4.7:{version('main')}:{daily}:{int(time.time())}:0:90:49192:{version('bytecode')}".encode()
+        text = f"1.4.7:{version('main')}:{version('daily')}:{int(time.time())}:0:90:49192:{version('bytecode')}".encode()
         data = bytes([len(text)]) + text
     head = question[:2] + b"\x81\x80" + question[4:6] + struct.pack("!HHH", bool(data), 0, 0) + question[12:i + 5]
     return head + (b"\xc0\x0c" + struct.pack("!HHIH", kind, 1, 0, len(data)) + data if data else b"")
@@ -68,6 +67,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path, now = self.path.partition("?")[0], mode()
         print("asked", self.command, path, flush=True)
         print("from", self.headers.get("User-Agent"), flush=True)
+        if now == "silent":
+            time.sleep(600)
         file = FILES.get(path)
         code = {"error": 500, "refused": 403}.get(now) or (200 if file else 404)
         if code != 200:
