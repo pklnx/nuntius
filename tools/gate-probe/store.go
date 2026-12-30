@@ -335,7 +335,15 @@ func storeProbe(ctx context.Context, s settings) error {
 			if e != nil {
 				return nil, e
 			}
-			return c, (&popClient{c: c, r: r}).login(user, os.Getenv("STORE_MASTER_PASSWORD"), "nuntius-master")
+			// Dovecot answers a POP3 login first, then opens the mailbox and
+			// counts the session. It reads the next command after that, so the
+			// answer to NOOP shows that the session is counted. IMAP counts
+			// before it answers the login.
+			p := &popClient{c: c, r: r}
+			if e = p.login(user, os.Getenv("STORE_MASTER_PASSWORD"), "nuntius-master"); e != nil {
+				return c, e
+			}
+			return c, p.command("NOOP")
 		}
 		if e := userLimit("IMAP", 20, imap); e != nil {
 			return e
