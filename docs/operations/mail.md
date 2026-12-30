@@ -401,8 +401,8 @@ and a second control.
     networks of 0.2.0 stay as they are.
 
     From now on mail waits at the other servers, and nobody can send, until the filter is ready.
-    That takes some minutes. Nothing is lost. Mail that the server had already accepted is
-    delivered without the filter.
+    That takes some minutes. Nothing is lost; only for mail older than 7 days see step 7. Mail
+    that the server had already accepted is delivered without the filter.
 11. **Wait until this prints a line**, `the filter refused the test virus: mail may pass`:
 
     ```sh
