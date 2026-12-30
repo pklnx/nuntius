@@ -16,7 +16,11 @@
 #     documentation address; TestOtherServers has that.)
 #  3. A mail from outside cannot be delivered: the notice goes to the sender whom SPF
 #     confirms, and nobody hears about the mail of one who is not confirmed.
-#  4. A server refuses connections: `nuntius status` counts the mail, and warns when it
+#  4. An alias leads to a mailbox here and to another server (pklnx/nuntius#166). A mail
+#     from outside arrives at both, outside with a return address of the mail name; a
+#     notice to that address reaches the first sender; a user's mail keeps its sender. A
+#     mail that shows an address of ours without a proof arrives here, and not outside.
+#  5. A server refuses connections: `nuntius status` counts the mail, and warns when it
 #     has waited for more than an hour. For that the time in the last report is set back.
 #
 # tools/edge-postfix-probe has all other rules of the way out, with the same Postfix.
@@ -66,7 +70,7 @@ helper=(docker run --rm -i --pull never --cap-drop ALL --security-opt no-new-pri
 	-e PYTHONDONTWRITEBYTECODE=1 -v "$here/testdata/sending:/test:ro" --entrypoint python3)
 ann=ann@sending.test
 password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-send() { # <port> <sender> <recipient> <subject>
+send() { # <port> <sender> <recipient> <subject> [<address in From>]
 	"${helper[@]}" --network host "$python_image" /test/send.py "${EDGE_IPV4:?}" "$@" <<<"$ann $password" 2>&1 || true
 }
 # mails <pattern>: the mails at the server outside, as "from <sender> <address> <tls|plain> mail <recipient> <size>".
@@ -147,6 +151,42 @@ got=$(docker exec "$server" /usr/bin/cat /tmp/last)
 grep -q "^<$ann>: the server of the mailbox was not reached" <<<"$(sed -e ':a' -e 'N;$!ba' -e 's/\r//g' -e 's/\n    */ /g' <<<"$got")" && ! grep -Eq "$net\.|\.internal" <<<"$got" &&
 	pass "it says why, and nothing of the networks here" || fail "the notice: $got"
 docker compose start store-gate || die "start the store gate"
+
+echo "---- 31: an alias that leads to another server"
+team=team@sending.test
+./nuntius alias add "$team" --target "$ann" --add-external other@outside.test || die "alias add"
+until_ok 150 "the server runs the publication with the alias" in_force || die "publication"
+# Until now control does not know the name of the mail server.
+got=$(send 25 info@confirmed.test "$team" early)
+[[ $got == "450 4.7.1 "*"cannot be forwarded now"* ]] && pass "without a mail name the mail waits: $got" || fail "without a mail name: [$got]"
+mail_name=mail.example.org
+NUNTIUS_HOSTNAME=$mail_name docker compose up -d --wait --wait-timeout 90 --no-build --pull never --no-deps nuntius || die "nuntius with a mail name"
+here_too() { [ "$(docker compose exec -T -u 61143:61143 store-dovecot doveadm search -u "$ann" mailbox '*' header message-id "<$1@probe.example.test>" 2>/dev/null | wc -l)" = 1 ]; }
+forwarded() { got=$(send 25 info@confirmed.test "$team" forwarded); [[ $got == "250 "* ]]; }
+until_ok 60 "a mail from outside to the alias is taken" forwarded || die "to the alias: [$got]"
+until_ok 60 "it arrives outside with a return address of $mail_name" arrived "^from SRS0=[a-z2-7]+=[a-z2-7]+=confirmed\.test=info@${mail_name//./\\.} $EDGE_IPV4 tls mail other@outside.test " || die "outside: [$(mails .)]"
+until_ok 60 "and here" here_too forwarded || fail "the mail is not in the mailbox"
+back=$(mails '^from SRS0=' | awk 'END { print $2 }')
+notices() { mails '^from - .* mail info@confirmed.test ' | wc -l; }
+before=$(notices)
+one_more() { [ "$(notices)" -gt "$before" ]; }
+got=$(send 25 "" "$back" returned postmaster@outside.test)
+[[ $got == "250 "* ]] && until_ok 60 "a notice to it reaches the first sender" one_more || fail "a notice to $back: [$got]"
+got=$(send 25 info@confirmed.test "$back" direct)
+[[ $got == "550 5.7.1 "*"takes only failure notices"* ]] && pass "any other mail to it is refused: $got" || fail "a mail to $back: [$got]"
+got=$(send 587 "$ann" "$team" own)
+[[ $got == "250 "* ]] && until_ok 60 "a user's mail to the alias keeps its sender" arrived "^from $ann $EDGE_IPV4 tls mail other@outside.test " || fail "from a user: [$got]"
+got=$(judge "$record")
+[ "$got" = "sending.test one good" ] && pass "and its signature: $got" || fail "its signature: [$got]"
+until_ok 60 "the queue is empty" queue_empty || fail "$(postfix postqueue -p)"
+outside=$(mails ' mail other@outside.test ' | wc -l) before=$(notices)
+got=$(send 25 info@confirmed.test "$team" forged "$ann")
+[[ $got == "250 "* ]] || die "a mail that shows $ann: [$got]"
+until_ok 60 "a mail that shows an address of ours arrives here" here_too forged || fail "it is not in the mailbox"
+until_ok 60 "the queue is empty" queue_empty || fail "$(postfix postqueue -p)"
+[ "$(mails ' mail other@outside.test ' | wc -l)" = "$outside" ] && pass "it does not go outside" || fail "a mail that shows $ann without a proof went to another server"
+one_more && docker exec "$server" /usr/bin/cat /tmp/last | tr -d '\r' | grep -q "^<$team>: not forwarded: the filter has a doubt" &&
+	pass "its sender hears why" || fail "no notice about it at the sender"
 
 echo "---- 31: no connection"
 got=$(send 587 "$ann" someone@closed.test closed)

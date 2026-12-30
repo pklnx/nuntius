@@ -576,9 +576,8 @@ write), and the hash never appears in an audit row, an output or an error.
   - **An alias leads outside** with `--add-external`, while sending is on for its domain.
     A catch-all cannot. The address may have capitals, which become small letters, and
     `+`, `=` and `'` before the `@`. It must not be in a domain, an alias domain or at
-    the mail name of this installation. The first one makes the SRS key. Until
-    pklnx/nuntius#166 mail to such an alias waits at the sender. If #166 is not in 0.3.0,
-    these options are taken out before the release.
+    the mail name of this installation. The first one makes the SRS key. Mail
+    from outside goes there with a return address ([edge service](edge-service.md#forwarding)).
   - `srs rotate` keeps the key before and refuses another change within 22 days,
     because the addresses of forwarded mail count for 21 days. `--now` keeps only
     the new key.
@@ -1221,8 +1220,8 @@ It stops each of the five parts of the way to the filter, starts them in the wro
 takes the role filter away and gives it back. Each time no port takes a mail, and what waited
 at its sender arrives once afterwards. `scripts/sending-test.sh` (test 31, pklnx/nuntius#163)
 sends mail to a server outside, a container behind an interface of its own on the host: its
-address, the signature, notices only to confirmed senders, and the warning of `nuntius status`
-about a server that refuses connections. Next to it, `scripts/store-only-test.sh` (test 28,
+address, the signature, notices only to confirmed senders, an alias that leads there
+(pklnx/nuntius#166), and the warning of `nuntius status` about a server that refuses connections. Next to it, `scripts/store-only-test.sh` (test 28,
 pklnx/nuntius#45) starts a server with the role store alone as a second Compose project
 in the first one's mesh (`scripts/testdata/store-only`), delivers and logs in through the
 first server's edge, stops and starts control, and lets the first server rejoin with the

@@ -636,10 +636,11 @@ address here that cannot be resolved at the moment the answer stays `TEMP`, and 
 
 | Map | Lookup ([edge contracts](edge-contracts.md)) | `OK` value |
 |---|---|---|
-| `domains` | canonical and alias domains, also inactive ones | `1` |
+| `domains` | canonical and alias domains, also inactive ones, and the mail name | `1` |
 | `mailboxes` | complete recipient resolution | `1` |
-| `aliases` | a required complete rewrite only, never a bare `@domain` | comma-separated canonical recipients |
-| `aliases_user` | the same with the addresses outside, for mail with a login and for notices | comma-separated canonical recipients, then addresses outside |
+| `aliases` | a required complete rewrite only, never a bare `@domain`; a valid return address | comma-separated canonical recipients, then the forms of the second pass; the first sender ("Forwarding") |
+| `aliases_user` | the same with the addresses outside, for mail with a login and for notices | comma-separated canonical recipients, then addresses outside; the first sender |
+| `forward_sender` | the sender of a mail in the second pass | its return address, or `<>` |
 | `way_out` | whether mail of this sender may go to other servers (architecture, "Mail to other servers") | `smtp:`, or for the empty sender `discard:` while every domain is off |
 | `sender_logins` | canonical SMTP identities owning the sender | comma-separated current session names ("SMTP logins") |
 | `smtp_session` | the login name of an SMTP session (`BeginAuth`) | `DUNNO` if it is current, otherwise `421 4.7.0 Please log in again` |
@@ -736,7 +737,73 @@ of accepted recipients at `DATA`, and for `BDAT` too, so a mail goes out whole o
 - **Protocol:** Postfix's policy protocol, lines `name=value` up to an empty line. A line has at
   most 4096 bytes, a question 16 KiB. Between two questions there is no time limit,
   because Postfix keeps the connection for the whole session; once a question has begun, the rest
-  must arrive within 2 s. At most 64 connections; Postfix needs 30.
+  must arrive within 2 s. At most 96 connections; Postfix needs 73, with port 25 and the second pass.
+
+## Forwarding
+
+Mail from outside to an alias that leads to other servers goes on to them, and targets here
+get it as always (pklnx/nuntius#166; `internal/edgereplica/forward.go`, `internal/edge/forward.go`,
+`master.cf`). Mail of a user is not concerned: it leaves at once, signed, with the user as sender.
+
+**Two passes.** Each mail in Postfix's queue has one sender, but targets here need the first
+sender and those outside a return address. So the mail goes through Postfix a second time:
+
+1. On port 25 `aliases` turns the alias into its targets here and, for each target outside,
+   `<name>#<domain>#<alias>@<alias domain>.forward.invalid`.
+2. The transport `forward` gives those recipients to a listener on `127.0.0.1:10025`. It takes
+   nothing else. The policy service adds `X-Nuntius-Forwarded: <mail name>`, by which the filter
+   knows a mail that comes back. `cleanup-forward` replaces the sender by its return address and the recipient by the
+   target, and refuses a mail with the header `X-Nuntius-Stay`, which the filter sets on mail that
+   must not leave. Then the mail goes out like every other.
+
+Header and text do not change, apart from new lines above them, so a DKIM signature stays valid.
+The mail in the queue between the passes is on disk like any other: nothing is lost when Postfix is
+killed. The line `Received` of the inner connection is left out.
+
+**The return address** is `SRS0=<check>=<day>=<domain>=<name>@<mail name>`. The check is 12 characters
+of base32 from HMAC-SHA256 over the day, the domain and the name with the first of
+`role.srs_keys`; every key there is accepted. The day has two characters, and an address counts for
+21 days. Capitals do not matter in the check and the domain. It is not the usual form with its 4
+characters, which can be guessed; nobody else has to read it. An empty sender stays empty, and one whose
+return address would be longer than 254 characters becomes empty. The mail name comes from
+control, not from the edge's `.env`.
+
+| What comes to a return address | Answer |
+|---|---|
+| valid, with an empty sender, on port 25 | goes to the first sender, as a notice |
+| the form, with any other sender | `550 5.7.1 this address takes only failure notices` |
+| wrong check, too old, or another address at the mail name | `550 5.1.1` |
+| on 465 and 587 | `550` |
+
+Port 25 takes no address with `%`, `!`, `"`, `\` or a second `@` inside its name. So a first sender with one of
+these gets no notice.
+
+**What the policy service answers** for port 25 and the second pass, at `RCPT`:
+
+| Question | Answer |
+|---|---|
+| port 25: sending is off for the domain of the alias, or there is no key or mail name | `450 4.7.1 mail to this address cannot be forwarded now` |
+| port 25: nothing is free any more for the alias, or for all | the same |
+| port 25: a notice, and its first sender or the edge had too many | `450 4.7.1 too many failure notices, try again later` |
+| second pass: the alias does not lead to this address now | `550 5.1.1` |
+| second pass: sending is off, no key, or the limit is reached | `450`; the mail waits in the queue |
+
+- **The limits** are for the alias itself, not its spelling, and each address outside counts one.
+  They are counted in the second pass; port 25 only looks whether anything is free, so an alias
+  with more targets than the limit still gets its mail, in parts. A refused `RCPT` on port 25
+  uses up nothing, so nobody can block an alias without sending mail.
+- **Notices** count for the first sender and for the whole edge, and only if the return address is
+  valid and the sender is empty.
+- **These counts are apart from those of the mailboxes.** A flood from outside stops no user.
+- The log says `limit for forwarded mail reached` (WARN) at most once an hour for each alias.
+
+**No way in from elsewhere.** The internal domain ends in `.invalid`. Port 25 answers `554` for it,
+465 and 587 `550`, and the listener is on loopback only, inside the container. It also asks the
+policy service, so even there only what an alias has now is taken. DSN is off on it as on every port:
+a report would show the internal form.
+
+**Notices show the alias only.** `cleanup-notice` takes out `Original-Recipient` and turns the internal
+form into the alias, also in a wrapped line.
 
 ## Compose service
 
@@ -1253,7 +1320,7 @@ disk.
 `TestSubmission` runs the login ports 465 and 587 of the same configuration: no
 data, no certificate, the sender table, nothing without TLS and a login, wrong
 passwords, the login rate, a new certificate (also for connections that were open
-before), a stopped `nuntius-edge`, and the memory with all 70 connections with TLS and 15 deliveries.
+before), a stopped `nuntius-edge`, and the memory with all connections (70 with TLS, 3 of the second pass) and 18 deliveries.
 
 `TestSessions` keeps sessions open on both ports, each at another step of a mail (the next
 mail with the own, the empty and a foreign sender, the next recipient, `DATA`, `BDAT`, the
@@ -1275,6 +1342,11 @@ back after Postfix has started. If its try fails it ends: a user gets a notice, 
 another server is dropped.
 
 Then the first domain is switched on, and only new mail of its user leaves.
+
+`TestForward`, `TestForwardFailures` and `TestForwardLimits` ("Forwarding") have the same servers:
+what others get, byte for byte and with a real DKIM signature, what comes back and what a notice
+shows; no key, no mail name, sending off, the edge or a target away and Postfix killed between
+the passes; and the limits.
 
 `TestNoOpenRelay`, `TestWayOut`, `TestOtherServers`, `TestOutage` and `TestNotices` have servers
 outside and a name server as stand-ins (pklnx/nuntius#163): no way out without a login, whose

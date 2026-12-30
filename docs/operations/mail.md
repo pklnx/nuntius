@@ -819,8 +819,9 @@ into the folder for spam.
      that is another server, add `ip4:<EDGE_IPV4>`, and `ip6:<EDGE_IPV6>` only if you use IPv6. If
      other servers also send mail for this domain, for example those of a newsletter service, they
      must be in the record too.
-   - The second is for [failure notices](#failure-notices), which come from your mail name and have
-     no DKIM signature. Without it other servers can refuse them. You need it once for all
+   - The second is for mail that comes from your mail name: [failure notices](#failure-notices),
+     and [mail that is forwarded](#mail-that-is-forwarded-to-other-servers). Without it other servers
+     can refuse the notices, and they refuse most of the forwarded mail. You need it once for all
      domains. If your mail name is itself one of your domains, it has the first record already, and
      that is enough: a name can have only one.
 4. **DKIM:** `./nuntius dkim add example.org --selector <name>` prints a DNS record. Put it into
@@ -846,15 +847,59 @@ waiting mail without a sender, such as a read receipt, still goes out while anot
   see it. The other server gets the mail with its whole text, but not the IP address of
   the person who sent it.
 - **An address with a number instead of a domain**, such as `name@[192.0.2.1]`, is refused.
-- **An alias that leads to other servers** works for mail of a sender whose domain may send. The
-  domain of the alias does not matter for that. Mail from outside to such an alias still waits at
-  its sender (`451`).
+- **An alias that leads to other servers** works for mail of your users and for mail from outside.
+  For your users' mail, sending must be on for the domain of the user; for mail from outside, for
+  the domain of the alias ([below](#mail-that-is-forwarded-to-other-servers)).
 - **Some mails arrive with a broken signature:** those with a line of more than 998 characters,
   and those with letters such as `ä` in plain 8-bit form, if a server on the way cannot take
   them so. They are changed on the way. Usual mail programs avoid both; a script or a device
   may not. SPF still confirms such a mail.
 - If an answer of the other server gets lost at the very end, it can get a mail twice. That is so
   with every mail server.
+
+### Mail that is forwarded to other servers
+
+If an alias has a target at another server, mail from outside to this alias goes on to that
+server. Targets here get the mail as always.
+
+**The other server sees another sender.** The sender address on the envelope becomes a return
+address of your server, such as `SRS0=…@mail.example.org`. Without this the other server would
+refuse most mail, because your server may not send for the domain of the first sender. The `From`
+line and the text do not change.
+
+**Your mail name needs two things in the DNS:** its own SPF record
+([step 3](#before-you-send)), or other servers refuse most of this mail; and an address that
+leads to a server with the role edge, because the notices come back to it.
+
+**If the other server refuses the mail,** its first sender gets a notice. The notice names the
+alias, not the target. A return address works for 21 days and takes only such notices.
+
+**Some mail is not forwarded.** The sender gets `554 5.7.1 not forwarded to another server:` and one
+of these reasons:
+
+| The reason | What to do |
+|---|---|
+| `neither SPF nor DKIM confirms the sender` | The owner of the sender's domain must set up SPF or DKIM. Until then the mail can only go to a mailbox here |
+| `own address not confirmed` | See [Devices and services that send as you](#devices-and-services-that-send-as-you) |
+| `looks like spam`, `program file attached`, `possible virus` | To a mailbox here such mail goes into Junk. It never leaves your server |
+| `it was already forwarded once` | The other server sends the mail back to you. Take the target out of the alias, or end the forward there |
+
+The answer is for the whole mail: if it also had recipients here, they do not get it either. A copy
+is usually [in the quarantine](#refused-mail). `quarantine release` delivers it only to mailboxes
+here, never to the target outside.
+
+**Some mail is refused by the other server** although all is well here: mail of domains that ask
+for refusal (DMARC `reject`) and that have no DKIM signature. The first sender gets a notice. Only a
+mailbox here helps.
+
+**At most 200 mails an hour and 1,000 a day are forwarded for one alias, and 2,000 an hour for all
+aliases of a server.** Each target outside counts. While an alias is at its limit, new mail to it waits at
+its sender (`450`), also for targets here. Mail that your server has already taken waits here and
+goes out later. Your users' own limits do not change.
+
+**Sending must be on for the domain of the alias.** If it is off, mail from outside to this alias
+waits at its sender (`450`), also for targets here. After some days the sender gives up. Mail that
+already waits for the other server can still go out while sending is on for another domain.
 
 ### Failure notices
 
@@ -874,6 +919,9 @@ answer can name its machine.
 | `the other server did not take this mail` | It gave no reason that can be shown |
 | `the mailbox could not take this mail`, some with the answer of the store | A mailbox here, for example a full one |
 | `the server of the mailbox was not reached` | A store here was away for 7 days |
+| `this mail waits to be forwarded` | It could not be forwarded for 7 days. See the log of `edge-postfix` |
+| `this mail could not be forwarded` | The alias does not lead to this address any more |
+| `not forwarded: the filter has a doubt` | The filter did not know yet that the alias leads outside. If the alias is new, send the mail again. If it happens again, the filter's server perhaps does not reach control: `./nuntius server list` shows it |
 
 **Nobody gets a notice** in these cases:
 
@@ -881,6 +929,10 @@ answer can name its machine.
 - The mail came from outside and [nothing confirms its sender](#mail-from-outside-whose-sender-is-not-confirmed).
 - The sender is at another server, and sending is off for all your domains.
 - The notice itself cannot be delivered.
+- The mail was forwarded, and the address of its first sender is so long that no return address can
+  be made, or has one of the signs `%`, `!`, `"`, `\` or a second `@` inside its name.
+- The mail had no sender, and the filter had a doubt after the server had taken it. The log of
+  `edge-postfix` shows it with `X-Nuntius-Stay` and the reason.
 
 ### A password was stolen
 
@@ -930,7 +982,8 @@ and each alias domain:
    still on its way with the old signature can then be refused or land in spam.
 
 Every edge has the SRS key, which protects the return addresses of forwarded mail. If that was stolen:
-`./nuntius srs rotate --now`.
+`./nuntius srs rotate --now`. Notices for mail that was forwarded in the last 21 days then do not come
+back to their senders.
 
 If control's log says `a DKIM key does not open and is not published`, the stored key is
 damaged. Do steps 1 to 3; mail from this domain to the internet waits until then.

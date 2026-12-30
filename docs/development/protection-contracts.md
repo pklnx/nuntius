@@ -253,6 +253,9 @@ pklnx/nuntius#160). Signatures and the sender are in `sender.lua` beside it
 
 ## SRS and network boundary
 
+What runs since pklnx/nuntius#166 is not this fixture: the return address has a form of its own
+with a longer check, and only the envelope changes ([edge service](edge-service.md#forwarding)).
+
 The offline SRS fixture compiles the separately pinned PostSRSd C reference
 (`a20e0b646c87f13cc013dd8aa8c221283a5a06b1`) and verifies its source hashes.
 The test-only reference is not a production dependency. Nine test groups cover
