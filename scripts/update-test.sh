@@ -54,6 +54,11 @@ cleanup() {
 	exec 7>&-
 	docker rm -f nuntius-update-sender >/dev/null 2>&1
 	docker compose --profile '*' down --volumes --timeout 10 >/dev/null 2>&1 || rc=1
+	# After the way back the template is that of 0.2.0, which does not know the newer volumes.
+	# All of the project are of this test: it does not start beside an installation.
+	docker volume ls -q --filter label=com.docker.compose.project=nuntius | while IFS= read -r v; do
+		docker volume rm "$v" >/dev/null
+	done || rc=1
 	cd / && rm -rf "$tmp"
 	exit "$rc"
 }
@@ -184,6 +189,7 @@ if [ "$half" = half ]; then
 else
 	documented mail.md './nuntius server roles mail-one --add filter'
 	documented mail.md './nuntius server configure mail-one --filter-gate-ipv4 172.29.8.50'
+	sh "$repo/scripts/no-signature-update.sh"
 	documented mail.md 'docker compose up -d --no-build'
 	may_pass() { [ -n "$(documented mail.md "docker compose logs filter-gate | grep 'mail may pass'" 2>/dev/null)" ]; }
 	until_ok 300 "the filter lets mail pass" may_pass

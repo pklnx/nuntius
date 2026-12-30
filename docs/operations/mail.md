@@ -94,13 +94,53 @@ or of the source.
 - **A mail without this line is not proven to be safe.** ClamAV finds only what it knows. In
   archives inside archives and in very large files it does not always look to the end. Macros
   in Office files are no reason to refuse a mail.
-- **The virus signatures are those of the release.** Nuntius does not fetch newer ones yet.
+- **Virus signatures** are fetched from ClamAV's server 12 times a day. If a new set is damaged,
+  the last good one stays in use. Nuntius does not warn you yet when they get old:
+  [look now and then](#the-virus-signatures).
 - It does not look for spam yet.
 - A large mail with many files can take up to three minutes until the sender gets the answer.
 - **The filter reads every mail in plain text.** For the time of the check ClamAV also keeps
-  it in temporary files on the disk of that server, so encrypt that disk too. The log
+  it in temporary files on the disk of that server, so encrypt that disk too. If ClamAV is
+  killed during a check, they are deleted when it starts again. The log
   of `filter-rspamd` has the message ID, sender, recipients and login name of each mail, the IP
   address that it came from, and the name of a virus. It does not have the text or the subject.
+- **What leaves the server:** the filter asks ClamAV's server for new signatures. That server sees
+  your server's address, the version of ClamAV, the kind of system, and a random number by which
+  it can recognise the installation. It learns nothing about your mail.
+
+### The virus signatures
+
+`filter-freshclam` fetches them, and `filter-clamd` uses new ones within a few minutes. Mail
+goes on meanwhile. Both commands are for the server with the role filter:
+
+```sh
+docker compose exec filter-clamd clamdscan --config-file=/etc/nuntius/clamd.conf --version
+docker compose logs --since 48h filter-freshclam filter-clamd | grep WARN
+```
+
+The first shows the number and the date of the signatures in use, for example
+`ClamAV 1.4.7/28196/Sun Nov 29 …`. ClamAV brings out new ones on most days. The second shows
+what went wrong. One failed check is no problem: the next is two hours later. If the date is
+older than three days, read the whole log of `filter-freshclam`. Usually the server cannot
+reach port 443 of `database.clamav.net`, or its disk is full. Mail still arrives and is checked,
+but new viruses can pass.
+
+A restart of the container does not bring a check earlier, because ClamAV blocks servers that
+ask too often. After a repair, wait for the next check and look at the log again. If ClamAV has
+refused your server, the next check is a day later. A refusal can also mean that this version of
+ClamAV is no longer supported: then update Nuntius.
+
+**Back to the signatures of the release.** This is for the rare case that `filter-clamd` ends
+again and again with new signatures, so that mail waits:
+
+```sh
+docker compose rm --stop --force filter-freshclam filter-clamd
+docker volume rm nuntius_clamav-signatures nuntius_clamav-kept
+docker compose run --rm --no-deps --entrypoint touch filter-freshclam -d "1 day" /var/lib/clamav/.next-check
+docker compose up -d --no-build
+```
+
+After a day the filter fetches new ones again by itself.
 
 ### When mail waits for the filter
 
@@ -126,7 +166,9 @@ them for some days. A mail program keeps the mail that it could not send.
    one: `the filter refused the test virus: mail may pass` is good. No line, or `stopped
    listening`: no mail passes. If `filter-gate` is not healthy and the other three are, read the
    log of `filter-rspamd`. After a start ClamAV first loads its signatures, which can take a
-   minute. If only `filter-olefy` is away, only mails with Office files wait.
+   minute. If `filter-clamd` starts again and again, go
+   [back to the signatures of the release](#the-virus-signatures). If only `filter-olefy` is
+   away, only mails with Office files wait.
 3. On the edge: `docker compose logs --since 10m edge-gate`. A line `mail waits: …` names the reason
    on this side, for example an expired certificate.
 4. After a repair nothing else is needed. The next try of the other servers brings the mail.
@@ -173,7 +215,7 @@ your provider before you move your mail here.
 ### Check the networks first
 
 Before the first start of a new installation, and before the update of a server **with the role
-filter** from 0.2.0, which brings network 10. An update without the role filter needs no
+filter** from 0.2.0, which brings networks 10 and 11. An update without the role filter needs no
 check.
 
 Docker says nothing if one of these networks is already in use on this server, for example
@@ -181,7 +223,7 @@ by a VPN. It takes the addresses over, and the server can lose that network, **p
 your own access to it**. In the folder with your `.env`:
 
 ```sh
-new="1 2 3 4 5 6 7 8 9 10"     # for the update from 0.2.0: new="10"
+new="1 2 3 4 5 6 7 8 9 10 11"     # for the update from 0.2.0: new="10 11"
 net4=$(sed -n 's/^NUNTIUS_SUBNET4=//p' .env); net6=$(sed -n 's/^NUNTIUS_SUBNET6=//p' .env)
 ip route show default; ip -6 route show default
 for n in $new; do
@@ -321,7 +363,7 @@ and a second control.
 1. **Which server gets the role filter?** If you have one server, it is this one. The role needs
    about 5 GiB of memory; a server with all roles has 12 GiB. On that server
    `COMPOSE_PROFILES` in `.env` must name `filter`, as in the `.env.example` of 0.2.0; if not, add
-   it. Then [check network 10 and the name of its bridge](#check-the-networks-first) there.
+   it. Then [check networks 10 and 11 and the name of the new bridge](#check-the-networks-first) there.
 2. **Before you unpack the new release**, look for your own changes in the old copy:
 
    ```sh
@@ -518,12 +560,11 @@ What it does not cover:
 
 ## The firewall file of the filter
 
-For a server with the role filter. From 0.3.0 on its resolver `filter-unbound` asks the name
-servers of other domains, and so has a way out. `deploy/filter/egress.nft` limits it to port 53
-of public addresses. Without the file somebody who takes over the resolver also reaches this
-host, your local network and the metadata service of a cloud provider. The file already holds
-a rule for port 443 for the program that will fetch the virus signatures; until that comes,
-nobody can use it.
+For a server with the role filter. From 0.3.0 on two of its containers have a way out:
+the resolver `filter-unbound` asks the name servers of other domains, and `filter-freshclam`
+fetches the virus signatures. `deploy/filter/egress.nft` limits the first to port 53 and the
+second to port 443, both of public addresses. Without the file somebody who takes over one of
+them also reaches this host, your local network and the metadata service of a cloud provider.
 
 Install it before the first `docker compose up` with 0.3.0:
 

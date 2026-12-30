@@ -151,8 +151,8 @@ grep -q '^  docker compose down ' "$b/README.txt" && pass || fail "README" "no d
 # filter is ready, and one try of all waiting mail.
 upgrade=$(sed -n '/^Upgrade: /,$p' "$b/README.txt" | tr '\n' ' ')
 case $upgrade in
-*"network 10"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"on an edge, look"*"postqueue -p"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"server roles mail-one --add filter"*"server configure mail-one --filter-gate-ipv4"*"docker compose up -d --no-build"*"grep 'mail may pass'"*"on an edge: about a minute after"*"healthy"*"postqueue -f"*) pass ;;
-*) fail "README" "the upgrade does not name the network, both firewall files, the role filter and the waiting mail in order: $upgrade" ;;
+*"networks 10 and 11"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"on an edge, look"*"postqueue -p"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"server roles mail-one --add filter"*"server configure mail-one --filter-gate-ipv4"*"docker compose up -d --no-build"*"grep 'mail may pass'"*"on an edge: about a minute after"*"healthy"*"postqueue -f"*) pass ;;
+*) fail "README" "the upgrade does not name the networks, both firewall files, the role filter and the waiting mail in order: $upgrade" ;;
 esac
 grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/mail.md#update-from-020$' "$b/README.txt" && pass || fail "README" "no link to the update of the firewall files"
 grep -q 'for trying out' "$b/README.txt" && fail "README" "99.0.0 is not 0.x" || pass

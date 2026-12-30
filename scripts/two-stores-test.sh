@@ -239,6 +239,7 @@ lies() {
 echo "---- 29: two servers"
 CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$tmp/gate-probe" ./tools/gate-probe || die "gate-probe"
 ./nuntius migrate || die "nuntius migrate"
+sh scripts/no-signature-update.sh || die "the check for new signatures is not put off"
 docker compose up -d --no-build --pull never || die "mail-one does not start"
 store2 up -d --no-build --pull never || die "store-two does not start"
 # enrol <server> <roles> <address options...>: the operator's commands.

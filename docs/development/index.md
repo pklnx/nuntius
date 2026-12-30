@@ -891,7 +891,7 @@ make image-scripts-test           # check-source, source-listing.sh, nuntius-sog
 profile each (architecture section 7), and `edge-acme` a profile of its own,
 `acme`, for a server that gets its certificates from Let's Encrypt; with
 `COMPOSE_PROFILES=control,edge,acme,store,filter,groupware` it is the template
-"all roles on one server": 21 containers, plus the one-shot
+"all roles on one server": 22 containers, plus the one-shot
 `edge-addresses`, which exits once it has checked the edge addresses. It
 needs Docker Engine 28 or later (the gateway mode `isolated`): Engine 27
 refuses to create the networks, and 26 or older creates them without the
@@ -924,7 +924,7 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
 | control | `nuntius`, `postgres`, `valkey`, `control-unbound` | `control-private`; `nuntius` and `control-unbound` also on `control-egress`, which has a way out and is not internal |
 | edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-acme` | `edge-private`; `edge-postfix`, `edge-dovecot` and `edge-unbound` also on `edge-public`, which has a way out; `edge-acme` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
 | store | `store-dovecot` | `store-private` |
-| filter | `filter-rspamd`, `filter-clamd`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy; `filter-unbound` also on `filter-egress`, which has a way out and is not internal |
+| filter | `filter-rspamd`, `filter-clamd`, `filter-freshclam`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy; `filter-freshclam` holds only freshclam and `filter-unbound`; `filter-unbound` and `filter-freshclam` also on `filter-egress`, which has a way out and is not internal |
 | groupware | `groupware-sogo`, `groupware-memcached` | `groupware-private` |
 | control, edge, store | `control-gate`, `edge-gate`, `store-gate` | the role's private network and `mesh` |
 | control, edge, store | `agent`, one for all roles of the server | `control-private`, `edge-private` and `store-private`, whatever the profiles are |
@@ -961,7 +961,7 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
 - **Names of the internet** (pklnx/nuntius#158): `edge-unbound` and `filter-unbound` ask the name
   servers themselves, check DNSSEC and take private addresses out of every answer
   ([`deploy/resolver/unbound.conf`](../../deploy/resolver/unbound.conf)).
-  `edge-unbound` answers only Postfix; `filter-unbound` only rspamd. `control-unbound` knows only the ACME issuer's name.
+  `edge-unbound` answers only Postfix; `filter-unbound` only rspamd and freshclam. `control-unbound` knows only the ACME issuer's name.
   Any other container gets `REFUSED` from the first two. [`scripts/resolver-test.sh`](../../scripts/resolver-test.sh)
   tests both against test zones, without the internet.
 - **Every container** drops all capabilities, runs with
@@ -974,7 +974,7 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   (`pids_limit`), a protocol healthcheck, and fixed addresses; it listens only on them or on loopback
   (R-BIND-PRIVATE). Programs that read their address from the
   environment or the command line (Nuntius, Postgres, Valkey, memcached,
-  rspamd, olefy, SOGo, and edge Dovecot through `import_environment`) keep
+  rspamd, olefy, SOGo, freshclam (which listens nowhere), and edge Dovecot through `import_environment`) keep
   a read-only root file system. Postfix, store Dovecot, ClamAV and Unbound
   read it only from their configuration, so a `configs:` entry with the
   address is mounted there, which Compose does not allow on a read-only
@@ -990,7 +990,8 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   `valkey-data`, `postfix-spool`, `edge-vmail` (stays empty), `edge-lmtp-temp` (edge
   Dovecot's temporary files),
   `store-mail`, `store-index`, `store-dovecot` (what the agent writes
-  for store Dovecot, read-only there), `rspamd-data` and `sogo-spool`, the
+  for store Dovecot, read-only there), `rspamd-data`, `clamav-signatures` (what freshclam fetches,
+  read-only in clamd), `clamav-kept` (the last signatures that loaded) and `sogo-spool`, the
   agent's own `agent-identity`, `agent-journal`, `agent-staging` and
   `agent-token` (mounted nowhere else), and what it writes for one service each:
   `edge-replica`, `edge-gate-pki`, `edge-dovecot`, `postfix-config` and
@@ -1024,7 +1025,7 @@ start with `EDGE_IPV4=0.0.0.0` and then `EDGE_IPV6=::` must fail in
 `edge-addresses` without `edge-postfix` ever running, and a `docker
 start` of the `edge-postfix` that the refusal left behind must exit 1 on
 its own check, before Postfix (test 14). Then:
-exactly the 19 planned containers, each with a healthcheck and healthy, the guard
+exactly the 22 planned containers, each with a healthcheck and healthy, the guard
 exited 0, and an olefy scan (test 6); every listening socket either on
 loopback or exactly one of the container's planned listeners (protocol,
 address and port), each planned one present, none on 8080/9090 in Dovecot, read by a
@@ -1108,7 +1109,8 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   - `tls`: public TLS on the whole template against Pebble (about 5 minutes), and refused
     mail through the control gate (`scripts/quarantine-test.sh`, about 3 minutes).
   - `filter`: the filter's rule with the real programs behind Postfix, and the same through
-    the edge gate and the filter gate (`scripts/filter-test.sh`).
+    the edge gate and the filter gate (`scripts/filter-test.sh`), and the virus signatures
+    with a test server in place of ClamAV's (`scripts/signatures-test.sh`).
 
   A new test goes into the shortest job, unless it needs the state of
   another step; `TestComposeJobs` (`tools/check-image-pins`) lists which test

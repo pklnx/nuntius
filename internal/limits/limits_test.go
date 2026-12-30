@@ -173,6 +173,7 @@ var sources = map[string]struct{ file, expr string }{
 	"Filter: seconds of a question to ClamAV":              {filterConf, seconds("clamd_timeout")},
 	"Filter: seconds of a question to olefy":               {filterConf, seconds("olefy_timeout")},
 	"Filter: seconds of a mail in rspamd":                  {filterConf, seconds("task_timeout")},
+	"Filter: seconds of a start or a reload of ClamAV":     {"deploy/filter/clamav/nuntius-clamd", `(?m)^longest=\$\{NUNTIUS_LONGEST_SECONDS:-(\d+)\}$`},
 }
 
 func read(t *testing.T, name string) string {

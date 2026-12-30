@@ -106,6 +106,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 	: "${1:?the Compose project}"
 	trap 'rc=$?; edge_bootstrap_cleanup; exit "$rc"' EXIT
 	edge_bootstrap_prepare "$(cd "$(dirname "$0")/.." && pwd)" "$1"
+	[ -n "$(docker compose -p "$1" ps -aq filter-freshclam)" ] || COMPOSE_PROJECT_NAME=$1 sh "$(dirname "$0")/no-signature-update.sh"
 	docker compose -p "$1" up -d --no-build --pull never
 	edge_unjoined
 	edge_status waiting 0

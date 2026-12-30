@@ -24,7 +24,7 @@
 # do, and then this script must run with it too.
 #
 # It starts the filter of docker-compose.yml (its images, addresses, limits, health
-# checks and clamd's configuration) with scripts/testdata/filter/compose.yml on top, and
+# checks and clamd's start script) with scripts/testdata/filter/compose.yml on top, and
 # in front of it a real Postfix. clamd has only the test's own signature, except in
 # `load`. No container has a way out. Counter-proofs are lines that say so.
 #
@@ -102,10 +102,6 @@ rule() { cat "${1:-deploy/filter/rspamd/scan.lua}" >"$tmp/scan.lua"; }
 # rspamd's configuration with a change: a sed command.
 settings() {
 	sed "${1:-}" deploy/filter/rspamd/rspamd.conf >"$tmp/rspamd.conf"
-}
-signatures() {
-	jq -r '.configs["filter-clamd"].content' <<<"$config" | sed "s|^DatabaseDirectory .*|DatabaseDirectory $1|" >"$tmp/clamd.conf"
-	grep -q "^DatabaseDirectory $1\$" "$tmp/clamd.conf" || { echo "clamd's configuration has no DatabaseDirectory" >&2; exit 1; }
 }
 # The rule with a change (a sed command), which must match exactly one place.
 broken() {
@@ -358,12 +354,15 @@ part_size() {
 
 part_load() {
 	echo "---- ten costly mails, with the signatures of the image"
-	signatures /var/lib/clamav
+	local n
+	mv "$tmp/signatures/test.ndb" "$tmp/"
+	for n in main daily bytecode; do docker cp -q "$(id filter-clamd):/var/lib/clamav/$n.cvd" "$tmp/signatures/"; done
 	docker restart -t 2 "$(id filter-clamd)" >/dev/null
 	healthy filter-clamd
 	ask postfix eicar=554 text=250
 	ask beside costly 10 35 28 text=250 small=250 docx=250 photos-60=250
-	signatures /signatures
+	rm "$tmp"/signatures/*.cvd
+	mv "$tmp/test.ndb" "$tmp/signatures/"
 	docker restart -t 2 "$(id filter-clamd)" >/dev/null
 	healthy filter-clamd
 }
@@ -495,7 +494,6 @@ settings
 mkdir "$tmp/signatures"
 # At the start of a file, as ClamAV's own signature: not anywhere in a mail.
 printf 'Test.Eicar-1:0:0:%s\n' "$(printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EIC' 'AR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' | od -An -tx1 | tr -d ' \n')" >"$tmp/signatures/test.ndb"
-signatures /signatures
 postfix_main() { sed "s/@NET@/$NUNTIUS_SUBNET4/; s/@MILTER@/$1/" "$data/main.cf"; }
 postfix_main "$net.10:11332" >"$tmp/main.cf"
 postfix_main "$NUNTIUS_SUBNET4.2.20:7332" >"$tmp/main-gates.cf"

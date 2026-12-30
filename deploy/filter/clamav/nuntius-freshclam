@@ -1,0 +1,56 @@
+#!/bin/bash
+# The start command of filter-freshclam (pklnx/nuntius#165): asks ClamAV's server for new
+# signatures 12 times a day, never more often. ClamAV blocks who asks too often.
+#
+# When the next check may be stands in the volume, as the time of the file .next-check,
+# and is set before the server is asked. So neither a failed check nor a container that
+# starts again and again brings a question before its time. A time is written also when
+# the disk is full.
+set -u
+dir=/var/lib/clamav
+next=$dir/.next-check
+every=7200 day=86400
+look=${NUNTIUS_LOOK_SECONDS:-60} # the tests look more often
+
+say() { echo "nuntius-freshclam: $*"; }
+after() { touch -d "@$(($(date +%s) + $1))" "$next"; }
+time_of() { stat -c %Y "$next" 2>/dev/null || echo 0; }
+# Runs a command so that a stop of the container ends it.
+child=
+run() {
+	"$@" &
+	child=$!
+	wait "$child"
+	set -- $?
+	child=
+	return "$1"
+}
+trap '[ -z "$child" ] || kill "$child" 2>/dev/null; exit 0' TERM INT
+
+now=$(date +%s) at=$(time_of)
+[ "$at" -le "$now" ] || say "the next check is in $(((at - now + 59) / 60)) minutes"
+while :; do
+	now=$(date +%s) at=$(time_of)
+	if [ "$at" -gt $((now + day)) ]; then
+		# The clock was wrong when it was written.
+		after "$every"
+	elif [ "$at" -le "$now" ]; then
+		if after "$every"; then
+			# What a check left that was stopped.
+			rm -rf "$dir"/tmp.*
+			# A check that hangs must end before the next one.
+			run timeout -k 10 3600 freshclam --config-file=/etc/nuntius/freshclam.conf --stdout
+			case $? in
+			0) ;;
+			17) # The server refuses this address: asking again soon makes it worse.
+				after "$day"
+				say "WARN ClamAV's server refuses this server. The signatures stay as they are; the next check is in a day" ;;
+			*) say "WARN this check failed. The signatures stay as they are; the next check is in 2 hours" ;;
+			esac
+		else
+			say "WARN cannot write the time of the next check, so there is none"
+			run sleep "$every"
+		fi
+	fi
+	run sleep "$look"
+done

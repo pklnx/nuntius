@@ -27,8 +27,9 @@ declare -A want_listen=(
 	[store-dovecot]="tcp:store-private:24 tcp:store-private:110 tcp:store-private:143"
 	[filter-rspamd]="tcp:filter-private:11332"
 	[filter-clamd]="tcp:filter-private:3310"
+	[filter-freshclam]=""
 	[filter-olefy]="tcp:filter-olefy:10050"
-	[filter-unbound]="tcp:filter-private:53 udp:filter-private:53"
+	[filter-unbound]="tcp:filter-private:53 udp:filter-private:53 tcp:filter-freshclam:53 udp:filter-freshclam:53"
 	[groupware-sogo]="tcp:groupware-private:20000"
 	[groupware-memcached]="tcp:groupware-private:11211"
 )
