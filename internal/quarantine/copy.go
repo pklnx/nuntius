@@ -104,11 +104,16 @@ type Keeper struct {
 	logged time.Time
 }
 
+var errSize = errors.New("the size of a mail cannot be negative")
+
 // Keep stores the data about a refused mail and, if there is room, its copy: it
 // reads body to its end, which must come after m.Size bytes. It returns the
 // state of the copy (store.CopyKept, CopyTooLarge or CopyFull; with the last two
 // it reads nothing). With store.ErrRefusedMailsFull nothing is stored.
 func (k *Keeper) Keep(ctx context.Context, m Mail, body io.Reader) (string, error) {
+	if m.Size < 0 {
+		return "", errSize
+	}
 	details, err := m.Details.encode()
 	if err != nil {
 		return "", err
@@ -144,8 +149,9 @@ func (k *Keeper) Keep(ctx context.Context, m Mail, body io.Reader) (string, erro
 // pieces reads body piece by piece and seals each. The size is known, so it also
 // knows which piece is the last one.
 func (k *Keeper) pieces(m secrets.RefusedMail, body io.Reader) func() ([]byte, error) {
-	plain := make([]byte, min(m.Size, PieceSize))
-	sealed := make([]byte, 0, len(plain)+secrets.SealedOverhead)
+	// The size of the mail comes from outside, so it does not set that of the buffers.
+	plain := make([]byte, PieceSize)
+	sealed := make([]byte, 0, PieceSize+secrets.SealedOverhead)
 	n, count := 0, pieceCount(m.Size)
 	left := m.Size
 	return func() ([]byte, error) {

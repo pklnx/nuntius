@@ -488,3 +488,26 @@ func TestRefusedMailsDownAndUp(t *testing.T) {
 	}
 	r.wants(100, store.CopyWriting)
 }
+
+// The commit of a place for a copy does not wait for the disk: whoever comes next
+// waits for it (pklnx/nuntius#187). Where no copy follows it is the last commit, so it waits.
+func TestReservationDoesNotWaitForTheDisk(t *testing.T) {
+	r := newRefusedFixture(t)
+	exec := func(sql string) {
+		_, err := r.conn.Exec(context.Background(), sql)
+		must(t, err)
+	}
+	exec("CREATE TABLE commits (copy text, wait text)")
+	exec("CREATE FUNCTION note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO commits VALUES (NEW.copy, current_setting('synchronous_commit')); RETURN NEW; END $$")
+	exec("CREATE TRIGGER note AFTER INSERT OR UPDATE ON refused_mails FOR EACH ROW EXECUTE FUNCTION note()")
+	id := r.wants(100, store.CopyWriting)
+	must(t, r.st.WriteRefusedMail(context.Background(), id, pieces(1, 100, io.EOF)))
+	r.wants(101, store.CopyTooLarge)
+	for state, want := range map[string]string{store.CopyWriting: "off", store.CopyKept: "on", store.CopyTooLarge: "on"} {
+		var got string
+		must(t, r.conn.QueryRow(context.Background(), "SELECT wait FROM commits WHERE copy = $1", state).Scan(&got))
+		if got != want {
+			t.Errorf("%s: synchronous_commit is %q, want %q", state, got, want)
+		}
+	}
+}

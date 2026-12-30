@@ -61,10 +61,11 @@ for family in ipv4_address ipv6_address; do
  api_probe "container:$api_gate_container" -mode check -address "$api_gate" -backend "$api_control:8081" <<<"$api_token"
  unset api_token
  # The listener exists, but a neighboring container is not the trusted gate.
- for port in 8081 8082; do
+ for port in 8081 8082 8083; do
   api_probe "${AGENT_API_PROJECT}_control-private" -mode direct -address "$api_control:$port" </dev/null
  done
- # A trusted source without the mandatory PROXY leaf still cannot use8081.
+ # A trusted source without the mandatory PROXY leaf still cannot use 8081 or 8083.
  api_probe "container:$api_gate_container" -mode direct -address "$api_control:8081" </dev/null
+ api_probe "container:$api_gate_container" -mode direct -address "$api_control:8083" </dev/null
 done
 echo 'ok agent API native boundary: IPv4/IPv6 verified one-use bootstrap, mTLS gate forwarding, exact role/digest/conditional/compatibility checks and direct-source/PROXY refusals'

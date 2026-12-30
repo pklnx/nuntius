@@ -90,6 +90,16 @@ func (t *PKITx) LockServer(ctx context.Context, name string, forUpdate bool) (Se
 // LockServerID is LockServer FOR UPDATE by id.
 func (t *PKITx) LockServerID(ctx context.Context, id int64) (Server, error) {
 	row, err := t.q.LockServerByIDForUpdate(ctx, id)
+	return serverOf(id, row, err)
+}
+
+// ServerByID reads a server without a lock.
+func (t *PKITx) ServerByID(ctx context.Context, id int64) (Server, error) {
+	row, err := t.q.ServerByID(ctx, id)
+	return serverOf(id, row, err)
+}
+
+func serverOf(id int64, row db.Server, err error) (Server, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Server{}, fmt.Errorf("server %d: %w", id, ErrNotFound)
 	}

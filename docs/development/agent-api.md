@@ -20,7 +20,8 @@ any header is read. Agent connections must begin with the existing bounded
 PROXY v2 header containing exactly one verified-leaf TLV. Malformed or missing
 PROXY closes the socket before HTTP. Bootstrap accepts plain HTTP and never
 requires a client leaf or a fresh held list. Gate 7400 provides agent mTLS and
-PROXY; 7401 provides the separate bootstrap TLS route.
+PROXY; 7401 provides the separate bootstrap TLS route. What both listeners share with the
+one for [refused mail](architecture.md#the-way-in-for-refused-mail) is in `internal/gatehttp`.
 
 Each agent request verifies the immutable connection leaf against the current
 agent anchor and signed list, including expiry, purpose and revocation. The

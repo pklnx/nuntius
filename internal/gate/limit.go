@@ -38,6 +38,16 @@ const filterServerConns = 80
 // the agent API has closed the connection.
 const controlLifetime = 30 * time.Second
 
+// quarantineConns is the most connections that bring refused mail: the four that
+// nuntius takes at once and four that wait. They have places of their own, so
+// they never take one of the agents or of a join.
+const quarantineConns = 8
+
+// quarantineLifetime is controlLifetime for them. The handshake takes up to 10 s,
+// the wait for a place and the upload up to 34 s each (internal/quarantine,
+// internal/gatehttp). So it never cuts a good upload.
+const quarantineLifetime = 90 * time.Second
+
 // class is a kind of connection with a cap of its own, inside the gate's.
 type class int
 
@@ -53,7 +63,26 @@ const (
 	classFilter
 	// classMilter: the filter gate's.
 	classMilter
+	// classQuarantine: refused mail on its way to control. As classFilter, they do
+	// not count in the gate's cap.
+	classQuarantine
 )
+
+// apart tells whether the connections of class k do not count in the gate's cap.
+func (k class) apart() bool { return k == classFilter || k == classQuarantine }
+
+// lifetime is how long a connection of class k may last; 0 is no limit. The control
+// gate's ports with a lifetime also limit what one address holds without a verified
+// certificate.
+func (k class) lifetime() time.Duration {
+	switch k {
+	case classAgent, classJoin:
+		return controlLifetime
+	case classQuarantine:
+		return quarantineLifetime
+	}
+	return 0
+}
 
 // serverMax is the most connections of one server on a port of class k; 0 is no
 // limit.
@@ -74,7 +103,7 @@ type connCap struct {
 	max  int64
 	open atomic.Int64
 	// The open connections of each class with a cap of its own.
-	clients, agents, joins, filter atomic.Int64
+	clients, agents, joins, filter, quarantine atomic.Int64
 }
 
 // clientMax is the cap of the mail programs' connections. A small --max-conns
@@ -88,12 +117,15 @@ func (c *connCap) joinMax() int64 { return min(joinConns, max(c.max/4, 1)) }
 func (c *connCap) agentMax() int64 { return c.max - min(joinConns, c.max/4) }
 
 // sourceMax is the most places of the port that one address holds without a
-// verified certificate: half of the join port, and a quarter of all connections
-// for handshakes on the agent port. Several servers can have one address, behind
+// verified certificate: half of the join port and of the port for refused mail, and
+// a quarter of all connections for handshakes on the agent port. Several servers can have one address, behind
 // a NAT for example, so it is far more than one server needs.
 func (c *connCap) sourceMax(k class) int {
-	if k == classJoin {
+	switch k {
+	case classJoin:
 		return int(max(c.joinMax()/2, 1))
+	case classQuarantine:
+		return quarantineConns / 2
 	}
 	return int(max(c.max/4, 1))
 }
@@ -142,6 +174,8 @@ func (c *connCap) own(k class) (*atomic.Int64, int64) {
 		return &c.joins, c.joinMax()
 	case classFilter:
 		return &c.filter, filterConns
+	case classQuarantine:
+		return &c.quarantine, quarantineConns
 	}
 	return nil, 0
 }
@@ -160,7 +194,7 @@ func (c *connCap) acquire(k class) bool {
 		own.Add(-1)
 		return false
 	}
-	if k == classFilter {
+	if k.apart() {
 		return true
 	}
 	if c.open.Add(1) > c.max {
@@ -174,7 +208,7 @@ func (c *connCap) acquire(k class) bool {
 }
 
 func (c *connCap) release(k class) {
-	if k != classFilter {
+	if !k.apart() {
 		c.open.Add(-1)
 	}
 	if own, _ := c.own(k); own != nil {
