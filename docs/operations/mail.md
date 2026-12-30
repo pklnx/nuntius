@@ -762,7 +762,7 @@ into the folder for spam.
    that you have at another provider and see whether it arrives and whether SPF and DKIM are good
    there; many mail programs show it under "show original" or "source".
 
-`./nuntius domain sending off example.org` ends it within seconds. Mail that already waits
+`./nuntius domain sending off example.org` ends it within a minute. Mail that already waits
 then stays on the server until you switch sending on again, or until its 7 days are over.
 
 **What to know about mail to other servers:**
