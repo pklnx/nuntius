@@ -67,7 +67,8 @@ type Options struct {
 	// gatebundle.Read in part 2). The edge gate never calls it.
 	LoadBundle func(dir string) (*Bundle, error)
 	// DecodeClient reads the edge gate's certificate for the filter from the
-	// text in egress.json (gatebundle.DecodeClient).
+	// text in egress.json, and the filter gate's for the control gate
+	// (gatebundle.DecodeClient).
 	DecodeClient func(pem []byte) (*Bundle, error)
 	// HealthAddr is the /healthz address (DefaultHealthAddr).
 	HealthAddr string
@@ -98,7 +99,8 @@ type Gate struct {
 	static  []*group
 	routes  map[uint16]*group
 	expiry  Timer
-	// filter is the edge gate's listener for the filter.
+	// filter is the edge gate's listener for the filter, or the filter gate's for the
+	// copies of refused mail (quarantine.go).
 	filter *group
 	// filterList is the newest list accepted for the filter and its anchor; only
 	// load uses them.
@@ -186,6 +188,8 @@ func (grp *group) class() class {
 		return classFilter
 	case port == PortFilter:
 		return classMilter
+	case port == PortQuarantine && grp.spec.Mode == Encrypt:
+		return classCopies
 	}
 	switch port {
 	case PortIMAP, PortPOP3:
@@ -211,7 +215,8 @@ func New(cfg Config, opt Options) (*Gate, error) {
 	if hasBundle(cfg.Role) && opt.LoadBundle == nil {
 		return nil, errors.New("gate: no LoadBundle")
 	}
-	if cfg.Role == RoleEdge && opt.DecodeClient == nil {
+	way, _, encrypts := wayOut(cfg.Role)
+	if encrypts && opt.DecodeClient == nil {
 		return nil, errors.New("gate: no DecodeClient")
 	}
 	if opt.Log == nil {
@@ -237,10 +242,10 @@ func New(cfg Config, opt Options) (*Gate, error) {
 
 		wayOpened: make(chan struct{}, 1),
 	}
-	if cfg.Role == RoleEdge {
-		g.filter = &group{spec: filterSpec, conns: map[*proxied]struct{}{}}
+	if encrypts {
+		g.filter = &group{spec: way, conns: map[*proxied]struct{}{}}
 		for _, a := range cfg.Private {
-			g.filter.addrs = append(g.filter.addrs, netip.AddrPortFrom(a, PortFilter))
+			g.filter.addrs = append(g.filter.addrs, netip.AddrPortFrom(a, way.Port))
 		}
 	}
 	for _, s := range specs[cfg.Role] {
@@ -458,6 +463,13 @@ func (g *Gate) reload(fromEvent bool) (retry, missing bool) {
 	args := []any{}
 	if hasBundle(g.cfg.Role) {
 		args = append(args, "serial", m.leaf.SerialNumber.Text(16), "leaf valid until", m.leaf.NotAfter.UTC().Format(time.RFC3339), "lists", m.describeLists())
+		if g.cfg.Role == RoleFilter {
+			state := "no certificate"
+			if m.filter != nil {
+				state = m.filter.state(g.clock.Now())
+			}
+			args = append(args, "quarantine", state)
+		}
 	} else {
 		args = append(args, "routes", len(m.routes), "filter", m.filter.state(g.clock.Now()))
 	}
@@ -484,6 +496,9 @@ func (g *Gate) load(gen uint64) (*material, error) {
 		}
 		if m, err = buildTLS(g.cfg.Role, b, held, now); err != nil {
 			return nil, err
+		}
+		if g.cfg.Role == RoleFilter {
+			m.filter = g.loadQuarantine(now)
 		}
 	} else {
 		routes, filter, err := readEgressFile(g.cfg.Dir, g.cfg.MeshNet)

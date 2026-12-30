@@ -46,7 +46,8 @@ type material struct {
 	hints map[pki.AnchorName]*x509.CertPool
 	// routes are the edge gate's store routes (G8).
 	routes []Route
-	// filter is the edge gate's way to the filter; nil when there is none.
+	// filter is the edge gate's way to the filter, or the filter gate's to the
+	// quarantine; nil when there is none.
 	filter *filterPart
 }
 

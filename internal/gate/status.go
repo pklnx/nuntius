@@ -149,7 +149,7 @@ func (g *Gate) Status() Status {
 		n := *s.AppliedGeneration
 		s.AppliedGeneration = &n
 	}
-	if m := o.material; m != nil && m.filter != nil {
+	if m := o.material; m != nil && m.filter != nil && g.cfg.Role == RoleEdge {
 		if why := m.filter.state(g.clock.Now()); why != MailReady || s.Mail == "" {
 			s.Mail = why
 		}
