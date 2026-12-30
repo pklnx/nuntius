@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/pklnx/nuntius/internal/agentprotocol"
+	"github.com/pklnx/nuntius/internal/gatehttp"
 	"github.com/pklnx/nuntius/internal/join"
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/pki/pkitest"
@@ -128,7 +129,7 @@ func TestAgentRequestHoldsNoPlaceWhileItIsRead(t *testing.T) {
 		r := httptest.NewRequest("POST", path, p)
 		r.ContentLength = int64(len(h.body))
 		r.Header.Set("Content-Type", "application/json")
-		r = r.WithContext(context.WithValue(r.Context(), connectionKey{}, &connection{leaf: f.leaf}))
+		r = r.WithContext(gatehttp.WithPeer(r.Context(), f.leaf))
 		h.handle(p, r)
 		if calls == 0 {
 			t.Errorf("%s: the body was not read", path)
