@@ -4,13 +4,22 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
+	"os"
 )
 
-// milter stands in for the filter: it takes every mail and adds the mark of
-// doubtful mail at its end (Sendmail's milter protocol, version 6: a length of
-// four bytes, a letter for the command, its data).
+func there(file string) bool {
+	_, err := os.Stat(file)
+	return err == nil
+}
+
+// milter stands in for the edge gate and the filter behind it (Sendmail's milter
+// protocol, version 6: a length of four bytes, a letter for the command, its data).
+// It takes every mail and prints "mail" for it. With /tmp/mark it adds the mark of
+// doubtful mail, with /tmp/virus it refuses the mail, and with /tmp/silent it never
+// answers, as the edge gate while it looks for a filter gate.
 func milter(ctx context.Context, address string) error {
 	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
 	if err != nil {
@@ -43,6 +52,10 @@ func milterSession(c io.ReadWriter) {
 		if _, err := io.ReadFull(r, packet); err != nil {
 			return
 		}
+		if there("/tmp/silent") {
+			_, _ = io.Copy(io.Discard, r)
+			return
+		}
 		switch packet[0] {
 		case 'O': // options: version 6, may add header fields, wants every step
 			say('O', "\x00\x00\x00\x06\x00\x00\x00\x01\x00\x00\x00\x00")
@@ -50,7 +63,14 @@ func milterSession(c io.ReadWriter) {
 		case 'Q':
 			return
 		case 'E': // the end of the mail
-			say('h', "X-Nuntius-Junk\x00yes\x00")
+			fmt.Println("mail")
+			if there("/tmp/virus") {
+				say('y', "554 5.7.1 this mail contains a virus\x00")
+				continue
+			}
+			if there("/tmp/mark") {
+				say('h', "X-Nuntius-Junk\x00yes\x00")
+			}
 			say('c', "")
 		default:
 			say('c', "")

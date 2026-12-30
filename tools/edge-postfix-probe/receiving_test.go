@@ -20,8 +20,8 @@ import (
 )
 
 // receiving is Postfix with the production main.cf and master.cf, nuntius-edge
-// built from this source, an LMTP server at edge Dovecot's address and two
-// clients on the network that port 25 is published from.
+// built from this source, an LMTP server at edge Dovecot's address, a milter at the
+// edge gate's and two clients on the network that port 25 is published from.
 type receiving struct {
 	t                               *testing.T
 	prefix, net4, net6              string
@@ -29,6 +29,7 @@ type receiving struct {
 	nuntius, postfix                string
 	mainCF, masterCF, tls           string
 	edge, post, dove, client, other string
+	filter                          string // stands in for the edge gate's way to the filter
 	ca                              string // the certificates so far, without keys
 	outside                         string // a further network of Postfix, for TestBans
 }
@@ -220,6 +221,7 @@ func newReceiving(t *testing.T, without ...string) *receiving {
 			"-v", r.fixture+":/fixture-probe:ro", "-v", r.prefix+volume+":/var/lib/nuntius/kek", "--entrypoint", "/fixture-probe", r.nuntius, "-mode", "init-ipc", "-dir-mode", mode, "-dir", "/var/lib/nuntius/kek")
 	}
 	r.edge, r.post, r.dove, r.client, r.other = r.prefix+"-edge", r.prefix+"-postfix", r.prefix+"-lmtp", r.prefix+"-client", r.prefix+"-other"
+	r.filter = r.prefix + "-filter"
 	helper := []string{"--pull", "never", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:mode=1777,size=1m", "--memory", "64m", "--pids-limit", "64", "--user", "65534:65534", "-v", r.probe + ":/probe:ro", "--entrypoint", "/usr/bin/tini"}
 	run := func(name string, args ...string) {
 		t.Helper()
@@ -227,6 +229,7 @@ func newReceiving(t *testing.T, without ...string) *receiving {
 		r.remove(name)
 	}
 	run(r.dove, "--network", r.prefix+"-private", "--ip", r.net4+".2.11", r.postfix, "--", "/probe", "-mode", "lmtp", "-addr", ":24")
+	run(r.filter, "--network", r.prefix+"-private", "--ip", r.net4+".2.20", r.postfix, "--", "/probe", "-mode", "milter", "-addr", ":7332")
 	run(r.client, "--network", r.prefix+"-public", r.postfix, "--", "sleep", "infinity")
 	run(r.other, "--network", r.prefix+"-public", r.postfix, "--", "sleep", "infinity")
 	r.must("run", "-d", "--pull", "never", "--name", r.edge, "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "384m", "--pids-limit", "128",

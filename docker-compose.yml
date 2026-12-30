@@ -1289,6 +1289,25 @@ configs:
       lmtp_host_lookup = native
       # Dovecot's LMTP does not offer SMTPUTF8.
       smtputf8_enable = no
+      # Every mail that comes in, on 25, 465 and 587, goes through the filter before
+      # Postfix takes it (pklnx/nuntius#160). The edge gate brings it there over mTLS.
+      # Nobody can switch this off: without an answer the client gets 451 and keeps
+      # the mail. Postfix's own notices do not go through it.
+      smtpd_milters = inet:${NUNTIUS_SUBNET4:-172.29}.2.20:7332
+      non_smtpd_milters =
+      # Postfix asks the filter before it greets, which can take 30 s while the filter
+      # is away. The health check (from Postfix's own address) and the agent want only
+      # the greeting, so they get it without the filter. In return they can send no
+      # mail: every recipient of theirs is refused (554).
+      smtpd_milter_maps = inline:{{${NUNTIUS_SUBNET4:-172.29}.2.10=DISABLE},{${NUNTIUS_SUBNET4:-172.29}.2.30=DISABLE}}
+      smtpd_client_restrictions = check_client_access inline:{{${NUNTIUS_SUBNET4:-172.29}.2.10=REJECT},{${NUNTIUS_SUBNET4:-172.29}.2.30=REJECT}}
+      milter_default_action = tempfail
+      milter_protocol = 6
+      # The edge gate looks for a filter for up to 20 s. rspamd takes at most 240 s
+      # for a mail (deploy/filter/rspamd/rspamd.conf).
+      milter_connect_timeout = 30s
+      milter_command_timeout = 30s
+      milter_content_timeout = 300s
       # 100 MiB, about 73 MB of attachments.
       message_size_limit = 104857600
       # Below 8 GiB free, new mail is put off (452), while the database and the

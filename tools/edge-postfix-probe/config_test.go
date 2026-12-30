@@ -54,6 +54,17 @@ func TestReceivingNumbers(t *testing.T) {
 	if n := number(t, compose, `(?m)^ +lmtp_rcpt_timeout = (\d+)s$`); n <= 30 {
 		t.Errorf("lmtp_rcpt_timeout is %d s, want more than 30", n)
 	}
+	// The edge gate looks for a filter for up to 20 s before Postfix has an answer,
+	// and rspamd gives up before Postfix does.
+	gate, rspamd := file(t, "internal/gate/encrypt.go"), file(t, "deploy/filter/rspamd/rspamd.conf")
+	for name, least := range map[string]int{
+		"connect": number(t, gate, `(?m)^\tfilterSearch += (\d+) \* time.Second$`),
+		"content": number(t, rspamd, `(?m)^ +task_timeout = (\d+)s;$`),
+	} {
+		if n := number(t, compose, `(?m)^ +milter_`+name+`_timeout = (\d+)s$`); n <= least {
+			t.Errorf("milter_%s_timeout is %d s, want more than %d", name, n, least)
+		}
+	}
 	// Both lifetimes: the second is for mail with an empty sender.
 	days := number(t, compose, `(?m)^ +maximal_queue_lifetime = (\d+)d$`)
 	if !strings.Contains(compose, "\n      bounce_queue_lifetime = $$maximal_queue_lifetime\n") {
@@ -127,6 +138,12 @@ func TestReceivingSettings(t *testing.T) {
 		// The pause of a login port after an outage of nuntius-edge.
 		{"main.cf", main, "      service_throttle_time = 5s"},
 		{"main.cf", main, "      notify_classes ="},
+		// No mail past the filter (pklnx/nuntius#160). TestFilter shows most of it. The
+		// address is the edge gate's, whose places TestFilterLimits compares.
+		{"main.cf", main, "      smtpd_milters = inet:${NUNTIUS_SUBNET4:-172.29}.2.20:7332"},
+		{"main.cf", main, "      milter_default_action = tempfail"},
+		{"main.cf", main, "      milter_protocol = 6"},
+		{"main.cf", main, "      non_smtpd_milters ="},
 	} {
 		if !strings.Contains("\n"+c.text+"\n", "\n"+c.line+"\n") {
 			t.Errorf("%s has no line %q", c.in, strings.TrimSpace(c.line))
