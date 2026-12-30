@@ -383,6 +383,29 @@ func TestSendingDownAfterUse(t *testing.T) {
 	}
 }
 
+// Down of 00012 leaves no version 3 behind and makes the older control publish again.
+func TestEdgeGateBundleDownAfterUse(t *testing.T) {
+	ctx := context.Background()
+	d := newTestDB(t)
+	exec(t, d.conn, desiredSchemaPublication)
+	exec(t, d.conn, "UPDATE desired_state_publication SET schema_version = 3")
+	exec(t, d.conn, "UPDATE desired_state_head SET published_revision = data_revision")
+	must(t, d.st.MigrateDownTo(ctx, 11))
+	var version int
+	var current bool
+	must(t, d.conn.QueryRow(ctx, `SELECT p.schema_version, h.published_revision = h.data_revision FROM desired_state_publication p, desired_state_head h`).Scan(&version, &current))
+	if version != 2 || current {
+		t.Errorf("after Down: schema version %d, current %v; want 2, false", version, current)
+	}
+	runRuleCases(t, d.conn, []ruleCase{
+		{"no version 3 before 00012", one("UPDATE desired_state_publication SET schema_version = 3"), false, "23514", "desired_state_publication_schema_version_check"},
+	})
+	if _, err := d.st.Migrate(ctx); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+	exec(t, d.conn, "UPDATE desired_state_publication SET schema_version = 3")
+}
+
 // Down refuses, and changes nothing, while there is data that 0.2.0 cannot hold.
 func TestSendingDownRefuses(t *testing.T) {
 	certificate := func(purpose, name, valid, revoked string) string {

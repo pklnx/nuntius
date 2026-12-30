@@ -81,6 +81,21 @@ func (q *Queries) AgentCurrentCertificate(ctx context.Context, arg AgentCurrentC
 	return der, err
 }
 
+const deleteAgentRoleStatus = `-- name: DeleteAgentRoleStatus :exec
+DELETE FROM agent_status WHERE server_id = $1 AND role = $2
+`
+
+type DeleteAgentRoleStatusParams struct {
+	ServerID int64
+	Role     string
+}
+
+// What a server reported for a role that it loses now.
+func (q *Queries) DeleteAgentRoleStatus(ctx context.Context, arg DeleteAgentRoleStatusParams) error {
+	_, err := q.db.Exec(ctx, deleteAgentRoleStatus, arg.ServerID, arg.Role)
+	return err
+}
+
 const deleteAgentStatus = `-- name: DeleteAgentStatus :exec
 DELETE FROM agent_status WHERE server_id = $1
 `

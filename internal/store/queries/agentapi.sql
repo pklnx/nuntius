@@ -21,6 +21,10 @@ SELECT EXISTS (SELECT 1 FROM stores WHERE server_id = sqlc.arg(server_id) AND st
 -- name: DeleteAgentStatus :exec
 DELETE FROM agent_status WHERE server_id = sqlc.arg(server_id);
 
+-- What a server reported for a role that it loses now.
+-- name: DeleteAgentRoleStatus :exec
+DELETE FROM agent_status WHERE server_id = sqlc.arg(server_id) AND role = sqlc.arg(role);
+
 -- StoreActivationEvidence reads everything an activation relies on in one
 -- statement, so in one snapshot. applied_generation counts only in a component
 -- row that is healthy itself. Active stores are counted as the publication

@@ -140,10 +140,10 @@ gate_mounts() {
   for other in "${expected_services[@]}" "${oneshot_services[@]}"; do
    if docker inspect "$(container "$other")" | jq -e --arg v "$v" '.[0].Mounts[]|select(.Name==$v)' >/dev/null; then mounted_by+="$other "; fi
   done
-  # Only the agent writes the edge's and the store's (test 24: read-write); nobody
-  # writes the filter's yet (pklnx/nuntius#160).
+  # Only the agent writes those of the edge, the store and the filter (test 24:
+  # read-write).
   expected="$s agent "
-  case $s in control-gate) expected='nuntius control-gate ' ;; filter-gate) expected='filter-gate ' ;; esac
+  [ "$s" != control-gate ] || expected='nuntius control-gate '
   [ "$mounted_by" = "$expected" ] || fail "test 18: $v mounted by [$mounted_by], want [$expected]"
   got=$(docker inspect "$c" | jq -r --arg v "$v" '.[0].Mounts[]|select(.Name==$v)|"\(.Destination) \(.RW)"')
   expected='/var/lib/nuntius/gate false';[ "$s" != control-gate ] || expected='/var/lib/nuntius/control-gate false'
@@ -155,7 +155,7 @@ gate_mounts() {
    if docker inspect "$(container "$other")" | jq -e --arg v "$v" '.[0].Mounts[]|select(.Name==$v)' >/dev/null; then mounted_by+="$other "; fi
   done
   expected="$s agent "
-  case $s in control-gate | filter-gate) expected="$s " ;; esac
+  [ "$s" != control-gate ] || expected="$s "
   [ "$mounted_by" = "$expected" ] || fail "test 18: status $v mounted by [$mounted_by], want [$expected]"
   got=$(docker inspect "$c" | jq -r --arg v "$v" '.[0].Mounts[]|select(.Name==$v)|"\(.Destination) \(.RW)"')
   [ "$got" = '/var/lib/nuntius/gate-status true' ] || fail "test 18: status mount [$got]"

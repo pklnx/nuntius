@@ -65,7 +65,7 @@ four revocation lists, so the revocations of a removed server always fit into th
 budget. The lists have narrower limits: an entry takes about 50 bytes, so the 32 KiB of
 one list hold about 640, and the 64 KiB of a gate's file about 440 on each of its two
 lists. `pki.CheckPublishable` checks both before a removal or a rejoin commits, and refuses it
-otherwise. With at most 16 certificates of a server for each purpose
+otherwise. With at most 16 certificates of a server for each purpose and role
 ([agent API](agent-api.md#certificates-of-one-server)) 25 servers can be removed within
 30 days. Only `server remove --force` commits lists that cannot be published. The byte
 limits, 8 MiB for an edge and 12 MiB for the source, are not checked beforehand. **An installation can reach the 8 MiB below the record limit with ordinary
@@ -131,7 +131,7 @@ store, without a store ID, and at most 8 MiB. Every member is mandatory.
 | `dkim_keys` | `domain`, `selector`, `private_key` (RSA 2048, PKCS#8 in PEM): the key in use of a domain or alias domain, also while its sending is off | #160, #163 |
 | `external_aliases` | `domain_id`, `local_part`: active aliases that lead outside. Not where they lead | #165, #166 |
 | `trusted_senders` | `domain_id`, `network` | #165 |
-| `certificates` | 0 to 2: purpose `gate` for `gate_name`, purpose `filter` for the client. None until #160 issues them | #160, #164 |
+| `certificates` | 0 to 2: purpose `gate` for `gate_name` (#160), purpose `filter` for the client, which nobody issues yet (#167) | #160, #167 |
 | `trust` | the anchor `service` and its list | #160, #164 |
 
 **Who gets a private key.** Only the answer to a server that has the role at that moment
@@ -153,8 +153,20 @@ a key keeps it, so taking the role away is not enough after a theft
 **The certificate of a gate** belongs to the role in its DNS name. The certificate of a
 filter gate never goes into the bundle of a store.
 
-**Version of the stored source.** `schema_version` is 2. A row of version 1 was written by
-0.2.0: control serves nothing from it and makes a new generation at once.
+**A bundle `filter` that cannot be built or is too large** (pklnx/nuntius#160) is left out,
+and control logs ERROR with the server. The rest of the generation is published: an edge
+never waits for the filter's data.
+
+### Bundle edge-gate
+
+Every edge gets it, with or without a filter (pklnx/nuntius#160): the certificate of purpose
+`edge`, with which the edge gate goes to a filter gate, the anchor `service` and its list.
+Its envelope is that of `edge-dovecot`. It has a kind of its own because another program
+on the edge uses it: edge Dovecot never sees it. The addresses of the filter gates are in the edge's own bundle.
+
+**Version of the stored source.** `schema_version` is 3 (migration 00012). A row of version
+1 (0.2.0) or 2 is not served: control makes a new generation at once, so an agent never
+finds a new kind at a generation that it knows.
 
 ## Daily renewal and pull readiness
 

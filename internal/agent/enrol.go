@@ -25,7 +25,8 @@ func (i *identity) enrolled() bool { return i.state.JoinSent || i.state.ServerID
 // settle decides the name, roles and edge address that apply. Until a join was
 // sent the operator's configuration decides, and the identity follows it. After
 // that the stored identity decides: a changed name or role list is ignored, so
-// that the agent goes on bringing revocations; with another edge address
+// that the agent goes on bringing revocations. Only the role filter still comes and
+// goes with the list, because it can move to another server. With another edge address
 // nothing could work, so it is refused. A non-empty wait says what is missing
 // before the agent can join.
 func (i *identity) settle(c Config, log *slog.Logger) (_ Config, wait string, _ error) {
@@ -40,7 +41,7 @@ func (i *identity) settle(c Config, log *slog.Logger) (_ Config, wait string, _ 
 		case !pki.ValidServerName(c.Name):
 			return c, fmt.Sprintf("not enrolled: NUNTIUS_SERVER_NAME %q must be a lowercase DNS label of 1-63 characters", c.Name), nil
 		case len(c.Roles) == 0:
-			return c, "not enrolled: set COMPOSE_PROFILES to at least one of control, edge and store", nil
+			return c, "not enrolled: set COMPOSE_PROFILES to at least one of control, edge, store and filter", nil
 		}
 		if e := c.Check(); e != nil {
 			return c, "", e
@@ -56,11 +57,24 @@ func (i *identity) settle(c Config, log *slog.Logger) (_ Config, wait string, _ 
 	if c.Name != i.state.Name {
 		log.Error(fmt.Sprintf("NUNTIUS_SERVER_NAME is %q, this server is enrolled as %s: the change is ignored", c.Name, i.state.Name))
 	}
-	if stored := sortRoles(i.state.Roles); !slices.Equal(c.Roles, stored) {
-		log.Error(fmt.Sprintf("COMPOSE_PROFILES gives the roles %s, this server is enrolled with %s: the change is ignored", roleList(c.Roles), roleList(stored)))
-		c.Roles = stored
+	stored := sortRoles(i.state.Roles)
+	asked, enrolled := withoutFilter(c.Roles), withoutFilter(stored)
+	// An empty list is a missing .env, not a change: it takes no role.
+	if !slices.Equal(asked, enrolled) || len(c.Roles) == 0 {
+		log.Error(fmt.Sprintf("COMPOSE_PROFILES gives the roles %s, this server is enrolled with %s: the change is ignored", roleList(asked), roleList(enrolled)))
 	}
-	c.Name = i.state.Name
+	roles := enrolled
+	if slices.Contains(c.Roles, roleFilter) || len(c.Roles) == 0 && slices.Contains(stored, roleFilter) || len(enrolled) == 0 {
+		roles = append(roles, roleFilter)
+	}
+	c.Roles, c.Name = roles, i.state.Name
+	if !slices.Equal(roles, stored) {
+		i.state.Roles = slices.Clone(roles)
+		log.Info("the role filter came or went with COMPOSE_PROFILES", "roles", roleList(roles))
+		if e := i.save(); e != nil {
+			return c, "", e
+		}
+	}
 	if slices.Contains(c.Roles, "edge") && c.EdgeGateIP != i.state.EdgeIP {
 		return c, "", fmt.Errorf("%w: the edge gate's address is %s now, but this server is enrolled with %s: set NUNTIUS_SUBNET4 back", ErrConfig, c.EdgeGateIP, i.state.EdgeIP)
 	}
@@ -93,18 +107,21 @@ const rolesMustMatch = `the roles in "server add" and COMPOSE_PROFILES must be t
 
 // kindsDiffer compares the bundles of a manifest with this server's roles and
 // names both sides. The role control has no bundle of its own, so a difference
-// only there is not seen; it changes nothing for the agent.
+// only there is not seen; it changes nothing for the agent. The role filter does
+// not count here (filterRole).
 func (a *Agent) kindsDiffer(m agentprotocol.Manifest) bool {
 	kinds := make([]string, 0, len(m.Bundles))
 	for _, b := range m.Bundles {
-		kinds = append(kinds, b.Kind)
+		if b.Kind != agentprotocol.KindFilter {
+			kinds = append(kinds, b.Kind)
+		}
 	}
-	if slices.Equal(kinds, agentprotocol.Kinds(a.cfg.Roles)) {
+	if slices.Equal(kinds, agentprotocol.Kinds(withoutFilter(a.cfg.Roles))) {
 		return false
 	}
 	for _, sent := range [][]string{{}, {"edge"}, {"store"}, {"edge", "store"}} {
 		if slices.Equal(kinds, agentprotocol.Kinds(sent)) {
-			own := slices.DeleteFunc(slices.Clone(a.cfg.Roles), func(r string) bool { return r == "control" })
+			own := slices.DeleteFunc(withoutFilter(a.cfg.Roles), func(r string) bool { return r == "control" })
 			a.notice(slog.LevelError, fmt.Sprintf("control sends bundles for the roles %s, but this server has %s: %s", roleList(sent), roleList(own), rolesMustMatch))
 		}
 	}

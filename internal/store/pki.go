@@ -184,16 +184,24 @@ func (t *PKITx) InsertCertificate(ctx context.Context, c CertificateRow) error {
 }
 
 // CountServerCertificates counts the server's unrevoked certificates of
-// purpose whose notBefore is after since. The caller's transaction holds the
+// purpose, and for a gate of dnsName ("" for a client certificate), whose
+// notBefore is after since. The caller's transaction holds the
 // desired-state lock, so no other issuance runs beside the count.
-func (t *PKITx) CountServerCertificates(ctx context.Context, serverID int64, purpose string, since time.Time) (int64, error) {
-	return t.q.CountServerCertificates(ctx, db.CountServerCertificatesParams{ServerID: ptr(serverID), Purpose: purpose, Since: tstz(since)})
+func (t *PKITx) CountServerCertificates(ctx context.Context, serverID int64, purpose, dnsName string, since time.Time) (int64, error) {
+	return t.q.CountServerCertificates(ctx, db.CountServerCertificatesParams{ServerID: ptr(serverID), Purpose: purpose, DnsName: dnsName, Since: tstz(since)})
 }
 
 // RevokeServerCertificates revokes every unrevoked certificate of the
 // server at at with reason, and returns their serials.
 func (t *PKITx) RevokeServerCertificates(ctx context.Context, serverID int64, at time.Time, reason int16) ([][]byte, error) {
 	return t.q.RevokeServerCertificates(ctx, db.RevokeServerCertificatesParams{RevokedAt: tstz(at), Reason: reason, ServerID: ptr(serverID)})
+}
+
+// RevokeFilterCertificates revokes the unrevoked certificates of the server's
+// filter, those of the purpose filter and those of its gate, and returns their
+// serials.
+func (t *PKITx) RevokeFilterCertificates(ctx context.Context, serverID int64, gateName string, at time.Time, reason int16) ([][]byte, error) {
+	return t.q.RevokeFilterCertificates(ctx, db.RevokeFilterCertificatesParams{RevokedAt: tstz(at), Reason: reason, ServerID: ptr(serverID), GateName: gateName})
 }
 
 // RevokedRow is a revoked certificate of an anchor that has not expired.

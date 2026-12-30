@@ -34,8 +34,10 @@ RUN --network=none CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
       /out/lib/agent-token /out/lib/agent-proof /out/lib/edge-replica \
       /out/lib/store-gate /out/lib/edge-gate /out/lib/postfix \
       /out/lib/store-gate-status /out/lib/edge-gate-status \
+      /out/lib/filter-gate /out/lib/filter-gate-status \
       /out/lib/edge-acme \
       /out/dovecot/store-dovecot /out/dovecot/edge-dovecot \
+      /out/filter/filter-data \
  && mkdir -p /out/edge-replica /out/edge-auth /out/edge-maps /out/edge-status /out/acme-status
 
 # distroless static, nonroot (65532): no shell, no package manager.
@@ -53,6 +55,8 @@ COPY --chmod=u=rwX,go=rX LICENSE NOTICE /usr/share/doc/nuntius/
 # KEK and the gate bundle there at its first start.
 COPY --from=build --chown=65532:65532 --chmod=0700 /out/lib /var/lib/nuntius
 COPY --from=build --chown=65532:61143 --chmod=0750 /out/dovecot /var/lib/nuntius
+# 11333 is rspamd's group in its image: it will read the DKIM keys there.
+COPY --from=build --chown=65532:11333 --chmod=0750 /out/filter /var/lib/nuntius
 # nuntius-edge's mount points (edge-service.md, "Compose service"): a fresh
 # named volume takes these owners and modes, which the edge service checks
 # before it binds. The replica 65532 0700 (the agent writes it); the auth

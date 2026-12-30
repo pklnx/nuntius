@@ -32,6 +32,9 @@ var errTransport = errors.New("agent control request refused")
 
 // errForbidden: control knows this server and refuses the request itself.
 var errForbidden = fmt.Errorf("%w: forbidden", errTransport)
+
+// errCertificateLimit: control issues this server no more certificates of a kind now.
+var errCertificateLimit = fmt.Errorf("%w: certificate limit", errTransport)
 var errChanged = errors.New("agent generation changed")
 
 // errUnchanged: control confirmed the ETag of a conditional request.
@@ -156,6 +159,10 @@ func (t *transport) request(ctx context.Context, bootstrap bool, pin [32]byte, l
 	if resp.StatusCode == http.StatusForbidden {
 		cleanup()
 		return nil, func() {}, errForbidden
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		cleanup()
+		return nil, func() {}, errCertificateLimit
 	}
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "" || resp.ContentLength < 0 {
 		cleanup()

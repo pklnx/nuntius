@@ -340,20 +340,31 @@ func TestDKIMKeysGoOnlyToTheFilter(t *testing.T) {
 	}
 }
 
-// A publication checks the filter's bundle like the others, with its list.
+// A bundle of the filter that cannot be built stops only that filter, and control
+// names the server. That of an edge stops the publication, as before.
 func TestPublicationChecksTheFilter(t *testing.T) {
 	f := newSendingFixture(t)
+	broken := ""
 	f.p.project = func(pub *Publication, kind string, server int64, kr *secrets.Keyring, at time.Time) ([]byte, error) {
-		if kind == "filter" {
+		if kind == broken {
 			return nil, ErrInvalid
 		}
 		return pub.Bundle(kind, server, kr, at)
 	}
-	if wrote, err := f.p.Publish(context.Background(), f.now); wrote || !errors.Is(err, ErrInvalid) {
-		t.Errorf("a broken bundle of the filter: wrote=%v err=%v", wrote, err)
+	for _, broken = range []string{"edge", KindEdgeGate} {
+		if wrote, err := f.p.Publish(context.Background(), f.now); wrote || !errors.Is(err, ErrInvalid) {
+			t.Errorf("a broken bundle %s: wrote=%v err=%v", broken, wrote, err)
+		}
 	}
-	f.p.project = nil
+	if f.log.Len() != 0 {
+		t.Errorf("log before the filter: %s", f.log)
+	}
+	broken = "filter"
 	pub := f.publish()
+	if log := f.log.String(); strings.Count(log, "\n") != 1 || !strings.Contains(log, "level=ERROR") || !strings.Contains(log, "server=mail-one") {
+		t.Errorf("log %q, want one ERROR with the server", log)
+	}
+	f.edge(pub, "mail-two")
 	p, raw := f.filter(pub)
 	der, err := base64.StdEncoding.DecodeString(p.Trust[0].CRLDER)
 	filterMust(t, err)
@@ -427,20 +438,22 @@ func TestMoreFilterServersThanAnEdgeUses(t *testing.T) {
 	}
 }
 
-// The publication of 0.2.0 has nothing for sending: it is not served and is
-// replaced at once.
-func TestPublicationOfVersion1IsReplaced(t *testing.T) {
+// The publication of 0.2.0 has nothing for sending, version 2 no bundle edge-gate:
+// neither is served, and both are replaced at once by a new generation.
+func TestPublicationOfAnOldVersionIsReplaced(t *testing.T) {
 	f := newSendingFixture(t)
 	first := f.publish()
 	if wrote, err := f.p.Publish(context.Background(), f.now); err != nil || wrote {
 		t.Fatalf("a current publication: wrote=%v err=%v", wrote, err)
 	}
-	f.exec("UPDATE desired_state_publication SET schema_version = 1")
-	if _, err := f.p.Current(context.Background()); err == nil {
-		t.Error("a publication of version 1 is served")
-	}
-	if second := f.publish(); second.Generation != first.Generation+1 {
-		t.Errorf("generation %d after %d", second.Generation, first.Generation)
+	for i := int64(1); i <= 2; i++ {
+		f.exec("UPDATE desired_state_publication SET schema_version = $1", i)
+		if _, err := f.p.Current(context.Background()); err == nil {
+			t.Errorf("a publication of version %d is served", i)
+		}
+		if next := f.publish(); next.Generation != first.Generation+i {
+			t.Errorf("generation %d after %d", next.Generation, first.Generation)
+		}
 	}
 }
 
@@ -451,20 +464,22 @@ func TestFilterCertificates(t *testing.T) {
 	_, key := pkitest.CSR(t)
 	_, err := pki.IssueForServer(ctx, f.st, f.p.Keyring, "mail-one", pki.PurposeGate, "store", key.Public(), f.now)
 	filterMust(t, err)
-	// Control does not issue these two before pklnx/nuntius#160.
+	_, err = pki.IssueForServer(ctx, f.st, f.p.Keyring, "mail-one", pki.PurposeGate, "filter", key.Public(), f.now)
+	filterMust(t, err)
+	f.server("mail-three", []string{"store"}, 4)
+	// Control does not issue this one before pklnx/nuntius#167.
 	client, err := pki.ClientLeaf(pki.PurposeFilter, f.ids["mail-one"])
 	filterMust(t, err)
-	gate, err := pki.GateLeaf("filter", "mail-one", f.ids["mail-one"])
+	c, err := pki.Issue(f.p.Keyring.Anchor(pki.AnchorService), client, key.Public(), f.now)
 	filterMust(t, err)
-	for _, l := range []pki.Leaf{client, gate} {
-		c, err := pki.Issue(f.p.Keyring.Anchor(pki.AnchorService), l, key.Public(), f.now)
-		filterMust(t, err)
-		spki := sha256.Sum256(c.RawSubjectPublicKeyInfo)
-		filterMust(t, f.st.PKIWrite(ctx, "fixture.certificate", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, error) {
-			return "mail-one", nil, tx.InsertCertificate(ctx, store.CertificateRow{Serial: c.SerialNumber.Bytes(), Anchor: "service", ServerID: f.ids["mail-one"], Purpose: string(l.Purpose), DNSName: l.DNSName, SPKISHA256: spki[:], NotBefore: c.NotBefore, NotAfter: c.NotAfter, DER: c.Raw})
-		}))
-	}
+	spki := sha256.Sum256(c.RawSubjectPublicKeyInfo)
+	filterMust(t, f.st.PKIWrite(ctx, "fixture.certificate", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, error) {
+		return "mail-one", nil, tx.InsertCertificate(ctx, store.CertificateRow{Serial: c.SerialNumber.Bytes(), Anchor: "service", ServerID: f.ids["mail-one"], Purpose: "filter", SPKISHA256: spki[:], NotBefore: c.NotBefore, NotAfter: c.NotAfter, DER: c.Raw})
+	}))
 	pub := f.publish()
+	if _, err := pub.Bundle(KindEdgeGate, f.ids["mail-three"], f.p.Keyring, f.now); !errors.Is(err, ErrConfiguration) {
+		t.Errorf("the bundle edge-gate for a server without the role edge: %v", err)
+	}
 	p, raw := f.filter(pub)
 	name := func(c Certificate) string {
 		der, _ := base64.StdEncoding.DecodeString(c.LeafDER)

@@ -25,8 +25,8 @@ unhealthy, logins get "unavailable" and deliveries are deferred. Nothing is lost
    COMPOSE_PROFILES=control,edge,acme,store,filter,groupware
    ```
 
-   The agent takes the roles control, edge and store from `COMPOSE_PROFILES` and
-   ignores the other profiles. It reads them only from `.env` or the shell: with
+   The agent takes the roles control, edge, store and filter from `COMPOSE_PROFILES`
+   and ignores the other profiles. It reads them only from `.env` or the shell: with
    `docker compose --profile …` alone it sees none.
 2. **Start:** `./nuntius migrate`, then `docker compose up -d --no-build`. Do not
    use `--wait` yet: it fails, because `nuntius-edge` is not healthy before step 5.
@@ -69,7 +69,7 @@ Until the agent has sent a token, a new one replaces it:
 `./nuntius server token mail-one`, then step 4.
 
 **After the join, the name and the roles stay.** Until then `.env` decides, and you
-can correct both there. An enrolled agent ignores a changed name or other profiles,
+can correct both there. Only the role filter may come and go. An enrolled agent ignores a changed name or other profiles,
 goes on with what it was enrolled with, and logs an ERROR that names both. It stops
 if the address of the edge gate changes: put the old `NUNTIUS_SUBNET4` back.
 
@@ -441,6 +441,18 @@ and start the newer image again. The same is true on an edge from the first answ
 about public TLS (pklnx/nuntius#100): an older image does not know the file
 `public-tls.json` in the journal volume.
 
+**Back to 0.2.0** (pklnx/nuntius#160). 0.2.0 cannot read the files that 0.3.0 wrote on an
+edge. **From the change of the images until an edge has joined again, its mail waits and
+nobody can log in there.** Nothing is lost, but do step 4 at once:
+
+1. If a server has the role filter, take it away on control:
+   `./nuntius server roles <name> --remove filter`. Wait until the last `applied generation`
+   in the log of every `edge-gate` ends with `filter="no filter"`.
+2. Restore the backup of the database from before the update ([Update of several
+   servers](#update-of-several-servers)).
+3. Start the images of 0.2.0, control first.
+4. [Rejoin](#rejoin-a-server) every server at once, the edges first.
+
 `control_rollback: agent journal recovery required` identifies a lower control G,
 conflicting content at an accepted G, or a signed list that regresses or conflicts
 with accepted history. The agent stops and records `control_rollback` locally in
@@ -602,7 +614,9 @@ WARN `a server asks for more certificates than it may have; none is issued` (wit
 `server` and `purpose`, at most once an hour): the server got four certificates for this
 purpose within ten days. A working agent needs one. **The server now gets no changes**,
 such as new passwords or removed mailboxes: control publishes the newest certificate, and
-the agent takes nothing from a publication whose certificate is not for its own key. Mail
+the agent takes nothing from a publication whose certificate is not for its own key. (With
+`role` `filter` or `edge-gate` only the mail to the filter waits, and all changes arrive; that
+server's agent then logs `control issues no certificate of filter-gate now`, or `of edge-gate`.) Mail
 goes on for up to seven days. Then the revocation lists of the server's gate expire and
 mail stops, so do not wait.
 

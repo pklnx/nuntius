@@ -458,7 +458,7 @@ func TestLargestEgressFile(t *testing.T) {
 	}
 	t.Logf("the largest egress.json has %d of %d bytes", len(raw), MaxEgressFile)
 	mesh := []netip.Prefix{netip.MustParsePrefix("fd00:1111::/32")}
-	if got, err := ValidateEgress(raw, mesh); err != nil || len(got) != maxRoutes {
+	if got, err := ValidateEgress(raw, mesh, decodeClient); err != nil || len(got) != maxRoutes {
 		t.Fatalf("%d routes, %v", len(got), err)
 	}
 	_, filter, err := parseEgress(raw, mesh)
@@ -468,7 +468,34 @@ func TestLargestEgressFile(t *testing.T) {
 	if gates, _, err := parseFilter(filter, mesh, decodeClient); err != nil || len(gates) != maxFilters {
 		t.Fatalf("%d filter gates, %v", len(gates), err)
 	}
-	if _, err := ValidateEgress(append(raw, make([]byte, MaxEgressFile)...), mesh); err == nil {
+	// The writer's check is strict where the gate closes only the filter's port.
+	for what, change := range map[string]func(*filterJSON){
+		"no gate": func(p *filterJSON) { p.Gates = nil },
+		"another port": func(p *filterJSON) {
+			p.Gates = []map[string]string{{"name": "a.filter", "remote": "[fd00:1111::1]:7143"}}
+		},
+		"outside the mesh": func(p *filterJSON) {
+			p.Gates = []map[string]string{{"name": "a.filter", "remote": "[fd00:2222::1]:7332"}}
+		},
+		"no certificate": func(p *filterJSON) { p.Bundle = "" },
+	} {
+		bad := part
+		change(&bad)
+		file, err := json.Marshal(map[string]any{"version": 2, "listeners": routes[:1], "filter": bad})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := parseEgress(file, mesh); err != nil {
+			t.Errorf("%s: the gate refuses the routes: %v", what, err)
+		}
+		if _, err := ValidateEgress(file, mesh, decodeClient); err == nil {
+			t.Errorf("%s: the writer's check accepts it", what)
+		}
+	}
+	if _, err := ValidateEgress(raw, mesh, nil); err == nil {
+		t.Error("a filter part that nobody can read is accepted")
+	}
+	if _, err := ValidateEgress(append(raw, make([]byte, MaxEgressFile)...), mesh, decodeClient); err == nil {
 		t.Fatal("a larger file is accepted")
 	}
 }

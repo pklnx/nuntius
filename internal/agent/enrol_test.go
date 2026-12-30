@@ -45,22 +45,22 @@ func TestRoleList(t *testing.T) {
 	for list, want := range map[string]struct{ roles, unknown []string }{
 		"":                                    {[]string{}, nil},
 		"store,control,edge":                  {[]string{"control", "edge", "store"}, nil},
-		"control,edge,store,filter,acme":      {[]string{"control", "edge", "store"}, nil},
+		"filter,control,edge,store,acme":      {[]string{"control", "edge", "store", "filter"}, nil},
 		"edge, store,edge":                    {[]string{"edge", "store"}, nil},
 		"groupware":                           {[]string{}, nil},
 		"*":                                   {[]string{}, []string{"*"}},
-		"control,edgee,acme,filter,groupware": {[]string{"control"}, []string{"edgee"}},
+		"control,edgee,acme,filter,groupware": {[]string{"control", "filter"}, []string{"edgee"}},
 	} {
 		if roles, unknown := parseRoles(list); !slices.Equal(roles, want.roles) || !slices.Equal(unknown, want.unknown) {
 			t.Errorf("%q: %q, unknown %q", list, roles, unknown)
 		}
 	}
 	base := []string{"--name", "", "--roles", "", "--private-net", "172.29.1.0/24,172.29.2.0/24", "--gates"}
-	c, e := ParseFlags(append(base, "control=172.29.1.20,edge=172.29.2.20"), "dev")
-	if e != nil || c.Gates["edge"] != netip.MustParseAddr("172.29.2.20") || len(c.Gates) != 2 {
+	c, e := ParseFlags(append(base, "control=172.29.1.20,edge=172.29.2.20,filter=172.29.2.21"), "dev")
+	if e != nil || c.Gates["edge"] != netip.MustParseAddr("172.29.2.20") || c.Gates["filter"] != netip.MustParseAddr("172.29.2.21") || len(c.Gates) != 3 {
 		t.Fatal("an empty name and role list are not refused by the flags", c.Gates, e)
 	}
-	for _, bad := range []string{"", "172.29.1.20", "control=", "filter=172.29.1.20", "edge=172.29.1.20,edge=172.29.2.20", "edge=192.0.2.1"} {
+	for _, bad := range []string{"", "172.29.1.20", "control=", "groupware=172.29.1.20", "edge=172.29.1.20,edge=172.29.2.20", "edge=192.0.2.1"} {
 		if _, e := ParseFlags(append(slices.Clone(base), bad), "dev"); !errors.Is(e, ErrConfig) {
 			t.Errorf("gates %q accepted: %v", bad, e)
 		}
@@ -70,11 +70,13 @@ func TestRoleList(t *testing.T) {
 // TestGatePerRole: only the gates of the roles that apply are dialed.
 func TestGatePerRole(t *testing.T) {
 	f := newJoinFixture(t, "valid")
-	cfg := f.all(t)
-	cfg.Gates = map[string]netip.Addr{"control": netip.MustParseAddr("10.2.0.1"), "edge": netip.MustParseAddr("10.2.0.2"), "store": netip.MustParseAddr("10.2.0.3")}
+	cfg := configFixture(t, []string{"control", "edge", "store", "filter"})
+	cfg.TokenFile = f.cfg.TokenFile
+	cfg.Gates = map[string]netip.Addr{"control": netip.MustParseAddr("10.2.0.1"), "edge": netip.MustParseAddr("10.2.0.2"), "store": netip.MustParseAddr("10.2.0.3"), "filter": netip.MustParseAddr("10.2.0.4")}
 	for _, tc := range []struct{ roles, want []string }{
 		{[]string{"store", "control"}, []string{"10.2.0.1:7401", "10.2.0.3:7401"}},
 		{[]string{"edge"}, []string{"10.2.0.2:7401"}},
+		{[]string{"filter"}, []string{"10.2.0.4:7401"}},
 	} {
 		cfg.Roles = tc.roles
 		_, e := f.openLogged(t, cfg)
@@ -219,6 +221,57 @@ func TestSettleAfterJoin(t *testing.T) {
 	f.cfg.EdgeGateIP = "10.2.0.21"
 	_, e := f.openLogged(t, f.cfg)
 	must(t, e)
+}
+
+// TestSettleFilterAfterJoin: COMPOSE_PROFILES decides about the role filter at every
+// start, and about no other role. A server that has only this role keeps it.
+func TestSettleFilterAfterJoin(t *testing.T) {
+	const came = "the role filter came or went"
+	f := newJoinFixture(t, "valid")
+	withFilter := configFixture(t, []string{"control", "edge", "store", "filter"})
+	withFilter.TokenFile = f.cfg.TokenFile
+	base := withFilter
+	base.Roles = []string{"control", "edge", "store"}
+	_, e := f.openLogged(t, base)
+	must(t, e)
+	must(t, f.a.transport.bootstrap(context.Background()))
+	for _, tc := range []struct {
+		what          string
+		config, roles string
+		infos, errors int
+	}{
+		{"it comes", "control,edge,store,filter", "control,edge,store,filter", 1, 0},
+		{"it stays", "filter,store,control,edge", "control,edge,store,filter", 0, 0},
+		{"no list", "", "control,edge,store,filter", 0, 1},
+		{"another role goes", "edge,store,filter", "control,edge,store,filter", 0, 1},
+		{"it goes", "control,edge,store", "control,edge,store", 1, 0},
+		{"no list without it", "", "control,edge,store", 0, 1},
+		{"it comes and another role goes", "filter", "control,edge,store,filter", 1, 1},
+	} {
+		cfg := withFilter
+		cfg.Roles, _ = parseRoles(tc.config)
+		logs, e := f.openLogged(t, cfg)
+		must(t, e)
+		if roleList(f.a.cfg.Roles) != tc.roles || roleList(f.a.id.state.Roles) != tc.roles || logs.count(came) != tc.infos || logs.count("level=ERROR") != tc.errors {
+			t.Errorf("%s: %v, stored %v\n%s", tc.what, f.a.cfg.Roles, f.a.id.state.Roles, logs.text())
+		}
+	}
+
+	only := newJoinFixture(t, "valid")
+	cfg := withFilter
+	cfg.Roles, cfg.TokenFile = []string{"filter"}, only.cfg.TokenFile
+	for _, dir := range []*string{&cfg.IdentityDir, &cfg.JournalDir, &cfg.StagingDir} {
+		*dir = ownDir(t)
+	}
+	_, e = only.openLogged(t, cfg)
+	must(t, e)
+	must(t, only.a.transport.bootstrap(context.Background()))
+	cfg.Roles = []string{"edge"}
+	logs, e := only.openLogged(t, cfg)
+	must(t, e)
+	if roleList(only.a.cfg.Roles) != "filter" || logs.count("level=ERROR") != 1 {
+		t.Errorf("a server with only the filter: %v\n%s", only.a.cfg.Roles, logs.text())
+	}
 }
 
 func TestStoreToken(t *testing.T) {

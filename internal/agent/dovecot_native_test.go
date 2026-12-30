@@ -66,7 +66,7 @@ func TestDovecotApplyNative(t *testing.T) {
 		mesh, err := netip.ParsePrefix(os.Getenv("NUNTIUS_MESH"))
 		must(t, err)
 		raw := []byte(`{"version":1,"listeners":[{"port":20000,"remote":"` + os.Getenv("NUNTIUS_STORE_GATE_MESH") + `:7143","store":"s1.store.nuntius.internal"},{"port":20002,"remote":"` + os.Getenv("NUNTIUS_STORE_GATE_MESH") + `:7024","store":"s1.store.nuntius.internal"}]}`)
-		routes, err := gate.ValidateEgress(raw, []netip.Prefix{mesh})
+		routes, err := gate.ValidateEgress(raw, []netip.Prefix{mesh}, nil)
 		must(t, err)
 		g, err := gatebundle.PublishWithFloor("/gate/edge", "egress.json", raw, 0, 1, func(uint64) error { return nil })
 		must(t, err)
