@@ -251,7 +251,7 @@ func TestExpiredListsAtStart(t *testing.T) {
 	h.writeGen(1)
 	h.start()
 	h.log.waitFor(t, `msg="applied generation 1"`, 1)
-	h.health(http.StatusServiceUnavailable, "list of agent expired")
+	h.health(http.StatusServiceUnavailable, "list of service expired, list of agent expired")
 	dialRefused(t, h.addr(h.mesh, PortAgentAPI))
 	tc, err := h.dialTLS(h.addr(h.mesh, PortJoin), h.clientConfig(nil))
 	if err != nil {

@@ -30,6 +30,8 @@ const (
 	gateLimits      = "internal/gate/limit.go"
 	largeMails      = "internal/gate/large.go"
 	filterProof     = "internal/gate/probe.go"
+	intake          = "internal/quarantine/intake.go"
+	copies          = "internal/quarantine/copy.go"
 )
 
 // constant is a Go constant or a setting at the start of a line.
@@ -114,6 +116,13 @@ var sources = map[string]struct{ file, expr string }{
 	"Gates: receive buffer, each side":                     {gateBuffers, `recvBuffer = (\d+) << 10`},
 	"Gates: send buffer, each side":                        {gateBuffers, `sendBuffer = (\d+) << 10`},
 	"Control: agent connections":                           {"internal/agentapi/service.go", `agentSlots: make\(chan struct\{\}, (\d+)\)`},
+	"Control gate: connections with refused mail":          {gateLimits, `(?m)^const quarantineConns = (\d+)$`},
+	"Control gate: seconds of one with refused mail":       {gateLimits, `(?m)^const quarantineLifetime = (\d+) \* time\.Second$`},
+	"Control: refused mails that come in at once":          {intake, constant("Uploads")},
+	"Control: seconds for one refused mail":                {intake, `(?m)^\s*uploadTime = (\d+) \* time\.Second$`},
+	"Control: size of a copy of a refused mail":            {copies, `Copy: (\d+) << 20,`},
+	"Control: all copies of refused mail":                  {copies, `Total: (\d+) << 30,`},
+	"Control: refused mails in the list":                   {copies, `Mails: (\d+_\d+)\}`},
 	"ACME responder: connections":                          {"internal/acmeresponder/responder.go", constant("maxConns")},
 	"ACME responder: connections of one client":            {"internal/acmeresponder/responder.go", constant("maxSource")},
 	"Firewall file: IMAP connections of one client":        {firewall, oneClient("993")},
@@ -183,13 +192,15 @@ func TestTableOfLimits(t *testing.T) {
 			t.Errorf("%s: %d matches in %s, want one", row, len(found), source.file)
 			continue
 		}
-		want[row] = found[0][1]
+		want[row] = strings.ReplaceAll(found[0][1], "_", "")
 	}
 	want["Memory of one Argon2id check"] += " MiB"
 	want["Gates: receive buffer, each side"] += " KiB"
 	want["Gates: send buffer, each side"] += " KiB"
 	want["Filter: largest file that ClamAV reads"] += " MiB"
 	want["Filter: all that ClamAV reads of one mail"] += " MiB"
+	want["Control: size of a copy of a refused mail"] += " MiB"
+	want["Control: all copies of refused mail"] += " GiB"
 	want["Filter gate: size of a medium mail"] += " MiB"
 	want["Filter gate: size of a large mail"] += " MiB"
 
@@ -311,6 +322,30 @@ func TestFilterLimits(t *testing.T) {
 		if got, want := number(filterConf, constant(name)), number(compose, `(?m)^\s*`+setting+` (\d+)M$`)<<20; got != want {
 			t.Errorf("%s is %d, ClamAV's %s is %d", name, got, setting, want)
 		}
+	}
+}
+
+// A connection with refused mail lasts longer than the handshake, a wait behind an
+// upload and its own upload, each upload with 4 s for its headers.
+func TestRefusedMailTimes(t *testing.T) {
+	number := func(file, expr string) int {
+		t.Helper()
+		found := regexp.MustCompile(expr).FindStringSubmatch(read(t, file))
+		if found == nil {
+			t.Fatalf("no match for %s in %s", expr, file)
+		}
+		n, err := strconv.Atoi(found[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	upload := number(intake, `(?m)^\s*uploadTime = (\d+) \* time\.Second$`) + 4
+	handshake := number("internal/gate/gate.go", `(?m)^\s*handshakeTimeout = (\d+) \* time\.Second$`)
+	conns, places := number(gateLimits, sources["Control gate: connections with refused mail"].expr), number(intake, constant("Uploads"))
+	most := handshake + (conns+places-1)/places*upload
+	if got := number(gateLimits, sources["Control gate: seconds of one with refused mail"].expr); got <= most {
+		t.Errorf("the gate ends a connection after %d s, an upload can need %d", got, most)
 	}
 }
 

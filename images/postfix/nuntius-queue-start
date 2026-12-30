@@ -1,0 +1,50 @@
+#!/bin/bash
+# nuntius-queue-start COMMAND [ARGS...]: looks at the waiting mail and then
+# becomes COMMAND, which starts Postfix (pklnx/nuntius#163, #128). It runs
+# before Postfix, so nothing else touches the queue.
+#
+# 1. It deletes the failure notices that 0.2.0 could not send. They would leave
+#    the server as soon as sending is switched on, some to forged addresses. Such
+#    a mail has an empty sender, and every recipient has the reason that 0.2.0
+#    gave. No later version gives this reason, so a later start finds none; after
+#    a stop in the middle the next start deletes the rest.
+# 2. It logs how many mails have waited longer than maximal_queue_lifetime
+#    (docker-compose.yml): each is deleted when its next try fails.
+#
+# Nothing here may keep Postfix from starting: an error is logged, and that is all.
+set -u
+
+log() { echo "nuntius-queue-start: $*" >&2; }
+
+# The whole line of `postqueue -j` for such a notice. A mail with another
+# recipient, or with one that has no reason yet, does not match and stays.
+old='mail to other servers is not available yet'
+recipient='\{"address": "([^"\\]|\\.)*", "delay_reason": "'$old'"\}'
+notice='^\{"queue_name": "[a-z]+", "queue_id": "([0-9A-Za-z]+)", "arrival_time": [0-9]+, "message_size": [0-9]+, "forced_expire": (true|false), "sender": "MAILER-DAEMON", "recipients": \['$recipient'(, '$recipient')*\]\}$'
+days=7
+
+# In a shell of its own: whatever ends it, exec below still runs.
+look() (
+	export LC_ALL=C
+	[ -d /var/spool/postfix/deferred ] || return 0 # the first start
+	if ! queue=$(timeout -k 5 20 postqueue -j 2> >(grep -v 'Mail system is down' >&2)); then
+		log "cannot read the queue; nothing was deleted"
+		return
+	fi
+	ids=$(sed -nE "s/$notice/\1/p" <<<"$queue")
+	if [ -n "$ids" ]; then
+		if timeout -k 5 20 postsuper -d - <<<"$ids"; then
+			log "failure notices of 0.2.0 to other servers, deleted: $(wc -l <<<"$ids")"
+		else
+			log "not all failure notices of 0.2.0 are deleted; the next start tries again"
+		fi
+	fi
+	n=$(sed -E "/$notice/d" <<<"$queue" |
+		awk -v before=$((EPOCHSECONDS - days * 86400)) -F '"arrival_time": ' 'NF > 1 && $2 + 0 < before { n++ } END { print n + 0 }')
+	if [ "$n" != 0 ]; then
+		log "mails that have waited for more than $days days: $n; each is deleted when its next try fails"
+	fi
+)
+
+look
+exec "$@"

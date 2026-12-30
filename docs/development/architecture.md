@@ -565,7 +565,7 @@ the settings.
 - **Two recipients that Postfix accepts by itself.** It asks no restriction about
   `postmaster` without a domain (RFC 5321, 4.5.1) and about its own address
   `double-bounce@<mail name>`, on every port, with or without a login. There is no such
-  mailbox, so their mail would fill the queue for 30 days.
+  mailbox, so their mail would fill the queue for 7 days.
   - `smtpd_command_filter` turns `postmaster` into `postmaster@<mail name>`, which is
     what Postfix makes of it later anyway. It is then looked up like every name: if the
     mail name is a domain here with a `postmaster`, or a catch-all, the mail arrives;
@@ -581,6 +581,18 @@ the settings.
   - An empty `address_verify_sender` ends the special case for `double-bounce`. Postfix's
     own notices still use that address as their sender, and one that cannot be delivered
     is still dropped.
+- **Postfix's own notices to other servers are dropped** while sending is off
+  (`sender_dependent_default_transport_maps`, empty sender to `discard`), with a line in the
+  log. Notices to mailboxes here arrive. A user's mail with an empty sender to another server,
+  such as a read receipt, would take the same way after a `250`; so
+  `smtpd_recipient_restrictions` gives it `450`, as for the user's own address.
+- **Before each start of Postfix, `nuntius-queue-start` (`images/postfix`) looks at the
+  queue** (pklnx/nuntius#128). It deletes the notices that 0.2.0 could not send: empty sender,
+  and **every** recipient with the reason of 0.2.0, a text that no later version uses. It keeps
+  no state, a stop in the middle is harmless, and an error in it does not stop Postfix. It
+  changes no other mail. In particular it does not make waiting mail due at once: the
+  store is often not ready yet when Postfix starts, and mail older than 7 days would end at
+  that one try.
 - **`name+word@` arrives at `name@`** (maintainer, 2026-12-24).
 - **8 deliveries at once.** Edge Dovecot has 12 LMTP places; the agent and the health
   check need one each, and up to two are just closing.
@@ -1429,12 +1441,13 @@ property 1).
 
 Only the four gates join internal, isolated network 8 (`mesh`). Each gate
 binds its fixed IPv4 and IPv6 addresses, never a wildcard, and resolves no
-names. Control also binds its two ingress ports on control-private.
+names. Control also binds 7400 and 7401 on control-private.
 
 | Role | Bind network | Port | Destination |
 |---|---|---|---|
 | control | mesh and control-private | 7400 | agent mTLS, then nuntius:8081 with PROXY v2 identity |
 | control | mesh and control-private | 7401 | join TLS without client authentication, nuntius:8082 |
+| control | mesh | 7402 | verified filter mTLS, then nuntius:8083 with PROXY v2 identity: [refused mail](#the-way-in-for-refused-mail) (0.3.0) |
 | store | mesh | 7143 / 7110 / 7024 | verified edge-dovecot mTLS to store:143 / :110 / :24 |
 | store, edge | own private network | 7400 / 7401 | keyless passthrough to control mesh:7400 / :7401 |
 | edge | edge-private | P / P+1 / P+2 | keyless passthrough to store mesh:7143 / :7110 / :7024 |
@@ -1458,6 +1471,52 @@ agent anchor/list and checks the server row on every request. Source-address
 trust depends on every control-private container lacking NET_RAW and
 NET_ADMIN, enforced by Compose test 10; the agent adds neither capability.
 Join and store backends receive plain application bytes without this header.
+
+### The way in for refused mail
+
+A filter will send a copy of each mail that it refuses to control (pklnx/nuntius#164; the
+filter's side is pklnx/nuntius#167, and until then no server gets a certificate `filter`):
+
+```
+rspamd → filter gate → control gate, mesh:7402 → nuntius, control-private:8083
+```
+
+- **One route:** `POST /quarantine/v1/mails`. The body is one line of JSON (`Upload`,
+  `internal/quarantine/intake.go`), at most 64 KiB, and then the mail as it came. It needs a
+  `Content-Length`; compressed and chunked bodies are refused. Above 25 MiB the filter sends
+  the line only.
+- **The answer is one word:** `kept`, `too_large` or `full` with status 200, else
+  `invalid_request`, `forbidden`, `not_found`, `method_not_allowed` or `failed`. No answer has a
+  number, content or an error of the database. It comes after the whole request has been read, so
+  whoever sends first and reads then gets it, also when the database is slow: storing ends 5 s
+  before the upload's time. Without an answer (the connection ended: no place at the gate, or the
+  mail itself came too slowly) the filter takes it as `failed`. Nobody can read through this port,
+  because there is no code for it. Whatever the answer is, the refusal of the mail stays.
+- **Who may send:** the control gate checks the certificate against the service anchor, its
+  list and the purpose `filter`. `nuntius` takes connections from the gate's addresses only and
+  checks the certificate again (`pki.CheckClient`), and that the server has joined, is not
+  removed and has the role `filter`.
+- **The client's address is required.** The filter gate's test virus has none, so no copy of it is
+  kept.
+- **Places:** four mails at once, 30 s each, on a database pool of their own. A fifth waits
+  before it is accepted and costs `nuntius` nothing. The gate gives these connections eight places
+  that do not count in its 128, so uploads, agents and joins never take each other's. One
+  address without a certificate gets half of them. The gate ends a connection after 90 s: 10 s
+  for the handshake, a wait for a place and the upload, at most 34 s each.
+- **Distance:** the gates' small buffers bound the rate ([budget](#9-resource-budget)). At 2.2 MB/s,
+  measured with a round trip of 10 ms, 25 MiB take 12 s. From about 25 ms the largest mails
+  no longer fit into 30 s, and only the data about them are kept.
+- **Slow disk:** uploads of one filter do not wait for each other's commits: the check of the
+  certificate takes no lock, and the place for a copy is committed without waiting for the disk.
+  A crash can lose such a place, never a copy that was answered with `kept`. A disk that cannot
+  store four mails of 25 MiB in 25 s, each byte twice because of PostgreSQL's log, loses copies,
+  and the answer is `failed`. In tests 40 MB/s was enough; 20 MB/s was not, nor was a fast disk
+  with 400 ms for each sync. The refusal of the mail stays.
+- **Locked:** without the key-encryption key `nuntius` does not listen on 8083.
+
+`internal/gatehttp` has what this API and the agent API share: the gate's addresses, the
+PROXY header, places, sizes and times. `scripts/quarantine-test.sh` tests the way with the real
+gate and database.
 
 ### Revocation and lifetimes
 
@@ -1513,8 +1572,8 @@ From review 4, N14 to N16 and review 5, N20.
   filtered keep working for at least 5 days (7 days validity, minus up to 1
   day since the last reissue, minus the 1-day not-ready margin). New inbound
   mail waits for Valkey from the start (section 6). Deferred, not bounced,
-  holds within queue lifetimes: the edge keeps mail 30 days until 0.3.0, then
-  7 (Postfix's default is 5 days, upstream), and mail refused with 4xx waits in
+  holds within queue lifetimes: the edge keeps mail 7 days
+  (Postfix's default is 5 days, upstream), and mail refused with 4xx waits in
   the sender's queue under the sender's lifetime (property 3, section 13).
 - **Rejected:** 24-hour certificates, because they bound a control outage to
   24 hours (N16); short certificates without a list, because revocation would
@@ -2065,7 +2124,8 @@ The rest is for what the kernel keeps besides. `TestGateMemory` checks edge and 
 with a quarter more, 320 KiB for each connection. One user has at most 39 IMAP and 7
 POP3 connections, about 12 MiB. Above its
 number of connections a gate closes new ones and goes on. The control gate keeps
-32 MiB: only agents connect to it, up to 32 of them, with small messages.
+32 MiB: agents connect to it, up to 32 of them, with small messages, and refused mail
+has at most eight connections more, 2 MiB.
 
 The fixed buffer also bounds the rate of one connection between two servers. In the
 slower direction, where the gate receives over the delay, 5 to 8 MB/s were measured with a
@@ -2278,7 +2338,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Port 465: logins of one client in a minute | 30 | `smtpd_client_auth_rate_limit`, same file | `450`, a temporary error for the login |
 | Port 587: logins of one client in a minute | 30 | As above | As for 465, counted separately |
 | Free disk that new mail needs | 8589934592 | `queue_minfree` in bytes, `docker-compose.yml` | 8 GiB. Below it new mail is put off (`452`) |
-| Days that mail waits in the queue | 30 | `maximal_queue_lifetime`, `docker-compose.yml` | The mail is deleted, and a sender at another server is not told ([mail](../operations/mail.md#mail-that-waits)). 7 days again with 0.3.0 (pklnx/nuntius#128) |
+| Days that mail waits in the queue | 7 | `maximal_queue_lifetime`, `docker-compose.yml`; `days`, `images/postfix/nuntius-queue-start` | The mail is deleted, and a sender at another server is not told ([mail](../operations/mail.md#mail-that-waits)). The two must be the same (`TestReceivingNumbers`) |
 | Edge gate: connections | 512 | `DefaultMaxConns`, `internal/gate/config.go`; `--max-conns` | Closed at once; the gate logs `the connection cap is reached`. IMAP and POP3 together get 476 (see "kept for mail") |
 | Store gate: connections | 256 | As above | As above: a login fails for now, a delivery is put off (`451`). IMAP and POP3 together get 220 |
 | Control gate: connections | 128 | As above | As above: an agent tries again later |
@@ -2301,6 +2361,13 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Gates: receive buffer, each side | 32 KiB | `recvBuffer`, `internal/gate/buffers.go` | Linux doubles it. The sender waits until the reader goes on |
 | Gates: send buffer, each side | 32 KiB | `sendBuffer`, same file | As above |
 | Control: agent connections | 32 | `agentSlots`, `internal/agentapi/service.go` | Further ones wait |
+| Control gate: connections with refused mail | 8 | `quarantineConns`, `internal/gate/limit.go` | Closed at once. They do not count in the 128. One address without a certificate gets half of them |
+| Control gate: seconds of one with refused mail | 90 | `quarantineLifetime`, same file | Closed. Longer than a wait for a place and an upload |
+| Control: refused mails that come in at once | 4 | `Uploads`, `internal/quarantine/intake.go` | Further ones wait |
+| Control: seconds for one refused mail | 30 | `uploadTime`, same file | The connection ends, and only the data about the mail are kept |
+| Control: size of a copy of a refused mail | 25 MiB | `Limits`, `internal/quarantine/copy.go` | Only the data about the mail are kept |
+| Control: all copies of refused mail | 2 GiB | As above | As above, until old ones go. Deleted ones count until the next `VACUUM` |
+| Control: refused mails in the list | 50000 | As above | Nothing about a new one is kept, WARN once a minute |
 | ACME responder: connections | 64 | `maxConns`, `internal/acmeresponder/responder.go` | Closed at once |
 | Firewall file: IMAP connections of one client | 250 | `clients`, `deploy/edge/egress.nft` | Refused at once by the host, only where the operator [loads the file](../operations/mail.md#load-the-firewall-file). 50 people with 4 each need 200. For IPv6 a client is a /64 |
 | Firewall file: POP3 connections of one client | 60 | As above | As above |
@@ -2398,7 +2465,7 @@ mailbox of an inactive domain (R-DISABLED-AS-UNKNOWN).
 | `secret_keyring`, `control_secrets`, `certificates`, `anchor_crls`, `join_tokens` | The KEK id and the sealed secrets (section 5), the issued certificates, the newest revocation list per anchor, and join tokens, which are stored only as hashes (#96). |
 | `public_tls_profile`, `public_tls_edge`, `public_tls_certificate`, `public_tls_status`, `acme_account`, `acme_order` | Single local public-mail-TLS profile, assigned edges, immutable public certificate/selected sealed-key references, stored drops, one bounded report per edge and local account/order state. Independent T/epoch; no ACME worker yet. |
 | `admins`, `admin_totp`, `admin_passkeys` | Operator admins with TOTP and WebAuthn credentials (no domain admins in 1.0). |
-| `quarantine` | Quarantined message: recipient mailbox, rspamd result, body encrypted at rest, expiry. |
+| `refused_mails`, `refused_mail_pieces` | A mail that the filter refused: time, size, kind of reason, server and the state of its copy; sender, recipients, subject, client and finding sealed. The copy in sealed pieces of 1 MiB. Deleted after `mail_settings.refused_mail_days`. |
 | `audit_log` | As in pklnx/archivum, kept at most 30 days. |
 
 There is no `group_id` on mailboxes, aliases or app passwords: they reach
@@ -2440,7 +2507,8 @@ out of scope for 1.0. Nothing in this design blocks them.
 | Sieve scripts of users on the store, ManageSieve, internal submission (Sieve redirects, vacation; control's notifications: section 14, Known gaps) | store, edge | 0.4.0 |
 | Vacation and filters through SOGo | groupware via edge ManageSieve → store | 0.5.0 |
 | rspamd with Bayes, DKIM signing per domain, ClamAV, olefy, greylisting, rate limits per domain, DNS blocklists | filter (with rspamd-proxy on the edge, Valkey on control, `unbound` per role) | 0.3.0 |
-| Quarantine with notifications | filter → control (`quarantine`): rspamd's metadata exporter posts the message through the filter's egress gate to the control gate (section 5a; predicted, 0.3.0), and control encrypts the body under a quarantine key derived from the key-encryption key; control sends the notifications via the internal submission relay (internal submission comes in 0.4.0; see section 14, Known gaps) | 0.3.0 |
+| Quarantine | filter → control (`refused_mails`): the filter's rule posts a copy of a refused mail through its gate to the control gate ([the way in](#the-way-in-for-refused-mail)), and control encrypts it under a quarantine key derived from the key-encryption key | 0.3.0 |
+| Notifications about quarantined mail | control, over the internal submission relay | 0.4.0 |
 | A validating resolver | `unbound` per role (edge, filter, control) | 0.2.0 (control, only for the ACME issuer) / 0.3.0 (edge and filter, every name) |
 | Journaling copies (BCC maps per sender and recipient, also for alias domains) to an archive over a transport map | edge socketmap | 0.6.0 |
 | MTA-STS policies per domain | edge HTTPS front publishes each domain's policy; outbound, `nuntius-edge`'s TLS-policy socketmap (`smtp_tls_policy_maps`) enforces receivers' MTA-STS policies, with no new component (M3, 6816994463) | 0.4.0 |
@@ -2476,10 +2544,9 @@ reviews. The bold parts are the refinement.
    a full mailbox; the edge never stores mail and never answers 5xx for a
    recipient; only Postfix's RCPT check rejects unknown or disabled
    recipients**. This holds within queue
-   lifetimes: the edge keeps deferred mail 30 days until outbound mail exists
-   (0.3.0), then 7 (maintainer, 2026-12-24), because until then the edge cannot tell a
-   sender at another server that a mail was given up. The change back to 7 days ends
-   all mail that has waited longer at its next try. Mail refused with 4xx follows
+   lifetimes: the edge keeps deferred mail 7 days (30 in 0.2.0; maintainer, 2026-12-24).
+   After the update from 0.2.0, mail that has waited longer ends when its next try
+   fails. Mail refused with 4xx follows
    the sender's queue lifetime. **A mail that the filter marks as doubtful goes to the
    folder `Junk` of the mailbox, never away: if the script that sorts it is missing or
    fails, the mail is in the inbox, or it waits** (pklnx/nuntius#162).
@@ -2543,7 +2610,8 @@ notifications and rehash write-back. This
 document does not design the fixes. The plan of the milestone named in each
 entry must close it.
 
-Closed: the gate server certificate gap, by #96 (sections 4, 5 and 5a).
+Closed: the gate server certificate gap, by #96 (sections 4, 5 and 5a); quarantine
+notifications, which come with internal submission in 0.4.0 (maintainer, 2026-12-26).
 
 - **SOGo has no gated path to the edge's IMAP, ManageSieve and submission**
   (0.5.0). Section 4a has SOGo log in "through the edge" with tokens, but the
@@ -2560,11 +2628,6 @@ Closed: the gate server certificate gap, by #96 (sections 4, 5 and 5a).
   control (section 5). Those plans design that
   path with section 4's compare-and-swap. They state what a compromised edge
   gains from it, and bring that risk to the maintainer before it ships.
-- **Quarantine notifications vs. internal submission** (0.3.0). Section 12
-  has control send quarantine notifications through the internal submission
-  relay in 0.3.0, but #93 moves internal submission to 0.4.0. Before
-  0.3.0's plan, the maintainer decides between two options: notifications
-  move to 0.4.0, or 0.3.0 brings a narrower path for control alone.
 - **Mailbox deletion has no mechanism that fits the stated privileges**
   (0.6.0, security property 5). Section 12 has the store's agent delete after
   `delete_after`, but role containers mount the agent's volumes read-only,

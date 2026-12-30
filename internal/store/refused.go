@@ -89,6 +89,15 @@ func (s *Store) ReserveRefusedMail(ctx context.Context, m RefusedMail, lim Refus
 	case use.Bytes+use.Dead+m.Size > lim.Total:
 		state = CopyFull
 	}
+	if state == CopyWriting {
+		// This commit does not wait for the disk, where up to three uploads write
+		// 25 MiB each: everyone after this one would wait for it at the lock above, and
+		// an agent of the same server at its row. A crash can lose only a copy that
+		// is not complete: the commit of the last piece waits, for this one too.
+		if err := q.CommitWithoutWaiting(ctx); err != nil {
+			return 0, "", use, mapError(err)
+		}
+	}
 	id, err = q.InsertRefusedMail(ctx, db.InsertRefusedMailParams{Uid: m.UID[:], KekID: m.KEKID, ReceivedAt: tstz(m.ReceivedAt), Size: m.Size, ServerID: m.ServerID, Reason: m.Reason, Copy: state, Details: m.Details})
 	if err != nil {
 		return 0, "", use, mapError(err)

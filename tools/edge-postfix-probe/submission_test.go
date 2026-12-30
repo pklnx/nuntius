@@ -130,10 +130,12 @@ func (r *receiving) senders(addresses []string) {
 			{"one@example.test", `"a b"@foreign.test`, "one@example.test", "553 5.7.1 "},
 			{"other@other.test", "other@other.test", "one@example.test", "250 2.1.5 "},
 			{"one@example.test", "one@example.test", "missing@other.test", "550 5.1.1 "},
-			// Nothing goes to other servers before 0.3.0: the mail program keeps it.
-			{"one@example.test", "one@example.test", "someone@foreign.test", "450 4.4.1 "},
-			{"one@example.test", "", "someone@foreign.test", "450 4.4.1 "},
-			{"one@example.test", "one@example.test", "postmaster", "450 4.4.1 "},
+			// Nothing goes to other servers while sending is off: the mail program keeps
+			// it. With an empty sender too: Postfix would drop such a mail after a 250.
+			{"one@example.test", "one@example.test", "someone@foreign.test", "450 4.7.1 "},
+			{"one@example.test", "", "someone@foreign.test", "450 4.7.1 "},
+			{"one@example.test", "one@example.test", "postmaster", "450 4.7.1 "},
+			{"one@example.test", "", "postmaster", "450 4.7.1 "},
 		} {
 			got := r.talk(r.client, address, login(address, mechanism, c.user, "short", from(c.sender, c.to)...))[0]
 			if !strings.HasPrefix(last(got), c.want) || !strings.HasPrefix(got[len(got)-3], "235 2.7.0 ") {
