@@ -195,7 +195,7 @@ func TestSendingLookups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if empty.Sending("example.test") != Temporary || empty.SendingLimits("one@example.test").Status != Temporary {
+	if empty.Sending("example.test") != Temporary || empty.AnySending() != Temporary || empty.SendingLimits("one@example.test").Status != Temporary {
 		t.Fatal("an answer without a file")
 	}
 	l := loadFixture(t, f, newClock(fixtureTime))
@@ -218,6 +218,9 @@ func TestSendingLookups(t *testing.T) {
 			t.Errorf("limits of %q: %+v, want %+v", address, got, want)
 		}
 	}
+	if got := l.AnySending(); got != Found {
+		t.Errorf("a domain may send, and the answer is %s", got)
+	}
 	// A changed limit arrives with the next file.
 	f.p.MailboxLimits, f.p.SendingLimits.EdgeHour = f.p.MailboxLimits[1:], 77
 	f.renew(t, 2, 2, fixtureTime)
@@ -230,7 +233,7 @@ func TestSendingLookups(t *testing.T) {
 }
 
 // TestExternalTargetWaits: until an edge can forward, the mail of an alias that
-// leads outside waits, also for its targets inside.
+// leads outside waits, also for its targets inside. The mail of our own users does not.
 func TestExternalTargetWaits(t *testing.T) {
 	f := sendingFixture(t)
 	l := loadFixture(t, f, newClock(fixtureTime))
@@ -241,6 +244,16 @@ func TestExternalTargetWaits(t *testing.T) {
 		// The inactive alias leads outside too, but the catch-all takes its mail.
 		if r := lookup("inactive@example.test"); r.Status != Found {
 			t.Fatalf("an inactive alias answers %+v", r)
+		}
+	}
+	r, outside := l.UserAliases("list@example.test")
+	inside := len(r.Recipients) - outside
+	if r.Status != Found || outside != 2 || inside != 1 || !reflect.DeepEqual(r.Recipients, []string{"b@outside.test", "name+word@outside.test", "one@example.test"}) {
+		t.Fatalf("the mail of a user goes to %+v, %d outside", r, outside)
+	}
+	for address, want := range map[string]Status{"one@example.test": Absent, "a b@example.test": Absent, "x@outside.test": Absent, "one+word@example.test": Found} {
+		if r, outside := l.UserAliases(address); r.Status != want || outside != 0 {
+			t.Errorf("%s: %+v, %d outside", address, r, outside)
 		}
 	}
 	f.p.ExternalTargets = []ExternalTarget{}
