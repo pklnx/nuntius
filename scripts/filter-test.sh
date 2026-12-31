@@ -703,6 +703,7 @@ part_quarantine() {
 	local cause mode n short points='s/^  refuse = 15,/  refuse = 6,/'
 	short='s/^  copy_timeout = .*/  copy_timeout = 1s;/; s/^  copy_time = .*/  copy_time = 6s;/; s/^  copy_pauses = .*/  copy_pauses = [1s, 1s];/'
 	broken "$points" points
+	quarantine_mode good
 	rspamd
 	echo "---- which refused mail leaves a copy"
 	log_mark

@@ -105,6 +105,10 @@ def crowd():
     milter.quarantine("forget")
     milter.quarantine("mode silent")
     refused(12)
+    # The requests begin a moment after the answers: time for all that rspamd sends at once.
+    end = time.monotonic() + 2
+    while milter.quarantine("open")["most"] < 10 and time.monotonic() < end:
+        time.sleep(0.05)
     milter.quarantine("mode good")
     end = time.monotonic() + 60
     while True:
