@@ -1311,11 +1311,6 @@ part_learn() {
 	letters_fail "without the question to Valkey" "doubtful: inbox" ask doubtful=wait
 	changed_learn "s/^  if task:has_symbol('BAYES_SPAM') or not sender.elsewhere(state.recipients) then return false end$//" spam
 	teaches "counter-proof: mail that stays here" 1 "sent to somebody here, other words=inbox"
-	teaches "counter-proof: mail of users that goes on" 2 "sent to an alias outside=inbox" "sent to a return address=inbox"
-	# Each mail as if it had a login.
-	changed_learn "s/^        if state.login then$/        if (function() state.login = true; task:set_user('x@on.example.test') return true end)() then/" spam
-	broken "s/^  if state.refuse or state.why or .*$/  do return true end/" spam
-	teaches "counter-proof: mail from outside that goes on" 3 "${onward[@]/%/=inbox}"
 	changed_learn "s/found and task:cache_get('nuntius_teach') or kind) end)/kind) end)/" learn
 	got=$(look hget RS learns_spam)
 	teach_case spam "sent, and the operator taught it" >/dev/null
@@ -1325,6 +1320,11 @@ part_learn() {
 	got=$(look hget RS learns_ham)
 	letters sent 12 carl@on.example.test
 	is "counter-proof: without the limit of a mailbox" 12 "$(($(look hget RS learns_ham) - got))"
+	changed_learn "s/^  if task:has_symbol('BAYES_SPAM') or not sender.elsewhere(state.recipients) then return false end$//" spam
+	teaches "counter-proof: mail of users that goes on" 2 "sent to an alias outside=inbox" "sent to a return address=inbox"
+	# Each mail as if it had a login and were a good example.
+	changed_learn "s/^        if state.login then$/        if (function() state.login, is_example = true, function() return true end; task:set_user('x@on.example.test') return true end)() then/" spam
+	teaches "counter-proof: mail from outside that goes on" 3 "${onward[@]/%/=inbox}"
 	n=0
 	for got in "s/task:has_symbol('BAYES_SPAM') or //:sent with the words of spam" "s/scan.possible_virus or //:sent, ClamAV guesses at a virus" "s/scan.phishing or //:sent, ClamAV guesses at phishing"; do
 		look flushall >/dev/null
