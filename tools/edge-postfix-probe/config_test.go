@@ -141,6 +141,7 @@ func TestReceivingSettings(t *testing.T) {
 		// TestForward and TestNoOpenRelay show what these do.
 		{"smtp inet", smtp, "  -o smtpd_recipient_restrictions=" + limits + ",reject_unlisted_recipient"},
 		{"127.0.0.1:10025 inet", second, "  -o smtpd_discard_ehlo_keywords=dsn,etrn,starttls"},
+		{"127.0.0.1:10025 inet", second, "  -o smtpd_milters="},
 		{"127.0.0.1:10025 inet", second, "  -o smtpd_hard_error_limit=1000"},
 		{"127.0.0.1:10025 inet", second, "  -o smtpd_recipient_restrictions=" + limits},
 		// TestReceiving runs without this line.

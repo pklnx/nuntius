@@ -1450,7 +1450,8 @@ configs:
       message_size_limit = 104857600
       # Below 8 GiB free, new mail is put off (452), while the database and the
       # store still have room: the 70 connections of master.cf can each receive
-      # one more mail after this check, and 8 deliveries hold a copy each.
+      # one more mail after this check, and 8 deliveries and 3 second passes of forwarded
+      # mail hold a copy each.
       queue_minfree = 8589934592
       # Mail that cannot be delivered is kept 7 days (architecture section 13), the
       # same number as in nuntius-queue-start. The second line covers mail with an

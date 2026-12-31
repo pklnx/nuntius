@@ -872,7 +872,8 @@ line and the text do not change.
 leads to a server with the role edge, because the notices come back to it.
 
 **If the other server refuses the mail,** its first sender gets a notice. The notice names the
-alias, not the target. A return address works for 21 days and takes only such notices.
+alias, not the target. But it repeats the answer of the other server, without mail addresses, and
+that text can name the server or its domain. A return address works for 21 days and takes only such notices.
 
 **Some mail is not forwarded.** The sender gets `554 5.7.1 not forwarded to another server:` and one
 of these reasons:
@@ -892,10 +893,14 @@ here, never to the target outside.
 for refusal (DMARC `reject`) and that have no DKIM signature. The first sender gets a notice. Only a
 mailbox here helps.
 
+**One mail can name an alias twice**, for example with two different `+word`. If it does so more
+often, the other server gets `450` for the rest and sends them again later.
+
 **At most 200 mails an hour and 1,000 a day are forwarded for one alias, and 2,000 an hour for all
 aliases of a server.** Each target outside counts. While an alias is at its limit, new mail to it waits at
 its sender (`450`), also for targets here. Mail that your server has already taken waits here and
-goes out later. Your users' own limits do not change.
+goes out later. The log of `nuntius-edge` then says `limit for
+forwarded mail reached`, at most once an hour for each alias. Your users' own limits do not change.
 
 **Sending must be on for the domain of the alias.** If it is off, mail from outside to this alias
 waits at its sender (`450`), also for targets here. After some days the sender gives up. Mail that
@@ -905,8 +910,8 @@ already waits for the other server can still go out while sending is on for anot
 
 If a mail cannot be delivered, the sender gets a mail from `MAILER-DAEMON`. It has the
 address that the sender wrote to, the reason, and the header lines of the mail, not its text.
-If the address was an alias, the notice does not say where it leads. Only the other server's own
-answer can name its machine.
+If the address was an alias, Nuntius does not say where it leads. But the notice repeats the other
+server's own answer, and that can name its machine or its domain.
 
 | The notice says | It means |
 |---|---|
@@ -919,7 +924,7 @@ answer can name its machine.
 | `the other server did not take this mail` | It gave no reason that can be shown |
 | `the mailbox could not take this mail`, some with the answer of the store | A mailbox here, for example a full one |
 | `the server of the mailbox was not reached` | A store here was away for 7 days |
-| `this mail waits to be forwarded` | It could not be forwarded for 7 days. See the log of `edge-postfix` |
+| `this mail waits to be forwarded` | It could not be forwarded for 7 days. Either sending is off for the domain of the alias: switch it [on](#before-you-send). Or the alias is always at [its limit](#mail-that-is-forwarded-to-other-servers): the log of `nuntius-edge` says `limit for forwarded mail reached`. Then use fewer targets, or a mailbox here |
 | `this mail could not be forwarded` | The alias does not lead to this address any more |
 | `not forwarded: the filter has a doubt` | The filter did not know yet that the alias leads outside. If the alias is new, send the mail again. If it happens again, the filter's server perhaps does not reach control: `./nuntius server list` shows it |
 
