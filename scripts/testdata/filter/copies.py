@@ -7,6 +7,10 @@ limit for 554.
   copies.py none         mail with a login and the gate's proof are refused without a copy
   copies.py refused <n>  n mails with a virus at once, each refused within two seconds, and an
                          ordinary mail beside them
+  copies.py crowd        twelve at once while control is silent. When it answers, the ten that
+                         have a place come, never more than two at the same time
+  copies.py large <n>    n mails of 20 MiB with a virus, one after another
+  copies.py limit        the largest mail that goes as a copy, and of one byte more only the line
   copies.py back         control fails first and comes back: the copy of a large mail has the same
                          bytes, though rspamd has had other large mails in between
   copies.py line         the longest line about a mail: writes it to stdout, the rest to stderr
@@ -25,6 +29,7 @@ import spam
 
 VIRUS = "554 5.7.1 this mail contains a virus"
 GOOD_LINE = 64 << 10  # maxLine in internal/quarantine/intake.go
+MAX_COPY = 26_214_400  # max_copy in rspamd.conf
 
 
 def digest(mail):
@@ -93,6 +98,41 @@ def refused(number):
     sender.report(ok, f"{number} refused at once, and a good mail beside them, the slowest after {slowest:.1f} s" + ("" if ok else f": {answers}, beside {beside}"))
 
 
+def crowd():
+    end = time.monotonic() + 60
+    while milter.quarantine("open")["open"] and time.monotonic() < end:
+        time.sleep(0.2)
+    milter.quarantine("forget")
+    milter.quarantine("mode silent")
+    refused(12)
+    milter.quarantine("mode good")
+    end = time.monotonic() + 60
+    while True:
+        got = milter.quarantine("copies")
+        number = len({c["sha256"] for c in got["copies"] if c["mode"] == "good"})
+        if number >= 10 or time.monotonic() > end:
+            break
+        time.sleep(0.2)
+    sender.report(number == 10 and got["most"] == 2, f"{number} of the twelve left a copy, {got['most']} at the same time")
+
+
+def large(number):
+    for i in range(number):
+        got, _ = milter.ask(sender.RSPAMD, mails.refused(20 * mails.MIB, b"%d" % i))
+        sender.report(got == VIRUS, f"large mail {i + 1}: {got}")
+
+
+def limit():
+    mail = mails.refused(MAX_COPY)
+    mail += b"x" * (MAX_COPY - len(mail))
+    for what, mail, copied in (("the largest copy", mail, mail), ("one byte more", mail + b"x", b"")):
+        got, _ = milter.ask(sender.RSPAMD, mail)
+        copy = came(copied, 15)
+        size = copy and json.loads(copy["line"])["size"]
+        ok = got == VIRUS and copy and copy["complete"] and size == len(mail)
+        sender.report(ok, f"{what}: {got}, a line with the size {size} and {copy['bytes']} bytes of the mail" if copy else f"{what}: {got}, and no request with {len(copied)} bytes of the mail")
+
+
 def back():
     size = 20 * mails.MIB
     mail = mails.refused(size, b"k")
@@ -135,5 +175,6 @@ def line():
 if __name__ == "__main__":
     mode, rest = sys.argv[1], sys.argv[2:]
     milter.quarantine("forget")  # an older run may have sent the same mails
-    {"kept": kept, "none": none, "refused": lambda: refused(int(rest[0])), "back": back, "line": line}[mode]()
+    {"kept": kept, "none": none, "refused": lambda: refused(int(rest[0])), "crowd": crowd,
+     "large": lambda: large(int(rest[0])), "limit": limit, "back": back, "line": line}[mode]()
     sys.exit(sender.failed)

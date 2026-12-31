@@ -36,6 +36,7 @@ local TAKEN = { kept = true, too_large = true, full = true }
 local base -- the loop of the worker
 local waiting = {} -- the copies that no request has now
 local count, bytes, flying = 0, 0, 0 -- of all copies, and the requests
+local go_on -- starts what is due (below)
 
 -- A text as JSON. Bytes that are no UTF-8 stay: control replaces them.
 local function quoted(s, most)
@@ -107,7 +108,10 @@ local function start(c)
   local ok, sent = pcall(http.request, {
     ev_base = base, config = rspamd_config, url = URL, method = 'POST', body = c.text, max_size = 1024,
     timeout = math.min(cfg.copy_timeout, c.last - util.get_ticks()),
-    callback = function(err, code, answer) ended(err, code, answer) end,
+    callback = function(err, code, answer)
+      ended(err, code, answer)
+      go_on()
+    end,
   })
   -- Without a route there is no request, and nobody calls back.
   if not ok or not sent then ended(ok and 'no route' or sent) end
@@ -128,13 +132,18 @@ local function pump()
   end
 end
 
+-- After each request, and once a second for the copies that wait for another try. If rspamd
+-- calls back while a request starts, this runs inside itself, at most once for each copy that
+-- waits: one that has failed is not due.
+function go_on()
+  local ok, err = pcall(pump)
+  if not ok then log.errx(rspamd_config, 'nuntius: error in quarantine.lua: %s', err) end
+  return true
+end
+
 rspamd_config:add_on_load(function(_, ev_base)
   base = ev_base
-  rspamd_config:add_periodic(base, 1.0, function()
-    local ok, err = pcall(pump)
-    if not ok then log.errx(rspamd_config, 'nuntius: error in quarantine.lua: %s', err) end
-    return true
-  end)
+  rspamd_config:add_periodic(base, 1.0, go_on)
 end)
 
 -- What scan.lua calls. reason is a word that control knows, finding says more.

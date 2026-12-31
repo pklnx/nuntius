@@ -27,8 +27,8 @@ services:
     cpus: 2
     restart: "no"
     environment:
-      # The copies go to the test's own server, except in the part gates.
-      RSPAMD_QUARANTINE: ${FILTER_TEST_QUARANTINE:-${NUNTIUS_SUBNET4:-172.29}.5.48:7402}
+      # The copies go to the test's own server.
+      RSPAMD_QUARANTINE: ${NUNTIUS_SUBNET4:-172.29}.5.48:7402
     volumes:
       - ${FILTER_TEST_DIR:-.}/data:/var/lib/nuntius/filter-data:ro
   filter-clamd:
