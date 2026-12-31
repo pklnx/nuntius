@@ -16,7 +16,8 @@
 #  5. The addresses of the two stores are exchanged: mail waits and nobody can log
 #     in, because the edge checks the name of the store. Put right, all arrives.
 #  6. The login ports: scripts/two-stores-login.sh.
-#  7. At the end: exactly the expected names were refused for good, no mail was
+#  7. A refused mail is released: scripts/two-stores-release.sh.
+#  8. At the end: exactly the expected names were refused for good, no mail was
 #     returned to its sender, and the queue is empty.
 #
 # Every mail through port 25 is from another domain: with an address of ours it would go into
@@ -319,6 +320,8 @@ else
 fi
 
 . scripts/two-stores-login.sh
+
+. scripts/two-stores-release.sh
 
 echo "---- 29: nothing refused by mistake, nothing returned"
 want=$(printf '%s\n' "${refusals[@]}" | sort)

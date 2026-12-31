@@ -61,6 +61,10 @@ import (
 //     reserves the place of one refused mail. After it come only a new row of
 //     refused_mails and, for its foreign key, a KEY SHARE on the servers row.
 //     So nobody who holds a servers row may ask for this lock.
+//   - LockClassRelease is the only advisory lock of its transaction, the order of a
+//     release. Then the refused_mails row, then rows of refused_mail_releases, then the
+//     audit row. An edge's claim, piece or report holds its servers row and then takes
+//     one refused_mails row before those of its releases; it never asks for this lock.
 const (
 	// LockClassDesiredState serializes source writers and publication.
 	LockClassDesiredState int32 = 9801
@@ -96,6 +100,10 @@ const (
 	// (pklnx/nuntius#164), so two at once cannot pass the limits together; the
 	// key is 0.
 	LockClassRefusedMail int32 = 16400
+	// LockClassRelease serializes the orders to release refused mail
+	// (pklnx/nuntius#167), so two at once cannot pass the limit of open ones; the
+	// key is 0.
+	LockClassRelease int32 = 16700
 )
 
 // ErrLockTimeout is wrapped by the error of an operation that waited

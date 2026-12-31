@@ -31,7 +31,7 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
 	// ConfigureTLS/ImportTLS/RenewTLS/RaiseTLSAfterRestore and TLSWorkerSession serialize through tlsWrite's9801
 	// boundary but intentionally do not dirty G: TestPublicTLSKeepsRealBasePublication.
 	// direct is for what no server gets: TestBansAndTheGeneration and
-	// TestRefusedMailsAndTheGeneration. The other writers of refused mails are
+	// TestRefusedMailsAndTheGeneration and TestReleaseAndTheGeneration. The other writers of refused mails are
 	// no actions of the operator.
 	// TLS fences/rollback/cancellation have dedicated state-preservation tests.
 	want := map[string][]string{
@@ -39,7 +39,7 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
 			"ActivateDKIMKey", "AddDKIMKey", "AddFilterRole", "AddTrustedSender", "AllowNetwork", "DisallowNetwork", "RemoveFilterRole", "RemoveTrustedSender", "RetireDKIMKey", "RotateSRSKey", "SetMailName", "SetSending", "SetSendingLimits"},
 		"BeginTx": {"AgentTransaction", "AlignTLSContent", "CreateSecrets", "PKITransaction", "PublicationTransaction", "TLSDelivery", "WalkSecrets", "WithHashLock", "tlsState", "tlsWrite", "audited",
 			"DeleteRefusedMails", "ReserveRefusedMail"},
-		"direct":   {"DeleteRefusedMailsByID", "LogRefusedMails", "RemoveBan", "SetRefusedMailDays"},
+		"direct":   {"DeleteRefusedMailsByID", "LogRefusedMails", "OrderRelease", "RemoveBan", "SetRefusedMailDays"},
 		"audited":  {"direct", "write"},
 		"Query":    {"OptionalSecrets", "Secrets", "TLSObservations", "WalkRefusedMails", "WalkSecrets"},
 		"QueryRow": {"AlignTLSContent", "DesiredPublication", "InstallMasterHash", "Keyring", "LockTLSWorker", "MasterHash", "Ping", "Secrets", "Silent"},
@@ -116,6 +116,7 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
         RecordAgentRelease UpsertMailStatus
         InsertBanAllowed DeleteBanAllowed InsertBan PurgeBans LiftBansOf LiftBansInside
         InsertRefusedMail InsertRefusedMailPiece FinishRefusedMail FailUnfinishedRefusedMails SetRefusedMailDays DeleteRefusedMails DeleteRefusedMail
+        OrderRelease EndReleasesOfClosedMailboxes ClaimReleases MarkLastPiece EndTry FailReleasesOfMail
         DeleteAgentStatus DeleteAgentRoleStatus`) // reports, no source data: part of the source write of a rejoin or a role that goes
 	var queryGot []string
 	files, err := filepath.Glob("queries/*.sql")
