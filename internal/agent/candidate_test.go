@@ -48,6 +48,7 @@ func requireOutputs(t *testing.T, c Config, expected map[string]string) {
 	}
 }
 func TestAgentCandidateValidationBeforePublication(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	old := snapshotOutputs(t, f.cfg)
@@ -156,6 +157,7 @@ func TestAgentCandidateValidationBeforePublication(t *testing.T) {
 	}
 }
 func TestAgentNonemptyAndListHistory(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.nuntius.internal", "active"))
@@ -215,6 +217,7 @@ func TestAgentNonemptyAndListHistory(t *testing.T) {
 	f.a.id.state.Trust = a
 }
 func TestAgentOutputRefusalsAndCounterRecovery(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	old := snapshotOutputs(t, f.cfg)
@@ -257,6 +260,7 @@ func TestAgentOutputRefusalsAndCounterRecovery(t *testing.T) {
 }
 
 func TestAgentJournalFailureAndGateObservation(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	old := snapshotOutputs(t, f.cfg)

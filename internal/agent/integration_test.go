@@ -28,6 +28,7 @@ import (
 	"github.com/pklnx/nuntius/internal/gate"
 	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/join"
+	"github.com/pklnx/nuntius/internal/password"
 	"github.com/pklnx/nuntius/internal/pki"
 	"github.com/pklnx/nuntius/internal/secrets"
 	"github.com/pklnx/nuntius/internal/store"
@@ -128,6 +129,9 @@ func newProducerFixture(t testing.TB, streams ...*nativeStreams) *producerFixtur
 }
 
 // newRoleFixture is a producer fixture whose server has other roles on control.
+// Each has a database, folders and loopback addresses of its own, so its tests
+// can run in parallel. Go runs those after all the other tests: a test that
+// changes a variable of the package must not have t.Parallel.
 func newRoleFixture(t testing.TB, roles []string, streams ...*nativeStreams) *producerFixture {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -145,6 +149,13 @@ func newRoleFixture(t testing.TB, roles []string, streams ...*nativeStreams) *pr
 	boot, e := secrets.Bootstrap(ctx, f.st, f.sec)
 	must(t, e)
 	f.kr = boot.Keyring
+	// The first publication would compute the Argon2id hash of the store's
+	// master password. Under the race detector that can take longer than the
+	// rest of the fixture. No test here logs in with it, so a hash of the same
+	// form stands for it. internal/desiredstate publishes with the real one.
+	standIn := password.EncodeArgon2ID(password.Argon2ID{Memory: 64 << 10, Time: 3, Threads: 1, Salt: make([]byte, 16), Key: make([]byte, 32)})
+	_, e = f.st.InstallMasterHash(ctx, f.kr.Versions()[secrets.NameStoreMaster], standIn)
+	must(t, e)
 	token, e := join.AddServer(ctx, f.st, f.kr.Anchor(pki.AnchorService).Cert, f.cfg.Name, roles, join.DefaultTTL, joinNow)
 	must(t, e)
 	desired := store.DesiredConfig{Mesh: f.cfg.Mesh, EdgePrivate: f.cfg.Private}
@@ -362,6 +373,7 @@ func (f *producerFixture) provision() {
 	}
 }
 func TestAgentProducerThroughGatesToReplica(t *testing.T) {
+	t.Parallel()
 	streamContext, stop := context.WithCancel(context.Background())
 	defer stop()
 	streams := &nativeStreams{ctx: streamContext, tb: t, dueBootstrap: true, changed: make(chan struct{}, 1), failure: make(chan error, 1)}
@@ -496,6 +508,7 @@ func TestAgentProducerThroughGatesToReplica(t *testing.T) {
 	}
 }
 func TestAgentRestartRollbackAndConsumerFreshness(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	f.clock.seconds.Add(int64(24 * time.Hour / time.Second))
@@ -562,6 +575,7 @@ func agentManifest(t testing.TB, f *producerFixture) agentprotocol.Manifest {
 }
 
 func TestAgentRenewalRetainsPendingKeys(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	old := sum(f.a.id.key("agent").Current)
@@ -598,6 +612,7 @@ func TestAgentRenewalRetainsPendingKeys(t *testing.T) {
 }
 
 func TestAgentChangedGenerationReportsImmediately(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	first := f.a.journal.State().HighestGeneration

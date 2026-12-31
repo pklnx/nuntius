@@ -27,6 +27,7 @@ func pemCert(der []byte) []byte {
 // set holding it is observed fails this test. The identity file on disk
 // keeps the key pending until then, also across an agent restart.
 func TestApplyKeyPromotionAfterMarker(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	pending := f.a.id.key("edge-dovecot").Pending
@@ -59,6 +60,7 @@ func TestApplyKeyPromotionAfterMarker(t *testing.T) {
 // Dovecot set fails this test. Both Dovecots refuse every configuration;
 // users, master and the replica still follow G.
 func TestApplyOrderDataIndependent(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	for _, v := range []Volume{EdgeDovecot, StoreDovecot} {
 		f.dc[v].refuse = true
@@ -105,6 +107,7 @@ func TestApplyOrderDataIndependent(t *testing.T) {
 // Counter-proof row: re-POSTing a CSR whose leaf a validated publication
 // already carried fails this test.
 func TestEnsureCertificatesPendingNotReposted(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	if f.a.id.key("edge-dovecot").Pending == nil {
@@ -127,6 +130,7 @@ func TestEnsureCertificatesPendingNotReposted(t *testing.T) {
 // TestEdgeSetOnVolume reads the edge set the agent wrote: client.pem key
 // first, then the leaf; trust.pem only the service anchor.
 func TestEdgeSetOnVolume(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	rec := f.a.journal.State().Dovecot[EdgeDovecot]
@@ -179,6 +183,7 @@ func (f *producerFixture) nextG() {
 
 // Counter-proof row: rewriting unchanged users bytes fails this test.
 func TestUsersUnchangedNotWritten(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.nuntius.internal", "active"))
@@ -197,6 +202,7 @@ func TestUsersUnchangedNotWritten(t *testing.T) {
 // one (an equal-size rewrite in the same second is then missed by Dovecot's
 // passwd-file cache) fails this test.
 func TestUsersMtimeRaise(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.nuntius.internal", "active"))
@@ -236,6 +242,7 @@ func TestUsersMtimeRaise(t *testing.T) {
 // first-write; dropping wipe detection fails wiped; dropping it only in
 // preflight fails wiped too.
 func TestFailedFirstGateWriteRetries(t *testing.T) {
+	t.Parallel()
 	t.Run("first-write", func(t *testing.T) {
 		f := newProducerFixture(t)
 		must(t, f.a.transport.bootstrap(f.ctx))
