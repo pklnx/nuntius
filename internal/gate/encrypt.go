@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -36,6 +37,8 @@ const (
 
 // filterPart is the filter part of one generation: immutable.
 type filterPart struct {
+	// end is what is at its other end, when that is not the filter (quarantine.go).
+	end    string
 	gates  []FilterGate
 	cert   *tls.Certificate
 	anchor *x509.Certificate
@@ -52,9 +55,9 @@ func (f *filterPart) state(now time.Time) string {
 	case f.fault != "":
 		return f.fault
 	case now.Before(f.cert.Leaf.NotBefore):
-		return "the certificate for the filter is not yet valid"
+		return "the certificate for " + cmp.Or(f.end, "the filter") + " is not yet valid"
 	case !now.Before(f.cert.Leaf.NotAfter):
-		return "the certificate for the filter has expired"
+		return "the certificate for " + cmp.Or(f.end, "the filter") + " has expired"
 	case !now.Before(f.list.ValidUntil()):
 		return "list of service expired"
 	}
@@ -91,9 +94,19 @@ func (g *Gate) loadFilter(raw []byte, now time.Time) *filterPart {
 	if err != nil {
 		return bad(err)
 	}
+	f, err := g.wayWith(gates, b, now)
+	if err != nil {
+		return bad(err)
+	}
+	return f
+}
+
+// wayWith is the way to gates with the client certificate b, which must have the
+// purpose of this gate's role.
+func (g *Gate) wayWith(gates []FilterGate, b *Bundle, now time.Time) (*filterPart, error) {
 	anchor := b.Anchors[pki.AnchorService]
 	if len(b.Chain) == 0 || anchor == nil || b.Key == nil {
-		return bad(errors.New("the certificate for the filter is not complete"))
+		return nil, errors.New("the client certificate is not complete")
 	}
 	var held *pki.CRL
 	if g.filterAnchor != nil && g.filterAnchor.Equal(anchor) {
@@ -101,7 +114,7 @@ func (g *Gate) loadFilter(raw []byte, now time.Time) *filterPart {
 	}
 	list, err := pki.VerifyCRL(b.Lists[pki.AnchorService], anchor, held, now)
 	if err != nil {
-		return bad(fmt.Errorf("the list of service: %w", err))
+		return nil, fmt.Errorf("the list of service: %w", err)
 	}
 	g.filterAnchor, g.filterList = anchor, list
 	// Its time is checked at each use (state); the rest is the same as at the
@@ -111,13 +124,14 @@ func (g *Gate) loadFilter(raw []byte, now time.Time) *filterPart {
 	if at.Before(leaf.NotBefore) {
 		at = leaf.NotBefore
 	}
-	if _, err := pki.VerifyClient(b.Chain[:1], anchor, []pki.Purpose{pki.PurposeEdge}, list, at); err != nil {
-		return bad(fmt.Errorf("the certificate for the filter: %w", err))
+	_, purpose, _ := wayOut(g.cfg.Role)
+	if _, err := pki.VerifyClient(b.Chain[:1], anchor, []pki.Purpose{purpose}, list, at); err != nil {
+		return nil, fmt.Errorf("the client certificate: %w", err)
 	}
 	return &filterPart{
 		gates: gates, anchor: anchor, list: list,
 		cert: &tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: b.Key, Leaf: leaf},
-	}
+	}, nil
 }
 
 // applyFilter opens or closes the listener for the filter as m wants it at now, and
@@ -130,7 +144,7 @@ func (g *Gate) applyFilter(m *material, now time.Time) {
 	if !m.filter.usable(now) {
 		g.shut(g.filter, m.filter.state(now))
 		if m.filter != nil && !g.stopped {
-			g.log.Error("mail waits: the way to the filter is closed; everything else goes on", "reason", m.filter.state(now))
+			g.log.Error(g.wayClosedText(), "reason", m.filter.state(now))
 		}
 		return
 	}
@@ -144,7 +158,7 @@ func (g *Gate) applyFilter(m *material, now time.Time) {
 	}
 	lns, err := g.bind(g.filter)
 	if err != nil {
-		g.log.Error("mail waits: the listener for the filter does not open", "err", err.Error())
+		g.log.Error(g.wayClosedText(), "reason", "the listener does not open", "err", err.Error())
 		return
 	}
 	g.open(g.filter, lns)
@@ -202,12 +216,12 @@ func (g *Gate) serveEncrypt(grp *group, c net.Conn) {
 		return
 	}
 	defer g.unregister(p)
-	tc := g.findFilter(p, peer)
+	tc := g.connect(p, peer)
 	if tc == nil {
 		return
 	}
 	in, out := pipe(p, c, tc)
-	g.log.Info("connection closed", "listener", grp.spec.Name, "peer", peer, "filter", p.filter.Name,
+	g.log.Info("connection closed", "listener", grp.spec.Name, "peer", peer, g.wayKey(), p.filter.Name,
 		"bytes in", in, "bytes out", out, "duration", g.clock.Now().Sub(start).String())
 }
 
@@ -345,7 +359,7 @@ func (g *Gate) recheckFilter(m *material, now time.Time) {
 		if err := m.filter.verify(p.chain, p.filter.Name, now); err != nil {
 			p.close()
 			g.rate.warn(g.filter.spec.Name, "connection closed: refused by the current material", "peer", p.raw.RemoteAddr().String(),
-				"filter", p.filter.Name, "reason", refusalClass(err))
+				g.wayKey(), p.filter.Name, "reason", refusalClass(err))
 		}
 	}
 }

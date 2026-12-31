@@ -484,7 +484,7 @@ func (s *Service) certificate(w http.ResponseWriter, r *http.Request) {
 		fixed(w, 400, "invalid_request")
 		return
 	}
-	if !slices.Contains([]string{"agent/agent", "edge-dovecot/edge-dovecot", "edge/" + agentprotocol.KindEdgeGate, "gate/store", "gate/filter"}, req.Purpose+"/"+req.Role) {
+	if !slices.Contains([]string{"agent/agent", "edge-dovecot/edge-dovecot", "edge/" + agentprotocol.KindEdgeGate, "gate/store", "gate/filter", "filter/filter"}, req.Purpose+"/"+req.Role) {
 		fixed(w, 403, "forbidden")
 		return
 	}

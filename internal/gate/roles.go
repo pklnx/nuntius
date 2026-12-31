@@ -72,7 +72,8 @@ type Spec struct {
 const (
 	PortAgentAPI = 7400
 	PortJoin     = 7401
-	// PortQuarantine takes the copies of refused mail from the filters.
+	// PortQuarantine takes the copies of refused mail: the control gate's from the
+	// filters, and the filter gate's from its rspamd.
 	PortQuarantine = 7402
 	PortIMAP       = 7143
 	PortPOP3       = 7110
@@ -93,7 +94,9 @@ const (
 var routeRemotePort = [3]uint16{PortIMAP, PortPOP3, PortLMTP}
 
 // specs is §5a's listener table per role (G2). The edge gate's store routes
-// (G8) and its listener for the filter (filterSpec) come from egress.json.
+// (G8) and its listener for the filter (filterSpec) come from egress.json, and the
+// filter gate's listener for the copies of refused mail (quarantineSpec) from
+// quarantine.pem.
 var specs = map[Role][]Spec{
 	RoleControl: {
 		{Name: "agent-api", Port: PortAgentAPI, on: onMesh | onPrivate, Mode: Ingress,

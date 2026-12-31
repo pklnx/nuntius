@@ -27,8 +27,11 @@ import (
 // role: mail then waits in Postfix, while logins and delivery go on.
 
 const (
-	roleFilter  = "filter"
-	filterFloor = agentprotocol.KindFilter + "/" + string(FilterGate)
+	roleFilter = "filter"
+	// filterClient is the key of the filter gate's client certificate for control, which
+	// carries the copies of refused mail (pklnx/nuntius#167).
+	filterClient = "filter-client"
+	filterFloor  = agentprotocol.KindFilter + "/" + string(FilterGate)
 	// filterFile is what rspamd's configuration will be made of. It holds the
 	// private DKIM keys.
 	filterFile = "filter.json"
@@ -122,7 +125,11 @@ func (a *Agent) laterCertificate(kind string, e error) {
 	case errors.Is(e, errCertificateLimit):
 		cause = fmt.Sprintf("control issues no certificate of %s now: this server has got %d within ten days, see \"Too many certificates\" in docs/operations/agent.md", kind, pki.MaxNewCertificates)
 	}
-	a.warnFilter(slog.LevelWarn, "certificate "+kind, cause+"; mail waits until there is one, and the agent asks again")
+	what := "mail waits"
+	if kind == filterClient {
+		what = "refused mail leaves no copy"
+	}
+	a.warnFilter(slog.LevelWarn, "certificate "+kind, cause+"; "+what+" until there is one, and the agent asks again")
 }
 
 func decodeGateClient(pem []byte) (*gate.Bundle, error) {
@@ -253,9 +260,7 @@ func (a *Agent) applyFilter(ctx context.Context, c *candidate, b agentprotocol.B
 	if a.writeFilterData(p) != nil {
 		return filterWaits("the volume filter-data cannot be written")
 	}
-	// The payload may also hold a client certificate, of the purpose filter.
-	certs := slices.DeleteFunc(slices.Clone(p.Certificates), func(c desiredstate.Certificate) bool { return c.Purpose != string(pki.PurposeGate) })
-	leaf, key, e := a.matchCertificate(string(FilterGate), certs)
+	leaf, key, e := a.matchCertificate(string(FilterGate), ofPurpose(p, pki.PurposeGate))
 	if e != nil {
 		// Control has none for a key that it certified before: that one was revoked
 		// since, or never stored. Without this the agent would not ask again.
@@ -268,7 +273,30 @@ func (a *Agent) applyFilter(ctx context.Context, c *candidate, b agentprotocol.B
 	if c.filter, e = makeBundle(leaf, key, p.Trust); e != nil {
 		return filterWaits("the certificate for its gate is refused")
 	}
+	a.acceptFilterClient(c, p)
 	return a.publishFilterGate(ctx, c)
+}
+
+func ofPurpose(p desiredstate.FilterPayload, purpose pki.Purpose) []desiredstate.Certificate {
+	return slices.DeleteFunc(slices.Clone(p.Certificates), func(c desiredstate.Certificate) bool { return c.Purpose != string(purpose) })
+}
+
+// acceptFilterClient takes the filter gate's client certificate for control. Without it
+// the gate takes no copies of refused mail; mail goes on.
+func (a *Agent) acceptFilterClient(c *candidate, p desiredstate.FilterPayload) {
+	leaf, key, e := a.matchCertificate(filterClient, ofPurpose(p, pki.PurposeFilter))
+	if e != nil {
+		delete(a.pendingSeen, filterClient) // as for the gate's own
+	} else if b, e := makeBundle(leaf, key, p.Trust); e == nil {
+		if _, e := gatebundle.EncodeClient(b); e == nil {
+			c.filterClient = b
+		}
+	}
+	cause := ""
+	if c.filterClient == nil {
+		cause = "refused mail leaves no copy: no certificate for the quarantine"
+	}
+	a.warnFilter(slog.LevelWarn, "quarantine", cause)
 }
 
 // acceptFilter checks the filter's bundle: the bytes that the manifest names, for
@@ -346,7 +374,7 @@ func (a *Agent) publishFilterGate(ctx context.Context, c *candidate) error {
 	missing := errors.Is(e, fs.ErrNotExist)
 	if !p.Staged || missing || e == nil && written != p.Reserved {
 		var journalError error
-		n, e := gatebundle.WriteWithFloorState(a.cfg.Volumes[FilterGate], c.filter, p.Reserved, p.Published && !missing, c.manifest.Generation, func(n uint64) error {
+		n, e := gatebundle.WriteFilterWithFloorState(a.cfg.Volumes[FilterGate], c.filter, c.filterClient, p.Reserved, p.Published && !missing, c.manifest.Generation, func(n uint64) error {
 			journalError = a.journal.Reserve(FilterGate, n)
 			return journalError
 		})
@@ -367,6 +395,11 @@ func (a *Agent) publishFilterGate(ctx context.Context, c *candidate) error {
 	// from renewing the certificate.
 	if e := a.promoteKey(string(FilterGate), c.filter.Leaf().Raw); e != nil {
 		return e
+	}
+	if c.filterClient != nil {
+		if e := a.promoteKey(filterClient, c.filterClient.Leaf().Raw); e != nil {
+			return e
+		}
 	}
 	observe := a.opt.Observe
 	if observe == nil {

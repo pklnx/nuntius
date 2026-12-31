@@ -506,7 +506,8 @@ func (a *Agent) ensureCertificates(ctx context.Context) error {
 		kinds = append(kinds, "edge-dovecot", agentprotocol.KindEdgeGate)
 	}
 	if a.filterOffered && slices.Contains(a.cfg.Roles, roleFilter) {
-		kinds = append(kinds, string(FilterGate))
+		// filter-client last: without it only the copies of refused mail wait.
+		kinds = append(kinds, string(FilterGate), filterClient)
 	}
 	for _, kind := range kinds {
 		if a.now().Before(a.askAgain[kind]) {
@@ -518,9 +519,9 @@ func (a *Agent) ensureCertificates(ctx context.Context) error {
 			if e != nil {
 				return ErrRecovery
 			}
-			// "server roles --remove filter" revokes the filter gate's certificate
-			// alone. When the role is back, the old one is of no use to any edge.
-			if !pki.NeedsRenewal(leaf, a.now()) && (kind != string(FilterGate) || !a.id.revoked(leaf)) {
+			// "server roles --remove filter" revokes the filter gate's certificates
+			// alone. When the role is back, the old ones are of no use.
+			if !pki.NeedsRenewal(leaf, a.now()) && (kind != string(FilterGate) && kind != filterClient || !a.id.revoked(leaf)) {
 				continue
 			}
 		}
@@ -542,13 +543,15 @@ func (a *Agent) ensureCertificates(ctx context.Context) error {
 			purpose = "edge"
 		case string(FilterGate):
 			purpose, role = "gate", roleFilter
+		case filterClient:
+			purpose, role = string(pki.PurposeFilter), roleFilter
 		}
 		raw, e := json.Marshal(agentprotocol.CertificateRequest{Version: 1, Purpose: purpose, Role: role, CSR: base64.StdEncoding.EncodeToString(k.CSR)})
 		if e != nil {
 			return ErrPublication
 		}
 		response, e := a.transport.small(ctx, false, [32]byte{}, nil, "POST", "/agent/v1/certificates", raw, agentprotocol.MaxSmallResponse)
-		if e != nil && (kind == agentprotocol.KindEdgeGate || kind == string(FilterGate)) {
+		if e != nil && (kind == agentprotocol.KindEdgeGate || kind == string(FilterGate) || kind == filterClient) {
 			a.laterCertificate(kind, e)
 			continue
 		}

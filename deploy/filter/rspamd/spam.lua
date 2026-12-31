@@ -360,7 +360,8 @@ local function sum(task, s, trusted)
 end
 
 -- As sender.verdict: 'refuse' and the text, 'later' and the reason, or nothing and the
--- changes in reply. scan has what ClamAV and olefy said.
+-- changes in reply. After a refusal also the reason and the finding for the quarantine. scan has
+-- what ClamAV and olefy said.
 local function verdict(task, sender, scan, reply)
   reply.remove_headers[JUNK], reply.remove_headers[REASON] = 0, 0
   local state, s = task:cache_get('nuntius_sender'), task:cache_get(STATE)
@@ -388,11 +389,11 @@ local function verdict(task, sender, scan, reply)
     for _, r in ipairs(state.recipients) do
       if sender.outside_alias(r) then
         if unproved == 'later' then return 'later', 'the DNS did not answer about our own domain' end
-        return 'refuse', 'the sender address could not be confirmed'
+        return 'refuse', 'the sender address could not be confirmed', 'rule', 'own address not confirmed'
       end
     end
   end
-  if total >= points.refuse then return 'refuse', 'this mail looks like spam' end
+  if total >= points.refuse then return 'refuse', 'this mail looks like spam', 'spam', total .. ' points: ' .. said end
   local reason = scan.possible_virus and 'possible virus' or s.found.program and 'program file attached'
     or unproved and 'own address not confirmed' or total >= points.junk and 'looks like spam'
   if reason then

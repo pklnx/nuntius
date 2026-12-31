@@ -7,6 +7,8 @@
 #
 #  1. On 25, 465 and 587 a good mail arrives, and the test virus gets 554. Control knows
 #     the filter as healthy.
+#     A copy of the one from port 25 is in the quarantine, with its reason (pklnx/nuntius#167);
+#     none of those with a login or of the filter gate's own test virus.
 #  2. The DKIM key of a domain is in filter-data, for rspamd's group alone, and in no
 #     other volume of the agent or rspamd and no log.
 #     The same key signs what comes with a login: a mail from 465 and one from 587 have a
@@ -138,6 +140,13 @@ for port in 25 465 587; do
 done
 until_ok "$limit" "control knows the filter as healthy" filter_is t || fail "agent_status: $(control_sql "SELECT * FROM agent_status WHERE role = 'filter'")"
 warns && fail "server list says that mail waits" || pass "server list says nothing about the filter"
+
+echo "---- 30: the copy of a refused mail"
+refused=$tmp/refused
+one_copy() { ./nuntius quarantine list >"$refused" 2>&1 && [ "$(grep -c virus "$refused")" = 1 ]; }
+until_ok 60 "one refused mail is in the list, the one from port 25" one_copy || fail "quarantine list: $(<"$refused")"
+got=$(./nuntius quarantine show "$(awk '/virus/ { print $1; exit }' "$refused")" 2>&1 || true)
+[[ $got == *"Reason:"*"virus: "* && $got == *"virus-25@probe.example.test"* ]] && pass "it has its reason and its header" || fail "quarantine show: [$got]"
 
 echo "---- 30: the signature"
 (cd "$here/.." && CGO_ENABLED=0 go build -trimpath -o "$tmp/dkim-probe" ./tools/dkim-probe) || die "build dkim-probe"

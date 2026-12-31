@@ -43,6 +43,11 @@ const controlLifetime = 30 * time.Second
 // they never take one of the agents or of a join.
 const quarantineConns = 8
 
+// copiesConns is the most connections of a filter gate that bring them there. Its
+// rspamd opens two at once (deploy/filter/rspamd/quarantine.lua); the others are for
+// connections that are just ending.
+const copiesConns = 4
+
 // quarantineLifetime is controlLifetime for them. The handshake takes up to 10 s,
 // the wait for a place and the upload up to 34 s each (internal/quarantine,
 // internal/gatehttp). So it never cuts a good upload.
@@ -66,10 +71,12 @@ const (
 	// classQuarantine: refused mail on its way to control. As classFilter, they do
 	// not count in the gate's cap.
 	classQuarantine
+	// classCopies: the same at the filter gate.
+	classCopies
 )
 
 // apart tells whether the connections of class k do not count in the gate's cap.
-func (k class) apart() bool { return k == classFilter || k == classQuarantine }
+func (k class) apart() bool { return k == classFilter || k == classQuarantine || k == classCopies }
 
 // lifetime is how long a connection of class k may last; 0 is no limit. The control
 // gate's ports with a lifetime also limit what one address holds without a verified
@@ -103,7 +110,7 @@ type connCap struct {
 	max  int64
 	open atomic.Int64
 	// The open connections of each class with a cap of its own.
-	clients, agents, joins, filter, quarantine atomic.Int64
+	clients, agents, joins, filter, quarantine, copies atomic.Int64
 }
 
 // clientMax is the cap of the mail programs' connections. A small --max-conns
@@ -176,6 +183,8 @@ func (c *connCap) own(k class) (*atomic.Int64, int64) {
 		return &c.filter, filterConns
 	case classQuarantine:
 		return &c.quarantine, quarantineConns
+	case classCopies:
+		return &c.copies, copiesConns
 	}
 	return nil, 0
 }

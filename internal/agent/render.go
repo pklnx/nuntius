@@ -83,7 +83,10 @@ type candidate struct {
 	edgeGate *gatebundle.Bundle
 	// filter is the filter gate's bundle once this pass has validated it, and
 	// filterCause why the filter is not healthy.
-	filter         *gatebundle.Bundle
+	filter *gatebundle.Bundle
+	// filterClient is the filter gate's client certificate for control; nil when
+	// there is none.
+	filterClient   *gatebundle.Bundle
 	filterCause    string
 	routeDigest    string
 	materialDigest string

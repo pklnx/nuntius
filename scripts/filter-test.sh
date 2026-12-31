@@ -14,6 +14,8 @@
 #            without one, no filter.json, a silent resolver
 #   spam     points for mail from outside, ordinary mails, our own addresses, the marks for
 #            the folder Junk
+#   quarantine  the copy of each refused mail for control: which mail leaves one, control
+#            that is away or comes back, too many at once, a broken quarantine.lua
 #   size     the largest mail, one byte more, and rspamd's memory
 #   load     ten costly mails and a small one beside them, with the real signatures
 #   gates    the same through the edge gate and the filter gate: a virus, the rule
@@ -45,7 +47,7 @@ for image in "${NUNTIUS_IMAGE:?set the verified image ID}" "${NUNTIUS_POSTFIX_IM
 	[[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "expected a verified image ID (sha256:<64 hex>), got $image" >&2; exit 1; }
 done
 
-all="rule clamd olefy mails other sender spam size load gates names"
+all="rule clamd olefy mails other sender spam quarantine size load gates names"
 parts=${*:-$all}
 for part in $parts; do
 	case " $all " in *" $part "*) ;; *) echo "no part $part; there are: $all" >&2; exit 2 ;; esac
@@ -106,12 +108,13 @@ ask() { docker exec "$client" python3 /test/ask.py "$@" || failed=$((failed + 1)
 rule() { cat "${1:-deploy/filter/rspamd/scan.lua}" >"$tmp/scan.lua"; }
 sender() { cat "${1:-deploy/filter/rspamd/sender.lua}" >"$tmp/sender.lua"; }
 spam() { cat deploy/filter/rspamd/spam.lua >"$tmp/spam.lua" && cat deploy/filter/rspamd/points.lua >"$tmp/points.lua"; }
+quarantine() { cat "${1:-deploy/filter/rspamd/quarantine.lua}" >"$tmp/quarantine.lua"; }
 # rspamd's configuration with a change: a sed command.
 settings() {
 	sed "${1:-}" deploy/filter/rspamd/rspamd.conf >"$tmp/rspamd.conf"
 }
 # The rule with a change (a sed command), which must match exactly one place.
-broken() { # <sed command> [scan|sender|spam|points]
+broken() { # <sed command> [scan|sender|spam|points|quarantine]
 	local file=${2:-scan}.lua
 	sed "$1" "deploy/filter/rspamd/$file" >"$tmp/changed.lua"
 	[ "$(diff "deploy/filter/rspamd/$file" "$tmp/changed.lua" | grep -c '^>')" = 1 ] ||
@@ -666,6 +669,213 @@ part_spam() {
 	rspamd
 }
 
+# copies <arguments of copies.py...>, and the same where it must fail.
+copies() { docker exec "$client" python3 /test/copies.py "$@" || failed=$((failed + 1)); }
+copies_fail() { # <what> <text> <arguments of copies.py...>
+	local what=$1 text=$2 got
+	shift 2
+	got=$(docker exec "$client" python3 /test/copies.py "$@" 2>&1 | grep '^FAIL' || true)
+	if grep -qF -- "$text" <<<"$got"; then
+		pass "counter-proof: $what: $(head -1 <<<"$got" | cut -d' ' -f2- | cut -c1-200)"
+	else
+		fail "counter-proof: $what: [${got:0:300}]"
+	fi
+}
+# quarantine_mode <mode>: what control does from now on (quarantine.py).
+quarantine_mode() { docker exec -i "$client" python3 -c "import sys; sys.path.insert(0, '/test'); import milter; milter.quarantine('mode $1')"; }
+# log_mark and logged <n> <text>: waits until filter-rspamd has written it n times since then.
+log_mark() { marked=$(docker logs "$(id filter-rspamd)" 2>&1 | wc -l); }
+log_since() { docker logs "$(id filter-rspamd)" 2>&1 | tail -n "+$((marked + 1))"; }
+logged() {
+	local log
+	for _ in $(seq 60); do
+		log=$(log_since)
+		[ "$(grep -cF -- "$2" <<<"$log")" -lt "$1" ] || return 0
+		sleep 0.5
+	done
+	return 1
+}
+says() { # <n> <text>
+	if logged "$@"; then pass "the log says it $1 times: $2"; else fail "the log does not say $1 times [$2]: $(log_since | grep -F nuntius: | tail -5)"; fi
+}
+
+part_quarantine() {
+	local cause mode n short points='s/^  refuse = 15,/  refuse = 6,/'
+	short='s/^  copy_timeout = .*/  copy_timeout = 1s;/; s/^  copy_time = .*/  copy_time = 6s;/; s/^  copy_pauses = .*/  copy_pauses = [1s, 1s];/'
+	broken "$points" points
+	rspamd
+	echo "---- which refused mail leaves a copy"
+	log_mark
+	copies kept
+	says 3 'nuntius: copy of the refused mail: kept (mail '
+	! log_since | grep -F 'copy of the refused mail' | grep -F '@' || fail "the log names an address"
+	copies none
+	echo "---- control comes back"
+	copies back
+	echo "---- the longest line"
+	if docker exec "$client" python3 /test/copies.py line >"$tmp/line"; then
+		cmp "$tmp/line" internal/quarantine/testdata/line-from-rspamd.json && pass "it is the line that the test of internal/quarantine reads" || fail "internal/quarantine/testdata/line-from-rspamd.json is not the line that rspamd sends"
+	else
+		failed=$((failed + 1))
+	fi
+
+	echo "---- control is away: the sender gets its answer at once, and the log says that there is no copy"
+	settings "$short"
+	rspamd
+	for mode in silent closed failed; do
+		cause=$(jq -nr --arg m "$mode" '{silent: "no answer", closed: "cannot reach control: ", failed: "control answered failed"}[$m]')
+		quarantine_mode "$mode"
+		log_mark
+		copies refused 3
+		says 3 "nuntius: no copy of the refused mail: $cause"
+	done
+	quarantine_mode good
+	settings "s|{= env.QUARANTINE =}|192.0.2.99:7402|; $short"
+	rspamd
+	log_mark
+	copies refused 1
+	says 1 'nuntius: no copy of the refused mail: cannot reach control: '
+
+	echo "---- twelve at once while control is silent: two have no place"
+	settings
+	quarantine_mode good
+	rspamd
+	log_mark
+	copies crowd
+	says 2 'nuntius: no copy of the refused mail: too many copies at once'
+	[ "$(log_since | grep -c 'too many copies')" = 2 ] || fail "more than two had no place"
+
+	echo "---- when a copy has ended the next one starts at once, without the timer"
+	broken 's/add_periodic(base, 1\.0,/add_periodic(base, 600.0,/' quarantine
+	for cause in "" without; do
+		quarantine_mode silent
+		rspamd
+		log_mark
+		copies refused 6
+		quarantine_mode good
+		# The two that control kept waiting need another try, and so the timer.
+		if [ -z "$cause" ]; then
+			says 4 'nuntius: copy of the refused mail: kept'
+		elif logged 4 'nuntius: copy of the refused mail: kept'; then
+			fail "counter-proof: without the call after a request the next ones start too"
+		else
+			pass "counter-proof: without the call after a request the next ones wait for the timer"
+		fi
+		sed '/^      go_on()$/d' "$tmp/quarantine.lua" >"$tmp/changed.lua"
+		quarantine "$tmp/changed.lua"
+	done
+	quarantine
+
+	echo "---- 50 MiB: the third mail of 20 MiB has no place, and what has ended gives its bytes back"
+	quarantine_mode silent
+	rspamd
+	log_mark
+	copies large 3
+	says 1 'too many copies at once'
+	quarantine_mode good
+	says 2 'nuntius: copy of the refused mail: kept'
+	for n in 4 6; do
+		copies large 2
+		says "$n" 'nuntius: copy of the refused mail: kept'
+	done
+	[ "$(log_since | grep -c 'too many copies')" = 1 ] || fail "more than one had no place"
+	echo "---- 25 MiB"
+	copies limit
+
+	echo "---- quarantine.lua is empty, broken, or has an error: mail is refused all the same"
+	quarantine_mode good
+	for mode in "" 'this is ( not Lua'; do
+		log_mark
+		echo "$mode" >"$tmp/quarantine.lua"
+		rspamd
+		copies refused 1
+		says 1 'nuntius: refused mail leaves no copy: error in quarantine.lua: '
+		says 1 'nuntius: no copy of the refused mail: error in quarantine.lua: '
+	done
+	broken 's/^  local mail = task:get_content()$/  error("fault in the copy")/' quarantine
+	rspamd
+	log_mark
+	copies refused 1
+	says 1 'fault in the copy'
+	broken 's/^  local word = answer and .*$/  error("fault in the answer")/' quarantine
+	rspamd
+	log_mark
+	# Never more than ten at once, but twelve in all: an error gives the place back.
+	copies refused 6
+	says 6 'fault in the answer'
+	copies refused 6
+	says 12 'fault in the answer'
+	sed 's/^    if not ok then finish(c, nil, \(.*\)) end$/    if not ok then none(c.id, c.reason, \1) end/' "$tmp/quarantine.lua" >"$tmp/changed.lua"
+	quarantine "$tmp/changed.lua"
+	rspamd
+	log_mark
+	copies refused 6
+	says 6 'fault in the answer'
+	copies refused 6
+	if logged 2 'too many copies at once'; then pass "counter-proof: without the end after an error the places stay taken"; else fail "counter-proof: without the end after an error there is a place for all"; fi
+	quarantine
+
+	echo "---- counter-proofs"
+	broken 's/^  if reason then keep(task, reason, finding) end$//'
+	rspamd
+	copies_fail "without the call" "and no copy" kept
+	rule
+	broken 's/^  if task:get_user() or not ip or.*$//' quarantine
+	rspamd
+	copies_fail "without the condition for a login and the proof" "but there is a copy" none
+	broken 's/^  pump()$/  http.request({ task = task, url = URL, method = "POST", body = c.text, timeout = 10, callback = function() end })/' quarantine
+	quarantine_mode silent
+	rspamd
+	copies_fail "a request that is tied to the mail" "the slowest after 1" refused 1
+	quarantine_mode good
+	broken "s/^  return (head:gsub('.r?.n', '.r.n')), /  return head, /" quarantine
+	rspamd
+	copies_fail "with the line ends of rspamd" "and no copy" kept
+	quarantine
+	settings 's/^  copy_pauses = .*/  copy_pauses = [];/'
+	rspamd
+	copies_fail "without another try" "none with the same bytes" back
+	settings
+	broken 's/text = text.fromtable(whole and { line, head, rest } or { line }),$/text = { line, head, rest },/' quarantine
+	rspamd
+	copies_fail "with the bytes of rspamd in place of a copy" "control comes back" back
+	docker start "$(id filter-rspamd)" >/dev/null
+	broken "s/:sub(1, most):gsub/:gsub/" quarantine
+	rspamd
+	copies_fail "without the cut" "the longest line has" line
+	broken 's/ or bytes + size > cfg.max_copies_size then$/ then/' quarantine
+	quarantine_mode silent
+	rspamd
+	log_mark
+	copies large 3
+	if log_since | grep -qF 'too many copies'; then fail "counter-proof: there is still a bound in bytes"; else pass "counter-proof: without the bound in bytes all three wait"; fi
+	quarantine_mode good
+	broken 's/^  count, bytes = count - 1, bytes - c.size$/  count = count - 1/' quarantine
+	rspamd
+	log_mark
+	copies large 2
+	says 2 'nuntius: copy of the refused mail: kept'
+	copies large 1
+	if logged 1 'too many copies at once'; then pass "counter-proof: when the bytes are not given back the next one has no place"; else fail "counter-proof: the bytes are given back"; fi
+	broken 's/^  local whole = .*/  local whole = true/' quarantine
+	rspamd
+	copies_fail "with the whole mail above the limit" "one byte more" limit
+	broken 's/^local UPLOADS = 2$/local UPLOADS = 100/' quarantine
+	rspamd
+	copies_fail "with all requests at once" "at the same time, more than two" crowd
+	quarantine
+	settings 's/^  max_copies = .*/  max_copies = 100;/'
+	quarantine_mode silent
+	rspamd
+	log_mark
+	copies refused 12
+	if log_since | grep -qF 'too many copies'; then fail "counter-proof: there is still a bound"; else pass "counter-proof: without the bound all twelve wait"; fi
+	settings
+	quarantine_mode good
+	spam
+	rspamd
+}
+
 part_size() {
 	echo "---- the largest mail"
 	ask postfix largest=250 above-largest=552
@@ -826,6 +1036,7 @@ part_names() {
 rule
 sender
 spam
+quarantine
 settings
 mkdir "$tmp/signatures" "$tmp/data" "$tmp/keys"
 # The keys are made here. filter.json has them, but for the last.
@@ -842,7 +1053,7 @@ postfix_main "$net.10:11332" >"$tmp/main.cf"
 postfix_main "$NUNTIUS_SUBNET4.2.20:7332" >"$tmp/main-gates.cf"
 { postfix_main "$net.10:11332"; echo 'milter_macro_defaults = auth_authen=0a1b2c3d/ann@on.example.test'; } >"$tmp/main-login.cf"
 chmod -R a+rX "$tmp"
-start test-dns test-sink test-clamd test-client test-postfix test-olefy filter-olefy filter-clamd filter-rspamd
+start test-dns test-sink test-clamd test-client test-postfix test-olefy test-quarantine filter-olefy filter-clamd filter-rspamd
 client=$(id test-client)
 for s in filter-olefy filter-clamd filter-rspamd test-postfix; do healthy "$s"; done
 docker exec "$client" python3 /test/ask.py ready "$net.10"

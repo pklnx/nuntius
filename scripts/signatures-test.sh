@@ -495,7 +495,7 @@ part_fetch() {
 		-nodes -days 2 -subj /CN=database.clamav.net -addext subjectAltName=DNS:database.clamav.net -keyout /state/key.pem -out /state/ca.pem 2>/dev/null
 	cat "$tmp/state/key.pem" "$tmp/state/ca.pem" >"$tmp/state/tls.pem"
 	cat deploy/filter/clamav/freshclam.conf >"$tmp/freshclam.conf"
-	for n in rspamd.conf scan.lua sender.lua spam.lua points.lua; do cp "deploy/filter/rspamd/$n" "$tmp/$n"; done
+	for n in rspamd.conf scan.lua sender.lua spam.lua points.lua quarantine.lua; do cp "deploy/filter/rspamd/$n" "$tmp/$n"; done
 	sed "s/@NET@/$NUNTIUS_SUBNET4/; s/@MILTER@/$NUNTIUS_SUBNET4.5.10:11332/" scripts/testdata/filter/main.cf >"$tmp/main.cf"
 	mode ok
 	chmod -R a+rX "$tmp/mirror" "$tmp/state" "$tmp"/*.conf "$tmp/main.cf" "$tmp"/*.lua "$tmp/data" "$tmp/keys"

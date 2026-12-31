@@ -8,7 +8,8 @@
 --   NUNTIUS_SENDER, NUNTIUS_CONFIRMED  in sender.lua: signs, and looks at who sends it
 --   NUNTIUS_SPAM     in spam.lua: points for mail without a login, and mail in our name
 --   NUNTIUS_VERDICT  last: 554 for a virus, a wrong From line or spam, 451 without an answer,
---                    or delivery, with the changes that all three files want
+--                    or delivery, with the changes that all three files want. After a 554
+--                    quarantine.lua sends a copy to control
 --
 -- A check that ended without having seen everything (an encrypted file, a limit, a
 -- damaged file) lets the mail pass with the header X-Nuntius-Scan. Its text is one of
@@ -37,9 +38,21 @@ local function later(task, why)
   task:set_pre_result('soft reject', 'this mail could not be checked, try again later', 'nuntius', 0, 1000)
 end
 
-local function refuse(task, text)
-  log.infox(task, 'nuntius: refused: %s', text)
+-- The copy for the quarantine. The refusal stands already, and nothing here changes it: not a
+-- file that is missing or broken, and no error in it.
+local loaded, copy = pcall(function() return assert(dofile('/etc/nuntius/quarantine.lua')) end)
+if not loaded then log.errx(rspamd_config, 'nuntius: refused mail leaves no copy: error in quarantine.lua: %s', copy) end
+local function keep(task, reason, finding)
+  local ok, err = loaded, copy
+  if ok then ok, err = pcall(copy, task, reason, finding) end
+  if not ok then log.errx(task, 'nuntius: no copy of the refused mail: error in quarantine.lua: %s', err) end
+end
+
+-- said: for the log. With a reason the quarantine gets a copy.
+local function refuse(task, text, reason, finding, said)
+  log.infox(task, 'nuntius: refused: %s', said or text)
   task:set_pre_result('reject', text, 'nuntius', 0, 1001)
+  if reason then keep(task, reason, finding) end
 end
 
 -- Every function that rspamd calls runs in here: an error delays the mail.
@@ -360,11 +373,7 @@ rspamd_config:register_symbol({
       local s = task:cache_get(STATE)
       if not s or not s.started then return later(task, 'the checks did not start') end
       if s.broken then return later(task, s.broken) end
-      if s.virus then
-        log.infox(task, 'nuntius: refused: %s', s.virus)
-        task:set_pre_result('reject', 'this mail contains a virus', 'nuntius', 0, 1001)
-        return
-      end
+      if s.virus then return refuse(task, 'this mail contains a virus', 'virus', s.virus, s.virus) end
       -- One from outside goes first.
       local reply = { remove_headers = { [HEADER] = 0 }, add_headers = {} }
       local answer, text = sender.verdict(task, reply)
@@ -372,8 +381,9 @@ rspamd_config:register_symbol({
       if answer then return later(task, text) end
       if not s.clamd then return later(task, s.why or 'no answer of clamd') end
       if not s.olefy then return later(task, s.why or 'no answer of olefy') end
-      answer, text = spam.verdict(task, sender, s, reply)
-      if answer == 'refuse' then return refuse(task, text) end
+      local reason, finding
+      answer, text, reason, finding = spam.verdict(task, sender, s, reply)
+      if answer == 'refuse' then return refuse(task, text, reason, finding) end
       if answer then return later(task, text) end
       if s.mark then reply.add_headers[HEADER] = 'incomplete (' .. s.mark .. ')' end
       task:set_milter_reply(reply)

@@ -131,7 +131,7 @@ store, without a store ID, and at most 8 MiB. Every member is mandatory.
 | `dkim_keys` | `domain`, `selector`, `private_key` (RSA 2048, PKCS#8 in PEM): the key in use of a domain or alias domain, also while its sending is off | #160, #163 |
 | `external_aliases` | `domain_id`, `local_part`: active aliases that lead outside. Not where they lead | #165, #166 |
 | `trusted_senders` | `domain_id`, `network` | #165 |
-| `certificates` | 0 to 2: purpose `gate` for `gate_name` (#160), purpose `filter` for the client, which nobody issues yet (#167) | #160, #167 |
+| `certificates` | 0 to 2: purpose `gate` for `gate_name` (#160), purpose `filter` for the filter gate's way to the quarantine (#167) | #160, #167 |
 | `trust` | the anchor `service` and its list | #160, #164 |
 
 **Who gets a private key.** Only the answer to a server that has the role at that moment

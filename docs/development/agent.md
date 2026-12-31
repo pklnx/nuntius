@@ -14,7 +14,8 @@ remain pklnx/nuntius#5. No rehash or ACME operation is added.
 
 The operator supplies a fixed server name, enabled `control,edge,store` roles,
 local role-gate IP literals, private/mesh prefixes and separate volume roots.
-Only configured private gates on ports 7400/7401 are dialed. A gate address in the
+Only configured private gates on ports 7400/7401 are dialed. (Port 7402 of control is for
+the filter gate.) A gate address in the
 mesh, a public address, DNS name, wildcard, redirect, proxy environment or overlapping
 volume root is refused. The control TLS name is always `control.nuntius.internal`.
 The command receives its token through `--token-file`; there is no token argument
@@ -86,7 +87,8 @@ nothing.
   `control_rollback`. Within a known generation only one change is allowed: the digest of
   the filter may be new, because `server roles --add` and the profile come at different
   times. A digest that was noted never changes.
-- **What it writes:** `filter-gate-pki` as for the other gates, and `filter.json` in
+- **What it writes:** `filter-gate-pki` as for the other gates, with the client certificate for
+  the copies of refused mail in `quarantine.pem`, and `filter.json` in
   `filter-data`: the domains and the private DKIM keys, mode 0440, group 11333 (rspamd's).
   Only rspamd mounts `filter-data` too, read-only. No key goes into a log, a status or the
   report. **The file goes when the profile has no filter any more**, with the keys in it. It
@@ -107,8 +109,11 @@ nothing.
   service list that it has accepted. Revoked certificates do not count for the limit of
   four in ten days, and a request with the same key gets the same certificate, so this
   cannot use up the limit.
-- **Keys:** `identity.json` holds up to five: `agent`, `edge-dovecot`, `gate` (store),
-  `edge-gate` and `filter-gate`. An edge always asks for `edge-gate`, so that the first
+- **The certificate for refused mail** (purpose `filter`, key `filter-client`) is asked for after
+  that of the filter gate, and like it renewed, and revoked with the role. Without it mail goes on: the log says once
+  `refused mail leaves no copy: no certificate for the quarantine`, and the agent asks again.
+- **Keys:** `identity.json` holds up to six: `agent`, `edge-dovecot`, `gate` (store),
+  `edge-gate`, `filter-gate` and `filter-client`. An edge always asks for `edge-gate`, so that the first
   filter needs no second round.
 
 After all fetches finish, each role is reopened and validated sequentially. The

@@ -690,9 +690,10 @@ purpose within ten days. A working agent needs one. **The server now gets no cha
 such as new passwords or removed mailboxes: control publishes the newest certificate, and
 the agent takes nothing from a publication whose certificate is not for its own key. (With
 `role` `filter` or `edge-gate` only the mail to the filter waits, and all changes arrive; that
-server's agent then logs `control issues no certificate of filter-gate now`, or `of edge-gate`.) Mail
-goes on for up to seven days. Then the revocation lists of the server's gate expire and
-mail stops, so do not wait.
+server's agent then logs `control issues no certificate of filter-gate now`, or `of edge-gate`.
+With `purpose` `filter` no mail waits: refused mail only leaves no copy, and the agent's line
+says `of filter-client`.) Mail goes on for up to seven days. Then the revocation lists of the
+server's gate expire and mail stops, so do not wait.
 
 - If somebody restored or deleted volumes of the agent several times,
   [rejoin the server](#rejoin-a-server): that starts the count again, and the server
@@ -713,8 +714,8 @@ large` and change nothing. The message says which gates could not take the new l
 there the certificates would go on working. An agent with a token from before gets `join_refused`.
 
 1. **Cut the server off**, in your private network or firewall: no other server may accept
-   connections from its address. The most important ports are 7400 and 7401 of control
-   and the gate ports of the stores. Or switch the machine off. That is what locks it
+   connections from its address. The most important ports are 7400, 7401 and 7402 of
+   control, 7332 of the filters and the gate ports of the stores. Or switch the machine off. That is what locks it
    out now.
 2. **Wait** until enough of its certificates have expired (30 days at most) and repeat the
    command.

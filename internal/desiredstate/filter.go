@@ -73,9 +73,8 @@ type FilterPayload struct {
 	DKIMKeys        []DKIMKey           `json:"dkim_keys"`
 	ExternalAliases []ExternalAlias     `json:"external_aliases"`
 	TrustedSenders  []TrustedSender     `json:"trusted_senders"`
-	// Certificates are the gate's server certificate, and later the client
-	// certificate of the purpose filter: nothing uses it yet, so control issues
-	// none (pklnx/nuntius#167).
+	// Certificates are the gate's server certificate, and its client certificate of
+	// the purpose filter for the copies of refused mail (pklnx/nuntius#167).
 	Certificates []Certificate `json:"certificates"`
 	Trust        []Trust       `json:"trust"`
 }
