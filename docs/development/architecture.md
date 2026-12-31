@@ -2015,7 +2015,7 @@ Without a name there it registers no check, so nobody can be asked.
 - **A list that fails decides nothing about a mail.** An error in this file while a mail is
   checked costs the points and nothing else. Of each zone one name is asked first, and the others only after an
   answer. So a silent zone costs a mail one wait, 5 s, and all zones wait at the same time. After two
-  mails in a row without an answer nobody asks the zone for 60 s, after a refusal for an hour.
+  questions in a row without an answer nobody asks the zone for 60 s, after a refusal for an hour.
 - **What counts as a refusal:** `127.255.255.x`, and for `surbl` the answer `127.0.0.1`. Any other
   address outside `127.0.x.y` counts as nothing: a resolver on the way can have made it up.
 - **`filter-unbound` lets these answers through.** They are addresses such as `127.0.0.2`, which

@@ -1393,6 +1393,13 @@ part_lists() {
 	lists_on
 	from_lists asks
 	numbers_say "no list" '.version == 1 and .lists == []'
+	echo "---- the agent reads the numbers of rspamd and clamd, and cannot change them"
+	for n in "rspamd version,time,spam,normal,valkey_down,lists" "clamd version,time,number,made,newest_fail"; do
+		one=$(docker run --rm --pull never --network none --cap-drop ALL --user 65532:65532 -v "${project}_filter-${n% *}-status:/s" --entrypoint sh "$NUNTIUS_POSTFIX_IMAGE" \
+			-c 'cat /s/status.json; ! touch /s/x 2>/dev/null || echo written')
+		# The agent takes exactly these members (internal/agent/mailstatus.go).
+		is "status.json of filter-${n% *}" "${n#* }" "$(jq -r 'keys_unsorted | join(",")' <<<"$one" 2>&1)"
+	done
 	echo "---- each alone, and all: who is asked about what, and what the answers count"
 	show_points
 	for one in $all "$all"; do

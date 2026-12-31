@@ -13,8 +13,9 @@
 -- goes on. So nothing here delays or refuses a mail by itself, not even an error in this file while
 -- a mail is checked:
 --   * Of each zone one name is asked first, the others only after an answer. So a zone that is
---     silent costs a mail one wait, at most the time of one question (dns, rspamd.conf).
---   * After two mails in a row without an answer nobody asks this zone for `list_pause`.
+--     silent costs a mail one wait, at most the time of one question (dns, rspamd.conf), and one that
+--     falls silent after its first answer two.
+--   * After two questions in a row without an answer nobody asks this zone for `list_pause`.
 --   * A list that says that we may not ask is left alone for `list_refused`.
 -- Nobody asks a list only to see whether it works: what is known about it comes from real mails.
 --

@@ -267,8 +267,8 @@ For [a device that you trust](#devices-and-services-that-send-as-you) its addres
 #### When a list does not count
 
 If a list refuses your questions or does not answer, its points are missing. **No mail is refused for
-that**, and at most it takes about 5 seconds longer. The filter then leaves the list alone, for an hour
-after a refusal and for a minute after two mails without an answer, and tries again by itself.
+that**, and at most it takes about 10 seconds longer. The filter then leaves the list alone, for an hour
+after a refusal and for a minute after two questions without an answer, and tries again by itself.
 
 `./nuntius status` warns about a refusal at once and about silence after an hour. The log says it too:
 
