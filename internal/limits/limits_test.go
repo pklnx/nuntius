@@ -21,6 +21,7 @@ const (
 	replica         = "internal/edgereplica/format.go"
 	counts          = "internal/store/limits.go"
 	admission       = "internal/edge/admission.go"
+	forwards        = "internal/edge/forward.go"
 	gate            = "internal/gate/config.go"
 	gateBuffers     = "internal/gate/buffers.go"
 	postfixServices = "deploy/edge/postfix/master.cf"
@@ -199,6 +200,13 @@ var sources = map[string]struct{ file, expr string }{
 	"Filter: length of all header lines that are read":                        {"deploy/filter/rspamd/sender.lua", `(?m)^local MOST_HEAD = (\d+)$`},
 	"Filter: points for a refusal":                                            {"deploy/filter/rspamd/points.lua", `(?m)^  refuse = (\d+),`},
 	"Filter: text of a mail in which letters of two alphabets are looked for": {"deploy/filter/rspamd/spam.lua", `(?m)^local MOST_TEXT = (\d+)$`},
+
+	"Forwarded: recipients of one alias in an hour":               {forwards, constant("forwardHour")},
+	"Forwarded: recipients of one alias in a day":                 {forwards, constant("forwardDay")},
+	"Forwarded: recipients of all aliases of one edge in an hour": {forwards, constant("forwardEdge")},
+	"Notices to one first sender in an hour":                      {forwards, constant("noticeHour")},
+	"Notices to all first senders of one edge in an hour":         {forwards, constant("noticeEdge")},
+	"Postfix: second passes of forwarded mail":                    {postfixServices, `(?m)^127\.0\.0\.1:10025 +inet .* (\d+) +smtpd$`},
 }
 
 func read(t *testing.T, name string) string {

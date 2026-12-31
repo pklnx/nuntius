@@ -208,8 +208,9 @@ func TestQueueNumbers(t *testing.T) {
 		"no connection for one recipient of two": {[]queued{mail("A1", 5, reasonClosed, reasonSaid)}, queueNumbers{Outside: group(1, 5), Servers: 1}},
 		"other reasons of other servers": {
 			[]queued{mail("A1", 5, reasonSaid), mail("A2", 5, "the connection to the other server broke off"), mail("A3", 5, "the other server did not take this mail"),
-				mail("A4", 5, "this mail is too large for the other server"), mail("A5", 5, "the domain of this address takes no mail")},
-			queueNumbers{Outside: group(5, 5)},
+				mail("A4", 5, "this mail is too large for the other server"), mail("A5", 5, "the domain of this address takes no mail"),
+				mail("A6", 5, "this mail waits to be forwarded")},
+			queueNumbers{Outside: group(6, 5)},
 		},
 		// Text of another server that looks like the end of the line or like a reason.
 		"odd text": {[]queued{mail("A1", 5, `the other server said: 450 "}]} \ no connection to the other server: x`)}, queueNumbers{Outside: group(1, 5)}},

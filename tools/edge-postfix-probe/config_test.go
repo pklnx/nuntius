@@ -46,9 +46,19 @@ func TestReceivingNumbers(t *testing.T) {
 	if places-2-deliveries < 2 {
 		t.Errorf("edge Dovecot has %d places for %d deliveries, the agent and the health check", places, deliveries)
 	}
+	// The second pass of forwarded mail: one process gives the mail to another.
+	second := number(t, master, `(?m)^127\.0\.0\.1:10025 +inet .* (\d+) +smtpd$`)
+	if n := number(t, master, `(?m)^forward +unix .* (\d+) +smtp$`); n != second {
+		t.Errorf("%d deliveries to the port of the second pass, which takes %d", n, second)
+	}
 	size := number(t, compose, `(?m)^ +message_size_limit = (\d+)$`)
-	if free := number(t, compose, `(?m)^ +queue_minfree = (\d+)$`); free < (connections+deliveries)*size {
-		t.Errorf("queue_minfree is %d, but %d connections and %d deliveries can write %d", free, connections, deliveries, (connections+deliveries)*size)
+	if free := number(t, compose, `(?m)^ +queue_minfree = (\d+)$`); free < (connections+deliveries+second)*size {
+		t.Errorf("queue_minfree is %d, but %d connections, %d deliveries and %d second passes can write %d", free, connections, deliveries, second, (connections+deliveries+second)*size)
+	}
+	// Each smtpd holds a connection to the policy service, and one that ends holds it a
+	// moment longer.
+	if n := number(t, file(t, "internal/edge/policy.go"), `(?m)^\tmaxPolicyConnections = (\d+)$`); n < connections+second+7 {
+		t.Errorf("%d places for policy connections, but Postfix can have %d", n, connections+second)
 	}
 	// Edge Dovecot waits up to 30 s for a store.
 	if n := number(t, compose, `(?m)^ +lmtp_rcpt_timeout = (\d+)s$`); n <= 30 {
@@ -89,12 +99,14 @@ func TestReceivingSettings(t *testing.T) {
 	_, main, _ := strings.Cut(compose, "\n  edge-postfix-main:\n")
 	main, _, _ = strings.Cut(main, "\n  edge-postfix-master:\n")
 	smtp := regexp.MustCompile(`(?m)^smtp +inet .*\n(?:  -o .*\n)+`).FindString(master)
+	second := regexp.MustCompile(`(?m)^127\.0\.0\.1:10025 +inet .*\n(?:  -o .*\n)+`).FindString(master)
 	lmtp := regexp.MustCompile(`(?m)^lmtp +unix .*\n(?:  -o .*\n(?:    .*\n)*)+`).FindString(master)
 	submissions := regexp.MustCompile(`(?m)^submissions +inet .*\n(?:  -o .*\n)+`).FindString(master)
 	cleanup := regexp.MustCompile(`(?m)^cleanup +unix .*\n(?:  -o .*\n)+`).FindString(master)
 	submission := regexp.MustCompile(`(?m)^submission +inet .*\n(?:  -o .*\n)+`).FindString(master)
 	const session = "check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session"
 	const limits = "check_policy_service,unix:/run/nuntius-edge-maps/policy.sock"
+	const notInner = `check_recipient_access regexp:{{/[.@]forward\.invalid\.?$$/ 550 5.1.1 no such address}}`
 	out := regexp.MustCompile(`(?m)^smtp +unix .*\n(?:  -o .*\n(?:    .*\n)*)+`).FindString(master)
 	for _, c := range []struct{ in, text, line string }{
 		// The last two words at DATA are the second lock behind the refusal at RCPT,
@@ -107,8 +119,8 @@ func TestReceivingSettings(t *testing.T) {
 		{"submissions inet", submissions, "  -o smtpd_end_of_data_restrictions=" + session},
 		{"submission inet", submission, "  -o smtpd_end_of_data_restrictions=" + session},
 		// TestWayOut and TestNoOpenRelay show what these do.
-		{"submissions inet", submissions, "  -o smtpd_recipient_restrictions=reject_unlisted_recipient," + limits},
-		{"submission inet", submission, "  -o smtpd_recipient_restrictions=reject_unlisted_recipient," + limits},
+		{"submissions inet", submissions, "  -o { smtpd_recipient_restrictions = " + notInner + ", reject_unlisted_recipient, " + limits + " }"},
+		{"submission inet", submission, "  -o { smtpd_recipient_restrictions = " + notInner + ", reject_unlisted_recipient, " + limits + " }"},
 		{"submissions inet", submissions, "  -o cleanup_service_name=cleanup-user"},
 		{"submission inet", submission, "  -o cleanup_service_name=cleanup-user"},
 		{"submissions inet", submissions, "  -o virtual_alias_maps=$user_alias_maps"},
@@ -127,6 +139,14 @@ func TestReceivingSettings(t *testing.T) {
 		// No reload, because a new smtpd for each connection reads all files.
 		{"edge-postfix", postfix, `      NUNTIUS_RELOAD_COMMAND: "true"`},
 		{"smtp inet", smtp, "  -o max_use=1"},
+		// TestForward and TestNoOpenRelay show what these do.
+		{"smtp inet", smtp, "  -o smtpd_recipient_restrictions=" + limits + ",reject_unlisted_recipient"},
+		{"smtp inet", smtp, "  -o smtpd_data_restrictions=" + limits + ",reject_unauth_destination,reject_unlisted_recipient"},
+		{"127.0.0.1:10025 inet", second, "  -o smtpd_discard_ehlo_keywords=dsn,etrn,starttls"},
+		{"127.0.0.1:10025 inet", second, "  -o smtpd_milters="},
+		{"127.0.0.1:10025 inet", second, "  -o smtpd_hard_error_limit=1000"},
+		{"127.0.0.1:10025 inet", second, "  -o smtpd_recipient_restrictions=" + limits + ",reject"},
+		{"127.0.0.1:10025 inet", second, "  -o smtpd_data_restrictions=" + limits},
 		// TestReceiving runs without this line.
 		{"smtp inet", smtp, connectionRate},
 		{"submissions inet", submissions, connectionRate},
@@ -180,10 +200,20 @@ func TestCleanups(t *testing.T) {
 	master := file(t, "deploy/edge/postfix/master.cf")
 	const lines = "  -o { header_checks = regexp:{{/^X-Nuntius-Junk[[:space:]]*:/ IGNORE}} }\n  -o nested_header_checks=\n  -o mime_header_checks=\n"
 	cleanups := regexp.MustCompile(`(?m)^(\S+) +unix .* cleanup\n(?:(?:  -o |    ).*\n)*`).FindAllString(master, -1)
-	if len(cleanups) != 3 {
-		t.Errorf("%d services with cleanup, want 3", len(cleanups))
+	if len(cleanups) != 4 {
+		t.Errorf("%d services with cleanup, want 4", len(cleanups))
 	}
 	for _, c := range cleanups {
+		// The mail of the second pass went through `cleanup` before. This one refuses what
+		// the filter does not want to leave, which TestForward shows.
+		if strings.HasPrefix(c, "cleanup-forward ") {
+			for _, line := range []string{"    {/^X-Nuntius-Stay[[:space:]]*:/ REJECT not forwarded: the filter has a doubt}\n", "  -o nested_header_checks=\n", "  -o mime_header_checks=\n"} {
+				if !strings.Contains(c, line) {
+					t.Errorf("cleanup-forward has no line %q", strings.TrimSpace(line))
+				}
+			}
+			continue
+		}
 		if !strings.HasSuffix(c, lines) {
 			t.Errorf("this cleanup has not the three lines:\n%s", c)
 		}

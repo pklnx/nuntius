@@ -1138,6 +1138,7 @@ mv "$tmp/data/records.json" "$tmp/keys/records.json"
 CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$tmp/keys/dkim-probe" ./tools/dkim-probe
 # At the start of a file, as ClamAV's own signature: not anywhere in a mail.
 printf 'Test.Eicar-1:0:0:%s\n' "$(printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EIC' 'AR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' | od -An -tx1 | tr -d ' \n')" >"$tmp/signatures/test.ndb"
+bash "$data/master.sh"
 postfix_main() { sed "s/@NET@/$NUNTIUS_SUBNET4/; s/@MILTER@/$1/" "$data/main.cf"; }
 postfix_main "$net.10:11332" >"$tmp/main.cf"
 postfix_main "$NUNTIUS_SUBNET4.2.20:7332" >"$tmp/main-gates.cf"
