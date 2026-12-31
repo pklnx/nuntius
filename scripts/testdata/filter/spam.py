@@ -32,7 +32,7 @@ from ordinary import ANNA, BIG, CLUB, KIM, KIM_BIG, LIST, PARTNER, TRACKED, TRUS
 JUNK, REASON = "x-nuntius-junk", "x-nuntius-reason"
 FORGED = b"X-Nuntius-Junk: yes\r\nx-nuntius-junk: YES\r\nX-Nuntius-Reason: forged\r\n"
 SPAM = "554 5.7.1 this mail looks like spam"
-UNPROVED = "554 5.7.1 the sender address could not be confirmed"
+UNPROVED = "554 5.7.1 not forwarded to another server: own address not confirmed"
 QUARANTINE = "news@news.example.test"
 OWN = "junk, own address not confirmed"
 
