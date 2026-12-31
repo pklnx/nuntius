@@ -11,6 +11,37 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const copiesWithoutRelease = `-- name: CopiesWithoutRelease :many
+SELECT m.id, m.size FROM refused_mails m
+WHERE m.id = ANY ($1::bigint[]) AND NOT EXISTS (SELECT 1 FROM refused_mail_releases r WHERE r.mail_id = m.id)
+`
+
+type CopiesWithoutReleaseRow struct {
+	ID   int64
+	Size int64
+}
+
+// After the lock, as a statement of its own: only so it sees an order that came just before.
+func (q *Queries) CopiesWithoutRelease(ctx context.Context, ids []int64) ([]CopiesWithoutReleaseRow, error) {
+	rows, err := q.db.Query(ctx, copiesWithoutRelease, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CopiesWithoutReleaseRow
+	for rows.Next() {
+		var i CopiesWithoutReleaseRow
+		if err := rows.Scan(&i.ID, &i.Size); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countRefusedMailCopies = `-- name: CountRefusedMailCopies :many
 SELECT copy, count(*) AS mails FROM refused_mails GROUP BY copy
 `
@@ -89,6 +120,17 @@ func (q *Queries) DeleteRefusedMails(ctx context.Context, arg DeleteRefusedMails
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const dropCopies = `-- name: DropCopies :exec
+WITH dropped AS (DELETE FROM refused_mail_pieces WHERE mail_id = ANY ($1::bigint[]))
+UPDATE refused_mails SET copy = 'full' WHERE id = ANY ($1::bigint[])
+`
+
+// The data about the mails stay.
+func (q *Queries) DropCopies(ctx context.Context, ids []int64) error {
+	_, err := q.db.Exec(ctx, dropCopies, ids)
+	return err
 }
 
 const failUnfinishedRefusedMails = `-- name: FailUnfinishedRefusedMails :execrows
@@ -183,6 +225,63 @@ type InsertRefusedMailPieceParams struct {
 func (q *Queries) InsertRefusedMailPiece(ctx context.Context, arg InsertRefusedMailPieceParams) error {
 	_, err := q.db.Exec(ctx, insertRefusedMailPiece, arg.MailID, arg.N, arg.Sealed)
 	return err
+}
+
+const lockCopies = `-- name: LockCopies :many
+SELECT id FROM refused_mails WHERE id = ANY ($1::bigint[]) AND copy = 'kept' FOR NO KEY UPDATE SKIP LOCKED
+`
+
+// It waits for nobody: a mail that somebody else holds is being released or deleted.
+func (q *Queries) LockCopies(ctx context.Context, ids []int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, lockCopies, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const oldestVirusCopies = `-- name: OldestVirusCopies :many
+SELECT v.id FROM (
+	SELECT m.id, m.received_at, sum(m.size) OVER (ORDER BY m.received_at, m.id) - m.size AS older
+	FROM refused_mails m
+	WHERE m.reason = 'virus' AND m.copy = 'kept' AND m.size > 0
+		AND EXISTS (SELECT 1 FROM refused_mail_pieces p WHERE p.mail_id = m.id)
+		AND NOT EXISTS (SELECT 1 FROM refused_mail_releases r WHERE r.mail_id = m.id)
+) v WHERE v.older < $1::bigint ORDER BY v.received_at, v.id
+`
+
+// The oldest copies with a virus that together have at least this many bytes, or all there
+// are. Never one of a mail that was ordered for release, whatever became of it.
+func (q *Queries) OldestVirusCopies(ctx context.Context, need int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, oldestVirusCopies, need)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const refusedMail = `-- name: RefusedMail :one

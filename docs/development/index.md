@@ -591,9 +591,15 @@ write), and the hash never appears in an audit row, an output or an error.
 - **Refused mail** (pklnx/nuntius#164, `internal/quarantine`). A mail is stored in pieces of
   1 MiB, each sealed for its place in this mail. A look saves its audit row before the first
   output, without it there is none. `export` checks all pieces, then reads and checks each again
-  while it writes, so a reader that stands still holds no transaction. What is dead in the table
-  counts in the 2 GiB until a `VACUUM`; the clean-up in `serve` runs one every hour, and
-  earlier above 256 MiB. It needs no key, so it runs while the secrets are locked.
+  while it writes, so a reader that stands still holds no transaction. All copies
+  together have 2 GiB. If a mail without a virus finds no room, the oldest copies with a virus
+  go in the same transaction, as many as it needs, but none of a mail that was ordered for
+  release. The copy then has the state `full`, the data stay, and there is an audit row
+  `quarantine.delete room`. A new mail with a virus pushes nothing out: a wave of them would
+  only write and delete, and use up the space for the others. What is dead in the table stays on
+  the disk until a `VACUUM`, so it counts too: for a copy with a virus in the 2 GiB, for the
+  others up to 512 MiB on top. The clean-up in `serve` runs one every hour, and earlier above
+  256 MiB. It needs no key, so it runs while the secrets are locked.
   The mails come in through [a port of the control gate](architecture.md#the-way-in-for-refused-mail).
   `release` finds the mailboxes with the same code as an edge
   (`internal/edgereplica/recipient.go`), at the time of the order. An edge

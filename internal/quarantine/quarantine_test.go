@@ -400,6 +400,14 @@ func TestCleanerDeletesWhatIsDue(t *testing.T) {
 	}
 }
 
+// The clean-up is woken before the space that is not free again yet is used up. Otherwise
+// new copies would have to wait for the next hour.
+func TestCleanerWakesBeforeTheLimit(t *testing.T) {
+	if Limits.Dead < wakeAt+Limits.Copy {
+		t.Errorf("the clean-up wakes at %d MiB, and new copies end at %d", wakeAt>>20, Limits.Dead>>20)
+	}
+}
+
 // Condition 3 of the plan review: while a backup reads, VACUUM frees nothing.
 // The next run does it, also without anything new to delete.
 func TestCleanerFreesTheSpaceAfterABackup(t *testing.T) {

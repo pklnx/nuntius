@@ -89,6 +89,15 @@ func copyState(m store.RefusedMail) string {
 	return copyStates[m.Copy]
 }
 
+// copyText is the state in full, for one mail.
+func copyText(m store.RefusedMail) string {
+	s := copyState(m)
+	if m.Copy == store.CopyFull && m.Reason == "virus" {
+		s += ". Copies with a virus are the first to go when other mail needs the room"
+	}
+	return s
+}
+
 func senderText(d quarantine.Details) string {
 	if d.From == "" {
 		return "<>" // a notice of another server
@@ -287,7 +296,7 @@ func showText(m store.RefusedMail, d quarantine.Details, releases, header []stri
 		{"Received", banTime(m.ReceivedAt)},
 		{"Size", sizeText(m.Size)},
 		{"Reason", m.Reason + ": " + quarantine.Printable(d.Finding)},
-		{"Copy", copyState(m)},
+		{"Copy", copyText(m)},
 		{"Filter", m.Server},
 		{"Client", d.Client.String()},
 		{"From", senderText(d)},

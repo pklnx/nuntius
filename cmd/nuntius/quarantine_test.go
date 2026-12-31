@@ -129,6 +129,32 @@ func TestQuarantineList(t *testing.T) {
 	q.fail(t, exitUsage, "invalid limit 10001", "", "quarantine", "list", "--limit", "10001")
 }
 
+// A copy with a virus went early for another mail: the list and the look say why, and the
+// data stay.
+func TestQuarantineOfACopyThatMadeRoom(t *testing.T) {
+	q := newQuarantineCLI(t)
+	q.keeper.Limits.Total = int64(len(refusedBody))
+	virus := fmt.Sprint(q.keep("virus", refusedBody, nil))
+	q.keep("spam", refusedBody, nil)
+	out := q.out("list")
+	for _, want := range []string{"spam    kept", "virus   none: store full  sender@example.com  alice@example.org", "Without a copy: 0 too large, 1 because the store was full, 0 failed."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q:\n%s", want, out)
+		}
+	}
+	out = q.out("show", virus)
+	for _, want := range []string{"\nCopy:     none: store full. Copies with a virus are the first to go when other mail needs the room\n", "\nFrom:     sender@example.com\n", "\nSubject:  Your invoice\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q:\n%s", want, out)
+		}
+	}
+	// A mail without a virus found no room: nothing of its own went.
+	if out := q.out("show", fmt.Sprint(q.keep("spam", refusedBody, nil))); !strings.Contains(out, "\nCopy:     none: store full\n") {
+		t.Errorf("a mail without a virus:\n%s", out)
+	}
+	q.fail(t, exitFailed, "there is no copy of mail "+virus, "", "quarantine", "release", virus, "--with-virus")
+}
+
 func TestQuarantineFootOfAFullList(t *testing.T) {
 	q := newQuarantineCLI(t)
 	q.keep("virus", refusedBody, nil)
