@@ -101,7 +101,7 @@ their mail.
 | One of your users sends with a `From` line of another domain | The mail is refused: `554 5.7.1 the From line must hold one address of the domain of the sender` ([below](#mail-from-your-own-users)) |
 | One of your users sends a mail that has the line `To`, `Cc`, `Subject` or `Message-ID` twice | The mail is refused: `554 5.7.1 the mail must not have the same header line twice: To`, with the name of the line ([below](#mail-from-your-own-users)) |
 | It could be spam, or a sender uses one of your addresses without proof | The mail arrives in [the folder Junk](#the-folder-junk). The line `X-Nuntius-Reason` in its header says why |
-| The same use of one of your addresses, but the mail goes to an alias with a target outside | The mail is refused: `554 5.7.1 the sender address could not be confirmed` ([below](#devices-and-services-that-send-as-you)) |
+| The mail goes to an alias with a target outside, and it could be spam, holds a program file, uses one of your addresses without proof, or nothing confirms its sender | The mail is refused: `554 5.7.1 not forwarded to another server:` and the reason. Usually there is [a copy](#refused-mail) |
 | It cannot check the mail now | The mail waits at the sender: `451`, for example `451 4.7.1 this mail could not be checked, try again later` |
 | It cannot look into all of the mail | The mail arrives, with a line in its header (below) |
 
@@ -114,6 +114,8 @@ or of the source.
 - **A mail without this line is not proven to be safe.** ClamAV finds only what it knows. In
   archives inside archives and in very large files it does not always look to the end. Macros
   in Office files are no reason to refuse a mail.
+- **`X-Nuntius-Stay: …`** is another line of the filter. It says why the mail must not go on to
+  another server. For a mail in a mailbox here it has no meaning, and much ordinary mail has it.
 - **Virus signatures** are fetched from ClamAV's server 12 times a day. If a new set is damaged,
   the last good one stays in use. Nuntius does not warn you yet when they get old:
   [look now and then](#the-virus-signatures).
@@ -196,11 +198,13 @@ A new key is used some seconds after the server has got it from control.
 
 Everybody can write any sender address on a mail. The filter asks the DNS of the sender's domain
 whether the mail is really from there. One of these is enough: SPF allows the server that brought the mail,
-the mail has a valid DKIM signature of exactly that domain, or it comes from
-[a trusted sender](#devices-and-services-that-send-as-you) of that domain. An SPF record that cannot be
-read to its end, or that allows every server, confirms nothing.
+the mail has a valid DKIM signature of that domain or of one above it, or it comes from
+[a trusted sender](#devices-and-services-that-send-as-you) of that domain. A domain above is `example.net` for a sender such as `www@web1.example.net`; many
+web servers send like that. An SPF record that cannot be read to its end, or that allows every server,
+confirms nothing.
 
-**If nothing confirms the sender, the mail still arrives, but without its sender address:**
+**If nothing confirms the sender, the mail still arrives in a mailbox here, but without its sender
+address.** To an alias with a target outside it is refused.
 
 - The header `Return-Path` is empty, and the old address is in **`X-Nuntius-Sender`**. The
   `From` line that people see does not change.
@@ -213,10 +217,14 @@ read to its end, or that allows every server, confirms nothing.
   sender address of the servers, not about the `From` line.
 
 If the DNS of the sender's domain does not work, the sender is not confirmed. Mail waits (`451`)
-only in two cases. In the first, the mail uses one of your own domains, the DNS does not answer about
-that domain, and the mail goes to an alias with a target outside. In the second, the filter's own DNS
-server does not answer. The log of `filter-rspamd` then says
-`our resolver does not answer`; check that the filter's server reaches port 53 of other servers.
+only in three cases:
+
+- The mail goes to an alias with a target outside, and the DNS does not answer about the sender's
+  domain or about your own domain that the mail uses.
+- The mail goes to such an alias, and the filter does not know the name of your mail server yet. The
+  log of `filter-rspamd` then says so. It gets the name from control.
+- The filter's own DNS server does not answer. The log of `filter-rspamd` then says
+  `our resolver does not answer`; check that the filter's server reaches port 53 of other servers.
 
 **If suddenly almost every mail has `X-Nuntius-Sender`, check port 53 too.** The filter's DNS server
 keeps its last good answers for up to a day, so at first the mail does not wait.
@@ -227,9 +235,11 @@ A scanner, a shop or a newsletter service often sends with one of your addresses
 outside that has one of your addresses as its sender or in its `From` line needs a proof.
 Without one it goes into the folder Junk**, and to an alias with a target outside it is refused.
 Your addresses are those of your domains and alias domains, of the mail server's name, and of the
-domain above that name.
+domain above that name. For mail to an alias with a target outside, every other name in your
+registered domain counts too: with `mail.example.org` also `shop.example.org`. For such a name only
+SPF or DKIM of exactly that name is a proof.
 
-One of these is enough, the first is the best:
+For your addresses one of these is enough, the first is the best:
 
 1. **The device logs in** with a mailbox, on port 465 or 587, as a mail program does.
 2. **DKIM of your domain:** the service signs its mail for your domain and tells you what to enter
@@ -1078,8 +1088,8 @@ edge, usually within seconds:
 
 - One user of the installation can write the name of another person of the same domain into the
   `From` line. Only the domain is checked. The lines `Sender` and `Resent-From` are not checked.
-- **Mail from outside that uses one of your own addresses without a proof is not refused.** It
-  arrives [in the folder Junk](#devices-and-services-that-send-as-you). The name of a colleague
+- **Mail from outside to a mailbox here that uses one of your own addresses without a proof is not
+  refused.** It arrives [in the folder Junk](#devices-and-services-that-send-as-you). The name of a colleague
   beside a foreign address is no reason for that. Tell your users not to trust the name alone.
 - A broken program that sends its login without waiting for the answer to `EHLO` is
   refused with `554`, and the log of `edge-postfix` then holds the start of what it sent,
@@ -1215,8 +1225,8 @@ at most ten copies, or 50 MiB, can wait.
 
 - **`list`** shows the newest 50 and how much is used. `--limit`, `--reason virus|spam|rule`,
   `--from` and `--to` choose others. `--to` knows at most the first 20 recipients of a mail.
-  The reason `rule` means: the mail uses one of your own addresses, and nothing shows that it
-  is from you.
+  The reason `rule` means: the mail was for an alias with a target outside and was not allowed to
+  leave. `show` says why.
 - **`show`** shows sender, recipients, subject, the address that sent the mail, what was found
   and the header lines. It never shows the text.
 - **`export`** writes the mail to a file, as it came. A mail with a virus also needs

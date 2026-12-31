@@ -14,6 +14,8 @@
 #            without one, no filter.json, a silent resolver
 #   spam     points for mail from outside, ordinary mails, our own addresses, the marks for
 #            the folder Junk
+#   forward  mail that goes on to another server, through an alias or to a return address: what
+#            is refused, and the header for the edge on everything that must stay here
 #   quarantine  the copy of each refused mail for control: which mail leaves one, control
 #            that is away or comes back, too many at once, a broken quarantine.lua
 #   size     the largest mail, one byte more, and rspamd's memory
@@ -47,7 +49,7 @@ for image in "${NUNTIUS_IMAGE:?set the verified image ID}" "${NUNTIUS_POSTFIX_IM
 	[[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "expected a verified image ID (sha256:<64 hex>), got $image" >&2; exit 1; }
 done
 
-all="rule clamd olefy mails other sender spam quarantine size load gates names"
+all="rule clamd olefy mails other sender spam forward quarantine size load gates names"
 parts=${*:-$all}
 for part in $parts; do
 	case " $all " in *" $part "*) ;; *) echo "no part $part; there are: $all" >&2; exit 2 ;; esac
@@ -223,7 +225,7 @@ part_rule() {
 	rspamd
 	for at in \
 		's/^        check_head(task, s)$/        error("fault in the check for spam")/' \
-		"s/^  local unproved, trusted = own_addresses(.*\$/  error('fault in the look at our addresses')/" \
+		"s/^  local unproved, trusted, beside = own_addresses(.*\$/  error('fault in the look at our addresses')/" \
 		's/^        s.checked = true$//'; do
 		broken "$at" spam
 		rspamd
@@ -404,17 +406,20 @@ part_other() {
 }
 
 who() { docker exec "$client" python3 /test/sender.py "$@" || failed=$((failed + 1)); }
-# Lines of sender.py must fail with rspamd as it is now, and one of them has the text.
-who_fails() { # <what> <text> <arguments of sender.py...>
-	local what=$1 text=$2 got
-	shift 2
-	got=$(docker exec "$client" python3 /test/sender.py "$@" | grep '^FAIL' || true)
+# A counter-proof: lines of the script must fail with rspamd as it is now, and one of them has the
+# text. If not, its exit code and its last lines say why.
+fails_in() { # <script> <what> <text> <arguments of the script...>
+	local script=$1 what=$2 text=$3 out got code=0
+	shift 3
+	out=$(docker exec "$client" python3 "/test/$script.py" "$@" 2>&1) || code=$?
+	got=$(grep '^FAIL' <<<"$out" || true)
 	if grep -qF -- "$text" <<<"$got"; then
-		pass "counter-proof: $what: $(grep -c . <<<"$got") fail, such as $(grep -m1 -F -- "$text" <<<"$got" | cut -d' ' -f2-)"
+		pass "counter-proof: $what: $(grep -c . <<<"$got") fail, such as $(grep -m1 -F -- "$text" <<<"$got" | cut -d' ' -f2- | cut -c1-400)"
 	else
-		fail "counter-proof: $what: [$got]"
+		fail "counter-proof: $what: no line FAIL with [$text]; $script.py ended with $code after: $(tail -n 8 <<<"$out" | cut -c1-300)"
 	fi
 }
+who_fails() { fails_in sender "$@"; } # <what> <text> <arguments of sender.py...>
 changed_sender() { # <sed command> <what> <text> <arguments of sender.py...>
 	broken "$1" sender
 	rspamd
@@ -486,7 +491,7 @@ part_sender() {
 	echo "---- our own resolver still knows the SPF record, but does not get the DKIM key"
 	touch "$tmp/keys/no-arpa"
 	who waits-for-key
-	changed_sender "s/^    elseif r.result == 'tempfail' and .*\$/    elseif false then/" "without the question after an error with the DKIM key" "not confirmed" waits-for-key
+	changed_sender "s/^      if signs_for(domain, s) or own(domain) then .*\$//" "without the question after an error with the DKIM key" "not confirmed" waits-for-key
 	rm "$tmp/keys/no-arpa"
 	sender
 	rspamd
@@ -541,7 +546,7 @@ part_sender() {
 	changed_sender 's/^    if tostring(util.to_utf8(probe, charset)) ~= probe .*$//' "without a look at the charset" "brackets and UTF-16: on.example.test" login "From: brackets and UTF-16"
 	changed_sender 's/^  if data.sends\[domain\] then$/  if false then/' "no key and no question about the switch" "has no key: unsigned" login "a domain that is on and has no key"
 	changed_sender "s/^  return not id or data.outside.*\$/  return not id or data.outside[name .. '@' .. id] == true/" "aliases without the word behind +" "with a word: unsigned" login "off, an alias to outside with a word" "off, that alias of another domain"
-	changed_sender 's/^  s.confirmed = .*$/  s.confirmed = next(s.confirmed_domains)/' "a signature of any domain" "a domain below: confirmed" outside "DKIM: a domain below"
+	changed_sender 's/^  s.confirmed = .*$/  s.confirmed = next(s.confirmed_domains)/' "a signature of any domain" "a domain beside: confirmed" outside "DKIM: a domain beside"
 	changed_sender 's/^      if found and policy .*$/      if found then s.confirmed_domains[s.domain] = true end/' "every answer of SPF" "SPF: fail: confirmed" outside "SPF: fail" "SPF: soft"
 	changed_sender 's/^    elseif record and bit.band(flags, wrong) == 0 then$/    elseif record then/' "without a look at errors in the record" "confirmed" outside "SPF: gone" "SPF: itself" "SPF: everybody"
 	changed_sender "s/^  reply.change_from = ''\$//" "without the empty sender" "SPF: fail" outside "SPF: fail"
@@ -552,16 +557,7 @@ part_sender() {
 
 # The same as who and who_fails, with spam.py and a change of spam.lua or points.lua.
 places() { docker exec "$client" python3 /test/spam.py "$@" || failed=$((failed + 1)); }
-places_fail() { # <what> <text> <arguments of spam.py...>
-	local what=$1 text=$2 got
-	shift 2
-	got=$(docker exec "$client" python3 /test/spam.py "$@" | grep '^FAIL' || true)
-	if grep -qF -- "$text" <<<"$got"; then
-		pass "counter-proof: $what: $(grep -c . <<<"$got") fail, such as $(grep -m1 -F -- "$text" <<<"$got" | cut -d' ' -f2-)"
-	else
-		fail "counter-proof: $what: [$got]"
-	fi
-}
+places_fail() { fails_in spam "$@"; } # <what> <text> <arguments of spam.py...>
 changed_spam() { # <spam|points> <sed command> <what> <text> <arguments of spam.py...>
 	spam
 	broken "$2" "$1"
@@ -623,8 +619,8 @@ part_spam() {
 
 	echo "---- counter-proofs"
 	changed_spam spam 's/^    if id and not sender.proved(state, id) then .*$//' "without the rule for our addresses" "From: plain: inbox" rules "From: plain" "to an alias outside"
-	changed_spam spam 's/^      if sender.outside_alias(r) then$/      if false then/' "without the rule for aliases" "to an alias outside: junk" rules "to an alias outside"
-	changed_spam spam 's/^  reply.remove_headers\[JUNK\], .*$//' "without removing the marks from outside" "with marks from outside" rules "to an alias outside, from others"
+	changed_spam spam 's/^  if stay and sender.leaves(state.recipients) then$/  if false then/' "without the rule for aliases" "to an alias outside: junk" rules "to an alias outside"
+	changed_spam spam 's/^  for _, name in ipairs({ JUNK, .*$//' "without removing the marks from outside" "with marks from outside" rules "to an alias outside, from others"
 	changed_spam spam 's/^      if not add_domains(task, line, all).*$//' "without a look at the whole odd line" "odd line 27: inbox" rules "From: odd line 27"
 	changed_spam spam 's/^      if not add_domains(task, text, all).*$//' "without the decoded line" "odd line 12: inbox" rules "From: odd line 12"
 	changed_spam spam "s/:gsub('\[.r.n\](\[ .t\])', '%1')$//" "without joining a line in two parts" "odd line 28: inbox" rules "From: odd line 28"
@@ -639,7 +635,7 @@ part_spam() {
 	changed_spam spam "s/^  if asked and all.asked. then/  if asked ~= false then/" "without the rule for a domain that rspamd reads in another way" "a foreign address that goes on after a space: None points" points "a foreign address that goes on after a space"
 	changed_spam spam 's/^  if #head > sender.most_head then .*$//' "without the rule for very long header lines" "very long header lines: inbox" rules "very long header lines"
 	changed_spam spam "s/^    name = tostring(task:get_resolver():idna.*$//" "without the names of the DNS" "Müller <kasse" ordinary-places "From: Kasse @ Fa. Müller <kasse@club.example.test>"
-	changed_spam spam "s/^        if unproved == 'later' then .*$//" "without a wait for the DNS" "gets an error: 554" rules "to an alias outside, signed, but our key gets an error"
+	changed_spam spam "s/^    if again then .*$//" "without a wait for the DNS" "gets an error: 554" rules "to an alias outside, signed, but our key gets an error"
 	spam
 	broken "s/ or s.trusted\[own(s.domain) or ''\])$/)/" sender
 	rspamd
@@ -669,18 +665,111 @@ part_spam() {
 	rspamd
 }
 
+# The same as who and who_fails, with forward.py.
+goes() { docker exec "$client" python3 /test/forward.py "$@" || failed=$((failed + 1)); }
+goes_fail() { fails_in forward "$@"; } # <what> <text> <arguments of forward.py...>
+changed_forward() { # <sender|spam> <sed command> <what> <text> <arguments of forward.py...>
+	sender
+	spam
+	broken "$2" "$1"
+	rspamd
+	goes_fail "${@:3}"
+}
+
+part_forward() {
+	local name beside="a name beside the mail server" web="signed by the domain above the sender's"
+	# Keys of domains that are not ours, with their records.
+	"$tmp/dkim-probe" keys one {,shop.}example.org {,web1.}brand.example.test test >"$tmp/keys/forward.json"
+	cp "$tmp/keys/records.json" "$tmp/records.json"
+	jq -s '.[0] + ([.[1][] | {("one._domainkey." + .domain): .record}] | add)' "$tmp/records.json" "$tmp/keys/forward.json" >"$tmp/keys/records.json"
+	cp internal/edgereplica/testdata/recipient-spellings.json "$tmp/keys/"
+	chmod a+r "$tmp"/keys/*
+	cp "$tmp/data/filter.json" "$tmp/filter.json"
+
+	echo "---- to an alias with a target outside, to a return address, and to a mailbox"
+	goes cases
+	goes addresses
+	goes commands
+	echo "---- ordinary mails to an alias with a target outside"
+	goes ordinary
+	echo "---- the copy of a refused mail, mail with a login, and the header through Postfix"
+	goes copies
+	goes login
+	goes arrives
+	echo "---- what ClamAV guesses"
+	settings "s|{= env.CLAMD =}|$net.41:3310|"
+	rspamd
+	goes guess
+	settings
+	rspamd
+	echo "---- the filter does not know the alias yet"
+	jq -c '.external_aliases = []' "$tmp/filter.json" >"$tmp/old.json"
+	new_data "$tmp/old.json"
+	goes old
+	echo "---- nor the name of the mail server"
+	jq -c '.mail_name = ""' "$tmp/filter.json" >"$tmp/no-name.json"
+	new_data "$tmp/no-name.json"
+	goes no-name
+	echo "---- the mail server has a longer name, and one below co.uk"
+	for name in mail.eu.example.org mail.example.co.uk; do
+		jq -c --arg name "$name" '.mail_name = $name' "$tmp/filter.json" >"$tmp/$name.json"
+		new_data "$tmp/$name.json"
+		goes beside "$name"
+	done
+	echo "---- the spellings of recipients that the edge knows"
+	docker exec "$client" python3 /test/forward.py spellings-data >"$tmp/spellings.json"
+	new_data "$tmp/spellings.json"
+	goes spellings
+	rm "$tmp/data/filter.json"
+	rspamd
+	echo "---- without filter.json"
+	goes no-data
+	cp "$tmp/filter.json" "$tmp/data/filter.json"
+
+	echo "---- counter-proofs"
+	changed_forward sender 's/^local function goes_on(text) return .*$/local function goes_on(text) return outside_alias(text) end/' "without the rule for return addresses" "our address, to SRS0: junk" cases "our address"
+	changed_forward sender 's/^local function goes_on(text) return outside_alias(text) or /local function goes_on(text) return /' "without the rule for aliases" "our address, to away@off.example.test: junk" cases "our address"
+	changed_forward sender 's/^  return #recipients == 0$/  return false/' "without the rule for a recipient that rspamd cannot read" "to a return address, two dots: junk" addresses "a return address, two dots"
+	goes_fail "the same through Postfix" "to a return address, a route of two servers: 250" commands
+	changed_forward sender 's/^local function beside_us(domain) return .*$/local function beside_us() return false end/' "without the rule for names beside the mail server's" "$beside, to away@off.example.test: inbox" cases "$beside"
+	changed_forward spam "s/^    if not id and sender.beside_us(domain) and .* then$/    if not id and sender.beside_us(domain) then/" "names beside the mail server's without a proof" "$beside, signed by it, to away@off.example.test: 554" cases "$beside, signed by it"
+	changed_forward spam 's/ and not state.confirmed_domains\[domain\] then$/ and not state.confirmed_domains[domain] and not state.confirmed_domains["example.org"] then/' "with a proof by the domain above" "$beside, signed by the domain above, to away@off.example.test: inbox" cases "$beside, signed by the domain above"
+	changed_forward spam "s/^      beside = beside ~= .*$/      beside = 'unproved'/" "without a wait for their key" "$beside, its key gets an error, to away@off.example.test: 554" cases "$beside, its key gets an error"
+	changed_forward spam "s/^  if state.sender ~= '' and not state.confirmed then$/  if false then/" "without the rule for the sender" "SPF says no, to away@off.example.test: inbox" cases "SPF says no"
+	changed_forward spam "s/^  if state.sender ~= '' and not state.confirmed then$/  if not state.confirmed then/" "with that rule for an empty sender" "no sender, to SRS0: 554" cases "no sender"
+	changed_forward sender 's/^    s.may_change = .*$//' "without a wait for the sender's name server" "the sender's name server has an error, to away@off.example.test: 554" cases "the sender's name server has an error"
+	changed_forward sender 's/ and signs_for(domain, s)$//' "a wait for a key that says nothing about the sender" "signed by us, our key gets an error, the sender is another, to away@off.example.test: 451" cases "signed by us, our key gets an error, the sender is another"
+	changed_forward spam "s/:match('%S+') == name then/:find(name, 1, true) then/" "our mark inside a longer name" "the mark of a server with a longer name, to away@off.example.test: 554" cases "the mark of a server with a longer name"
+	changed_forward spam "s/^  if was_here(task, name) then .*$//" "without the rule for our mark" "the mark in two lines, to away@off.example.test: inbox" cases "the mark in two lines"
+	changed_forward spam 's/^  if junk then return junk, .*$//' "without the reasons for Junk" "a program file, to away@off.example.test: junk" cases "a program file"
+	changed_forward spam 's/^    reply.add_headers\[STAY\] = stay$//' "without the header" "SPF says no, to anna@on.example.test: inbox; want" cases "SPF says no"
+	changed_forward spam 's/ipairs({ JUNK, REASON, STAY })/ipairs({ JUNK, REASON })/' "without removing the header from outside" "with the header from outside" cases "SPF confirms the sender"
+	changed_forward spam "s/, stay == SPAM and 'spam' or 'rule', /, 'rule', /" "one reason for all copies" "many points: a copy with [('rule'" copies
+	changed_forward sender "s/ or domain:find('.', 1, true) ~= nil and within(s.domain, domain))$/)/" "without signatures of a domain above" "$web, to away@off.example.test: 554" cases "$web"
+	changed_forward sender "s/ domain:find('.', 1, true) ~= nil and within(/ within(/" "signatures of a name without a dot" "signed by a name without a dot, to away@off.example.test: inbox" cases "signed by a name without a dot"
+	changed_forward sender "s/^  return s.domain ~= nil and (domain == s.domain or .*$/  return s.domain ~= nil and (domain == s.domain or within(domain, s.domain))/" "signatures of a domain below" "signed by a domain below the sender's, to away@off.example.test: inbox" cases "signed by a domain below the sender's"
+	changed_forward sender "s/^local function within(name, domain) return .*$/local function within(name, domain) return name:sub(-#domain) == domain end/" "without the dot between two names" "signed by a domain that ends the sender's name, to away@off.example.test: inbox" cases "signed by a domain that ends the sender's name"
+	for name in "mail.eu.example.org|parent or file.mail_name|only the direct parent of the mail server's name|From: a@example.org, to away@off.example.test: inbox" \
+		"mail.example.co.uk|file.mail_name:match('[^.]+%.[^.]+$')|always the last two parts of it|From: a@other.co.uk, to away@off.example.test: 554"; do
+		IFS='|' read -r name change what text <<<"$name"
+		cp "$tmp/$name.json" "$tmp/data/filter.json"
+		changed_forward sender "s/^    new.mail_name, new.registered = .*$/    new.mail_name, new.registered = file.mail_name, $change/" "$what" "$text" beside "$name"
+	done
+	sender
+	spam
+	new_data "$tmp/no-name.json"
+	broken "s/^  if not name then return .*$/  if not name then return end/" spam
+	rspamd
+	goes_fail "without the rule for a missing name" "SPF confirms the sender, to SRS0: inbox" no-name "SPF confirms the sender"
+	spam
+	cp "$tmp/records.json" "$tmp/keys/records.json"
+	cp "$tmp/filter.json" "$tmp/data/filter.json"
+	rspamd
+}
+
 # copies <arguments of copies.py...>, and the same where it must fail.
 copies() { docker exec "$client" python3 /test/copies.py "$@" || failed=$((failed + 1)); }
-copies_fail() { # <what> <text> <arguments of copies.py...>
-	local what=$1 text=$2 got
-	shift 2
-	got=$(docker exec "$client" python3 /test/copies.py "$@" 2>&1 | grep '^FAIL' || true)
-	if grep -qF -- "$text" <<<"$got"; then
-		pass "counter-proof: $what: $(head -1 <<<"$got" | cut -d' ' -f2- | cut -c1-200)"
-	else
-		fail "counter-proof: $what: [${got:0:300}]"
-	fi
-}
+copies_fail() { fails_in copies "$@"; } # <what> <text> <arguments of copies.py...>
 # quarantine_mode <mode>: what control does from now on (quarantine.py).
 quarantine_mode() { docker exec -i "$client" python3 -c "import sys; sys.path.insert(0, '/test'); import milter; milter.quarantine('mode $1')"; }
 # log_mark and logged <n> <text>: waits until filter-rspamd has written it n times since then.
@@ -1015,9 +1104,9 @@ part_names() {
 	local asked n
 	asked=$(questions)
 	# The domain of a sender with its records, the address of a client, and the question
-	# about our own resolver. Some senders of the tests are at 192.0.2.1 or under example.org.
-	other=$(tr ' ' '\n' <<<"$asked" | grep -vE '^$|^arpa$|^([a-z0-9._-]+\.)?example\.test$|^[0-9a-f.]+\.(in-addr|ip6)\.arpa$|^192\.0\.2\.1$|^_dmarc\.((mail\.)?example\.)?org$' || true)
-	mails=$(tr ' ' '\n' <<<"$asked" | grep -E '^(link|other|mail)\.' || true)
+	# about our own resolver. Some senders of the tests are at 192.0.2.1, in example.org or below co.uk.
+	other=$(tr ' ' '\n' <<<"$asked" | grep -vE '^$|^arpa$|^([a-z0-9._-]+\.)?example\.(test|org)$|^[0-9a-f.]+\.(in-addr|ip6)\.arpa$|^192\.0\.2\.1$|^_dmarc\.org$|^([a-z0-9._-]+\.)?(example|other)\.co\.uk$|^(_dmarc\.)?myexample\.org$|^one\._domainkey\.test$' || true)
+	mails=$(tr ' ' '\n' <<<"$asked" | grep -E '^(link|other|mail)\.example\.test$' || true)
 	[[ $asked != *internal* ]] && pass "no name under internal was asked about" || fail "a name under internal was asked about: $(tr ' ' '\n' <<<"$asked" | grep internal | xargs)"
 	[ -z "$other$mails" ] && pass "only the domains of senders and the addresses of clients were asked about: ${asked:0:200}" || fail "somebody asked for ${other:0:300} ${mails:0:300}"
 	start test-stock
