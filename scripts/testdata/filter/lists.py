@@ -69,6 +69,8 @@ def asks(on):
     # The lists about domains with these names, and those about addresses.
     named = lambda domains: sorted([f"{d}.{z}" for name in on for z in LISTS[name] if not z.startswith(("zen", "rep")) for d in domains]
                                    + [n for name in on for n in want[name] if n.startswith(address)])
+    # A link to a name whose first part has that many letters.
+    href = lambda n, i: f'<a href="http://{(chr(97 + i) * n)[:n - 8]}-example.org/">x</a>' if n else '<a href="http://example.com/">x</a>'
     subject = "Rechnung von www.subject-example.org, https://subject2-example.org/x und subject3-example.org"
     v6 = ".".join(reversed("20010db8000000000000000000000001"))
     cases = {
@@ -78,6 +80,8 @@ def asks(on):
         "HTML": (PARTNER, html(KIM, subject, HTML), named(HTML_ASKED)),
         "a word that is a link in HTML": (PARTNER, mail(KIM, "Neues", BOTH, 'multipart/alternative; boundary="bb"'), named(["both-example.org"])),
         "a name at a shared service": (PARTNER, letter("https://eva.github.io/x\n"), named(["eva.github.io"])),
+        "names that DNS does not allow, and one of 63 letters": (PARTNER, html(KIM, "Neues", href(64, 0) + href(63, 1) + href(0, 2)), named(["b" * 55 + "-example.org", "example.com"])),
+        "20 names that DNS does not allow, and a link": (PARTNER, html(KIM, "Neues", "".join(href(64, i) for i in range(20)) + href(0, 20)), named(["example.com"])),
         "from a trusted device": (TRUSTED, mail("nas@on.example.test", "Backup", "https://www.example.com/x\n"), [n for n in named(["example.com"]) if not n.startswith(address)]),
         "beside a trusted device": (TRUSTED | {"client": "198.51.100.16"}, letter(""), sorted(f"16.100.51.198.{LISTS[n][0]}" for n in on if n != "surbl")),
         "from a private address": (PARTNER | {"client": "10.1.2.3"}, letter(""), []),

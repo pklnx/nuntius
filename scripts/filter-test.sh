@@ -1542,6 +1542,16 @@ part_lists() {
 		rspamd
 		from_lists_fail "without the targets in HTML" "a word that is a link in HTML" asks $all
 		lists
+		broken 's/ not allowed(name) or//' lists
+		rspamd
+		from_lists_fail "without the rule for names that DNS does not allow" "20 names that DNS does not allow, and a link" asks $all
+		# The first name is the first that goes out: here the rule is missing too.
+		sed 's/^                end) then break end$/                end) or true then break end/' "$tmp/lists.lua" >"$tmp/changed.lua"
+		is "places changed" 1 "$(diff "$tmp/lists.lua" "$tmp/changed.lua" | grep -c '^>')"
+		cat "$tmp/changed.lua" >"$tmp/lists.lua"
+		rspamd
+		from_lists_fail "with a first name that cannot go out" "names that DNS does not allow, and one of 63 letters: 250, asked about 11.2.0.192.rep.mailspike.net 11.2.0.192.zen.spamhaus.org; want" asks $all
+		lists
 		broken 's/ and not next(sender.trusted(ip))//' lists
 		rspamd
 		from_lists_fail "without the rule for trusted devices" "from a trusted device: 250, asked about 7.100.51.198" asks $all
@@ -1561,7 +1571,7 @@ part_lists() {
 	from_lists_fail "without the pause" "broken, mail 3: inbox" silent broken 3
 	from_lists_fail "without the pause a list that refuses is asked again" "refuses us: inbox, asked 1 name, then 1" refused 1
 	lists
-	broken 's/^              ask(task, zone, names\[1\], find, function()$/              ask(task, zone, names[2] or names[1], find) ask(task, zone, names[1], find, function()/' lists
+	broken 's/^                if ask(task, zone, names\[first\], find, function()$/                ask(task, zone, names[2] or names[1], find) if ask(task, zone, names[first], find, function()/' lists
 	rspamd
 	from_lists_fail "with two questions at once" "broken, mail 1" silent broken 1
 	lists

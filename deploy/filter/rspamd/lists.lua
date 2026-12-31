@@ -99,9 +99,10 @@ end
 
 local NO_ANSWER = { ['requested record is not found'] = true, ['no records with this name'] = true }
 
--- Asks a zone about one name. Calls more() if it has answered and may be asked again.
+-- Asks a zone about one name. Calls more() if it has answered and may be asked again. Returns whether
+-- the question went out.
 local function ask(task, zone, name, find, more)
-  task:get_resolver():resolve_a({
+  return task:get_resolver():resolve_a({
     task = task, name = name .. '.' .. zone.zone, forced = true,
     callback = safely(task, function(_, _, results, err)
       local now = util.get_time()
@@ -168,6 +169,17 @@ local function links_of(task, use)
   end
 end
 
+-- Names that DNS does not allow are left out: a part has at most 63 letters, a whole question 253.
+local function allowed(name)
+  for part in name:gmatch('[^.]+') do
+    if #part > 63 then return false end
+  end
+  for _, zone in ipairs(zones) do
+    if #name + 1 + #zone.zone > 253 then return false end
+  end
+  return true
+end
+
 -- The domains to ask about: those that somebody has registered, without ours and without names
 -- that only a network of its own knows. in_dns gives a name as in the DNS. Two lists: of the links,
 -- and all, with those of the good signatures.
@@ -175,7 +187,7 @@ local function domains(task, sender, in_dns)
   local links, all, seen = {}, {}, {}
   local function add(name, linked)
     name = name and in_dns(task, name)
-    if not name or #name > 190 or not name:find('.', 1, true) or sender.own(name) or sender.beside_us(name) then return end
+    if not name or not allowed(name) or not name:find('.', 1, true) or sender.own(name) or sender.beside_us(name) then return end
     if not seen[name] and #all < cfg.most_domains then table.insert(all, name) end
     if linked and seen[name] ~= 'link' and #links < cfg.most_domains then table.insert(links, name) end
     seen[name] = linked and 'link' or seen[name] or 'signature'
@@ -213,9 +225,12 @@ return function(sender, tools)
               found[finding] = true
             end
             if names[1] and util.get_time() >= zone.quiet then
-              ask(task, zone, names[1], find, function()
-                for i = 2, #names do ask(task, zone, names[i], find) end
-              end)
+              -- The first is the first that goes out.
+              for first = 1, #names do
+                if ask(task, zone, names[first], find, function()
+                  for i = first + 1, #names do ask(task, zone, names[i], find) end
+                end) then break end
+              end
             end
           end
         end)()

@@ -2011,7 +2011,7 @@ Without a name there it registers no check, so nobody can be asked.
   this: the tests play them.
 - **Only what somebody can register** is asked about: `example.com` for a link to `www.example.com`. Not:
   our own domains and those beside the mail server's name, addresses in links, names without a public
-  ending, private client addresses, trusted senders' addresses, mail with a login, and the gate's proof.
+  ending or that DNS does not allow, private client addresses, trusted senders' addresses, mail with a login, and the gate's proof.
 - **Only links that a reader can follow:** in the text what begins with `http://`, `https://` or `www.`,
   and in HTML such targets of `a` and `area`. rspamd finds more, which says something about the text: words
   that end like a domain (`readme.md`), names in the subject, and targets inside another link.
