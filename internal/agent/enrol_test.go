@@ -369,6 +369,7 @@ func refuseDial(dialed *[]string) func(context.Context, string, string) (net.Con
 // control the certificate request is refused before the manifest is read; with
 // more, the manifest carries too much. Both name both sides, once.
 func TestRolesDifferFromControl(t *testing.T) {
+	t.Parallel()
 	all := []string{"control", "edge", "store"}
 	for _, tc := range []struct {
 		name            string
@@ -415,6 +416,7 @@ const rolesMustMatchLogged = `COMPOSE_PROFILES must be the same`
 
 // TestNameDiffersFromControl: the name is part of the store gate's name.
 func TestNameDiffersFromControl(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	logs := &logBuffer{}
 	opt := f.a.opt
