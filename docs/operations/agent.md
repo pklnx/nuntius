@@ -250,9 +250,9 @@ control and the agent's notes, no mail.
 - **The answer was lost** (`join_outcome_unknown`), **or `.env` was wrong** (name or
   roles): correct `.env`, then "Rejoin a server".
 - **`server add` was wrong** (name or roles): a rejoin does not help, because it keeps what
-  control knows, and no command changes the roles. If this server has **never held
-  mail**, begin again as below. If it holds mail, or has held some, there is no way
-  yet: keep every volume.
+  control knows, and only the role filter can be changed (`./nuntius server roles`). If this
+  server has **never held mail**, begin again as below. If it holds mail, or has held some,
+  there is no way yet: keep every volume.
 
 Check all three signs before you remove anything.
 The first two commands run on control, the third on the server itself. This server must
@@ -480,6 +480,9 @@ first:
    `mail-one` is the name of that server, and the address is the one of its `filter-gate` in
    the private network of your servers. `COMPOSE_PROFILES` in the `.env` of this server must name
    `filter`.
+
+   Now also allow the network of your office: `./nuntius ban allow <network>`. Otherwise devices with
+   old passwords can [get it banned](mail.md#when-an-address-is-banned) after step 5.
 4. **Update the server with the filter** ([Update from 0.2.0](mail.md#update-from-020)), and wait
    until its `filter-gate` says `mail may pass`.
 5. **Update the edges, then the rest,** one after the other. So the mail of an edge waits only for

@@ -18,7 +18,8 @@ then some senders may try STARTTLS, get `454` and come later.
 | An address of another server | `554`: refused for good, no relay |
 | A recipient without a domain, or with a name or comment around the address | `501`: refused for good. `postmaster`: see below |
 | Anything, while this server is not enrolled or a part of it is away, also [the filter](#the-filter) | `451`: put off; the other server tries again |
-| A mail with a virus | `554`: refused for good, nobody gets it |
+| A mail with a virus, or clear spam | `554`: refused for good, nobody gets it ([the filter](#the-filter)) |
+| A mail with a few signs of spam, at the first try | `451`: put off; the other server tries again |
 | A mail larger than 100 MiB (about 73 MB of attachments) | `552`: refused for good |
 | Anything, while less than 8 GiB of the disk is free | `452`: put off |
 
@@ -107,6 +108,7 @@ their mail.
 | A virus | The mail is refused: `554 5.7.1 this mail contains a virus`. The server or mail program of the sender shows that |
 | One of your users sends with a `From` line of another domain | The mail is refused: `554 5.7.1 the From line must hold one address of the domain of the sender` ([below](#mail-from-your-own-users)) |
 | One of your users sends a mail that has the line `To`, `Cc`, `Subject` or `Message-ID` twice | The mail is refused: `554 5.7.1 the mail must not have the same header line twice: To`, with the name of the line ([below](#mail-from-your-own-users)) |
+| It is clearly spam (15 points or more) | The mail is refused: `554 5.7.1 this mail looks like spam`. Usually there is [a copy](#refused-mail) |
 | It could be spam, or a sender uses one of your addresses without proof | The mail arrives in [the folder Junk](#the-folder-junk). The line `X-Nuntius-Reason` in its header says why |
 | It has a few signs of spam, too few for the folder Junk | The first try is put off: `451 4.7.1 please try again in 5 minutes`. Other servers try again by themselves, and then the mail arrives. On another day the same can happen again. A device or a program that does not try again loses the mail: let it [send with a login](#devices-and-services-that-send-as-you) |
 | The mail goes to [an alias with a target outside](#mail-that-is-forwarded-to-other-servers), and it could be spam, holds a program file, uses one of your addresses without proof, or nothing confirms its sender | The mail is refused: `554 5.7.1 not forwarded to another server:` and the reason. Usually there is [a copy](#refused-mail) |
@@ -276,8 +278,9 @@ control shows which lists are on.
 
 **A hit gives points, and alone it does not refuse a mail.** A mail from a listed server, or with a listed
 domain, is put off once like other doubtful mail. A listed server and a listed domain together put it into
-the folder Junk. With other signs of spam a hit can also refuse the mail (`554`); then there is
-[a copy](#refused-mail).
+the folder Junk. To an alias with a target outside such a mail
+[is refused](#mail-that-is-forwarded-to-other-servers). With other signs of spam a hit can also refuse
+the mail (`554`); then there is [a copy](#refused-mail).
 
 #### When a list does not count
 
@@ -692,6 +695,10 @@ and a second control.
    about 5 GiB of memory; a server with all roles has 12 GiB. On that server
    `COMPOSE_PROFILES` in `.env` must name `filter`, as in the `.env.example` of 0.2.0; if not, add
    it. Then [check networks 10 and 11 and the name of the new bridge](#check-the-networks-first) there.
+
+   **Is there enough room on the disk?** `df -h /var/lib/docker` must show at least 15 GB free on each
+   server: about 3 GB for the new images, up to 2 GB for refused mail on the one with control, and
+   below 8 GiB no mail arrives.
 2. **Before you unpack the new release**, look for your own changes in the old copy:
 
    ```sh
@@ -717,7 +724,8 @@ and a second control.
    ```
 
    The second command reads the whole file again. Both must print nothing; if one prints an error,
-   do not go on. Keep a copy on another machine. Then unpack the new release and run
+   do not go on. Keep a copy on another machine. If you have no export of the keys yet, make one now:
+   `./nuntius secrets export`. Then unpack the new release and run
    `docker compose pull`, as its `README.txt` says.
 4. Copy the new file over the old one and put your own changes in again:
 
@@ -767,10 +775,19 @@ and a second control.
    **Without the second command all mail waits for good.** The address holds for the usual
    `NUNTIUS_SUBNET4`. With another one in `.env`, put that in the place of `172.29`.
 
+   **Allow the network of your office,** here `203.0.113.0/24`. From 0.3.0 on an address is
+   [banned](#when-an-address-is-banned) after many wrong logins, and devices with old passwords can get
+   the whole office banned for an hour or longer:
+
+   ```sh
+   ./nuntius ban allow 203.0.113.0/24
+   ```
+
    Now enter the [trusted senders](#devices-and-services-that-send-as-you) too, if you need any.
 10. **Update the rest:** `docker compose up -d --no-build --remove-orphans`. **No `docker compose
     down`:** the networks of 0.2.0 stay as they are. `--remove-orphans` also removes the old container
-    `valkey`, which nothing uses any more; its volume `nuntius_valkey-data` stays. If you have added containers of your own to this Compose
+    `valkey`, which nothing uses any more; its volume `nuntius_valkey-data` stays, and you can delete it
+    (`docker volume rm nuntius_valkey-data`). If you have added containers of your own to this Compose
     project, name their file with `-f` too, or they are removed as well.
 
     From now on mail waits at the other servers, and nobody can send, until the filter is ready.
@@ -939,6 +956,27 @@ Install it before the first `docker compose up` with 0.3.0:
    sudo nft list table inet nuntius_filter | grep 'jump host'
    ```
 
+## The first domain and mailbox
+
+On the server with control, when `./nuntius server list` shows the store as `active`:
+
+```sh
+./nuntius group add example
+./nuntius domain add example.org --group example
+./nuntius mailbox add anna@example.org --quota 5GiB
+./nuntius alias add info@example.org --target anna@example.org
+./nuntius alias add postmaster@example.org --target anna@example.org
+```
+
+- **A group** holds the domains that belong together, for example those of one company. A domain
+  stays in its group for good, and an alias leads only to mailboxes of its own group.
+- `mailbox add` asks for the password twice, at least 12 characters.
+- **An MX record** in the DNS of your domain must name your mail server, for example
+  `example.org. IN MX 10 mail.example.org.` Until then no mail from outside arrives.
+
+Then [get the certificate](tls.md), [allow the network of your office](#when-an-address-is-banned),
+and do the steps in [Before you send](#before-you-send).
+
 ## Mail programs
 
 ### Settings
@@ -959,7 +997,7 @@ Install it before the first `docker compose up` with 0.3.0:
 ### Before you open the ports
 
 1. **Free the ports.** 465, 587, 993 and 995 must be free on `EDGE_IPV4` and
-   `EDGE_IPV6`, or `edge-postfix` and `edge-dovecot` do not start after the update.
+   `EDGE_IPV6`, or `edge-postfix` and `edge-dovecot` do not start.
    For `edge-postfix` that also means no incoming mail. Look with
    `ss -ltnp | grep -E ':(465|587|993|995) '`.
 2. **Get the certificate** ([certificate](tls.md)). Until the server has one, nobody can
@@ -1040,7 +1078,12 @@ waiting mail without a sender, such as a read receipt, still goes out while anot
 ### Mail that is forwarded to other servers
 
 If an alias has a target at another server, mail from outside to this alias goes on to that
-server. Targets here get the mail as always.
+server. Targets here get the mail as always. To make such an alias, and to change it later:
+
+```sh
+./nuntius alias add sales@example.org --target anna@example.org --add-external anna@example.net
+./nuntius alias set sales@example.org --remove-external anna@example.net
+```
 
 **The other server sees another sender.** The sender address on the envelope becomes a return
 address of your server, such as `SRS0=…@mail.example.org`. Without this the other server would
@@ -1383,6 +1426,9 @@ edge, usually within seconds:
   mailbox it went to and when. That goes with the mail; the audit log keeps the mailbox
   addresses for 30 days, also after you deleted the mail. Tell your users that refused mail is kept.
   More: [Refused mail](#refused-mail).
+- **On the server with the role filter** are the private DKIM keys (volume `filter-data`,
+  [if one is stolen](#after-the-theft-of-a-key)) and [what the filter has learned](#what-the-filter-learns-from-your-users)
+  (`filter-valkey-data`). During a check ClamAV has the whole mail [in temporary files](#the-filter).
 - The mail key is on the same disk too: in the volume with the keys, and as a copy inside
   the container `store-dovecot`, until the container is made again. So are the private key
   of the public certificate, on each edge, and the keys and the password that the servers
