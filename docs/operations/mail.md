@@ -1133,7 +1133,8 @@ edge, usually within seconds:
   encrypted; the time, the size and the kind of reason are not. Whoever runs this server can
   read these copies. Each look with the `quarantine` commands is written to the audit log and
   stays there for 30 days. When you release a mail, the database also has, not encrypted, which
-  mailbox it went to and when. Tell your users that refused mail is kept.
+  mailbox it went to and when. That goes with the mail; the audit log keeps the mailbox
+  addresses for 30 days, also after you deleted the mail. Tell your users that refused mail is kept.
   More: [Refused mail](#refused-mail).
 - The mail key is on the same disk too: in the volume with the keys, and as a copy inside
   the container `store-dovecot`, until the container is made again. So are the private key
@@ -1247,11 +1248,12 @@ to 50,000 mails. Above that:
 The mail is refused in all these cases, and the sender learns it.
 
 If the list ends with `No copies come from the filter of …`, that server has no certificate to hand
-over copies. Mail is refused as before; the log of `nuntius-agent` there says why.
+over copies. Mail is refused as before; `docker compose logs agent` there says why.
 
 #### Release a mail
 
-Look at the mail first (`show`, `export`), then:
+**Before you release:** a mail that urges you to do so is not a reason. Look at the sender and the
+finding with `show`.
 
 ```sh
 ./nuntius quarantine release 5
@@ -1259,10 +1261,11 @@ Look at the mail first (`show`, `export`), then:
 
 - **Who gets it:** the mailboxes here that its recipients lead to **today**, also through an alias.
   An address outside this installation gets nothing, and the command names it. If the mail had
-  more than 20 recipients, only the first 20 are known.
+  more than 20 recipients, at most the first 20 are known.
 - **It passes no filter again** and lies in the inbox like any other mail, without a warning. With the
   reason `rule` this means: nothing shows that the sender address, one of yours, is real.
-- **A mail with a virus** also needs `--with-virus`. The virus is still in it.
+- **A mail with a virus** also needs `--with-virus`. **It can harm the computer of whoever opens
+  it.** Ask the sender for a clean file instead.
 - **Usually it is there within seconds.** If a mailbox is full or its store is away, Nuntius tries again
   after 1, 5, 15 and 60 minutes. If a server stops at the wrong moment, it can take more than ten
   minutes. `./nuntius quarantine show 5` says who has the mail and why somebody has not.
@@ -1277,7 +1280,8 @@ Look at the mail first (`show`, `export`), then:
   sender that it came from.
 
 **In the database** all this is encrypted, except the time, the size, the kind of reason, the
-name of the filter's server and the state of the copy. The key comes from the key-encryption
+name of the filter's server, the state of the copy, and, after a release, the mailboxes and what
+became of it. The key comes from the key-encryption
 key: without it nobody can read the copies, you neither.
 
 **Backups** of the database contain the copies. That is up to 2 GiB more, and in plain
@@ -1288,7 +1292,8 @@ docker compose exec -T postgres pg_dump -U nuntius -Fc --exclude-table-data=refu
 ```
 
 After a restore, mail that you had deleted by hand is there again: delete it once more. What is
-due goes by itself.
+due goes by itself. A release that was not finished at the time of the backup goes on, so a mail can
+arrive once more.
 
 ### Number of connections
 
