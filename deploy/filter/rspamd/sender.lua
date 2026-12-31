@@ -114,11 +114,15 @@ rspamd_config:add_map({
 rspamd_config:add_on_load(function(_, _, worker)
   if worker:get_name() ~= 'rspamd_proxy' then return end
   data = nil
-  local file, _, code = io.open(cfg.data)
+  local text
+  local file, err, code = io.open(cfg.data)
   if code == 2 then return end -- no such file: this server has no data yet
   unusable = true
-  take(file and file:read('*a') or '')
-  if file then file:close() end
+  if file then
+    text, err = file:read('*a')
+    file:close()
+  end
+  if text then take(text) else log.errx(rspamd_config, 'nuntius: filter.json is not used: %s', err) end
 end)
 
 -- ---- addresses --------------------------------------------------------------------
