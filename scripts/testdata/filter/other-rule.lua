@@ -8,6 +8,7 @@ local function want(task, now)
   elseif what == 'skip' then task:set_flag('skip')
   elseif what == 'switch off' then
     task:disable_symbol('NUNTIUS_SCAN')
+    task:disable_symbol('NUNTIUS_POINTS')
     task:disable_symbol('NUNTIUS_VERDICT')
   elseif what == 'least' or what == 'process all' then
     task:set_pre_result('no action', 'other', 'want', 0, priority, (what:gsub(' ', '_')))

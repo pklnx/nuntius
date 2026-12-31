@@ -196,6 +196,14 @@ var sources = map[string]struct{ file, expr string }{
 	"Filter: seconds of a start or a reload of ClamAV":     {"deploy/filter/clamav/nuntius-clamd", `(?m)^longest=\$\{NUNTIUS_LONGEST_SECONDS:-(\d+)\}$`},
 
 	"Filter: points for the folder Junk":                                      {"deploy/filter/rspamd/points.lua", `(?m)^  junk = (\d+),`},
+	"Filter: points for a delay":                                              {"deploy/filter/rspamd/points.lua", `(?m)^  delay = (\d+),`},
+	"Filter: seconds of that delay":                                           {filterConf, seconds("delay")},
+	"Filter: learned mails of each kind before words count":                   {filterConf, constant("min_learns")},
+	"Filter: mails of one mailbox that teach in a day":                        {filterConf, constant("mailbox_a_day")},
+	"Filter: groups of words that one mail teaches":                           {filterConf, constant("groups_a_mail")},
+	"Filter: entries in Valkey up to which mail of users teaches":             {filterConf, constant("most_entries")},
+	"Filter: days until learned words end":                                    {filterConf, constant("keep_days")},
+	"Filter: size of a mail for `nuntius-teach`":                              {"deploy/filter/rspamd/nuntius-teach", `(?m)^most=\$\(\((\d+) \* 1024 \* 1024\)\)`},
 	"Filter: length of a `From` line that is read":                            {"deploy/filter/rspamd/sender.lua", `(?m)^local MOST_FROM = (\d+)$`},
 	"Filter: length of all header lines that are read":                        {"deploy/filter/rspamd/sender.lua", `(?m)^local MOST_HEAD = (\d+)$`},
 	"Filter: points for a refusal":                                            {"deploy/filter/rspamd/points.lua", `(?m)^  refuse = (\d+),`},
@@ -233,6 +241,7 @@ func TestTableOfLimits(t *testing.T) {
 	want["Gates: send buffer, each side"] += " KiB"
 	want["Filter: largest file that ClamAV reads"] += " MiB"
 	want["Filter: all that ClamAV reads of one mail"] += " MiB"
+	want["Filter: size of a mail for `nuntius-teach`"] += " MiB"
 	want["Control: size of a copy of a refused mail"] += " MiB"
 	want["Control: all copies of refused mail"] += " GiB"
 	want["Filter gate: size of a medium mail"] += " MiB"
@@ -325,7 +334,7 @@ func TestFilterLimits(t *testing.T) {
 		{"olevba's limit and the question", number("images/olefy/nuntius-olevba", constant("SECONDS")), olefy},
 		{"the last question and the mail", last + max(clamd, olefy), task},
 		{"the mail and its place in the filter gate", task, number(largeMails, `(?m)^\s*placeHold\s*= (\d+) \* time\.Second$`)},
-		{"the mail and the worker", task, number(filterConf, `(?m)^  timeout = (\d+)s;$`)},
+		{"the mail and the worker", task, number(filterConf, `(?s)\nworker "rspamd_proxy" \{\n.*?\n  timeout = (\d+)s;\n`)},
 		{"Postfix's largest mail and rspamd", number(compose, constant("message_size_limit")), number(filterConf, constant("max_message"))},
 		{"Postfix's largest mail and ClamAV", number(compose, constant("message_size_limit")), number(compose, `(?m)^\s*StreamMaxLength (\d+)M$`) << 20},
 	} {

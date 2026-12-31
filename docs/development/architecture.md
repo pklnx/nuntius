@@ -101,10 +101,10 @@ Prototype files are cited by their path in this repository's `prototypes/`.
 
 | Role | Containers | Purpose |
 |---|---|---|
-| **control** | `nuntius` (`nuntius serve`: API, admin UI, the internal anchors (section 5a), the key-encryption key and the sealed secrets (section 5), ACME client, desired-state API for agents), `postgres`, `valkey` | The only authoritative state. |
+| **control** | `nuntius` (`nuntius serve`: API, admin UI, the internal anchors (section 5a), the key-encryption key and the sealed secrets (section 5), ACME client, desired-state API for agents), `postgres` | The only authoritative state. |
 | **edge** | `postfix` (MX 25, submission 587/465), `dovecot` (proxy only: IMAP, POP3, ManageSieve, LMTP proxy), `nuntius-edge` (`nuntius edge`: Postfix socketmap, Dovecot auth backend, bans, HTTPS front for autoconfig/autodiscover, MTA-STS, reverse proxy to admin UI and webmail), `edge-acme` (`nuntius acme-responder`: the ACME TLS-ALPN-01 challenge on 443, open only while there is one; pklnx/nuntius#99) | Internet-facing; stateless apart from the Postfix queue. |
 | **store** | `dovecot` (mail storage, LMTP, Sieve/Pigeonhole, mail_crypt and mail_compress) | Holds the mailboxes placed on it. |
-| **filter** | `rspamd` (normal workers), `clamd`, `freshclam` (fetches the virus signatures), `olefy` | Scanning, DKIM signing, Bayes, greylisting, rate limits. |
+| **filter** | `rspamd` (normal workers), `clamd`, `freshclam` (fetches the virus signatures), `olefy`, `valkey` (what the filter remembers) | Scanning, DKIM signing, Bayes, delay of doubtful mail. |
 | **groupware** | `sogo`, `memcached`, `groupware-web` (static files, in front of `sogod`) | Webmail, CalDAV/CardDAV, vacation and filters through ManageSieve. Reached only through the edge's HTTPS front, which authenticates (section 4a). |
 | every role | `gate` (`nuntius gate`, section 5a) | The role's only listener for other roles: mTLS with per-purpose anchors. |
 | edge, filter, control | `unbound` (one per role, validating resolver) | DNSSEC and DNSBL resolution for that role only (section 5a). |
@@ -147,12 +147,12 @@ flowchart LR
     rspamd["rspamd"]
     clamd["clamd"]
     olefy["olefy"]
+    valkey[("valkey")]
   end
   subgraph control["control role"]
     cgate["gate"]
     nuntius["nuntius"]
     postgres[("postgres")]
-    valkey[("valkey")]
   end
   subgraph groupware["groupware role"]
     ggate["gate"]
@@ -174,11 +174,11 @@ flowchart LR
   egate --> fgate --> rspamd
   rspamd --> clamd
   rspamd --> olefy
+  rspamd -->|"socket"| valkey
   kedge -->|"webmail, DAV (front key)"| egate
   egate --> ggate --> gweb --> sogo
-  fgate -->|"Valkey, quarantine"| cgate
+  fgate -->|"quarantine"| cgate
   ggate -->|"Postgres"| cgate
-  cgate --> valkey
   cgate --> postgres
   cgate --> nuntius
   agent -->|"desired state (agent key, via its role's gate)"| cgate
@@ -450,7 +450,7 @@ sequenceDiagram
   K-->>P: known, or 550 5.1.1 if unknown or disabled (at RCPT, R-RCPT-5XX-ONLY)
   S->>P: DATA
   P->>F: milter
-  F-->>P: verdict (Valkey down: defer, section 6)
+  F-->>P: verdict (Valkey down: the other checks count, section 6)
   P->>D: LMTP
   D->>K: Lua passdb lookup (protocol lmtp)
   K-->>D: proxy=y host=store-gate-name hostip=edge-gate port=egress
@@ -842,7 +842,7 @@ These risks are accepted by the maintainer: M1 (comment
   Containers that parse hostile content (clamd, olefy and rspamd on the
   filter; Postfix and Dovecot login processes on the edge) are inside their
   unit and can use its egress gate identity, for example a compromised clamd
-  reaching Valkey and the quarantine intake (N18). Egress gates never hold
+  reaching the quarantine intake (N18). Egress gates never hold
   the `edge-dovecot` or front keys. On the edge, Dovecot's login processes
   run as their own uid (`dovenull`) in a chroot under a root master with
   five capabilities (pklnx/nuntius#49; [edge
@@ -1389,7 +1389,7 @@ internal hop"), as revised by the plan in Revision 4 to one gate per role.
 - **R-BIND-PRIVATE:** every application binds its service listeners only to
   its fixed private address or to a unix socket, never `*`, `0.0.0.0` or `::`
   (Dovecot `listen = <private IP>`, Postfix `inet_interfaces` plus `master.cf`
-  addresses, rspamd `bind_socket`, `unbound` `interface`, Valkey `bind`,
+  addresses, rspamd `bind_socket`, `unbound` `interface`,
   Postgres `listen_addresses`). The only listeners on `edge-public` are the
   internet ports, bound to the edge's public-network address. Every container
   therefore has fixed private IPv4 and IPv6 addresses, the gates included
@@ -1480,7 +1480,6 @@ refused.
 | control | agent API | agent | `agent` (certificate bound to a server id) | 0.2.0 |
 | control | join endpoint and its lists endpoint | none (join handler only) | none | 0.2.0 |
 | control | Postgres | service | `groupware` only | 0.5.0 |
-| control | Valkey | service | `filter` | 0.3.0 |
 | control | quarantine intake | service | `filter` | 0.3.0 |
 | filter | rspamd, for the edge gate | service | `edge` | 0.3.0 |
 | edge | internal submission | service | `store`, `control` | 0.4.0 |
@@ -1700,10 +1699,9 @@ From review 4, N14 to N16 and review 5, N20.
   Revocation takes one agent propagation (seconds, predicted) while control is
   up.
 - **With control down** (N20): logins, IMAP and POP3 access, outbound
-  submission that needs no Valkey state, and delivery of mail already
-  filtered keep working for at least 5 days (7 days validity, minus up to 1
-  day since the last reissue, minus the 1-day not-ready margin). New inbound
-  mail waits for Valkey from the start (section 6). Deferred, not bounced,
+  submission and the delivery of new mail keep working for at least 5 days (7
+  days validity, minus up to 1 day since the last reissue, minus the 1-day
+  not-ready margin): the filter needs nothing from control for a mail. Deferred, not bounced,
   holds within queue lifetimes: the edge keeps mail 7 days
   (Postfix's default is 5 days, upstream), and mail refused with 4xx waits in
   the sender's queue under the sender's lifetime (property 3, section 13).
@@ -1714,7 +1712,7 @@ From review 4, N14 to N16 and review 5, N20.
 ### Rejected transport alternatives
 
 - **Per-application client-certificate checks** (Dovecot
-  `auth_ssl_require_client_cert`, Postfix `smtpd_tls_req_ccert`, Valkey and
+  `auth_ssl_require_client_cert`, Postfix `smtpd_tls_req_ccert`,
   Postgres TLS): measured holes (LMTP), a different failure mode per
   application (N14), and a new review round per application.
 - **A WireGuard or other overlay between servers:** needs `NET_ADMIN` and
@@ -1755,11 +1753,9 @@ second counter-proof in every run.
 - **Postgres** on the control role holds all authoritative data. Only
   `nuntius` (control) and SOGo (own database and role) connect to it; edges,
   stores and filters never do.
-- **Valkey** on the control role holds rspamd state (Bayes, greylisting, rate
-  limits per domain, fuzzy), but no bans (below). Filters reach it only
-  through the control gate (section 5a), with an ACL user per role (rspamd
-  reaching it through its own role's egress gate is **predicted**; 0.3.0
-  verifies).
+- **Valkey** on the filter role holds what the filter remembers: learned words
+  and doubtful mails ([below](#what-the-filter-remembers)), but no bans. It has
+  no network; only rspamd has the volume with its socket.
 - **Decision: Valkey, not Redis** (coordinator decision T2).
   **Rejected:** Redis, because it is no longer under a BSD licence since 7.4;
   Valkey is the BSD-licensed fork with the same protocol, which rspamd
@@ -1792,21 +1788,66 @@ second counter-proof in every run.
 
 ### Loss of Valkey
 
-- rspamd modules generally skip on Redis errors (review 1, N5), so
-  deferring inbound mail instead of accepting it unscanned (property 3,
-  section 13) needs explicit configuration and a test that stops Valkey
-  (predicted; 0.3.0 tests).
+- **Mail goes on without it** (pklnx/nuntius#165): a virus is still refused, and all other checks
+  count. Only the learned words and the delay are missing, and the log has an error. If Valkey hangs, a
+  mail takes up to 2 s longer, a doubtful one or one that teaches 4 s. `scripts/filter-test.sh`, part
+  `learn`, stops it, pauses it and fills it.
 - **Bans do not depend on Valkey or control.** M2 (6816994463) asked for bans
   that keep working per edge, with logins otherwise allowed, while Valkey is
   down: the counter in each edge's memory gives that always (pklnx/nuntius#161).
-- **Consequence: control is in the mail path.** With Valkey on the control
-  role and inbound mail deferred on Valkey loss, a control-server outage
-  defers all inbound mail. This qualifies sections 3 and 5a: edges keep
-  routing and authenticating without the control plane, but filtered inbound
-  delivery waits for Valkey. **Rejected for 1.0:** Valkey on the filter role,
-  because rate limits must be shared by all filters, and
-  1.0 runs on one server anyway. Valkey placement and replication are 1.2.0
-  work (section 11).
+- **Control is not in the mail path.** Until 0.3.0 the plan was Valkey on the control role, because
+  all filters should share sending limits. Those are counted elsewhere now (pklnx/nuntius#168), so
+  Valkey stands beside the one program that uses it. The price: with several filters (1.1.0) each
+  learns alone.
+
+### What the filter remembers
+
+`deploy/filter/rspamd/learn.lua` and rspamd's Bayes (pklnx/nuntius#165) keep this in `filter-valkey`.
+There is no text in it that can be read.
+
+| Entry | What | End |
+|---|---|---|
+| `RS_<number>` | A group of words: how often in spam, how often in normal mail | at most 100 days after it was learned first |
+| `learned_ids*` | Hash of each learned mail, so that none counts twice | the same, for all at once |
+| `RS`, `nuntius_learned_*` | How many mails were learned, in all and on each day | what is 99 days old is taken away |
+| `nuntius_sent_<hash>` | How many mails of a mailbox were used for learning, up to 10 | a day |
+| `nuntius_delay_<hash>` | A doubtful mail: sender, recipients, and `/24` or `/64` of the client; for a confirmed sender the word `confirmed` in its place, because a large provider has many servers | a day |
+
+The two last hashes have a key that rspamd makes at each start and stores nowhere. So nobody who has the
+data can test whether somebody wrote to somebody. After a restart a mail that waited waits once more, and
+the count of a mailbox starts again.
+
+- **The 100 days** count from the first time, and learning again does not move them. rspamd sets no end
+  by itself. Its module `bayes_expiry` sets none for the words that say the most and for those that
+  are in both kinds. So `learn.lua` gives each word 99 days right after it was learned, and never moves
+  an end to later. Should that fail, a round through all words does it, 2,000 a minute, in the worker
+  that `nuntius-teach` talks to; it takes less than a day. While the filter is off, nothing is deleted.
+- **Only words of the subject and the text.** rspamd would also learn the shown name of the sender,
+  names of files and pictures, some headers, domains of links, the time, and the text of attached
+  files. `learn.lua` keeps only the groups whose words follow each other in the subject or in the text
+  of the mail itself. That is plain text or HTML without a file name and with only multiparts around it, so
+  nothing of an attached mail counts, in whatever form it comes. What an update of rspamd adds stays out
+  too. The test compares what two mails leave in Valkey.
+- **How much one mail teaches:** 1,000 groups of words, which is about 1,000 words. With more than
+  about 10,000 a mail teaches nothing.
+- **What the operator taught has room.** The mail of users teaches nothing while there are 1,000,000
+  entries, and at least 1,500,000 fit. 50 mailboxes with 10 of the largest mails each are 500,000
+  groups in a day, so also this ends there, and nothing goes to make room.
+- **Who teaches.** `nuntius-teach` in the container, for the operator, over a socket that only rspamd's
+  user may open. And mail with a login, as normal: checked as a whole, nothing found, to another
+  server, and with a clear `From` line. At most 10 a day for each mailbox, and
+  none while there are `2 × spam + 200` normal ones. What the operator taught as spam stays that,
+  also when a user sends it.
+- **Forwarded mail** (pklnx/nuntius#166) teaches nothing: from outside it has no login, and an alias that
+  leads outside and a return address are at our own names, so also a user's mail to them does not count.
+  The filter sees each mail once, on port 25: not in the second pass, no failure notice of ours, and no mail
+  that `quarantine release` delivers. So a doubtful mail to such an alias waits once, too.
+- **Rejected: mail with many points teaches spam.** Its sender chooses the words, and after 250 such
+  mails normal mail with the same words was in Junk (review of the plan). With a block list as a
+  witness it can come back.
+- **Commands.** The only user may run what rspamd needs (`deploy/filter/valkey.acl`), not `CONFIG`,
+  `EVAL`, `KEYS` or `FLUSHALL`. rspamd loads its scripts with `SCRIPT LOAD` and calls them by hash.
+- **Full** is 160 MiB, about 1.7 million groups of words. Then those go first that end first.
 
 ### The rule of the filter
 
@@ -1911,11 +1952,16 @@ answer with all changes. Mail with a login gets no points.
 |---|---|
 | 15 or more | `554 5.7.1 this mail looks like spam` |
 | 6 or more | Delivered with `X-Nuntius-Junk: yes`; the store puts it into the folder Junk |
+| 4 or 5 | `451 4.7.1 please try again in 5 minutes` at the first try, delivered from 5 minutes later on |
 | fewer | Delivered |
 
 - **Each kind has a most:** the sender 6, the form 3, the content 5. Signs of one kind often come
-  together, and an ordinary small server has several of them. Together they are 14, so what is
-  here refuses no mail by its points alone. Learning and block lists come later and add their own.
+  together, and an ordinary small server has several of them. Together they are 14, so without
+  learned words no mail is refused by its points alone. Block lists come later and add their own.
+- **Learned words** give from -3 to 7 points, as sure as Bayes is, once 200 mails of each kind were
+  learned. The points for the sender always stay: everybody can write normal words
+  ([what the filter remembers](#what-the-filter-remembers)).
+- **The delay:** a program that only sends spam usually does not try again.
 - **Always Junk, whatever the points:** one of our addresses without a proof, a program file, and a
   guess of ClamAV (`Heuristics.*`; not its marks for encrypted files, limits, macros and phishing).
 - **Our addresses** are those of every domain and alias domain, of the mail name, and of the domain
@@ -2349,15 +2395,15 @@ cached yet).
 |---|---|---|---:|
 | control | nuntius | measured idle 3.9 MiB (#26). The CLI runs in the same cgroup, with one Argon2id (64 MiB array, about 75 MiB) at a time under the hash lock. The peak with `serve` is about 90 MiB, and about 154 MiB if a release lags (predicted; #95's test 7b measures `memory.peak`; CD-C4 of #95 and #96). | 256 MiB |
 | control | postgres | measured idle 31 MiB (#26); upstream default `shared_buffers` 128 MB | 384 MiB |
-| control | valkey | measured idle 4.0 MiB (#26); predicted: Bayes tokens dominate | 256 MiB |
 | edge | postfix | measured idle 7.0 MiB (#26), 9.7–9.8 MiB (#3 F7); up to about 208 MiB with TLS on all 70 connections and 15 deliveries, 10 of them to other servers (pklnx/nuntius#163) | 320 MiB |
 | edge | dovecot proxy | measured idle 9.3 MiB (#26), 9.7–11.0 MiB (#3 F7), plus login processes per connection; 175 MiB with 1024 silent TLS connections on 993 and 995 (pklnx/nuntius#5); the limit with the login limits of section 5 (maintainer, 2026-12-06) | 384 MiB |
 | edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak; pklnx/nuntius#112 frees each array before its worker takes the next login ([Edge service](edge-service.md), "Throughput tuning"). | 384 MiB |
 | edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
 | store | dovecot | measured idle 7.4 MiB (#26); 200 IMAP sessions hold 391 MiB after the login and up to 653 MiB under load (pklnx/nuntius#5, "The store limit scales with sessions" below) | 1 GiB for 200 IMAP, 20 POP3 and 20 LMTP sessions |
-| filter | rspamd | measured: about 900 MiB for one mail of 100 MiB, HTML with very many links; not all of it is given back, and a series of such mails reached 1024 MiB (pklnx/nuntius#160). A series with other large mails beside it: 1313 to 1414 MiB in CI. With two copies of 24.9 MiB always waiting for control 1401 to 1500 MiB in five runs on arm64, without them 1295 and 1323 MiB there (pklnx/nuntius#167) | 1664 MiB |
+| filter | rspamd | measured: about 900 MiB for one mail of 100 MiB, HTML with very many links; not all of it is given back, and a series of such mails reached 1024 MiB (pklnx/nuntius#160). A series with other large mails beside it: 1313 to 1414 MiB in CI. With two copies of 24.9 MiB always waiting for control 1401 to 1500 MiB in five runs on arm64, without them 1295 and 1323 MiB there (pklnx/nuntius#167). With Bayes 1455 (400 mails learned) to 1490 MiB in three runs on arm64 (pklnx/nuntius#165) | 1664 MiB |
 | filter | clamd + freshclam | measured 956 MiB for clamd with its signatures loaded (#26); upstream: 1.2 GiB for the engine, about 2.4 GiB during the daily concurrent reload; 3 GiB minimum, 4 GiB preferred | 3 GiB (clamd 2944 MiB, freshclam 128 MiB) |
 | filter | olefy | measured: one 20 MB attachment is OOM-killed at 128 MiB and handled at 256 MiB (#44); idle 13.5 MiB (#26) | 256 MiB |
+| filter | valkey | measured: 1.5 million groups of words are 144 MiB of data, and 206 to 220 MiB in all while it saves and learns. It takes at most 160 MiB of data (pklnx/nuntius#165) | 256 MiB |
 | groupware | sogo | measured idle 24 MiB without a database (#26) | 512 MiB |
 | groupware | memcached | measured idle 2.1 MiB (#26) | 64 MiB |
 | groupware | groupware-web | predicted | 64 MiB |
@@ -2726,13 +2772,20 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Filter: seconds of a mail in rspamd | 240 | `task_timeout`, same file | As above |
 | Filter: points for the folder Junk | 6 | `junk`, `deploy/filter/rspamd/points.lua` | From here on the mail goes into the folder Junk ([points](#points)) |
 | Filter: points for a refusal | 15 | `refuse`, same file | From here on `554` |
+| Filter: points for a delay | 4 | `delay`, same file | `451` at the first try of a mail that does not go into Junk |
+| Filter: seconds of that delay | 300 | `delay`, `deploy/filter/rspamd/rspamd.conf` | From then on the mail is accepted, for a day |
+| Filter: learned mails of each kind before words count | 200 | `min_learns`, same file | Fewer: 0 points |
+| Filter: mails of one mailbox that teach in a day | 10 | `mailbox_a_day`, same file | More teach nothing |
+| Filter: groups of words that one mail teaches | 1000 | `groups_a_mail`, same file | The rest is left out; ten times as much teaches nothing |
+| Filter: entries in Valkey up to which mail of users teaches | 1000000 | `most_entries`, same file | Only the operator teaches |
+| Filter: days until learned words end | 100 | `keep_days`, same file | The words are deleted |
+| Filter: size of a mail for `nuntius-teach` | 5 MiB | `most`, `deploy/filter/rspamd/nuntius-teach` | Refused with a text |
 | Filter: length of all header lines that are read | 1048576 | `MOST_HEAD`, `deploy/filter/rspamd/sender.lua` | Bytes, for the `From` line. More: as in the next row |
 | Filter: length of a `From` line that is read | 4096 | `MOST_FROM`, same file | Bytes. Longer: with a login `554`; from outside it counts as our address without a proof |
 | Filter: text of a mail in which letters of two alphabets are looked for | 1048576 | `MOST_TEXT` in bytes, `deploy/filter/rspamd/spam.lua` | The rest is not looked at for this one sign |
 | Filter: seconds of a start or a reload of ClamAV | 600 | `longest`, `deploy/filter/clamav/nuntius-clamd` | A start goes on with the last signatures that loaded, then with those of the image. After a reload there is no copy of the new ones. Both write a `WARN` |
 | Memory / processes of `nuntius` | 256 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. `GOMEMLIMIT` and the CLI share it |
 | Memory / processes of `postgres` | 384 MiB / 256 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. One process per connection, 100 connections by default |
-| Memory / processes of `valkey` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `control-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `agent` | 96 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap |
 | Memory / processes of `edge-addresses` | 16 MiB / 16 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Runs only for a moment at the start |
@@ -2747,6 +2800,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `filter-freshclam` | 128 MiB / 32 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If it is away, mail still passes with the signatures from before |
 | Memory / processes of `filter-olefy` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `filter-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `filter-valkey` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Its data have at most 160 MiB: above that the entries go first that end first. Mail goes on without it |
 | Memory / processes of `groupware-sogo` | 512 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `groupware-memcached` | 64 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Its own limit is 48 MiB (`-m 48`): it then drops the oldest entries |
 | Memory / processes of `control-gate` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Goes with its connections |
@@ -2824,12 +2878,12 @@ out of scope for 1.0. Nothing in this design blocks them.
   is added then; nothing in 1.0 changes.
 - **HA (1.2.0):** edges are stateless apart from the Postfix queue and keep
   routing and authenticating on their replica without control for at least 5
-  days (section 5a; new inbound mail waits for Valkey, section 6); more edges
+  days (section 5a); more edges
   mean more MX and A records. Dovecot 2.4 removed the director and the
   replicator (upstream, `2.3-to-2.4.md`), so store HA cannot rely on Dovecot
   replication; the single-host routing entry can become a list (primary,
-  standby) without changing the edge contract. Postgres and Valkey
-  replication are 1.2.0 work.
+  standby) without changing the edge contract. Postgres
+  replication is 1.2.0 work.
 
 ## 12. The 1.0 feature scope mapped to roles
 
@@ -2846,7 +2900,7 @@ out of scope for 1.0. Nothing in this design blocks them.
 | The folder `Junk`: one fixed Sieve script in the Dovecot image files mail with the filter's mark there | edge (removes a sender's mark), filter (sets it), store (sorts) | 0.3.0 |
 | Sieve scripts of users on the store, ManageSieve, internal submission (Sieve redirects, vacation; control's notifications: section 14, Known gaps) | store, edge | 0.4.0 |
 | Vacation and filters through SOGo | groupware via edge ManageSieve → store | 0.5.0 |
-| rspamd with Bayes, DKIM signing per domain, ClamAV, olefy, greylisting, rate limits per domain, DNS blocklists | filter (the edge gate brings it the mails, Valkey on control, `unbound` per role) | 0.3.0 |
+| rspamd with Bayes, DKIM signing per domain, ClamAV, olefy, delay of doubtful mail, DNS blocklists | filter (the edge gate brings it the mails; Valkey and `unbound` beside it) | 0.3.0 |
 | Quarantine | filter → control (`refused_mails`): the filter's rule posts a copy of a refused mail through its gate to the control gate ([the way in](#the-way-in-for-refused-mail)), and control encrypts it under a quarantine key derived from the key-encryption key. Control → edge: the pieces of a mail that the operator released | 0.3.0 |
 | Notifications about quarantined mail | control, over the internal submission relay | 0.4.0 |
 | A validating resolver | `unbound` per role (edge, filter, control) | 0.2.0 (control, only for the ACME issuer) / 0.3.0 (edge and filter, every name) |

@@ -1,5 +1,5 @@
 # scripts/filter-test.sh: the filter of docker-compose.yml with these changes.
-# The test's folder (FILTER_TEST_DIR) has rspamd.conf and the four files of the rule, so that the
+# The test's folder (FILTER_TEST_DIR) has rspamd.conf, the files of the rule and valkey.acl, so that the
 # script can change them, the signatures in the place of what freshclam fetches, filter.json
 # (data) and dkim-probe with the DNS records of its keys (keys). No container has a way out:
 # instead of filter-unbound a name server of the test answers, which writes down
@@ -31,6 +31,8 @@ services:
       RSPAMD_QUARANTINE: ${NUNTIUS_SUBNET4:-172.29}.5.48:7402
     volumes:
       - ${FILTER_TEST_DIR:-.}/data:/var/lib/nuntius/filter-data:ro
+  filter-valkey:
+    restart: "no"
   filter-clamd:
     cpus: 2
     restart: "no"
@@ -155,6 +157,10 @@ configs:
     file: ${FILTER_TEST_DIR:-.}/spam.lua
   filter-rspamd-points:
     file: ${FILTER_TEST_DIR:-.}/points.lua
+  filter-rspamd-learn:
+    file: ${FILTER_TEST_DIR:-.}/learn.lua
+  filter-valkey-acl:
+    file: ${FILTER_TEST_DIR:-.}/valkey.acl
   filter-rspamd-quarantine:
     file: ${FILTER_TEST_DIR:-.}/quarantine.lua
   test-postfix-main:

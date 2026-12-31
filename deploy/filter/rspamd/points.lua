@@ -4,11 +4,12 @@
 --
 -- Names in capitals are symbols of rspamd's own modules, the others are findings of spam.lua.
 -- Every kind has a most: things of one kind often come together, and ordinary mail from a
--- small server has several of them. All kinds together stay below `refuse`, so no mail is
--- refused for what is here alone (scripts/filter-test.sh, part spam, adds them up).
+-- small server has several of them. All kinds together stay below `refuse`: only with the words
+-- that the filter has learned can a mail reach it (scripts/filter-test.sh, part spam, adds them up).
 return {
   refuse = 15, -- from here on: 554
   junk = 6, -- from here on: into the folder Junk
+  delay = 4, -- from here on: 451 at the first try
 
   sender = {
     most = 6,
@@ -41,6 +42,9 @@ return {
     mixed_letters = 2, -- a Cyrillic letter inside a Latin word
     hidden_text = 1,
   },
+  -- What the words of the mail say, at most: rspamd's Bayes, which counts from 200 learned mails
+  -- of each kind on.
+  learned = { BAYES_SPAM = 7, BAYES_HAM = -3 },
   -- A mailing list changes mails, so what the sender's domain asks for counts less: the
   -- points in place of those above. With a link that a newsletter also has it stays below junk.
   through_list = { DMARC_POLICY_REJECT = 4, DMARC_POLICY_QUARANTINE = 2 },

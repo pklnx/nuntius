@@ -151,11 +151,18 @@ func TestForward(t *testing.T) {
 	logins := []string{r.net4 + ".3.10:465", r.net4 + ".3.10:587"}
 	var back string // the return address of stranger
 	form := regexp.MustCompile(`^SRS0=[a-z2-7]{12}=[a-z2-7]{2}=second\.test=x@` + regexp.QuoteMeta(mailName) + `$`)
+	// The filter puts a doubtful mail off once, and can learn from a mail (pklnx/nuntius#165). So it
+	// must see each mail once: not in the second pass, and no notice of our own.
+	filtered := func() int { return strings.Count(r.must("logs", r.filter), "mail") }
 	r.steps(
 		"a signed mail to a mailbox and two targets", func(t *testing.T) {
 			mail, record := signedMail(t)
+			before := filtered()
 			r.taken(stranger, "+"+mail, "Both+Word@alias.test")
 			r.until("it is at both servers and here", func() bool { return len(r.arrivals(0)) == 1 && len(r.arrivals(1)) == 1 && len(r.mails()) == 1 })
+			if n := filtered() - before; n != 1 {
+				t.Errorf("the filter saw the mail %d times, want 1", n)
+			}
 			a, b := r.arrivals(0)[0], r.arrivals(1)[0]
 			back = a.from
 			if !form.MatchString(a.from) || b.from != a.from || !slices.Equal(a.to, []string{"o'secret-2@outside.test"}) || !slices.Equal(b.to, []string{"secret-3@second.test"}) || a.tls != "tls" {
@@ -363,8 +370,12 @@ func TestForward(t *testing.T) {
 			// So short that Postfix breaks no line in it.
 			r.answer(r.servers[1], "550 5.1.1 no such user")
 			n := len(r.notices0(0))
+			before := filtered()
 			r.taken("x@outside.test", "=100", "s@alias.test")
 			r.until("the notice is at the first sender", func() bool { return len(r.notices0(0)) == n+1 })
+			if n := filtered() - before; n != 1 {
+				t.Errorf("the filter saw the mail and the notice %d times, want 1", n)
+			}
 			if mail := r.notices0(0)[n]; strings.Contains(mail, "t@second") || strings.Contains(mail, "forward.invalid") || !strings.Contains(mail, "\n<s@alias.test>:\n    the other server said: 550 5.1.1") {
 				t.Errorf("the notice:\n%s", mail)
 			}

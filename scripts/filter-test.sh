@@ -16,6 +16,9 @@
 #            the folder Junk
 #   forward  mail that goes on to another server, through an alias or to a return address: what
 #            is refused, and the header for the edge on everything that must stay here
+#   learn    what the filter remembers: learned words, the operator's command, mail of users that
+#            teaches, the end of what was learned, the delay, and filter-valkey stopped, hanging,
+#            full and started again
 #   quarantine  the copy of each refused mail for control: which mail leaves one, control
 #            that is away or comes back, too many at once, a broken quarantine.lua
 #   size     the largest mail, one byte more, and rspamd's memory
@@ -29,8 +32,8 @@
 # The parts before `gates` ask rspamd without the gates, so that a broken rule shows
 # itself and not only a closed port.
 #
-# Without Valkey: nothing in rspamd.conf uses it. pklnx/nuntius#165 loads modules that
-# do, and then this script must run with it too.
+# All parts run with filter-valkey. What must hold without it too stands in `learn`: a virus,
+# an Office file, forgeries and ordinary mails.
 #
 # It starts the filter of docker-compose.yml (its images, addresses, limits, health
 # checks and clamd's start script) with scripts/testdata/filter/compose.yml on top, and
@@ -49,7 +52,7 @@ for image in "${NUNTIUS_IMAGE:?set the verified image ID}" "${NUNTIUS_POSTFIX_IM
 	[[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "expected a verified image ID (sha256:<64 hex>), got $image" >&2; exit 1; }
 done
 
-all="rule clamd olefy mails other sender spam forward quarantine size load gates names"
+all="rule clamd olefy mails other sender spam forward learn quarantine size load gates names"
 parts=${*:-$all}
 for part in $parts; do
 	case " $all " in *" $part "*) ;; *) echo "no part $part; there are: $all" >&2; exit 2 ;; esac
@@ -110,6 +113,7 @@ ask() { docker exec "$client" python3 /test/ask.py "$@" || failed=$((failed + 1)
 rule() { cat "${1:-deploy/filter/rspamd/scan.lua}" >"$tmp/scan.lua"; }
 sender() { cat "${1:-deploy/filter/rspamd/sender.lua}" >"$tmp/sender.lua"; }
 spam() { cat deploy/filter/rspamd/spam.lua >"$tmp/spam.lua" && cat deploy/filter/rspamd/points.lua >"$tmp/points.lua"; }
+learn() { cat deploy/filter/rspamd/learn.lua >"$tmp/learn.lua"; }
 quarantine() { cat "${1:-deploy/filter/rspamd/quarantine.lua}" >"$tmp/quarantine.lua"; }
 # rspamd's configuration with a change: a sed command.
 settings() {
@@ -470,6 +474,9 @@ repeated_headers() {
 }
 
 part_sender() {
+	# These mails have no date and no Message-ID, and some have so many points that they would wait.
+	broken 's/^  delay = 4,/  delay = 14,/' points
+	rspamd
 	echo "---- with a login"
 	who login
 	repeated_headers
@@ -552,6 +559,7 @@ part_sender() {
 	changed_sender "s/^  reply.change_from = ''\$//" "without the empty sender" "SPF: fail" outside "SPF: fail"
 	changed_sender 's/^  reply.remove_headers\[HEADER\] = 0$//' "without removing the header from outside" "with the forged header" outside "SPF: pass"
 	sender
+	spam
 	rspamd
 }
 
@@ -635,7 +643,7 @@ part_spam() {
 	changed_spam spam "s/^  if asked and all.asked. then/  if asked ~= false then/" "without the rule for a domain that rspamd reads in another way" "a foreign address that goes on after a space: None points" points "a foreign address that goes on after a space"
 	changed_spam spam 's/^  if #head > sender.most_head then .*$//' "without the rule for very long header lines" "very long header lines: inbox" rules "very long header lines"
 	changed_spam spam "s/^    name = tostring(task:get_resolver():idna.*$//" "without the names of the DNS" "Müller <kasse" ordinary-places "From: Kasse @ Fa. Müller <kasse@club.example.test>"
-	changed_spam spam "s/^    if again then .*$//" "without a wait for the DNS" "gets an error: 554" rules "to an alias outside, signed, but our key gets an error"
+	changed_spam spam "s/^    if s.again then .*$//" "without a wait for the DNS" "gets an error: 554" rules "to an alias outside, signed, but our key gets an error"
 	spam
 	broken "s/ or s.trusted\[own(s.domain) or ''\])$/)/" sender
 	rspamd
@@ -966,6 +974,411 @@ part_quarantine() {
 	rspamd
 }
 
+letters() { docker exec "$client" python3 /test/learn.py "$@" || failed=$((failed + 1)); }
+letters_fail() { fails_in learn "$@"; } # <what> <text> <arguments of learn.py...>
+teach() { docker exec -i "$(id filter-rspamd)" nuntius-teach "$@" 2>&1; }
+teach_case() { docker exec "$client" python3 /test/learn.py show "$2" | teach "$1"; }
+# teach_many <spam|normal> <kind of words> <first> <n>: with the operator's command, 8 at once.
+teach_many() {
+	local got
+	# shellcheck disable=SC2016 # the shell in the container reads it
+	got=$(docker exec "$client" python3 /test/learn.py mails "$2" "$3" "$4" |
+		docker exec -i "$(id filter-rspamd)" xargs -P 8 -n 1 bash -c 'base64 -d <<<"$1" | nuntius-teach "$0"' "$1" | sort | uniq -c | xargs)
+	[ "$got" = "$4 learned as $1" ] || fail "nuntius-teach $1 with $4 mails: $got"
+}
+look() { docker exec "$(id filter-valkey)" valkey-cli -s /run/valkey/valkey.sock --user look --pass x --no-auth-warning --raw "$@"; }
+learned() { echo "$(look hget RS learns_spam) spam, $(look hget RS learns_ham) normal"; }
+is() { # <what> <want> <got>
+	if [ "$2" = "$3" ]; then pass "$1: $3"; else fail "$1: $3, want $2"; fi
+}
+# Entries that have no end within 100 days, by name.
+endless() {
+	look eval "local r = {} for _, k in ipairs(redis.call('KEYS', '*')) do local t = redis.call('TTL', k)
+		if t < 0 or t > 99 * 86400 then r[#r + 1] = k:gsub('^RS_.*', 'words'):gsub('_[%w]*_keys$', '_keys') end end return r" 0 | sort | uniq -c | xargs
+}
+# age: rspamd looks at the words each second. It waits for a whole round after the change.
+age() {
+	local n
+	settings 's/^  age_every = 60s;/  age_every = 0.2s;/'
+	rspamd
+	for n in $(seq 100); do
+		[[ $(endless) == *words* ]] || return 0
+		sleep 0.2
+	done
+}
+changed_learn() { # <sed command on spam.lua or learn.lua> <spam|learn>
+	spam
+	learn
+	broken "$1" "$2"
+	rspamd
+}
+# teaches <what> <spam or normal more> <case=want>...: what the mails of the cases teach
+teaches() {
+	local before after what=$1 want=$2
+	shift 2
+	before=$(look hget RS learns_ham)
+	letters ask "$@"
+	# rspamd learns before it answers.
+	after=$(look hget RS learns_ham)
+	is "$what, normal mails learned" "$want" "$((after - before))"
+}
+
+# stored <case>: the groups of words that are there after this mail alone, one in a line.
+stored() {
+	look flushall >/dev/null
+	letters ask "$1=inbox" >&2
+	look keys 'RS_*' | grep . | sort
+}
+# shared <case> <case>: how many groups both mails teach
+shared() { stored "$1" >"$tmp/one"; stored "$2" >"$tmp/two"; comm -12 "$tmp/one" "$tmp/two" | grep -c . || true; }
+
+part_learn() {
+	local got n quiet cases onward
+	echo "---- what is stored: groups of words of the subject and the text, and nothing else"
+	n=$(stored "around one text" | grep -c .)
+	[ "$n" -ge 30 ] && [ "$n" -le 45 ] && pass "a mail with 44 words teaches $n groups" || fail "a mail with 44 words teaches $n groups"
+	is "two mails with other words, and the same name, header, time, links and files, share" 0 "$(shared "around one text" "around another text")"
+	is "the same two with attached mails in all forms, without a name, share" 0 "$(shared "around one text, with nested mails" "around another text, with nested mails")"
+	is "attached mails with the words of the text in another order add" 0 "$(($(stored "around one text, nested mails with its words turned round" | grep -c .) - n))"
+	is "two mails with the same subject share" 2 "$(shared "one subject" "the same subject")"
+	is "entries without an end right after a mail" "1 BAYES_keys 1 RS 1 learned_ids" "$(endless | sed 's/2 BAYES_keys/1 BAYES_keys/')"
+	echo "---- how much one mail teaches"
+	is "groups of a mail with 5 long parts" 1000 "$(stored "sent with 5 long parts" | grep -c .)"
+	is "groups of a mail with 50 long parts" 0 "$(stored "sent with 50 long parts" | grep -c . || true)"
+	is "the operator teaches it" "nuntius-teach: nothing was learned: the mail has too much text" "$(teach_case spam "sent with 50 long parts")"
+	is "the operator teaches the one with 5" "learned as spam" "$(teach_case spam "sent with 5 long parts")"
+	is "groups" 1000 "$(look keys 'RS_*' | grep -c .)"
+	look flushall >/dev/null
+	echo "---- the operator teaches: nothing counts below 200 of each"
+	is "a file that is no mail" "nuntius-teach: this file is no mail. Save the mail as .eml: .msg files of Outlook do not work" "$(printf '\320\317\021\340\241\261\032\341' | teach spam)"
+	is "an empty file" "nuntius-teach: the file is empty" "$(teach spam </dev/null)"
+	is "no word" "nuntius-teach: say what the mail is: nuntius-teach spam < mail.eml, or nuntius-teach normal < mail.eml" "$(teach </dev/null)"
+	is "more than one file" "nuntius-teach: one mail at a time, from the standard input: nuntius-teach spam < mail.eml" "$(teach spam a.eml b.eml </dev/null)"
+	is "a mail that is too large" "nuntius-teach: the mail is larger than 5 MiB" "$({ printf 'Subject: x\n\n'; head -c 5242880 /dev/zero; } | teach spam)"
+	got=$(learned)
+	is "a mail with six pictures and no text" "nuntius-teach: nothing was learned: the mail has too few words" "$(teach_case spam "pictures and no text")"
+	is "it does not count" "$got" "$(learned)"
+	is "a mail with three words" "nuntius-teach: nothing was learned: the mail has too few words" "$(printf 'Subject: x\n\na short text\n' | teach spam)"
+	teach_many spam spam 0 199
+	teach_many normal normal 0 200
+	is "learned" "199 spam, 200 normal" "$(learned)"
+	letters ask "learned spam=inbox" "learned normal mail=inbox"
+	teach_many spam spam 199 1
+	letters ask "learned spam=junk" "learned spam to somebody else=junk" "learned normal mail=inbox" "unknown words=inbox" "a forgery with normal words=junk"
+	is "a mail out of a mailbox file" "learned as spam" "$({ echo "From kim@partner.example.test Wed Dec 30 05:12:33 2026"; docker exec "$client" python3 /test/learn.py show "unknown words"; } | teach spam)"
+	is "the same as the other kind" "learned as normal" "$(teach_case normal "unknown words")"
+	is "learned" "200 spam, 201 normal" "$(learned)"
+	is "the same again" "this mail was learned as normal before: nothing changes" "$(teach_case normal "unknown words")"
+	is "learned" "200 spam, 201 normal" "$(learned)"
+
+	echo "---- a correction: the learned spam is normal"
+	is "before" "this mail was learned as spam before: nothing changes" "$(docker exec "$client" python3 /test/learn.py mails spam 7 1 | base64 -d | teach spam)"
+	teach_many normal spam 0 200
+	is "learned" "0 spam, 401 normal" "$(learned)"
+	letters ask "learned spam=inbox"
+	teach_many spam spam 0 200
+	letters ask "learned spam=junk"
+	is "learned" "200 spam, 201 normal" "$(learned)"
+
+	echo "---- which mail teaches by itself: what a user sends to somebody outside, once"
+	teaches "a mail of a user" 1 sent=inbox
+	teaches "the same again" 0 "sent again=inbox"
+	quiet=("sent to somebody here=inbox" "sent with a macro=inbox" "sent with a file that has a password=inbox" "sent with a broken name in From=inbox")
+	teaches "a virus" 0 "sent with a virus=554"
+	teaches "mail of users that is no example" 0 "${quiet[@]}"
+	teaches "mail of users to an alias outside, and to a return address" 0 "sent to an alias outside=inbox" "sent to a return address=inbox"
+	onward=("from outside to an alias outside" "from outside to a return address" "a notice to a return address")
+	teaches "mail from outside that goes on, and a notice" 0 "${onward[@]/%/=inbox}"
+	teaches "mail without a login, and one without an address" 0 "from outside=inbox" "the proof of the gate=junk"
+	settings "s|{= env.CLAMD =}|$net.99:3310|; s/clamd_timeout = 60s/clamd_timeout = 1s/"
+	rspamd
+	teaches "a mail that was not checked" 0 "sent=451"
+	settings
+	rspamd
+	is "the operator says spam" "learned as spam" "$(teach_case spam "sent, and the operator taught it")"
+	got=$(learned)
+	letters ask "sent, and the operator taught it=inbox"
+	is "a user sends what the operator taught as spam" "$got" "$(learned)"
+	teaches "a user sends the words of spam" 0 "sent with the words of spam=inbox"
+	settings "s|{= env.CLAMD =}|$net.41:3310|"
+	rspamd
+	teaches "a guess at a virus, and one at phishing" 0 "sent, ClamAV guesses at a virus=inbox" "sent, ClamAV guesses at phishing=inbox"
+	settings "s/most_entries = 1000000/most_entries = 100/"
+	rspamd
+	teaches "a user, with many entries in Valkey" 0 "sent, with many entries in Valkey=inbox"
+	is "the operator then" "learned as spam" "$(teach_case spam "doubtful, with a login")"
+	teach_case normal "doubtful, with a login" >/dev/null
+	settings
+	changed_learn "s/^  if redis.call('DBSIZE') >= .*$//" learn
+	settings "s/most_entries = 1000000/most_entries = 100/"
+	rspamd
+	teaches "counter-proof: without that limit" 1 "sent, with many entries in Valkey=inbox"
+	settings
+	learn
+	rspamd
+	got=$(look hget RS learns_ham)
+	letters sent 12 bob@on.example.test
+	is "12 mails of one mailbox in a day" 10 "$(($(look hget RS learns_ham) - got))"
+	n=$(look eval "local n = 0 for _, k in ipairs(redis.call('KEYS', 'nuntius_sent_*')) do n = math.max(n, tonumber(redis.call('GET', k))) end return n" 0)
+	is "the count of that mailbox" 10 "$n"
+	letters sent 1 "Bob@ON.example.test" >/dev/null
+	is "one more in other letters" 10 "$(($(look hget RS learns_ham) - got))"
+	is "the counts end" "0" "$(look eval "local n = 0 for _, k in ipairs(redis.call('KEYS', 'nuntius_sent_*')) do local t = redis.call('TTL', k) if t < 0 or t > 86400 then n = n + 1 end end return n" 0)"
+	look hset RS learns_ham 602 >/dev/null
+	teaches "twice the spam and 200 more" 0 "sent=inbox" "from outside=inbox"
+	letters sent 1 eve@on.example.test
+	is "a mail with 602 normal ones and 201 spam" 602 "$(look hget RS learns_ham)"
+	look hset RS learns_ham 601 >/dev/null
+	letters sent 2 eve@on.example.test
+	is "two mails with 601 normal ones" 602 "$(look hget RS learns_ham)"
+
+	echo "---- a stranger teaches nothing"
+	got=$(learned)
+	letters fill 80
+	is "learned after 80 mails of a stranger" "$got" "$(learned)"
+	letters ask "the words of the stranger=inbox"
+
+	echo "---- the end of what was learned: at most 100 days after the first time"
+	is "groups of words without an end" "no" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
+	# As if that had failed for some, and the clock had been wrong for others.
+	look eval "for i, k in ipairs(redis.call('KEYS', 'RS_*')) do if i % 3 == 0 then redis.call('PERSIST', k) elseif i % 3 == 1 then redis.call('EXPIRE', k, 400 * 86400) end end" 0 >/dev/null
+	is "now" "yes" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
+	age
+	is "entries without an end after a round" "1 BAYES_keys 1 RS 1 nuntius_learned_ham 1 nuntius_learned_spam" "$(endless | sed 's/2 BAYES_keys/1 BAYES_keys/')"
+	n=$(look eval "for _, k in ipairs(redis.call('KEYS', 'RS_*')) do redis.call('EXPIRE', k, 5000) end return #redis.call('KEYS', 'RS_*')" 0)
+	[ "$n" -gt 1000 ] && pass "$n groups of words end in 5000 s" || fail "only $n groups of words"
+	teach_many normal spam 0 20
+	sleep 1
+	is "learned again, they end later" 0 "$(look eval "local n = 0 for _, k in ipairs(redis.call('KEYS', 'RS_*')) do if redis.call('TTL', k) > 5000 then n = n + 1 end end return n" 0)"
+	teach_many spam spam 0 20
+	echo "---- what was learned 99 days ago leaves the counts"
+	n=$(look hget RS learns_spam)
+	look eval "local d = math.floor(redis.call('TIME')[1] / 86400) redis.call('DEL', 'nuntius_learned_spam')
+		redis.call('HSET', 'nuntius_learned_spam', d - 99, 150, d - 98, 20, d, $((n - 170)))" 0 >/dev/null
+	for _ in $(seq 100); do [ "$(look hget RS learns_spam)" = "$n" ] || break; sleep 0.2; done
+	is "learned" "$((n - 150))" "$(look hget RS learns_spam)"
+	letters ask "learned spam=inbox"
+	look hset RS learns_spam 200 >/dev/null
+	letters ask "learned spam=junk"
+
+	echo "---- a doubtful mail waits at its first try"
+	settings
+	rspamd
+	letters ask doubtful=wait doubtful=wait "doubtful, from another server of the sender=wait" "doubtful, with a login=inbox" "not doubtful=inbox"
+	is "delays noted" 1 "$(look keys 'nuntius_delay_*' | grep -c .)"
+	letters ask "doubtful, not confirmed=wait"
+	# The first try moves back in time.
+	back() { look eval "for _, k in ipairs(redis.call('KEYS', 'nuntius_delay_*')) do redis.call('SET', k, redis.call('TIME')[1] - $1, 'KEEPTTL') end" 0 >/dev/null; }
+	back 270
+	letters ask doubtful=wait
+	back 301
+	letters ask doubtful=inbox "doubtful, from another server of the sender=inbox" "doubtful, to somebody else=wait" \
+		"doubtful, not confirmed, from a neighbour=inbox" "doubtful, not confirmed, from another network=wait" doubtful=inbox
+	letters ask "doubtful, to an alias outside=wait"
+	back 301
+	letters ask "doubtful, to an alias outside=inbox"
+	letters ask "doubtful, over IPv6=wait"
+	back 301
+	letters ask "doubtful, over IPv6, from a neighbour=inbox" "doubtful, over IPv6, from another network=wait"
+	back 0
+	rspamd
+	letters ask "doubtful, over IPv6=wait"
+	back 301
+	letters ask "doubtful, over IPv6=inbox"
+	is "delays without an end in a day" 0 "$(look eval "local n = 0 for _, k in ipairs(redis.call('KEYS', 'nuntius_delay_*')) do local t = redis.call('TTL', k) if t < 0 or t > 86400 then n = n + 1 end end return n" 0)"
+	is "addresses in Valkey" 0 "$(look eval "local n = 0 for _, k in ipairs(redis.call('KEYS', '*')) do local v = redis.call('TYPE', k).ok local s = v == 'string' and redis.call('GET', k) or v == 'hash' and table.concat(redis.call('HGETALL', k), ' ') or v == 'set' and table.concat(redis.call('SMEMBERS', k), ' ') or '' if (k .. s):find('example') then n = n + 1 end end return n" 0)"
+
+	echo "---- filter-valkey starts again: what was learned is still there"
+	got=$(learned)
+	docker restart -t 10 "$(id filter-valkey)" >/dev/null
+	healthy filter-valkey
+	is "learned" "$got" "$(learned)"
+	letters ask "learned spam=junk"
+	look keys 'nuntius_sent_*' | grep . | sort >"$tmp/one"
+	rspamd
+	look hset RS learns_ham 300 >/dev/null
+	letters sent 1 bob@on.example.test
+	is "a new start of rspamd gives the count of a mailbox a new name" 1 "$(look keys 'nuntius_sent_*' | grep . | sort | comm -13 "$tmp/one" - | grep -c .)"
+	echo "---- filter-valkey is stopped, then hangs: all other checks go on"
+	for n in stop pause; do
+		log_mark
+		docker "$n" "$(id filter-valkey)" >/dev/null
+		letters ask "learned spam=inbox" "doubtful, to somebody else=inbox" sent=inbox "a forgery with normal words=junk"
+		# Its own docker exec: what places counts in a pipe is lost.
+		[ "$n" = pause ] || docker exec "$client" python3 /test/spam.py ordinary-places | sed -n '/^FAIL/p; $p' || failed=$((failed + 1))
+		ask postfix text=250 eicar=554 docx=250
+		says 1 'nuntius: no answer of Valkey, so the mail is not put off: '
+		says 1 'nuntius: no answer of Valkey, so the mail teaches nothing: '
+		is "the operator teaches" "nuntius-teach: nothing was learned: filter-valkey does not answer" "$(teach_case spam "the words of the stranger")"
+		if [ "$n" = stop ]; then
+			docker start "$(id filter-valkey)" >/dev/null
+			healthy filter-valkey
+		else
+			docker unpause "$(id filter-valkey)" >/dev/null
+		fi
+		letters ask "learned spam=junk"
+	done
+	echo "---- filter-valkey is full: what ends first makes room"
+	n=$(look eval "for i = 1, 100000 do redis.call('SET', 'fill' .. i, ('x'):rep(2000), 'EX', 60000) end" 0 >/dev/null; letters ask "learned spam=junk" >/dev/null; look eval "return #redis.call('KEYS', 'fill*')" 0)
+	[ "$n" -lt 100000 ] && pass "of 100000 entries $n stay" || fail "all $n entries stay"
+	letters ask "doubtful, to somebody else=wait"
+	is "teaching" "learned as spam" "$(teach_case spam "the words of the stranger")"
+	is "taken away" "true" "$([ "$(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' "$(id filter-valkey)")" = "false 0" ] && echo true)"
+	look eval "for _, k in ipairs(redis.call('KEYS', 'fill*')) do redis.call('DEL', k) end" 0 >/dev/null
+	echo "---- rspamd starts while it is full"
+	got=$(look eval "for i = 1, 100000 do redis.call('SET', 'fill' .. i, ('x'):rep(2000), 'EX', 60000) end return 'full'" 0)
+	is "it is filled again" full "$got"
+	look script flush >/dev/null
+	rspamd
+	look hset RS learns_ham 300 >/dev/null
+	teaches "a mail of a user" 1 "sent, other words=inbox"
+	is "groups of words without an end" "no" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
+	echo "---- it is full, nothing has an end, and rspamd starts"
+	docker stop -t 2 "$(id filter-rspamd)" >/dev/null
+	# Without SYNC a thread gives the memory back afterwards: then it looks full at once, and is not.
+	look flushall sync >/dev/null
+	look script flush >/dev/null
+	look config set maxmemory 5mb >/dev/null
+	for n in $(seq 1000); do
+		got=$(look eval "for i = 1, 500 do redis.call('HINCRBY', 'RS_' .. ($n * 500 + i) * 7919, 'H', 1) end return 'ok'" 0 2>&1)
+		[ "$got" = ok ] || break
+	done
+	n=$(look dbsize)
+	[[ $got == "OOM command not allowed"* ]] && [ "$n" -gt 20000 ] && pass "it is full with $n groups of words" || fail "with $n groups of words it says: $got"
+	# Well below what is in use, so that a buffer that is given back makes no room.
+	look config set maxmemory 4900kb >/dev/null
+	is "groups of words without an end" "yes" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
+	is "one more entry" "OOM command not allowed when used memory > 'maxmemory'." "$(look set x 1 2>&1 | head -1)"
+	settings 's/^  age_every = 60s;/  age_every = 0.1s;/'
+	rspamd
+	for n in $(seq 300); do [[ $(endless) == *words* ]] || break; sleep 0.2; done
+	is "groups of words without an end" "no" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
+	is "one more entry" "OK" "$(look set x 1 EX 5 2>&1 | head -1)"
+	n=$(look dbsize)
+	[ "$n" -gt 1000 ] && pass "$n groups of words are left" || fail "only $n groups of words are left"
+	look flushall >/dev/null
+	look config set maxmemory 160mb >/dev/null
+	settings
+	rspamd
+	teach_many spam spam 0 200
+	teach_many normal normal 0 200
+	echo "---- it takes nothing more: mail goes on"
+	look config set maxmemory 1 >/dev/null
+	look eval "for _, k in ipairs(redis.call('KEYS', '*')) do redis.call('PERSIST', k) end" 0 >/dev/null 2>&1 || true
+	log_mark
+	letters ask "doubtful, to somebody else=inbox" sent=inbox
+	says 1 'nuntius: no answer of Valkey, so the mail is not put off: '
+	look config set maxmemory 160mb >/dev/null
+
+	echo "---- who reaches filter-valkey, and what rspamd's user may not do"
+	is "its network" none "$(jq -r '.services["filter-valkey"].network_mode' <<<"$config")"
+	is "who has the volume with its socket" "filter-rspamd filter-valkey" "$(jq -r '[.services | to_entries[] | select(any(.value.volumes[]?; .source == "filter-valkey-socket")) | .key] | sort | join(" ")' <<<"$config")"
+	ping_as() { docker exec --user "$1" "$(id filter-valkey)" valkey-cli -s /run/valkey/valkey.sock ping 2>&1 | grep -cx PONG || true; }
+	is "another user of the server at the socket" 0 "$(ping_as 12345:12345)"
+	is "counter-proof: with the group of rspamd" 1 "$(ping_as 12345:11333)"
+	is "the socket itself" "770 999:11333" "$(docker exec "$(id filter-valkey)" stat -c '%a %u:%g' /run/valkey/valkey.sock)"
+	is "its folder" "750 999:11333" "$(docker exec "$(id filter-valkey)" stat -c '%a %u:%g' /run/valkey)"
+	forbidden() { # <user>
+		local command
+		for command in "config get maxmemory" "acl list" "keys x" "eval return(1) 0" "info" "client list" "flushdb" "save" "module list" "function list" "shutdown nosave now x" "flushall"; do
+			# shellcheck disable=SC2086 # words
+			docker exec "$(id filter-valkey)" valkey-cli -s /run/valkey/valkey.sock --user "$1" --pass x --no-auth-warning $command 2>&1 | grep -c '^NOPERM' || true
+		done | paste -sd ' ' -
+	}
+	is "NOPERM for each command" "1 1 1 1 1 1 1 1 1 1 1 1" "$(forbidden default)"
+	is "counter-proof: for a user without limits" "0 0 0 0 0 0 0 0 0 0 0 0" "$(forbidden look)"
+	is "NOPERM in rspamd's log" 0 "$(docker logs "$(id filter-rspamd)" 2>&1 | grep -ci noperm || true)"
+
+	echo "---- to delete all of it: the commands of docs/operations/mail.md"
+	for n in "docker compose rm --stop --force filter-valkey" "docker volume rm nuntius_filter-valkey-data"; do
+		grep -qxF "$n" docs/operations/mail.md || fail "not in mail.md: $n"
+	done
+	teach_many spam spam 0 1
+	compose rm --stop --force filter-valkey >/dev/null 2>&1
+	docker volume rm "${project}_filter-valkey-data" >/dev/null || fail "the volume is still in use"
+	start filter-valkey
+	healthy filter-valkey
+	is "entries" 0 "$(look dbsize)"
+
+	echo "---- counter-proofs"
+	teach_many spam spam 0 20
+	teach_many normal normal 0 20
+	letters ask "learned spam=inbox"
+	settings 's/^  min_learns = 200;/  min_learns = 20;/; s/^  age_every = 60s;/  age_every = 0.2s;/'
+	changed_learn "s/^  if state.refuse or state.why or .*$/  do return true end/" spam
+	teaches "counter-proof: every mail with a login, normal ones" 4 "${quiet[@]}"
+	changed_learn "s/^  if not lua_redis.redis_make_request(task, redis, key, true, answer.*$/  if true then done(false) else/" learn
+	letters_fail "without the question to Valkey" "doubtful: inbox" ask doubtful=wait
+	changed_learn "s/^  if task:has_symbol('BAYES_SPAM') or not sender.elsewhere(state.recipients) then return false end$//" spam
+	teaches "counter-proof: mail that stays here" 1 "sent to somebody here, other words=inbox"
+	changed_learn "s/found and task:cache_get('nuntius_teach') or kind) end)/kind) end)/" learn
+	got=$(look hget RS learns_spam)
+	teach_case spam "sent, and the operator taught it" >/dev/null
+	letters ask "sent, and the operator taught it=inbox"
+	is "counter-proof: a user takes back what the operator taught" "$got" "$(look hget RS learns_spam)"
+	changed_learn "s/^  if tonumber(redis.call('GET', KEYS\[1\]) or 0) >= .*$//" learn
+	got=$(look hget RS learns_ham)
+	letters sent 12 carl@on.example.test
+	is "counter-proof: without the limit of a mailbox" 12 "$(($(look hget RS learns_ham) - got))"
+	changed_learn "s/^  if task:has_symbol('BAYES_SPAM') or not sender.elsewhere(state.recipients) then return false end$//" spam
+	teaches "counter-proof: mail of users that goes on" 2 "sent to an alias outside=inbox" "sent to a return address=inbox"
+	# Each mail as if it had a login and were a good example.
+	changed_learn "s/^        if state.login then$/        if (function() state.login, is_example = true, function() return true end; task:set_user('x@on.example.test') return true end)() then/" spam
+	teaches "counter-proof: mail from outside that goes on" 3 "${onward[@]/%/=inbox}"
+	n=0
+	for got in "s/task:has_symbol('BAYES_SPAM') or //:sent with the words of spam" "s/scan.possible_virus or //:sent, ClamAV guesses at a virus" "s/scan.phishing or //:sent, ClamAV guesses at phishing"; do
+		look flushall >/dev/null
+		teach_many spam spam 0 25
+		teach_many normal normal 0 25
+		settings "s/^  min_learns = 200;/  min_learns = 20;/; s|{= env.CLAMD =}|$net.41:3310|"
+		changed_learn "${got%%:sent*}" spam
+		teaches "counter-proof: without that condition" 1 "sent${got#*:sent}=inbox"
+	done
+	settings
+	changed_learn "s/ and 64 or 24/ and 128 or 24/" spam
+	letters ask "doubtful, over IPv6=wait"
+	back 301
+	pass "counter-proof: with each address for itself the neighbour waits too:"
+	letters ask "doubtful, over IPv6, from a neighbour=wait"
+	changed_learn "s/^    if mime and (not mime:is_multipart() or .*$//" learn
+	n=$(shared "around one text, with nested mails" "around another text, with nested mails")
+	[ "$n" -ge 10 ] && pass "counter-proof: without the look at what is around a text two mails share $n" || fail "counter-proof: two mails share $n"
+	changed_learn "s/^  if kind ~= 'text' or .*$//" learn
+	n=$(shared "around one text, with nested mails" "around another text, with nested mails")
+	[ "$n" -ge 10 ] && pass "counter-proof: with every kind of text they share $n" || fail "counter-proof: two mails share $n"
+	changed_learn "s/^    if #list == 0 then .*$//" learn
+	is "counter-proof: without words" "learned as spam" "$(teach_case spam "pictures and no text")"
+	changed_learn "s/^    local list = kept(.*$/    local list = parser:get_object()/" learn
+	n=$(shared "around one text" "around another text")
+	[ "$n" -ge 10 ] && pass "counter-proof: without the choice of numbers two mails share $n" || fail "counter-proof: two mails share $n"
+	changed_learn "s/^      if #list == cfg.groups_a_mail then .*$//" learn
+	n=$(stored "sent with 5 long parts" | grep -c .)
+	[ "$n" -gt 4000 ] && pass "counter-proof: without the limit of a mail it teaches $n groups" || fail "counter-proof: it teaches $n groups"
+	look flushall >/dev/null
+	changed_learn "s/^  for _, key in ipairs(cmsgpack.unpack(ARGV\[1\])) do .*$//" learn
+	teach_many spam spam 300 5
+	is "counter-proof: without the end right away there are words without one" "yes" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
+	broken "s/^  for _, key in ipairs(found\[2\]) do .*$//" learn
+	settings 's/^  age_every = 60s;/  age_every = 0.2s;/'
+	rspamd
+	sleep 2
+	is "counter-proof: and without the round they stay" "yes" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
+	learn
+	age
+	is "with the round they get it" "no" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
+	# The plan's first rule: mail with many points teaches spam.
+	settings "s/^  min_learns = 200;/  min_learns = 20;/; s/^  autolearn = .*/  autolearn = \"return function(task) local s = task:cache_get('nuntius_spam') return s and s.total and s.total >= 10 and 'spam' end\";/"
+	changed_learn "s/^  if not s or not s.checked or not s.judged then .*$//" spam
+	look flushall >/dev/null
+	teach_many normal normal 0 25
+	letters fill 80
+	letters ask "the words of the stranger=junk"
+	settings
+	spam
+	learn
+	rspamd
+}
+
 part_size() {
 	echo "---- the largest mail"
 	ask postfix largest=250 above-largest=552
@@ -1070,7 +1483,10 @@ part_gates() {
 	healthy filter-clamd
 	gate_says 'msg=listening listener=milter' >/dev/null && ask gates text=250 eicar=554 || fail "the port stays closed"
 
-	echo "---- memory: a series of the largest mails, and smaller ones beside them"
+	echo "---- memory: a series of the largest mails, and smaller ones beside them, with learned words"
+	teach_many spam spam 0 200
+	teach_many normal normal 0 200
+	letters ask "learned spam=junk"
 	local watch=
 	if [ -r /proc/pressure/cpu ]; then
 		while [ -d "$tmp" ] && kill -0 $$ 2>/dev/null; do
@@ -1126,8 +1542,11 @@ part_names() {
 rule
 sender
 spam
+learn
 quarantine
 settings
+# A second user, for the test only: it looks into Valkey, and may do what rspamd's user may not.
+{ cat deploy/filter/valkey.acl; echo "user look on nopass ~* &* +@all"; } >"$tmp/valkey.acl"
 mkdir "$tmp/signatures" "$tmp/data" "$tmp/keys"
 # The keys are made here. filter.json has them, but for the last.
 CGO_ENABLED=0 go build -trimpath -o "$tmp/dkim-probe" ./tools/dkim-probe
@@ -1144,9 +1563,9 @@ postfix_main "$net.10:11332" >"$tmp/main.cf"
 postfix_main "$NUNTIUS_SUBNET4.2.20:7332" >"$tmp/main-gates.cf"
 { postfix_main "$net.10:11332"; echo 'milter_macro_defaults = auth_authen=0a1b2c3d/ann@on.example.test'; } >"$tmp/main-login.cf"
 chmod -R a+rX "$tmp"
-start test-dns test-sink test-clamd test-client test-postfix test-olefy test-quarantine filter-olefy filter-clamd filter-rspamd
+start test-dns test-sink test-clamd test-client test-postfix test-olefy test-quarantine filter-olefy filter-clamd filter-valkey filter-rspamd
 client=$(id test-client)
-for s in filter-olefy filter-clamd filter-rspamd test-postfix; do healthy "$s"; done
+for s in filter-olefy filter-clamd filter-valkey filter-rspamd test-postfix; do healthy "$s"; done
 docker exec "$client" python3 /test/ask.py ready "$net.10"
 
 for part in $parts; do
