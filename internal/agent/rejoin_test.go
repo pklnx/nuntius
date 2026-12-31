@@ -42,6 +42,7 @@ func clearDir(t *testing.T, dir string) {
 // (pklnx/nuntius#12): the agent joins as the same server with new keys, writes
 // every role again, and no gate counter goes back.
 func TestAgentRejoinsWithEmptyPrivateVolumes(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	server, key := f.a.id.state.ServerID, sum(f.a.id.key("agent").Current)
@@ -79,6 +80,7 @@ func TestAgentRejoinsWithEmptyPrivateVolumes(t *testing.T) {
 
 // An expired certificate is named in the log, once, with the way out.
 func TestExpiredCertificateIsNamed(t *testing.T) {
+	t.Parallel()
 	const line = `certificate expired at`
 	f := newProducerFixture(t)
 	f.provision()

@@ -628,6 +628,7 @@ func TestPublicTLSFlags(t *testing.T) {
 // the internal certificates nor G from moving; keys reach only their files; and
 // after a restore an old drop is not obeyed, a new one is.
 func TestPublicTLSThroughGates(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.cfg.Volumes[EdgeACME] = ownDir(t)
 	f.provision()
@@ -797,6 +798,7 @@ func TestPublicTLSGenerationLast(t *testing.T) {
 }
 
 func TestPublicTLSNotModified(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.cfg.Volumes[EdgeACME] = ownDir(t)
 	f.provision()

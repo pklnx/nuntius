@@ -13,7 +13,8 @@ limit for 554.
   copies.py limit        the largest mail that goes as a copy, and of one byte more only the line
   copies.py back         control fails first and comes back: the copy of a large mail has the same
                          bytes, though rspamd has had other large mails in between
-  copies.py line         the longest line about a mail: writes it to stdout, the rest to stderr
+  copies.py line         the longest line about a mail: writes it to stdout if it is right, the
+                         rest to stderr
 """
 import concurrent.futures
 import hashlib
@@ -168,8 +169,10 @@ def line():
     found = json.loads(text)
     ok = got == VIRUS and len(text) < GOOD_LINE and found["recipients"] == 1000 and len(found["to"]) == 20 and len(found["subject"]) == 2000
     sender.report(ok, f"the longest line has {len(text)} bytes, {len(found['to'])} of {found['recipients']} recipients")
-    out.buffer.write(text.encode("latin-1") + b"\n")
-    out.flush()
+    # Not after a FAIL: who reads both streams together could find it inside this long line.
+    if ok:
+        out.buffer.write(text.encode("latin-1") + b"\n")
+        out.flush()
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@
 #            without a restart, and mail passes all the time; how often freshclam asks
 #            when nothing is new, when the server answers with errors or refuses it, and
 #            when the container starts again and again; a damaged file; the memory of
-#            both, clamd's with a reload beside costly mails
+#            both, clamd's with a reload beside costly mails; the first day of a new filter
 #   keep     nuntius-clamd alone, with a few small signatures: a cut file, signatures that
 #            do not load, a full disk, a stop at every step of the copy, a file that changes
 #            during the copy, no answer to a reload or at a start, a file that is no ordinary one, and the start after each; what clamd
@@ -87,14 +87,14 @@ signature() { printf 'Test.%s-1:0:*:%s\n' "$1" "$(printf 'NUNTIUS-MARK-%s' "$1" 
 # put <folder> <file>: from stdin, whole in one step, as freshclam does.
 put() { cat >"$1.part" && mv "$1.part" "$1/$2"; }
 # clamd <name> [docker run argument]...: nuntius-clamd (or $script) in $p-<name>, with the
-# folder $tmp/<name> as freshclam's.
+# folder $tmp/<name> as freshclam's, or the volume $from.
 script=$PWD/deploy/filter/clamav/nuntius-clamd
 clamd() {
 	local name=$1
 	shift
 	docker run -d --pull never --name "$p-$name" --network none --cap-drop ALL --security-opt no-new-privileges:true --user 1000:1000 \
 		--memory 2944m --memory-swap 2944m -e NUNTIUS_LOOK_SECONDS=1 -v "$script:/etc/nuntius/nuntius-clamd:ro" -v "$tmp/clamd.conf:/etc/nuntius/clamd.conf:ro" \
-		-v "$tmp/$name:/signatures:ro" --tmpfs /run/nuntius-status:uid=1000,gid=1000 "$@" --entrypoint bash "$clamav" /etc/nuntius/nuntius-clamd >/dev/null
+		-v "${from:-$tmp/$name}:/signatures:ro" --tmpfs /run/nuntius-status:uid=1000,gid=1000 "$@" --entrypoint bash "$clamav" /etc/nuntius/nuntius-clamd >/dev/null
 }
 prepare() { mkdir "$tmp/$1"; cp "$tmp/bytecode.cvd" "$tmp/$1/"; signature one | put "$tmp/$1" one.ndb; }
 kept_at() { echo -v "$p-kept-$1:/var/log/clamav"; }
@@ -221,6 +221,19 @@ keep_image() {
 	check "for nuntius status: signatures without a date have no number" "$(status_has "$c" '"number":0,"made":0')" yes
 	check "for nuntius status: with fetched ones the first day is over" "$(status_has "$c" '"first_day":false')" yes
 	check "without any fetched signatures it starts with those of the image, and changes over later" "$(finds "$c" one)" yes
+}
+# Docker fills a new volume from the image, as clamav-signatures of docker-compose.yml.
+keep_filled() {
+	local c=$p-filled from=$p-filled script=$script
+	docker rm -v "$(docker create --pull never -v "$from:/var/lib/clamav" "$clamav")" >/dev/null
+	clamd filled $(kept_at filled)
+	says "$c" "$kept"
+	check "for nuntius status: the signatures of the image in a new volume are no fetched ones" "$(status_has "$c" '"newest_fail":false,"first_day":true')" yes
+	docker rm -fv "$c" >/dev/null
+	script=$tmp/changed-filled
+	changed_clamd 's/^waiting() .*/waiting() { waits=false; }/'
+	clamd filled $(kept_at filled)
+	check "counter-proof: without the look at the image they count as fetched" "$(status_has "$c" '"newest_fail":false,"first_day":false')" yes
 }
 keep_worst() {
 	local c=$p-worst
@@ -467,7 +480,7 @@ part_keep() {
 	END
 	chmod 755 "$tmp"/tools-*/*
 	jq -r '.configs["filter-clamd"].content' <<<"$config" | sed 's/^TCPAddr .*/TCPAddr 127.0.0.1/' >"$tmp/clamd.conf"
-	for job in bad status_proof image worst full full_proof swapped swapped_proof left left_proof stuck stuck_proof other silent silent_proof steps_proof "step 2 old" "step 3 old" "step 4 old" "step 4_half old" \
+	for job in bad status_proof image filled worst full full_proof swapped swapped_proof left left_proof stuck stuck_proof other silent silent_proof steps_proof "step 2 old" "step 3 old" "step 4 old" "step 4_half old" \
 		"step 5 old" "step 6 old" "step 7 old" "step 8 new" "step 9 new"; do
 		n=${job//[ _]/-}
 		{ set -- $job "" ""; "keep_$1" "${2/_/ }" "$3"; } >"$tmp/log.$n" 2>&1 &
@@ -735,6 +748,25 @@ part_fetch() {
 	says "$clamd" "$kept"
 	check "clamd uses those of the image again" "$(docker exec "$clamd" bash -c 'cd /var/log/clamav/last/ && ls | xargs')" "bytecode.cvd daily.cvd main.cvd"
 	check "nobody was asked, and the next check is a day later" "$(($(asked) - before)) $(hours "$fresh")" "0 24"
+
+	echo "---- the first day of a new filter, for nuntius status"
+	status_has "$clamd" '"time":' >/dev/null
+	n=$(status_number)
+	check "with those of the image, number $n, their age is no fault" "$([ "$n" -gt 0 ] && status_has "$clamd" '"newest_fail":false,"first_day":true')" yes
+	docker exec "$clamd" touch -d "1 hour" /var/log/clamav/first
+	check "a clock that was set back: it is one" "$(status_has "$clamd" '"first_day":false')" yes
+	docker exec "$clamd" touch -d "25 hours ago" /var/log/clamav/first
+	check "after 25 hours: it is one" "$(status_goes_on "$clamd") $(status_has "$clamd" '"first_day":false')" "yes yes"
+	docker exec "$clamd" rm /var/log/clamav/first
+	check "without that time, as in a volume that cannot be written: it is one" "$(status_goes_on "$clamd") $(status_has "$clamd" '"first_day":false')" "yes yes"
+	docker exec "$clamd" touch /var/log/clamav/first
+	check "with a new time: none again" "$(status_has "$clamd" '"first_day":true')" yes
+	echo "this is no signature" | docker exec -i "$fresh" bash -c 'cat >~/.new && mv ~/.new ~/bad.ndb'
+	check "the newest do not load: that shows on the first day too" "$(status_has "$clamd" '"newest_fail":true,"first_day":false')" yes
+	docker exec "$fresh" rm /var/lib/clamav/bad.ndb
+	check "with those of the image alone again: no fault" "$(status_has "$clamd" '"newest_fail":false,"first_day":true')" yes
+	docker exec "$fresh" bash -c 'printf "Test.New-1:0:*:4e554e544955532d4e4557\n" >~/.new && mv ~/.new ~/new.ndb'
+	check "with fetched ones the first day is over" "$(status_has "$clamd" '"newest_fail":false,"first_day":false')" yes
 
 	ask nothing-refused-arrived
 }

@@ -85,6 +85,7 @@ func (f *producerFixture) change(group string) {
 // that bundle is noted all the same: a later different one at the same generation is
 // a rollback of control. Edge and store go on over a restart and new generations.
 func TestAgentWithoutRoleFilter(t *testing.T) {
+	t.Parallel()
 	f := newRoleFixture(t, []string{"control", "edge", "store", "filter"})
 	f.provision()
 	logs, e := f.reopen()
@@ -248,6 +249,7 @@ func (w *filterWorld) egress() (version int, gates []egressGate, bundle string) 
 // The role comes to a joined server and goes again. The agent gets both
 // certificates, writes both volumes last, and reports the gate.
 func TestAgentFilterComesAndGoes(t *testing.T) {
+	t.Parallel()
 	const all = "control,edge,store,filter"
 	w := newFilterWorld(t)
 	w.provision()
@@ -426,6 +428,7 @@ func TestAgentFilterComesAndGoes(t *testing.T) {
 // Control takes the role and gives it back: the old certificate is revoked, so the
 // agent asks for one with a new key at once, also when it was off meanwhile.
 func TestAgentFilterAgainOnControl(t *testing.T) {
+	t.Parallel()
 	const all = "control,edge,store,filter"
 	for _, off := range []bool{false, true} {
 		w := newFilterWorld(t)
@@ -492,6 +495,7 @@ func TestAgentFilterAgainOnControl(t *testing.T) {
 // A certificate that was published but never written is revoked with the role: the
 // agent does not wait for it.
 func TestAgentFilterAgainBeforeTheFirstWrite(t *testing.T) {
+	t.Parallel()
 	w := newFilterWorld(t)
 	w.provision()
 	logs := w.roles("control,edge,store,filter")
@@ -525,6 +529,7 @@ func TestAgentFilterAgainBeforeTheFirstWrite(t *testing.T) {
 
 // The limit of new certificates is reached: the log and the report's line name it.
 func TestAgentFilterAtTheCertificateLimit(t *testing.T) {
+	t.Parallel()
 	w := newFilterWorld(t)
 	w.provision()
 	for range pki.MaxNewCertificates {
@@ -640,6 +645,7 @@ func TestAgentFilterClient(t *testing.T) {
 
 // What the agent refuses in the filter's bundle, although control's form is right.
 func TestAgentRefusesTheFiltersBundle(t *testing.T) {
+	t.Parallel()
 	w := newFilterWorld(t)
 	w.provision()
 	w.roles("control,edge,store,filter")
@@ -684,6 +690,7 @@ func TestAgentRefusesTheFiltersBundle(t *testing.T) {
 
 // A volume of the filter that cannot be written is the filter's fault alone.
 func TestAgentFilterVolumeFault(t *testing.T) {
+	t.Parallel()
 	w := newFilterWorld(t)
 	w.provision()
 	logs := w.roles("control,edge,store,filter")
@@ -709,6 +716,7 @@ func TestAgentFilterVolumeFault(t *testing.T) {
 // Control issues no certificate for the way to the filter: the edge goes on, and the
 // agent asks again after a minute, not in every pass.
 func TestAgentWithoutCertificateForTheFilter(t *testing.T) {
+	t.Parallel()
 	w := newFilterWorld(t)
 	must(t, w.a.transport.bootstrap(w.ctx))
 	must(t, w.a.openJournal())
@@ -751,6 +759,7 @@ func TestAgentWithoutCertificateForTheFilter(t *testing.T) {
 
 // Which filter gates come into egress.json, and that the routes do not depend on it.
 func TestEgressFilter(t *testing.T) {
+	t.Parallel()
 	w := newFilterWorld(t)
 	w.provision()
 	w.pass("certificate taken")
@@ -818,6 +827,7 @@ func gateParts(raw []byte) (version, gates int, _ error) {
 // An agent of 0.2.0 at this control gets no answer: it keeps every file, and
 // control names its server. After the update it goes on.
 func TestAgentOfAnOldRelease(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	old := snapshotOutputs(t, f.cfg)
