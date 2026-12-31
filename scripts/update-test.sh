@@ -23,9 +23,8 @@
 #  7. The network from `ban allow` is on the list, also after `up`. The commands that look
 #     for own changes in the firewall file find only the own line; the file is only compared
 #     here and never loaded, because this machine keeps its rules.
-#  8. The refused virus is in the quarantine, `nuntius status` has no warning but that the
-#     signatures are old, because the test fetches none, and it has one while the filter gate
-#     is stopped. The old volume of Valkey stays, and can be deleted.
+#  8. The refused virus is in the quarantine, `nuntius status` has no warning, and it has one
+#     while the filter gate is stopped. The old volume of Valkey stays, and can be deleted.
 #
 # With `half` the update stops after `./nuntius migrate`, and the way back starts there.
 #
@@ -186,9 +185,8 @@ sends() {
 sent() { sends "$@" >"$tmp/smtp" && grep -q '^250 2\.0\.0 Ok: queued' "$tmp/smtp"; }
 waiting() { docker compose exec -T edge-postfix postqueue -p; }
 in_queue() { grep -q "^$queued[*!]* " <<<"$(waiting 2>&1)"; }
-quiet() { # status knows the filter and warns of nothing, except the age of the signatures: no test fetches new ones
-	./nuntius status >"$tmp/status" 2>"$tmp/warnings" && grep -q 'filter gate or the way to it: *open' "$tmp/status" &&
-		! grep -v ': the virus signatures are .* old, so newer viruses may not be found' "$tmp/warnings"
+quiet() { # status knows the filter and warns of nothing
+	./nuntius status >"$tmp/status" 2>"$tmp/warnings" && grep -q 'filter gate or the way to it: *open' "$tmp/status" && [ ! -s "$tmp/warnings" ]
 }
 warned() { ./nuntius status 2>&1 >/dev/null | grep -q 'warning: .* is closed since'; }
 in_quarantine() { ./nuntius quarantine list | grep -q ' virus '; }
@@ -310,7 +308,7 @@ else
 	to=$bob until_ok 60 "the alias has its second target" has both
 	got=$(to=never@example.test once text never)
 	[[ $got == "550 "* ]] || die "an alias that was never made gets [$got]"
-	until_ok 240 "status has no other warning than the old signatures" quiet
+	until_ok 240 "status has no warning" quiet
 	docker compose stop filter-gate
 	until_ok 240 "status warns while the filter gate is stopped" warned
 	docker compose start filter-gate
