@@ -88,6 +88,9 @@ tell() { printf 'z%s\0' "$1" | nc -U -q 1 -w 3 "$socket" 2>/dev/null | tr -d '\0
 # filter and freshclam has not fetched any yet, so that those of the image are old for no fault. No mail depends on it. The path of mv is
 # written out because the tests count the steps of keep().
 newest_fail=false waits=false complained=
+# waiting <stamp>: whether these are still those of the image. Docker fills a new volume with them, so files
+# in freshclam's folder alone do not say that it has fetched any.
+waiting() { waits=false; [ "$1" != "$(stamp "$image")" ] || waits=true; }
 [ -e "$kept/first" ] || : >"$kept/first"
 report() {
 	local text number=0 made=0 age first_day=false
@@ -136,6 +139,7 @@ stopped=
 
 seen=$(stamp "$fetched")
 if [ -n "$seen" ] && ordinary && start "$fetched" "$longest"; then
+	waiting "$seen"
 	keep "$seen"
 elif [ -z "$stopped" ] && [ -n "$(stamp "$kept/last")" ] && start "$kept/last" "$longest"; then
 	say "WARN the newest signatures do not load: started with the last ones that did"
@@ -171,7 +175,8 @@ while hear "$look"; do
 	done
 	case $answer in
 	loaded)
-		newest_fail=false waits=false
+		newest_fail=false
+		waiting "$now"
 		say "new signatures are in use"
 		keep "$now" ;;
 	failed)
