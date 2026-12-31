@@ -11,6 +11,31 @@ SELECT count(*) AS mails,
 		FROM pg_catalog.pg_class c WHERE c.oid = 'refused_mail_pieces'::regclass)::bigint AS dead
 FROM refused_mails m;
 
+-- The oldest copies with a virus that together have at least this many bytes, or all there
+-- are. Never one of a mail that was ordered for release, whatever became of it.
+-- name: OldestVirusCopies :many
+SELECT v.id FROM (
+	SELECT m.id, m.received_at, sum(m.size) OVER (ORDER BY m.received_at, m.id) - m.size AS older
+	FROM refused_mails m
+	WHERE m.reason = 'virus' AND m.copy = 'kept' AND m.size > 0
+		AND EXISTS (SELECT 1 FROM refused_mail_pieces p WHERE p.mail_id = m.id)
+		AND NOT EXISTS (SELECT 1 FROM refused_mail_releases r WHERE r.mail_id = m.id)
+) v WHERE v.older < sqlc.arg(need)::bigint ORDER BY v.received_at, v.id;
+
+-- It waits for nobody: a mail that somebody else holds is being released or deleted.
+-- name: LockCopies :many
+SELECT id FROM refused_mails WHERE id = ANY (sqlc.arg(ids)::bigint[]) AND copy = 'kept' FOR NO KEY UPDATE SKIP LOCKED;
+
+-- After the lock, as a statement of its own: only so it sees an order that came just before.
+-- name: CopiesWithoutRelease :many
+SELECT m.id, m.size FROM refused_mails m
+WHERE m.id = ANY (sqlc.arg(ids)::bigint[]) AND NOT EXISTS (SELECT 1 FROM refused_mail_releases r WHERE r.mail_id = m.id);
+
+-- The data about the mails stay.
+-- name: DropCopies :exec
+WITH dropped AS (DELETE FROM refused_mail_pieces WHERE mail_id = ANY (sqlc.arg(ids)::bigint[]))
+UPDATE refused_mails SET copy = 'full' WHERE id = ANY (sqlc.arg(ids)::bigint[]);
+
 -- name: InsertRefusedMail :one
 INSERT INTO refused_mails (uid, kek_id, received_at, size, server_id, reason, copy, details)
 VALUES (sqlc.arg(uid), sqlc.arg(kek_id), sqlc.arg(received_at), sqlc.arg(size), sqlc.arg(server_id), sqlc.arg(reason), sqlc.arg(copy), sqlc.arg(details))

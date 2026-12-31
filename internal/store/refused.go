@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,8 +21,9 @@ const (
 	CopyWriting  = "writing"
 	CopyKept     = "kept"
 	CopyTooLarge = "too_large"
-	CopyFull     = "full"
-	CopyFailed   = "failed"
+	// CopyFull: there was no room, or the copy had a virus and made room for another one.
+	CopyFull   = "full"
+	CopyFailed = "failed"
 )
 
 // RefusedReasons are the kinds of reason for a refusal.
@@ -45,8 +47,11 @@ type RefusedMail struct {
 }
 
 // RefusedLimits are the limits of what is kept: the bytes of one copy, the bytes
-// of all copies with the space that is not free again yet, and the mails.
-type RefusedLimits struct{ Copy, Total, Mails int64 }
+// of all copies, and the mails. A copy with a virus needs its place in Total together with
+// the space that is not free again yet (RefusedUse.Dead). For the others that space can
+// come on top, up to Dead: so they need not wait for the space that old copies with a virus
+// leave.
+type RefusedLimits struct{ Copy, Total, Dead, Mails int64 }
 
 // RefusedUse is what counts towards the limits. Dead is the space of deleted
 // copies and broken uploads until the next VACUUM.
@@ -62,8 +67,9 @@ var ErrRefusedMailGivenUp = errors.New("the copy was given up before it was comp
 
 // ReserveRefusedMail stores the data about a refused mail and takes the place
 // for its copy. The state says what follows: with CopyWriting a call of
-// WriteRefusedMail; with CopyTooLarge and CopyFull nothing. It adds no audit
-// row, as nothing here is an action of the operator.
+// WriteRefusedMail; with CopyTooLarge and CopyFull nothing. If there is no room for a mail
+// without a virus, the oldest copies with a virus go, as many as it needs, and only that
+// has an audit row.
 func (s *Store) ReserveRefusedMail(ctx context.Context, m RefusedMail, lim RefusedLimits) (id int64, state string, use RefusedUse, err error) {
 	tx, err := s.pool.BeginTx(ctx, readCommitted)
 	if err != nil {
@@ -86,8 +92,17 @@ func (s *Store) ReserveRefusedMail(ctx context.Context, m RefusedMail, lim Refus
 		return 0, "", use, ErrRefusedMailsFull
 	case m.Size > lim.Copy:
 		state = CopyTooLarge
-	case use.Bytes+use.Dead+m.Size > lim.Total:
+	case m.Reason == "virus" && use.Bytes+use.Dead+m.Size > lim.Total, use.Bytes+use.Dead+m.Size > lim.Total+lim.Dead:
 		state = CopyFull
+	case use.Bytes+m.Size > lim.Total:
+		freed, err := s.dropVirusCopies(ctx, q, use.Bytes+m.Size-lim.Total)
+		if err != nil {
+			return 0, "", use, mapError(err)
+		}
+		if freed == 0 {
+			state = CopyFull
+		}
+		use.Bytes, use.Dead = use.Bytes-freed, use.Dead+freed
 	}
 	if state == CopyWriting {
 		// This commit does not wait for the disk, where up to three uploads write
@@ -106,6 +121,43 @@ func (s *Store) ReserveRefusedMail(ctx context.Context, m RefusedMail, lim Refus
 		h()
 	}
 	return id, state, use, mapError(tx.Commit(ctx))
+}
+
+// dropVirusCopies deletes the oldest copies with a virus that together have at least need
+// bytes, and says how many bytes that were. If there are not enough it deletes none. The
+// data about the mails stay. Its caller holds LockClassRefusedMail, so the place of the new
+// copy counts before anybody else looks for room.
+func (s *Store) dropVirusCopies(ctx context.Context, q *db.Queries, need int64) (freed int64, err error) {
+	ids, err := q.OldestVirusCopies(ctx, need)
+	if err != nil {
+		return 0, err
+	}
+	if ids, err = q.LockCopies(ctx, ids); err != nil {
+		return 0, err
+	}
+	copies, err := q.CopiesWithoutRelease(ctx, ids)
+	if err != nil {
+		return 0, err
+	}
+	ids = ids[:0]
+	for _, c := range copies {
+		ids = append(ids, c.ID)
+		freed += c.Size
+	}
+	if freed < need {
+		return 0, nil
+	}
+	if err := q.DropCopies(ctx, ids); err != nil {
+		return 0, err
+	}
+	details, err := json.Marshal(map[string]any{"copies": len(ids)})
+	if err != nil {
+		return 0, err
+	}
+	if err := q.InsertAudit(ctx, db.InsertAuditParams{Actor: s.actor, Action: "quarantine.delete", Object: "room", Details: details}); err != nil {
+		return 0, err
+	}
+	return freed, q.FlushStatistics(ctx)
 }
 
 func refusedUse(ctx context.Context, q *db.Queries) (RefusedUse, error) {

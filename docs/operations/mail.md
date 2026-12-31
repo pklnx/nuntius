@@ -1251,7 +1251,7 @@ to 50,000 mails. Above that:
 | `COPY` in the list | Meaning |
 |---|---|
 | `none: too large` | The mail has more than 25 MiB |
-| `none: store full` | There was no room. Old copies are not deleted early; make room with `delete`. After you deleted much, the room can take some minutes to be free |
+| `none: store full` | There was no room, or the mail has a virus and its copy was deleted early: when other refused mail needs the room, the oldest copies with a virus go first, never one of a mail that you released. The data about the mail stay. If only other copies are left, make room with `delete`. After you deleted much, the room can take some minutes to be free |
 | `none: failed` | The connection broke, or Nuntius stopped, while the copy was being stored |
 | `missing` | The copy is not in the database, for example after a restore from a backup without the copies |
 
