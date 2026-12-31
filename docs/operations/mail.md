@@ -248,6 +248,17 @@ filter can ask three of them. **All are off**, because their providers learn som
 - The questions are names in the DNS. They are not encrypted, so your internet provider can read them too.
 - Tell your users about it if you have to tell them who gets data about their mail.
 
+**Check the terms before you switch a list on.** Not everybody may use each list free of charge, and terms change.
+This is what the providers wrote on 31 December 2026:
+
+| Name | Who runs it | Free of charge for |
+|---|---|---|
+| `spamhaus` | The Spamhaus Project SLU, Andorra | Small and medium organisations that use it for no commercial purpose. Companies, providers and services that filter spam for others need the paid service. Spamhaus can end the access without notice. [Terms](https://www.spamhaus.org/blocklists/dnsbl-fair-use-policy/) |
+| `surbl` | SURBL BV | Individuals, small non-profit organisations, and small businesses and organisations with fewer than 1,000 users or 250,000 messages a day. Not for those who filter mail for others or sell it in a product. [Terms](https://surbl.org/usage-policy) |
+| `mailspike` | Mailspike Technologies | Not known: [its website](https://mailspike.io/) has no terms for this use, and does not say what the answers mean. Ask there first |
+
+Nuntius asks only the free service of each list. It cannot use a paid one yet.
+
 To switch lists on, write their names into `.env` on the server with the role filter, with spaces
 between them, and start the filter again:
 

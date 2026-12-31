@@ -19,7 +19,8 @@
 --   * A list that says that we may not ask is left alone for `list_refused`.
 -- Nobody asks a list only to see whether it works: what is known about it comes from real mails.
 --
--- What the numbers in the answers mean is from the configuration that rspamd 4.3.3 brings.
+-- What the numbers in the answers mean is from the configuration that rspamd 4.3.3 brings, and for
+-- spamhaus and surbl also from the pages of their providers (2026-12-31).
 local log = require 'rspamd_logger'
 local util = require 'rspamd_util'
 
@@ -42,11 +43,13 @@ local KNOWN = {
       finds = either(each('listed_domain', '1.2', '1.4', '1.5', '1.6'), each('abused_domain', '1.102', '1.103', '1.104', '1.105', '1.106')) },
   },
   surbl = {
-    -- A sum: 4, 8, 16, 32 and 64 are lists of bad domains, 128 is one of domains of others.
+    -- A sum: 8 (phishing), 16 (malware) and 64 (abuse) are lists of bad domains, 128 is one of domains
+    -- of others. 4 (disposable mail) and 32 (click tracker) are no sign of spam: newsletters have those too.
     { zone = 'multi.surbl.org', asks = 'domains', refuses = '0.1',
       finds = function(number)
         local sum = tonumber(number:match('^0%.(%d+)$') or 0)
-        return sum % 128 >= 4 and 'listed_domain' or sum >= 128 and 'abused_domain' or nil
+        local function has(bit) return math.floor(sum / bit) % 2 == 1 end
+        return (has(8) or has(16) or has(64)) and 'listed_domain' or has(128) and 'abused_domain' or nil
       end },
   },
   mailspike = {

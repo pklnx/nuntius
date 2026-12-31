@@ -2007,8 +2007,11 @@ Without a name there it registers no check, so nobody can be asked.
 | `surbl` | `multi.surbl.org` | the domains of links |
 | `mailspike` | `rep.mailspike.net` | the client's address |
 
-- **Zones and answers** are those of the configuration that rspamd 4.3.3 brings. No list was asked for
-  this: the tests play them.
+- **Zones and answers** are those of the configuration that rspamd 4.3.3 brings. For `spamhaus` and `surbl`
+  they were compared with the providers' pages on 2026-12-31; Mailspike has no such page any more. The
+  tests ask no list: they play them.
+- **No points for** `surbl`'s lists of disposable mail (4) and click trackers (32), which newsletters use
+  too, and for `127.0.1.255` of `dbl.spamhaus.org`, which means a wrong question.
 - **Only what somebody can register** is asked about: `example.com` for a link to `www.example.com`. Not:
   our own domains and those beside the mail server's name, addresses in links, names without a public
   ending or that DNS does not allow, private client addresses, trusted senders' addresses, mail with a login, and the gate's proof.

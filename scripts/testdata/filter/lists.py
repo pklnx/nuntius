@@ -109,7 +109,8 @@ def points(on):
         + [(ZEN, local(n), 2) for n in ("0.10", "0.11")] + [(ZEN, local("0.2", "0.4"), 5), (ZEN, local("0.4", "0.10"), 7), (ZEN, local("0.99"), 0)]
         + [(DBL, local(n), 5) for n in ("1.2", "1.4", "1.5", "1.6")] + [(DBL, local(n), 2) for n in ("1.102", "1.103", "1.104", "1.105", "1.106")]
         + [(DBL, local("1.255"), 0), (DBL, ["192.0.2.2"], 0), (ZEN, ["192.0.2.2"], 0)],
-        "surbl": [(SURBL, local(n), 5) for n in ("0.4", "0.8", "0.16", "0.32", "0.64", "0.80", "0.192")] + [(SURBL, local("0.128"), 2), (SURBL, local("0.2"), 0), (SURBL, ["192.0.2.64"], 0)],
+        "surbl": [(SURBL, local(n), 5) for n in ("0.8", "0.16", "0.64", "0.80", "0.12", "0.48", "0.192", "0.254")]
+        + [(SURBL, local(n), 2) for n in ("0.128", "0.132", "0.160")] + [(SURBL, local(n), 0) for n in ("0.2", "0.4", "0.32", "0.36")] + [(SURBL, local("0.4", "0.32"), 0), (SURBL, ["192.0.2.64"], 0)],
         "mailspike": [(REP, local(n), 5) for n in ("0.10", "0.11", "0.12")] + [(REP, local(n), 0) for n in ("0.13", "0.14", "0.16", "0.17", "0.20")],
     }
     todo = [({name: found}, want) for one in on for name, found, want in cases[one]] + [({}, 0)]

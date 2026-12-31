@@ -1507,6 +1507,13 @@ part_lists() {
 	settings
 
 	echo "---- counter-proofs"
+	show_points
+	broken 's/return (has(8) or/return (has(4) or has(8) or has(32) or/' lists
+	rspamd
+	from_lists_fail "with surbl's lists of disposable mail" "'example.com.multi.surbl.org': ['127.0.0.4']}: 5 points" points surbl mailspike spamhaus
+	from_lists_fail "with surbl's list of click trackers" "'example.com.multi.surbl.org': ['127.0.0.32']}: 5 points" points surbl mailspike spamhaus
+	spam
+	lists
 	settings 's/^  status_every = .*/  status_every = 0.2s;/; s/^  list_silent = .*/  list_silent = 1s;/'
 	broken 's/^        zone.silent, zone.lost, zone.fails = .*/        zone.silent, zone.lost, zone.fails = zone.silent or now, now + 9, zone.fails + 1/' lists
 	rspamd
