@@ -124,6 +124,7 @@ status_has() {
 # status_goes_on <container>: whether it writes the file again, with a later time. It looks each second here.
 status_goes_on() {
 	local n first now
+	status_has "$1" '"time":' >/dev/null
 	first=$(docker exec "$1" cat /run/nuntius-status/status.json | jq .time)
 	for n in $(seq 50); do
 		now=$(docker exec "$1" cat /run/nuntius-status/status.json | jq .time)
