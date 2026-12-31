@@ -1589,8 +1589,8 @@ rspamd → filter gate, filter-private:7402 → control gate, mesh:7402 → nunt
 - **The copy never changes the answer.** `scan.lua` sets the refusal first and then hands the
   mail over. The sender does not wait for control, and an error in `quarantine.lua`, also a file
   that is missing, leaves only a line in the log.
-- **Which mail:** every one that is refused with `554` for a virus, for spam, or because it uses
-  one of our addresses without a proof and goes to an alias outside. Not mail with a login: the
+- **Which mail:** every one that is refused with `554` for a virus, for spam, or because it
+  [must not go on to another server](#mail-that-goes-on-to-other-servers). Not mail with a login: the
   user sees the error. Not the test virus of the filter gate.
 - **A waiting copy owns its bytes.** The mail has long gone when its request runs. With rspamd's
   own text of the mail another mail would be sent, or rspamd would end.
@@ -1877,8 +1877,9 @@ address that looks like one of ours, such as that of the bridge, counts for noth
   a mail that is only for people here go on without a signature.
 
 **Without a login** nothing is ever signed. The sender is *confirmed* if SPF passes for its
-domain and rspamd reports no error in the record, or if a valid DKIM signature has exactly that
-domain, or if the client is a trusted sender of it (`filter.json`). A record that allows everybody confirms nothing. If the sender is not confirmed, the
+domain and rspamd reports no error in the record, or if a valid DKIM signature has that domain or
+one above it (web servers often write as `www@web1.example.net`, signed for `example.net`; not the other
+way round, and not a domain beside it), or if the client is a trusted sender of it (`filter.json`). A record that allows everybody confirms nothing. If the sender is not confirmed, the
 mail gets the empty sender and the header `X-Nuntius-Sender`, so no notice goes to somebody who
 never wrote it.
 
@@ -1891,8 +1892,8 @@ never wrote it.
   file that cannot be used changes nothing. The agent removes it when `COMPOSE_PROFILES` of the
   server has no filter any more.
 - **For later rules** `sender.lua` keeps what it found in the task (`nuntius_sender`): the
-  login, whether the sender is confirmed, every domain that SPF or DKIM has shown, and the domains
-  for which the client is a trusted sender.
+  login, whether the sender is confirmed and whether a DNS error is the cause if not, every domain that
+  SPF or DKIM has shown, and the domains for which the client is a trusted sender.
 
 ### Points
 
@@ -1919,9 +1920,7 @@ answer with all changes. Mail with a login gets no points.
   `@` must be plain: a name of letters, digits, dots and hyphens behind it, and a plain end. If one is not, the
   line counts as ours without a proof, and so does a line of more than 4,096 bytes, or more than
   1 MiB of header lines. The proof is SPF or
-  DKIM of the same domain under any of its names, or a trusted sender. To an alias that leads outside such a
-  mail is refused: Junk is only here. If the DNS record for the proof gets an error or no answer, it
-  waits there (`451`), and a second try can succeed; a local mailbox gets it in Junk.
+  DKIM of the same domain under any of its names, or a trusted sender.
 - **What the sender's domain asks for:** if DMARC fails, `reject` gives 6 points, so the mail goes
   into Junk, and `quarantine` 3. Through a mailing list it is 4 and 2, because lists change mails: a
   link as in a newsletter still fits below 6. rspamd checks DMARC only for exactly one address in
@@ -1942,6 +1941,36 @@ answer with all changes. Mail with a login gets no points.
   and some of them ask servers of others.
 - **Ordinary mails as a test:** `scripts/testdata/filter/ordinary.py` has mails of programs, devices, shops
   and lists with the points that each gets. None may reach Junk. Who changes a number sees there what it does.
+
+### Mail that goes on to other servers
+
+A forwarded mail leaves with a return address of our mail name ([edge service](edge-service.md)). The next
+server sees SPF pass for us, and Junk is only here. So `spam.lua` is stricter with mail without a login
+that has a recipient outside (pklnx/nuntius#166). That is an alias with a target outside, in every spelling that
+the edge takes, or an address `SRS0=…`, at any domain and also without `filter.json`: nobody here can have
+that name. A mail with no recipient that rspamd can read counts too.
+
+`554 5.7.1 not forwarded to another server: <reason>`, the first that fits:
+
+| Reason | When |
+|---|---|
+| `it was already forwarded once` | A line `X-Nuntius-Forwarded` has our mail name; the edge writes it when it forwards. This goes first: a mail that comes back has our own return address as its sender, and the next reason would hide the cause |
+| `possible virus`, `program file attached`, `own address not confirmed`, `looks like spam` | A local mailbox would get it in Junk |
+| `own address not confirmed` | Also for each name under the registrable domain of the mail name, such as `shop.example.org` with `mail.example.org`. Under DMARC our SPF would prove it to the next server. The proof is SPF or DKIM of exactly that name. A local mailbox gets such a mail as before |
+| `neither SPF nor DKIM confirms the sender` | The sender is not empty and not confirmed ([above](#who-sends-a-mail)) |
+
+- **`451`** if an address or a sender is not confirmed only because a DNS record gets an error or
+  no answer: a second try can succeed. Also without `filter.json` or without a mail name in it,
+  because then nobody knows which addresses are ours. A virus is refused in every case.
+- **One mail has one answer**, also if other recipients are here.
+- **The header `X-Nuntius-Stay`** has the same reason on every mail that is let through and must not
+  leave, whoever it is for. The edge can know an alias earlier than the filter, and its second pass
+  refuses a mail with this header. A header of this name from outside is removed.
+- **A notice to a return address has no second pass**, so the filter is the only lock there.
+- **The copy** in the quarantine has the reason `spam` for `looks like spam` and `rule` for all others.
+- **Ordinary mails** (`ordinary.py`) also go to such an alias in the test, each with the answer that it
+  must get: 27 of 34 may go on, and nothing confirms the sender of the other 7.
+- **`recipient-spellings.json`** is read by the test of the edge and by that of the filter.
 
 ### Fresh virus signatures
 
