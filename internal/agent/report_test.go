@@ -221,8 +221,8 @@ func TestReportFlags(t *testing.T) {
 	base := []string{"--name", "mail-one", "--roles", "edge", "--gates", "edge=172.29.2.20", "--private-net", "172.29.1.0/24,172.29.2.0/24", "--mesh-net", "172.29.8.0/24", "--edge-gate-ipv4", "172.29.2.20"}
 	c, e := ParseFlags(base, "dev")
 	must(t, e)
-	if c.Status[EdgeReplica] != "/run/nuntius-edge-status" || c.PostfixSMTP.IsValid() || c.QueueDir != "/run/nuntius-queue" {
-		t.Fatalf("defaults: %v %v %v", c.Status, c.PostfixSMTP, c.QueueDir)
+	if c.Status[EdgeReplica] != "/run/nuntius-edge-status" || c.PostfixSMTP.IsValid() || c.QueueDir != "/run/nuntius-queue" || c.RspamdStatusDir != "/run/nuntius-rspamd-status" || c.ClamdStatusDir != "/run/nuntius-clamd-status" {
+		t.Fatalf("defaults: %v %v %v %v %v", c.Status, c.PostfixSMTP, c.QueueDir, c.RspamdStatusDir, c.ClamdStatusDir)
 	}
 	c, e = ParseFlags(append(slices.Clone(base), "--edge-replica-status-dir", "/run/x", "--edge-postfix-smtp", "172.29.1.25"), "dev")
 	must(t, e)
@@ -234,6 +234,7 @@ func TestReportFlags(t *testing.T) {
 		{"--edge-postfix-smtp", "postfix.internal"}, {"--edge-postfix-smtp", "172.29.1.25:25"}, {"--edge-postfix-smtp", "::ffff:172.29.1.25"},
 		{"--edge-replica-status-dir", "relative"}, {"--edge-replica-status-dir", "/"}, {"--edge-replica-status-dir", "/var/lib/nuntius/edge-replica"}, {"--edge-replica-status-dir", "/var/lib/nuntius/agent-journal/x"},
 		{"--edge-queue-dir", "relative"}, {"--edge-queue-dir", "/run/nuntius-edge-status"},
+		{"--filter-rspamd-status-dir", "relative"}, {"--filter-rspamd-status-dir", "/run/nuntius-queue"}, {"--filter-clamd-status-dir", "/run/nuntius-rspamd-status/x"},
 	} {
 		if _, e := ParseFlags(append(slices.Clone(base), bad...), "dev"); !errors.Is(e, ErrConfig) {
 			t.Errorf("%v accepted: %v", bad, e)
@@ -697,6 +698,7 @@ func TestWipedReplicaUnhealthy(t *testing.T) {
 // every row of the database is what the table of docs/development/agent.md
 // says.
 func TestReportsAccepted(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.a.cfg.Status[EdgeReplica] = "/edge-status"
 	fe := &fakeEdge{dir: f.cfg.Volumes[EdgeReplica], now: f.clock.Now}

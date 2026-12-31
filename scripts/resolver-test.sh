@@ -26,6 +26,11 @@
 #     server at such an address is not asked;
 #   - the resolver does not report its root key to the root servers (RFC 8145).
 #
+# The filter's resolver leaves the answers of block lists as they are, and only those: the zones in
+# its configuration are those of deploy/filter/rspamd/lists.lua, and such a line lets 127.0.0.x
+# through for the name in it and for no other. No zone of a list is asked: a name of the test zones
+# takes the place of one.
+#
 # Counter-proofs, with the edge's configuration changed:
 #   - no private-address: the private addresses come. The name server at a private
 #     address is still not asked, which is do-not-query-address alone;
@@ -285,3 +290,14 @@ filtered
 internal
 inside
 echo "PASS $run: only rspamd and freshclam get answers, with checked signatures and without private addresses; nobody is asked before (${SECONDS}s)"
+
+prepare 'with a test name in the place of a block list'
+listed=$(sed -n 's/^[[:space:]]*private-domain: "\(.*\)"$/\1/p' "$tmp/conf/filter-unbound" | sort)
+[ -n "$listed" ] && [ "$listed" = "$(sed -n "s/.*zone = '\([^']*\)'.*/\1/p" deploy/filter/rspamd/lists.lua | sort)" ] ||
+	fail "$run: other zones than those of lists.lua: $listed"
+answers NOERROR 10 loopback.example.net
+sed -i 's/private-domain: "zen\.spamhaus\.org"$/private-domain: "loopback.example.net"/' "$tmp/conf/filter-unbound"
+start
+answers 'NOERROR 127.0.0.1' 10 loopback.example.net
+for name in private metadata azure; do answers NOERROR 10 "$name.example.net"; done
+echo "PASS $run: its answer 127.0.0.1 comes, no other private address does; without the line it does not come"

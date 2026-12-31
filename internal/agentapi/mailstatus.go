@@ -41,13 +41,36 @@ func (s *Service) mailStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		status.Queue = &store.MailQueue{Counted: ago(q.Age), Here: group(q.Here), Outside: group(q.Outside), Untried: group(q.Untried), NoConnection: q.NoConnection, Servers: q.Servers}
 	}
+	if g := req.Signatures; g != nil {
+		status.Signatures = &store.Signatures{Asked: ago(g.Age), Number: g.Number, NewestFail: g.NewestFail, FirstDay: g.FirstDay}
+		if g.Number > 0 {
+			at := ago(g.Age + g.Made)
+			status.Signatures.Made = &at
+		}
+	}
+	if c := req.Checks; c != nil {
+		status.Checks = &store.FilterChecks{Written: ago(c.Age), Spam: c.Spam, Normal: c.Normal, Lists: []string{}, Refused: []string{}, Silent: []string{}}
+		if c.ValkeyDown != nil {
+			at := ago(*c.ValkeyDown)
+			status.Checks.ValkeyDown = &at
+		}
+		for _, l := range c.Lists {
+			status.Checks.Lists = append(status.Checks.Lists, l.Name)
+			switch l.State {
+			case agentprotocol.ListRefused:
+				status.Checks.Refused = append(status.Checks.Refused, l.Name)
+			case agentprotocol.ListSilent:
+				status.Checks.Silent = append(status.Checks.Silent, l.Name)
+			}
+		}
+	}
 	err := s.transaction(r.Context(), func(ctx context.Context, tx *store.AgentTx) error {
 		sv, err := s.authorize(ctx, tx.PKI, gatehttp.Peer(r))
 		if err != nil {
 			return err
 		}
-		edge := slices.Contains(sv.Roles, "edge")
-		if !edge && (!slices.Contains(sv.Roles, "filter") || req.Queue != nil || req.DataAge != nil) {
+		edge, filter := slices.Contains(sv.Roles, "edge"), slices.Contains(sv.Roles, "filter")
+		if !edge && !filter || !edge && (req.Queue != nil || req.DataAge != nil) || !filter && (req.Checks != nil || req.Signatures != nil) {
 			return errForbidden
 		}
 		return tx.ReportMailStatus(ctx, sv.ID, status)

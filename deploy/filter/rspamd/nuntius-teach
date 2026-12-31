@@ -1,0 +1,50 @@
+#!/bin/bash
+# Teaches the filter with one mail (pklnx/nuntius#165):
+#
+#   docker compose exec -T filter-rspamd nuntius-teach spam < mail.eml
+#
+# It gives the mail to rspamd over a socket in this container. rspamd takes the words and forgets
+# the mail; no file is written. The same mail as the other kind corrects the first.
+set -u
+most=$((5 * 1024 * 1024)) # bytes: the memory here is for mail that arrives
+fail() {
+	echo "nuntius-teach: $*" >&2
+	exit 1
+}
+
+case ${1-} in
+spam) word=learn_spam ;;
+normal) word=learn_ham ;;
+*) fail "say what the mail is: nuntius-teach spam < mail.eml, or nuntius-teach normal < mail.eml" ;;
+esac
+[ $# = 1 ] || fail "one mail at a time, from the standard input: nuntius-teach $1 < mail.eml"
+[ ! -t 0 ] || fail "there is no mail: nuntius-teach $1 < mail.eml"
+
+# As base64: a variable cannot hold every byte. Four letters are three bytes.
+mail=$(head -c "$((most + 1))" | base64 -w 0)
+[ -n "$mail" ] || fail "the file is empty"
+padding=${mail:${#mail}-2}
+padding=${padding//[^=]/}
+[ $((${#mail} / 4 * 3 - ${#padding})) -le "$most" ] || fail "the mail is larger than $((most >> 20)) MiB"
+whole() { printf '%s' "$mail" | base64 -d; }
+
+# A mail begins with a line such as "Received: ...". A mailbox file has one more before it.
+start=$(printf '%s' "${mail:0:8192}" | base64 -d | tr -d '\000\r')
+first=${start%%$'\n'*}
+if [[ $first == "From "* ]]; then
+	start=${start#*$'\n'}
+	first=${start%%$'\n'*}
+fi
+name='^[!-9;-~]+[[:blank:]]*:'
+LC_ALL=C
+[[ $first =~ $name ]] || fail "this file is no mail. Save the mail as .eml: .msg files of Outlook do not work"
+
+answer=$(whole | rspamc -h /tmp/teach.sock -t 30 "$word" 2>&1)
+case $answer in
+*'success = true'*) echo "learned as $1" ;;
+*'already learned'*) echo "this mail was learned as $1 before: nothing changes" ;;
+*'less tokens than'*) fail "nothing was learned: the mail has too few words" ;;
+*'too much text'*) fail "nothing was learned: the mail has too much text" ;;
+*redis* | *'connecting the server'*) fail "nothing was learned: filter-valkey does not answer" ;;
+*) fail "nothing was learned: ${answer##*$'\n'}" ;;
+esac

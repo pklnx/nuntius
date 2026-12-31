@@ -126,10 +126,10 @@ die() {
 
 # The planned services: the 22 containers of the five roles, including four gates and the agent.
 expected_services=(
-	nuntius control-gate postgres valkey control-unbound
+	nuntius control-gate postgres control-unbound
 	nuntius-edge edge-postfix edge-dovecot edge-unbound edge-gate edge-acme
 	store-dovecot store-gate
-	filter-rspamd filter-clamd filter-freshclam filter-olefy filter-unbound filter-gate
+	filter-rspamd filter-valkey filter-clamd filter-freshclam filter-olefy filter-unbound filter-gate
 	groupware-sogo groupware-memcached
 	agent
 )
@@ -149,7 +149,6 @@ declare -A want_networks=(
 	[store-gate]="mesh store-private"
 	[filter-gate]="filter-private mesh"
 	[postgres]="control-private"
-	[valkey]="control-private"
 	[control-unbound]="control-egress control-private"
 	[nuntius-edge]="none"
 	[edge-postfix]="edge-private edge-public"
@@ -157,6 +156,7 @@ declare -A want_networks=(
 	[edge-dovecot]="edge-private edge-public"
 	[edge-unbound]="edge-private edge-public"
 	[store-dovecot]="store-private"
+	[filter-valkey]="none"
 	[filter-rspamd]="filter-olefy filter-private"
 	[filter-clamd]="filter-private"
 	[filter-freshclam]="filter-egress filter-freshclam"
@@ -557,8 +557,15 @@ check_listeners() {
 			bad=$((bad + 1))
 		fi
 	done
+	# filter-valkey has no network and only a Unix socket: not even one on loopback.
+	if [ "$s" = filter-valkey ]; then
+		if [ "$n" = 0 ]; then
+			pass "$t: $s has no listening socket of a network"
+		else
+			fail "$t: $s has $n listening sockets, want none: $(paste -sd ' ' - <<<"$socks")"
+		fi
 	# Without a challenge edge-acme has at most the socket of Docker's DNS.
-	if [ "$n" = 0 ] && [ "$s" != edge-acme ]; then
+	elif [ "$n" = 0 ] && [ "$s" != edge-acme ]; then
 		fail "$t: $s has no listening socket"
 	elif [ "$bad" = 0 ]; then
 		pass "$t: $s: $n listening sockets: exactly [${planned[*]}], and $lo on loopback"

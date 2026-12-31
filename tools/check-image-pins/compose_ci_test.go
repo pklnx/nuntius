@@ -100,7 +100,10 @@ func TestComposeJobs(t *testing.T) {
 		},
 		"two-stores": {"bash scripts/two-stores-test.sh"},
 		"tls":        {"bash scripts/tls-acceptance-test.sh", "bash scripts/quarantine-test.sh"},
-		"filter":     {"bash scripts/filter-test.sh", "bash scripts/signatures-test.sh"},
+		"filter":     {filterParts[0]},
+		"filter-memory": {
+			filterParts[1], "bash scripts/signatures-test.sh",
+		},
 	}
 	// Steps that also run after a failure; no other step has a condition.
 	conditions := map[string]string{
@@ -145,6 +148,34 @@ func TestComposeJobs(t *testing.T) {
 		if at < len(want[name]) {
 			t.Errorf("job %s does not run %q (in this order: %q)", name, want[name][at], want[name])
 		}
+	}
+}
+
+// The two halves of the filter's test, each in a job of its own.
+var filterParts = []string{
+	"bash scripts/filter-test.sh rule clamd olefy mails other sender spam forward size load gates names",
+	"bash scripts/filter-test.sh learn quarantine lists",
+}
+
+// TestFilterParts: every part of filter-test.sh runs in one of the two jobs.
+func TestFilterParts(t *testing.T) {
+	script, err := os.ReadFile("../../scripts/filter-test.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := regexp.MustCompile(`(?m)^all="([a-z ]+)"$`).FindSubmatch(script)
+	if all == nil {
+		t.Fatal("filter-test.sh has no list of its parts")
+	}
+	want := strings.Fields(string(all[1]))
+	var got []string
+	for _, command := range filterParts {
+		got = append(got, strings.Fields(command)[2:]...)
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("the jobs run %q, the script has %q", got, want)
 	}
 }
 

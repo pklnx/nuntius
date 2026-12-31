@@ -194,34 +194,6 @@ services:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.11
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::11
 
-  valkey:
-    <<: *service
-    profiles: [control]
-    image: valkey/valkey:9.2.1-trixie@sha256:1b0f8bddc9e92cfb06880738844dcfab84133c7b6a4825f5379cfcd7b8d53c70
-    user: "999:999"
-    read_only: true
-    mem_limit: 256m
-    pids_limit: 64
-    # Protected mode stays on: without a password Valkey answers only
-    # loopback and gives every other client DENIED (measured). No client
-    # uses it in 0.1.0; its first one comes with its password.
-    command: ["valkey-server", "--bind", "${NUNTIUS_SUBNET4:-172.29}.1.12 127.0.0.1", "--protected-mode", "yes"]
-    volumes:
-      - valkey-data:/data
-    healthcheck:
-      <<: *health
-      # Over loopback, the only address protected mode serves. The reply
-      # is compared, so a DENIED or a later NOAUTH cannot pass. When the
-      # first client brings Valkey's password (0.3.0), probe the private
-      # address with AUTH instead, so the probe covers the listener the
-      # clients use (#61).
-      test: ["CMD-SHELL", "test \"$$(timeout 3 valkey-cli -h 127.0.0.1 ping)\" = PONG"]
-    dns: ["${NUNTIUS_SUBNET4:-172.29}.1.53"]
-    networks:
-      control-private:
-        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.12
-        ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:1::12
-
   control-unbound:
     <<: *service
     profiles: [control]
@@ -330,6 +302,9 @@ services:
       - edge-queue:/run/nuntius-queue:ro
       - store-gate-status:/var/lib/nuntius/store-gate-status:ro
       - filter-gate-status:/var/lib/nuntius/filter-gate-status:ro
+      # The filter's numbers, for `nuntius status`.
+      - filter-rspamd-status:/run/nuntius-rspamd-status:ro
+      - filter-clamd-status:/run/nuntius-clamd-status:ro
       - edge-dovecot-api:/run/nuntius/edge-dovecot-api
       - store-dovecot-api:/run/nuntius/store-dovecot-api
     healthcheck:
@@ -769,6 +744,8 @@ services:
       RSPAMD_DNS: ${NUNTIUS_SUBNET4:-172.29}.5.53
       # The filter gate, which brings the copies of refused mail to control.
       RSPAMD_QUARANTINE: ${NUNTIUS_SUBNET4:-172.29}.5.20:7402
+      # The block lists of others that are on (docs/operations/mail.md, "Block lists").
+      RSPAMD_BLOCKLISTS: ${FILTER_BLOCKLISTS:-}
     configs:
       - source: filter-rspamd
         target: /etc/nuntius/rspamd.conf
@@ -780,8 +757,17 @@ services:
         target: /etc/nuntius/spam.lua
       - source: filter-rspamd-points
         target: /etc/nuntius/points.lua
+      - source: filter-rspamd-learn
+        target: /etc/nuntius/learn.lua
+      - source: filter-rspamd-lists
+        target: /etc/nuntius/lists.lua
+      - source: filter-rspamd-status
+        target: /etc/nuntius/status.lua
       - source: filter-rspamd-quarantine
         target: /etc/nuntius/quarantine.lua
+      # The operator's command (docs/operations/mail.md, "Teach the filter").
+      - source: filter-rspamd-teach
+        target: /usr/local/bin/nuntius-teach
     # A new filter-data gets its owner from the agent's image (as in edge-postfix).
     depends_on:
       agent:
@@ -791,6 +777,10 @@ services:
     volumes:
       - rspamd-data:/var/lib/rspamd
       - filter-data:/var/lib/nuntius/filter-data:ro
+      # Not in depends_on: without Valkey mail goes on.
+      - filter-valkey-socket:/run/valkey
+      # Numbers for `nuntius status`, for the agent.
+      - filter-rspamd-status:/run/nuntius-status
     healthcheck:
       <<: *health
       # Replaces the image's check, which asks a worker that does not run. The milter
@@ -809,6 +799,47 @@ services:
       filter-olefy:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.7.10
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:7::10
+
+  # What the filter remembers: learned words and doubtful mails (deploy/filter/rspamd/learn.lua).
+  # Only rspamd has the volume with its socket, and there is no network. So it has no
+  # password, but its one user may do only what rspamd needs (valkey.acl).
+  filter-valkey:
+    <<: *service
+    profiles: [filter]
+    image: valkey/valkey:9.2.1-trixie@sha256:1b0f8bddc9e92cfb06880738844dcfab84133c7b6a4825f5379cfcd7b8d53c70
+    # With the group of rspamd, which so can open the socket.
+    user: "999:11333"
+    read_only: true
+    network_mode: none
+    # 1.5 million groups of words need 144 MiB, and up to 220 MiB while it saves and learns. Above
+    # maxmemory those go first that end first: the doubtful mails, then the oldest words.
+    mem_limit: 256m
+    pids_limit: 64
+    command:
+      - valkey-server
+      - --port
+      - "0"
+      - --unixsocket
+      - /run/valkey/valkey.sock
+      - --unixsocketperm
+      - "770"
+      - --aclfile
+      - /etc/nuntius/valkey.acl
+      - --maxmemory
+      - 160mb
+      - --maxmemory-policy
+      - volatile-ttl
+      - --save
+      - 300 1
+    configs:
+      - source: filter-valkey-acl
+        target: /etc/nuntius/valkey.acl
+    volumes:
+      - filter-valkey-socket:/run/valkey
+      - filter-valkey-data:/data
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "test \"$$(timeout 3 valkey-cli -s /run/valkey/valkey.sock ping)\" = PONG"]
 
   filter-clamd:
     <<: *service
@@ -831,6 +862,8 @@ services:
       - clamav-signatures:/signatures:ro
       # The last ones that loaded. nuntius-clamd says why at this place.
       - clamav-kept:/var/log/clamav
+      # Which ones it uses, for the agent and `nuntius status`.
+      - filter-clamd-status:/run/nuntius-status
     healthcheck:
       <<: *health
       # The raw zPING must get PONG; clamdscan --ping printed PONG while
@@ -1242,7 +1275,6 @@ volumes:
   nuntius-kek:
   control-gate-pki:
   postgres-data:
-  valkey-data:
   postfix-spool:
   edge-queue:
   edge-vmail:
@@ -1264,6 +1296,24 @@ volumes:
   store-index:
   store-dovecot:
   rspamd-data:
+  # In memory, as the doveadm sockets above.
+  filter-valkey-socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=999,gid=11333,mode=0750,size=1m,nosuid,nodev,noexec
+  filter-valkey-data:
+  # The filter's numbers for the agent, in memory too: one writer each.
+  filter-rspamd-status:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=11333,gid=11333,mode=0755,size=1m,nosuid,nodev,noexec
+  filter-clamd-status:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=1000,gid=1000,mode=0755,size=1m,nosuid,nodev,noexec
   clamav-signatures:
   clamav-kept:
   sogo-spool:
@@ -1302,10 +1352,17 @@ configs:
         # IPv4 only, as in edge-unbound.
         interface: ${NUNTIUS_SUBNET4:-172.29}.5.53
         interface: ${NUNTIUS_SUBNET4:-172.29}.11.53
-        # rspamd, which asks only for the domains of senders
-        # (deploy/filter/rspamd/sender.lua), and freshclam.
+        # rspamd, which asks for the domains of senders (deploy/filter/rspamd/sender.lua) and
+        # the block lists that are on, and freshclam.
         access-control: ${NUNTIUS_SUBNET4:-172.29}.5.10/32 allow
         access-control: ${NUNTIUS_SUBNET4:-172.29}.11.12/32 allow
+        # The answers of these zones are addresses such as 127.0.0.2, which resolver.conf
+        # takes out everywhere else. Nobody asks them while no block list is on
+        # (deploy/filter/rspamd/lists.lua).
+        private-domain: "zen.spamhaus.org"
+        private-domain: "dbl.spamhaus.org"
+        private-domain: "multi.surbl.org"
+        private-domain: "rep.mailspike.net"
 
   # Postfix reads no environment and has no include, so main.cf is here
   # whole. It replaces the image's, whose inet_interfaces is loopback-only
@@ -1519,8 +1576,18 @@ configs:
     file: ./deploy/filter/rspamd/spam.lua
   filter-rspamd-points:
     file: ./deploy/filter/rspamd/points.lua
+  filter-rspamd-learn:
+    file: ./deploy/filter/rspamd/learn.lua
+  filter-rspamd-lists:
+    file: ./deploy/filter/rspamd/lists.lua
+  filter-rspamd-status:
+    file: ./deploy/filter/rspamd/status.lua
   filter-rspamd-quarantine:
     file: ./deploy/filter/rspamd/quarantine.lua
+  filter-rspamd-teach:
+    file: ./deploy/filter/rspamd/nuntius-teach
+  filter-valkey-acl:
+    file: ./deploy/filter/valkey.acl
 
   # clamd reads no environment and has no include, so clamd.conf is here
   # whole. No LogFile: with /dev/stdout clamd exits (M2); in the

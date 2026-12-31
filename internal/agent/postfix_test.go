@@ -507,6 +507,7 @@ func TestPostfixSetRefused(t *testing.T) {
 // error out of a failed write fails reported; a replica written on every retry
 // fails pending.
 func TestPostfixPassReportedAndReplicaKept(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	logs := &logBuffer{}
 	f.a.opt.Log = slog.New(slog.NewTextHandler(logs, nil))

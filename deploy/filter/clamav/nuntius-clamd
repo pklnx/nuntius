@@ -4,15 +4,16 @@
 #
 #   /signatures       what freshclam has fetched, read-only here
 #   /var/log/clamav   this container's own volume, with the copy: `last` is a link to
-#                     the folder a or b. A new volume belongs to clamd's user only at a
+#                     the folder a or b. `first` is of the time of the very first start. A new volume belongs to clamd's user only at a
 #                     place that belongs to that user in the image; this is the one
 #                     besides the next.
 #   /var/lib/clamav   the signatures of the image
+#   /run/nuntius-status  status.json, for `nuntius status`: which signatures clamd uses
 #
 # It looks for new files once a minute. A damaged set changes nothing: clamd keeps what it
 # has, and a start falls back to the copy, then to the image.
 set -u
-fetched=/signatures kept=/var/log/clamav image=/var/lib/clamav
+fetched=/signatures kept=/var/log/clamav image=/var/lib/clamav status=/run/nuntius-status
 conf=/etc/nuntius/clamd.conf
 # These are in clamd.conf too; `used` is a link.
 socket=/tmp/clamd.sock used=/tmp/signatures unpacked=/tmp/unpacked
@@ -81,6 +82,35 @@ hear() {
 	done
 }
 tell() { printf 'z%s\0' "$1" | nc -U -q 1 -w 3 "$socket" 2>/dev/null | tr -d '\0'; }
+# report: writes for `nuntius status` (docs/development/agent.md, "Mail status") what clamd says about
+# the signatures that it has loaded: their number and when they were made, both 0 without a file
+# daily.cvd; whether the newest ones do not load; and whether it is the first day of this server's
+# filter and freshclam has not fetched any yet, so that those of the image are old for no fault. No mail depends on it. The path of mv is
+# written out because the tests count the steps of keep().
+newest_fail=false waits=false complained=
+# waiting <stamp>: whether these are still those of the image. Docker fills a new volume with them, so files
+# in freshclam's folder alone do not say that it has fetched any.
+waiting() { waits=false; [ "$1" != "$(stamp "$image")" ] || waits=true; }
+[ -e "$kept/first" ] || : >"$kept/first"
+report() {
+	local text number=0 made=0 age first_day=false
+	text=$(tell VERSION)
+	[ -n "$text" ] || return 0
+	if [[ $text =~ ^ClamAV\ [^/]+/([0-9]+)/(.+)$ ]]; then
+		made=$(date -d "${BASH_REMATCH[2]}" +%s 2>/dev/null) && number=${BASH_REMATCH[1]} || made=0
+	fi
+	if "$waits"; then
+		age=$(($(date +%s) - $(stat -c %Y "$kept/first" 2>/dev/null || echo 0)))
+		[ "$age" -lt 0 ] || [ "$age" -ge 86400 ] || first_day=true
+	fi
+	if { printf '{"version":1,"time":%d,"number":%d,"made":%d,"newest_fail":%s,"first_day":%s}\n' "$(date +%s)" "$number" "$made" "$newest_fail" "$first_day" >"$status/status.new" &&
+		/usr/bin/mv -T "$status/status.new" "$status/status.json"; } 2>/dev/null; then
+		complained=
+	elif [ -z "$complained" ]; then
+		complained=1
+		say "cannot write $status/status.json: nuntius status does not show these signatures"
+	fi
+}
 # start <folder> [seconds]: clamd with these signatures. True when it answers, false when it
 # ends or has not answered in that time.
 start() {
@@ -109,13 +139,17 @@ stopped=
 
 seen=$(stamp "$fetched")
 if [ -n "$seen" ] && ordinary && start "$fetched" "$longest"; then
+	waiting "$seen"
 	keep "$seen"
 elif [ -z "$stopped" ] && [ -n "$(stamp "$kept/last")" ] && start "$kept/last" "$longest"; then
 	say "WARN the newest signatures do not load: started with the last ones that did"
+	newest_fail=true
 elif [ -z "$stopped" ] && start "$image"; then # without a limit: nothing comes after it
 	if [ -n "$seen$(stamp "$kept/last")" ]; then
+		newest_fail=true
 		say "WARN neither the newest signatures nor a copy load: started with the signatures of the image, which can be old"
 	else
+		waits=true
 		say "started with the signatures of the image: there are no others yet"
 	fi
 else
@@ -123,11 +157,13 @@ else
 	exit 1
 fi
 
+report
 while hear "$look"; do
+	report
 	now=$(stamp "$fetched")
 	[ -n "$now" ] && [ "$now" != "$seen" ] || continue
 	seen=$now answer=
-	ordinary || continue
+	ordinary || { newest_fail=true waits=false; report; continue; }
 	ln -sfn "$fetched" "$used"
 	tell RELOAD >/dev/null
 	uptime
@@ -139,11 +175,16 @@ while hear "$look"; do
 	done
 	case $answer in
 	loaded)
+		newest_fail=false
+		waiting "$now"
 		say "new signatures are in use"
 		keep "$now" ;;
-	failed) say "WARN the newest signatures do not load: the ones from before stay in use" ;;
+	failed)
+		newest_fail=true waits=false
+		say "WARN the newest signatures do not load: the ones from before stay in use" ;;
 	*) say "WARN clamd did not say within $longest s whether it has loaded the newest signatures, so no copy of them is kept. The next ones are tried all the same" ;;
 	esac
+	report
 done
 wait "$pid"
 code=$?

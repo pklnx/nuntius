@@ -933,10 +933,10 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
 
 | Role | Containers | Network (internal) |
 |---|---|---|
-| control | `nuntius`, `postgres`, `valkey`, `control-unbound` | `control-private`; `nuntius` and `control-unbound` also on `control-egress`, which has a way out and is not internal |
+| control | `nuntius`, `postgres`, `control-unbound` | `control-private`; `nuntius` and `control-unbound` also on `control-egress`, which has a way out and is not internal |
 | edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-acme` | `edge-private`; `edge-postfix`, `edge-dovecot` and `edge-unbound` also on `edge-public`, which has a way out; `edge-acme` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
 | store | `store-dovecot` | `store-private` |
-| filter | `filter-rspamd`, `filter-clamd`, `filter-freshclam`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy; `filter-freshclam` holds only freshclam and `filter-unbound`; `filter-unbound` and `filter-freshclam` also on `filter-egress`, which has a way out and is not internal |
+| filter | `filter-rspamd`, `filter-valkey`, `filter-clamd`, `filter-freshclam`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy; `filter-freshclam` holds only freshclam and `filter-unbound`; `filter-unbound` and `filter-freshclam` also on `filter-egress`, which has a way out and is not internal; `filter-valkey` on none (a Unix socket only) |
 | groupware | `groupware-sogo`, `groupware-memcached` | `groupware-private` |
 | control, edge, store | `control-gate`, `edge-gate`, `store-gate` | the role's private network and `mesh` |
 | control, edge, store | `agent`, one for all roles of the server | `control-private`, `edge-private` and `store-private`, whatever the profiles are |
@@ -999,17 +999,17 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   secrets](#control-secrets)), `control-gate-pki` (the control gate's
   material, written by `nuntius`; see [The control gate's
   bundle](#the-control-gates-bundle)), `postgres-data`,
-  `valkey-data`, `postfix-spool`, `edge-vmail` (stays empty), `edge-lmtp-temp` (edge
+  `postfix-spool`, `edge-vmail` (stays empty), `edge-lmtp-temp` (edge
   Dovecot's temporary files),
   `store-mail`, `store-index`, `store-dovecot` (what the agent writes
   for store Dovecot, read-only there), `rspamd-data`, `clamav-signatures` (what freshclam fetches,
-  read-only in clamd), `clamav-kept` (the last signatures that loaded) and `sogo-spool`, the
+  read-only in clamd), `clamav-kept` (the last signatures that loaded), `filter-valkey-data` (what the filter has learned) and `sogo-spool`, the
   agent's own `agent-identity`, `agent-journal`, `agent-staging` and
   `agent-token` (mounted nowhere else), and what it writes for one service each:
   `edge-replica`, `edge-gate-pki`, `edge-dovecot`, `postfix-config`,
   `store-gate-pki`, `filter-gate-pki` and `filter-data` (all read-only in that service). `edge-status`,
   `edge-gate-status`, `store-gate-status` and `edge-acme-status` hold status
-  sockets, `edge-queue` Postfix's numbers of waiting mail (read-only in the agent), `edge-auth-http` and `edge-socketmaps` those of `nuntius-edge`, and
+  sockets, `edge-queue` Postfix's numbers of waiting mail, `filter-rspamd-status` and `filter-clamd-status` those of the filter (all three read-only in the agent), `edge-auth-http` and `edge-socketmaps` those of `nuntius-edge`, and
   `edge-acme` the challenge. A new volume gets its owner from the first
   container created with it, so the services whose own image does not have the
   mount point (both Dovecots, Postfix and rspamd) depend on `agent` with
@@ -1108,7 +1108,7 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   (a failed, cancelled, skipped or missing result turns them red). The call
   is skipped, and so the check red, when a `docker-build` row failed.
 - **`compose-tests-<arch> / <job>`** (`.github/workflows/compose.yml`,
-  called once per architecture): seven jobs side by side, so the wall time is
+  called once per architecture): eight jobs side by side, so the wall time is
   that of the longest one.
   - `reload`: the Dovecot reload measurement (about 17 minutes).
   - `edge`: the Postfix checks with its login ports, the edge Dovecot matrix, workload and
@@ -1121,8 +1121,10 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
   - `tls`: public TLS on the whole template against Pebble (about 5 minutes), and refused
     mail through the control gate (`scripts/quarantine-test.sh`, about 3 minutes).
   - `filter`: the filter's rule with the real programs behind Postfix, and the same through
-    the edge gate and the filter gate (`scripts/filter-test.sh`), and the virus signatures
-    with a test server in place of ClamAV's (`scripts/signatures-test.sh`).
+    the edge gate and the filter gate (`scripts/filter-test.sh`; about 20 minutes).
+  - `filter-memory`: three more parts of it, what the filter remembers, the copies of refused
+    mail and the block lists, and the virus signatures with a test server in place of ClamAV's
+    (`scripts/signatures-test.sh`).
 
   A new test goes into the shortest job, unless it needs the state of
   another step; `TestComposeJobs` (`tools/check-image-pins`) lists which test
@@ -1195,7 +1197,7 @@ network.
 test) are byte-identical copies of pklnx/archivum's; `scripts/ci-pull-images.sh`
 is derived from pklnx/archivum's and differs from it in one comment only (the
 name of the image variable). Change them there first. `ci-pull-images.sh` is
-used by the jobs `native`, `template`, `two-stores`, `tls` and `filter` of `compose.yml`.
+used by the jobs `native`, `template`, `two-stores`, `tls`, `filter` and `filter-memory` of `compose.yml`.
 
 `scripts/next-version.sh` is byte-identical with pklnx/archivum's at
 `a5f19db` (sha256 `e030c0ac6503f5fd60e55d611e273eff8452a5fadbf71e3030a870cdea3e02fe`,

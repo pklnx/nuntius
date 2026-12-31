@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -22,6 +23,13 @@ const (
 	// One server that is away is normal, and Postfix tries the first times within
 	// minutes.
 	statusNoConnection = time.Hour
+	// ClamAV makes new signatures nearly every day, and freshclam asks every two hours.
+	statusSignaturesOld = 3 * 24 * time.Hour
+	// filter-valkey starts again by itself within seconds.
+	statusValkeyDown = 5 * time.Minute
+	// rspamd counts what it has learned from so many mails of each kind on
+	// (min_learns in deploy/filter/rspamd/rspamd.conf).
+	statusLearned = 200
 )
 
 // A statusSection prints one part of `nuntius status` and returns its warnings.
@@ -30,7 +38,7 @@ type statusSection func(ctx context.Context, w io.Writer, st *store.Store, now t
 func newStatusCmd(o options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
-		Short: "Show how mail goes at each server: what waits, for how long, and whether the filter takes mail",
+		Short: "Show how mail goes at each server: what waits, for how long, and how the filter works",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return withStore(cmd, o, func(st *store.Store) error {
@@ -60,6 +68,10 @@ func mailStatusSection(ctx context.Context, w io.Writer, st *store.Store, now ti
 		_, err := fmt.Fprintln(w, "No server with the role edge or filter has joined.")
 		return nil, err
 	}
+	noCopies, err := st.FiltersWithoutQuarantine(ctx, now)
+	if err != nil {
+		return nil, err
+	}
 	var warnings []string
 	for i, sv := range servers {
 		if i > 0 {
@@ -71,6 +83,9 @@ func mailStatusSection(ctx context.Context, w io.Writer, st *store.Store, now ti
 			return nil, err
 		}
 		warnings = append(warnings, mailWarnings(sv, now)...)
+		if slices.Contains(noCopies, sv.Server) {
+			warnings = append(warnings, sv.Server+": no copies of refused mail come from the filter there now, because it has no certificate for control: see the log of nuntius-agent there")
+		}
 	}
 	return warnings, nil
 }
@@ -135,8 +150,71 @@ func printMailStatus(out io.Writer, sv store.ServerMailStatus, now time.Time) er
 		}
 		fmt.Fprintf(w, "  data of the edge:\t%s\n", data)
 	}
+	if slices.Contains(sv.Roles, "filter") {
+		printFilter(w, m, now)
+	}
 	fmt.Fprintf(w, "  last report:\t%s\n", banTime(m.Reported))
 	return w.Flush()
+}
+
+// printFilter prints what the filter works with.
+func printFilter(w io.Writer, m *store.MailStatus, now time.Time) {
+	signatures, learning, lists := "not known", "not known", "not known"
+	if g := m.Signatures; g != nil && g.Made != nil {
+		signatures = fmt.Sprintf("%d of %s, %s old", g.Number, banTime(*g.Made), waited(now.Sub(*g.Made)))
+	}
+	if c := m.Checks; c != nil {
+		use := "in use"
+		if c.Spam < statusLearned || c.Normal < statusLearned {
+			use = fmt.Sprintf("not in use before there are %d of each", statusLearned)
+		}
+		// After a start without filter-valkey rspamd has no numbers yet and says 0.
+		if c.ValkeyDown == nil || c.Spam+c.Normal > 0 {
+			learning = fmt.Sprintf("%d spam, %d normal: %s", c.Spam, c.Normal, use)
+		}
+		lists = "none"
+		if len(c.Lists) > 0 {
+			lists = strings.Join(c.Lists, ", ")
+		}
+	}
+	fmt.Fprintf(w, "  virus signatures:\t%s\n  learned mails:\t%s\n  block lists:\t%s\n", signatures, learning, lists)
+}
+
+// filterWarnings is the part of mailWarnings about the filter's own numbers.
+func filterWarnings(m *store.MailStatus, now time.Time, warn func(string, ...any)) {
+	switch g := m.Signatures; {
+	case g == nil:
+		warn("the virus signatures are not known; if it stays so for 10 minutes, see whether filter-clamd runs there")
+	case now.Sub(g.Asked) > statusOld:
+		warn("filter-clamd last answered %s ago: see whether it runs there", waited(now.Sub(g.Asked)))
+	default:
+		if g.NewestFail {
+			warn("the newest virus signatures do not load, so older ones are in use: see \"The virus signatures\" in docs/operations/mail.md")
+		}
+		if g.Made == nil {
+			warn("filter-clamd does not say how old its virus signatures are: see \"The virus signatures\" in docs/operations/mail.md")
+		} else if age := now.Sub(*g.Made); age > statusSignaturesOld && !g.FirstDay {
+			warn("the virus signatures are %s old, so newer viruses may not be found: see \"The virus signatures\" in docs/operations/mail.md", waited(age))
+		}
+	}
+	c := m.Checks
+	if c == nil {
+		warn("there are no numbers of filter-rspamd; if it stays so for 10 minutes, see its log there")
+		return
+	}
+	if age := now.Sub(c.Written); age > statusOld {
+		warn("the numbers of filter-rspamd are %s old: see whether it runs there", waited(age))
+		return
+	}
+	if c.ValkeyDown != nil && now.Sub(*c.ValkeyDown) > statusValkeyDown {
+		warn("filter-valkey does not answer since %s: mail still arrives, but without the learned words and without the delay of doubtful mail. See its log there", banTime(*c.ValkeyDown))
+	}
+	for _, name := range c.Refused {
+		warn("the block list %s refuses the questions of this server, so it does not count: see \"Block lists\" in docs/operations/mail.md", name)
+	}
+	for _, name := range c.Silent {
+		warn("the block list %s has not answered for more than an hour, so it does not count: see \"Block lists\" in docs/operations/mail.md", name)
+	}
 }
 
 // mailWarnings says what needs the operator. Old figures say nothing about now, so
@@ -162,6 +240,9 @@ func mailWarnings(sv store.ServerMailStatus, now time.Time) (out []string) {
 			effect = "so this server's filter takes no mail"
 		}
 		warn("the %s is closed since %s, %s: see \"When mail waits for the filter\" in docs/operations/mail.md", filterName(sv.Roles), banTime(m.FilterSince), effect)
+	}
+	if slices.Contains(sv.Roles, "filter") {
+		filterWarnings(m, now, warn)
 	}
 	if !slices.Contains(sv.Roles, "edge") {
 		return out

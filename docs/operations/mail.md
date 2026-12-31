@@ -45,7 +45,9 @@ to other servers waits in the same way. The sender [gets a notice](#failure-noti
 always: look at the queue when something was away.
 
 **`./nuntius status` on control** shows for each server how much mail waits and since when, for
-mailboxes here and for other servers, and whether the filter takes mail. The numbers come once a
+mailboxes here and for other servers, and whether the filter takes mail. For a server with the
+role filter it also shows how old the virus signatures are, how many mails the filter has learned, and which
+[block lists](#block-lists) are on. The numbers come once a
 minute. `waits, not tried yet` also counts mail that is in line for its next try; when a server is
 away for long, most of its mail is there. A line `warning:` tells you when you must do something:
 
@@ -55,6 +57,11 @@ away for long, most of its mail is there. A line `warning:` tells you when you m
 | `no mail gets out: there is no connection to … other servers` | No mail for other servers has found a connection for more than an hour. If the warning names several servers, the fault is most likely on your side: ask your provider to open port 25 for outgoing mail, and [load the firewall file](#load-the-firewall-file) of this version again. If it names one server, that one may just be away |
 | `the filter gate is closed since …`, `the way to the filter gate is closed since …` or `the filter gate or the way to it is closed since …` | [When mail waits for the filter](#when-mail-waits-for-the-filter). If another server has a filter too, mail can still go through that one |
 | `the waiting mail was last counted … ago` or `the waiting mail is not counted` | On that server: `docker compose ps edge-postfix`. It must be `healthy` |
+| `the virus signatures are … old`, `the newest virus signatures do not load` or `filter-clamd does not say how old its virus signatures are` | [The virus signatures](#the-virus-signatures). Mail still arrives and is checked, but newer viruses may not be found. In the first day of a new filter there is no warning about the age: the signatures of the release are older, and the first new ones come within minutes |
+| `the virus signatures are not known`, `filter-clamd last answered … ago`, `there are no numbers of filter-rspamd` or `the numbers of filter-rspamd are … old` | On that server: `docker compose ps filter-clamd filter-rspamd`. Both must be `healthy` |
+| `filter-valkey does not answer since …` | On that server: `docker compose logs filter-valkey`. Until it answers, learned words do not count, and doubtful mail is not put off |
+| `the block list … refuses the questions of this server` or `the block list … has not answered for more than an hour` | [When a list does not count](#when-a-list-does-not-count) |
+| `no copies of refused mail come from the filter there now` | On that server: `docker compose logs agent`. The filter still refuses mail, but you find no [copy](#refused-mail) of it |
 | `the last report is … old` or `no report about mail yet` | On that server: `docker compose logs agent` ([Agent](agent.md)) |
 
 On the server with the role edge you see each mail:
@@ -101,6 +108,7 @@ their mail.
 | One of your users sends with a `From` line of another domain | The mail is refused: `554 5.7.1 the From line must hold one address of the domain of the sender` ([below](#mail-from-your-own-users)) |
 | One of your users sends a mail that has the line `To`, `Cc`, `Subject` or `Message-ID` twice | The mail is refused: `554 5.7.1 the mail must not have the same header line twice: To`, with the name of the line ([below](#mail-from-your-own-users)) |
 | It could be spam, or a sender uses one of your addresses without proof | The mail arrives in [the folder Junk](#the-folder-junk). The line `X-Nuntius-Reason` in its header says why |
+| It has a few signs of spam, too few for the folder Junk | The first try is put off: `451 4.7.1 please try again in 5 minutes`. Other servers try again by themselves, and then the mail arrives. On another day the same can happen again. A device or a program that does not try again loses the mail: let it [send with a login](#devices-and-services-that-send-as-you) |
 | The mail goes to [an alias with a target outside](#mail-that-is-forwarded-to-other-servers), and it could be spam, holds a program file, uses one of your addresses without proof, or nothing confirms its sender | The mail is refused: `554 5.7.1 not forwarded to another server:` and the reason. Usually there is [a copy](#refused-mail) |
 | It cannot check the mail now | The mail waits at the sender: `451`, for example `451 4.7.1 this mail could not be checked, try again later` |
 | It cannot look into all of the mail | The mail arrives, with a line in its header (below) |
@@ -117,11 +125,15 @@ or of the source.
 - **`X-Nuntius-Stay: …`** is another line of the filter. It says why the mail must not go on to
   another server. For a mail in a mailbox here it has no meaning, and much ordinary mail has it.
 - **Virus signatures** are fetched from ClamAV's server 12 times a day. If a new set is damaged,
-  the last good one stays in use. Nuntius does not warn you yet when they get old:
-  [look now and then](#the-virus-signatures).
-- **Much ordinary spam still arrives in the inbox.** The filter looks at the sender, the form
-  of the mail, its links and its files. It does not learn yet, and it asks no block list.
-- **Mail of your own users is checked for viruses, not for spam.**
+  the last good one stays in use. `./nuntius status` on control shows how old they are, and warns when
+  they are [older than three days](#the-virus-signatures).
+- **Much ordinary spam still arrives in the inbox until you have taught the filter about 200 spam
+  mails.** Before that it looks only at the sender, the form of the mail, its links and its files.
+  It learns spam only from you: [teach the filter](#teach-the-filter).
+- **The filter asks no block list unless you switch one on.** They find more spam, but their providers
+  then learn something about your mail: [block lists](#block-lists).
+- **Mail of your own users is checked for viruses, not for spam. It teaches the filter what normal
+  mail is**, by itself: [what is stored](#what-the-filter-learns-from-your-users).
 - **The filter asks the DNS for the domain of every sender from outside**, for its mail servers, for
   the domains that signed the mail, and for the name of the address that the mail comes from. For a
   notice without a sender it asks for the name with which the other server greets. The name
@@ -134,7 +146,163 @@ or of the source.
   address that it came from, and the name of a virus. It does not have the text or the subject.
 - **What leaves the server:** the filter asks ClamAV's server for new signatures. That server sees
   your server's address, the version of ClamAV, the kind of system, and a random number by which
-  it can recognise the installation. It learns nothing about your mail.
+  it can recognise the installation. It learns nothing about your mail. The questions to the DNS are
+  above, and [block lists](#block-lists) get questions only if you switch them on.
+
+### Teach the filter
+
+The filter learns the words of spam and of normal mail. It uses them only when it knows **at least
+200 mails of each kind**. Normal mail comes from [your users](#what-the-filter-learns-from-your-users)
+by itself. **Spam comes only from you: if you teach none, it stays as it is, and much spam arrives.**
+
+Save the mail as a file. Most programs do that with "Save as", and the name ends in `.eml`. Then,
+on the server with the role filter:
+
+```sh
+docker compose exec -T filter-rspamd nuntius-teach spam < mail.eml
+docker compose exec -T filter-rspamd nuntius-teach normal < mail.eml
+```
+
+It answers `learned as spam` or `learned as normal`. The second command also corrects the first. All
+files of a folder, here `spam`:
+
+```sh
+for mail in spam/*.eml; do
+  docker compose exec -T filter-rspamd nuntius-teach spam < "$mail" || echo "not learned: $mail"
+done
+```
+
+- **Outlook for Windows often saves `.msg`. That does not work**, and the command says so. Save the
+  mail in another program, for example in Thunderbird.
+- A mail may have at most 5 MiB, and it needs some words: one that is only a picture teaches nothing.
+  Neither does one with far more text than ordinary mail. Of a long mail about the first 1,000 words count.
+- **Teach again from time to time.** What the filter has learned ends 100 days after the first time, also
+  if you teach the same mail again before.
+- Teach normal mail too if it lands in Junk by mistake.
+- Learned words alone can put a mail into Junk, or keep it out. Together with other signs they can
+  also refuse it (`554`). Then there is [a copy](#refused-mail).
+- Moving a mail into the folder Junk or out of it teaches nothing. Neither does `quarantine release`.
+
+#### What the filter learns from your users
+
+**Mail that your users send with a login teaches the filter what normal mail is.** Tell them, as part
+of what you say about their data.
+
+- **What is stored:** numbers for groups of words, and how often each group was in spam and in normal
+  mail. The words are the words of the subject and the text. A name or an address that somebody
+  writes there counts as words too. Not used are the lines with the sender and the recipients,
+  attached files and their names, links, and the time. Also stored is a number for each learned
+  mail, so that it does not count twice. Somebody who has these data cannot read a mail in them,
+  but can test whether certain words were learned.
+- **For how long:** at most 100 days after a group of words was learned for the first time. While the
+  filter is off, nothing is deleted; that happens when it starts again. If you switch it off for good,
+  delete the data with the commands below.
+- **For whom:** all mailboxes share what was learned.
+- **Which mail:** only mail to somebody at another server that was checked as a whole and in which
+  nothing was found. At most 10 mails of one mailbox in a day, and of each mail about 1,000 words,
+  so that one stolen password cannot shape the filter. And no more normal mail once there is twice
+  as much of it as spam and 200 more, or once the memory for it is more than half full. So what
+  you taught always has room.
+- **What is counted:** how many mails of each mailbox were used for this, up to 10. The count is
+  deleted after a day.
+- **Where:** in the volume `filter-valkey-data` on the server with the role filter. The backup of the
+  database does not have it. If it is lost, the filter begins to learn again.
+
+The same place has a number for each doubtful mail, made from sender, recipients and the network it
+came from. It is deleted after a day.
+
+**To delete all of it:**
+
+```sh
+docker compose rm --stop --force filter-valkey
+docker volume rm nuntius_filter-valkey-data
+docker compose up -d --no-build
+```
+
+**If `filter-valkey` is away, mail goes on.** Learned words then do not count, and doubtful mail is
+not put off. All other checks go on. The log of `filter-rspamd` has `no answer of Valkey`.
+
+### Block lists
+
+A block list is a public list of addresses that send spam, or of domains that stand in spam. The
+filter can ask three of them. **All are off**, because their providers learn something about your mail.
+
+| Name | What it knows | What its provider learns from each mail from outside |
+|---|---|---|
+| `spamhaus` | Servers that send spam, private connections that should not send mail themselves, and domains in spam | The address of the server that the mail comes from, the domain of each link, and the domain of each valid signature (DKIM), which is often that of the sender |
+| `surbl` | Domains in spam | The domain of each link |
+| `mailspike` | Servers that send spam | The address of the server that the mail comes from |
+
+- **This holds for all mail from outside, not only for spam.** So a provider can see which mail servers write
+  to you, roughly when and how often, and which websites the links in your mail lead to. It also sees the
+  address of your server.
+- **What a link is:** in the text of the mail, or of a text or mail attached to it, each address that begins with
+  `http://`, `https://` or `www.`; in HTML also the target of each link that begins so.
+- **Of a link it gets only the registered domain:** `example.com` for `https://www.example.com/a/b?c=d`. At
+  services where each customer has a name of their own, such as `name.github.io`, that is the whole
+  name, so it can be the name of a person.
+- **It does not see** the addresses of the sender and the recipients, the subject and the names in it, the
+  other text, words that only look like a domain (`readme.md`), an address inside another link, or pictures.
+- **Nobody is asked about** mail that your users send, your own domains, private addresses, and the address
+  of [a device that you trust](#devices-and-services-that-send-as-you). Of one mail a list gets at most 20 domains.
+- The questions are names in the DNS. They are not encrypted, so your internet provider can read them too.
+- Tell your users about it if you have to tell them who gets data about their mail.
+
+**Check the terms before you switch a list on.** Not everybody may use each list free of charge, and terms change.
+This is what the providers wrote on 31 December 2026:
+
+| Name | Who runs it | Free of charge for |
+|---|---|---|
+| `spamhaus` | The Spamhaus Project SLU, Andorra | Small and medium organisations that use it for no commercial purpose. Companies, providers and services that filter spam for others need the paid service. Spamhaus can end the access without notice. [Terms](https://www.spamhaus.org/blocklists/dnsbl-fair-use-policy/) |
+| `surbl` | SURBL BV | Individuals, small non-profit organisations, and small businesses and organisations with fewer than 1,000 users or 250,000 messages a day. Not for those who filter mail for others or sell it in a product. [Terms](https://surbl.org/usage-policy) |
+| `mailspike` | Mailspike Technologies | Not known: [its website](https://mailspike.io/) has no terms for this use, and does not say what the answers mean. Ask there first |
+
+Nuntius asks only the free service of each list. It cannot use a paid one yet.
+
+To switch lists on, write their names into `.env` on the server with the role filter, with spaces
+between them, and start the filter again:
+
+```sh
+FILTER_BLOCKLISTS=spamhaus mailspike
+```
+
+```sh
+docker compose up -d --no-build
+```
+
+An empty line `FILTER_BLOCKLISTS=` switches all off again. With a name that does not exist
+`filter-rspamd` does not start, and mail waits; its log says which names there are. `./nuntius status` on
+control shows which lists are on.
+
+**A hit gives points, and alone it does not refuse a mail.** A mail from a listed server, or with a listed
+domain, is put off once like other doubtful mail. A listed server and a listed domain together put it into
+the folder Junk. With other signs of spam a hit can also refuse the mail (`554`); then there is
+[a copy](#refused-mail).
+
+#### When a list does not count
+
+If a list refuses your questions or does not answer, its points are missing. **No mail is refused for
+that**, and at most it takes about 10 seconds longer. The filter then leaves the list alone, for an hour
+after a refusal and for a minute after two questions without an answer, and tries again by itself.
+
+`./nuntius status` warns about a refusal at once and about silence after an hour. The log says it too:
+
+```sh
+docker compose logs --since 24h filter-rspamd | grep 'the block list'
+```
+
+- **`refuses the questions`:** the provider does not answer your server, for example because it asks too
+  much. Look at the provider's website, or take the name out of `FILTER_BLOCKLISTS`.
+- **`no answer`:** most often the provider or your way to the internet has a fault. If only one list is
+  silent and it stays so, take its name out.
+
+**A list can also suddenly list everything**, for example when its provider gives it up. Then much normal mail
+comes late or lands in the folder Junk, and `./nuntius status` shows nothing: take the name of the list out of
+`FILTER_BLOCKLISTS`. The log names the list at each hit:
+
+```sh
+docker compose logs --since 24h filter-rspamd | grep -E 'nuntius: (spamhaus|surbl|mailspike): '
+```
 
 ### The virus signatures
 
@@ -147,7 +315,7 @@ docker compose logs --since 48h filter-freshclam filter-clamd | grep WARN
 ```
 
 The first shows the number and the date of the signatures in use, for example
-`ClamAV 1.4.7/28196/Sun Nov 29 …`. ClamAV brings out new ones on most days. The second shows
+`ClamAV 1.4.7/28196/Sun Nov 29 …`. `./nuntius status` on control shows them too. ClamAV brings out new ones on most days. The second shows
 what went wrong. One failed check is no problem: the next is two hours later. If the date is
 older than three days, read the whole log of `filter-freshclam`. Usually the server cannot
 reach port 443 of `database.clamav.net`, or its disk is full. Mail still arrives and is checked,
@@ -600,8 +768,10 @@ and a second control.
    `NUNTIUS_SUBNET4`. With another one in `.env`, put that in the place of `172.29`.
 
    Now enter the [trusted senders](#devices-and-services-that-send-as-you) too, if you need any.
-10. **Update the rest:** `docker compose up -d --no-build`. **No `docker compose down`:** the
-    networks of 0.2.0 stay as they are.
+10. **Update the rest:** `docker compose up -d --no-build --remove-orphans`. **No `docker compose
+    down`:** the networks of 0.2.0 stay as they are. `--remove-orphans` also removes the old container
+    `valkey`, which nothing uses any more; its volume `nuntius_valkey-data` stays. If you have added containers of your own to this Compose
+    project, name their file with `-f` too, or they are removed as well.
 
     From now on mail waits at the other servers, and nobody can send, until the filter is ready.
     That takes some minutes. Nothing is lost; only for mail older than 7 days see step 7. Mail
@@ -629,7 +799,7 @@ and a second control.
 **Back to 0.2.0:** follow [the steps](agent.md#back-to-020). You can keep the new firewall files.
 The edge's lets nothing out there, as the old one.
 
-**From a version before 0.2.0** run `docker compose down` before step 8. An `up` alone removes
+**From a version before 0.2.0** run `docker compose down --remove-orphans` before step 8. An `up` alone removes
 the old network, fails, and leaves mail down; `down` and `up` repair that too.
 
 ### Check the firewall file
@@ -1267,7 +1437,8 @@ The line `X-Nuntius-Reason` in the header of the mail says why, with the points 
 | `program file attached` | A file that starts a program, also in an archive |
 | `possible virus` | ClamAV has a suspicion, but knows no virus of that kind |
 
-- Look into it now and then: a normal mail can be there by mistake. Move it to the inbox.
+- Look into it now and then: a normal mail can be there by mistake. Move it to the inbox, and
+  [teach the filter](#teach-the-filter).
 - Nuntius deletes nothing from it, and it counts for the quota.
 - If a mail program shows two such folders, for example "Spam" and "Junk", doubtful mail
   is in `Junk`.

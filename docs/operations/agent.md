@@ -311,7 +311,7 @@ no account of the host, also none from a directory such as LDAP, one of these nu
 |---|---|---|
 | 61143 | `store-dovecot`, `edge-dovecot` | all mail, the mail key, the edge's key for the stores |
 | 65532 | the agent, control, the gates, `nuntius-edge` | keys, the database password |
-| 999 | `postgres`, `valkey` | the database: addresses and password hashes |
+| 999 | `postgres`, `filter-valkey` | the database: addresses and password hashes; what the spam filter has learned |
 | 10025, 2527 | `edge-postfix`, the login processes of `edge-dovecot` | mail that waits, passwords while people log in |
 | 11333, 10055, 1000 | `filter-rspamd`, `filter-olefy`, `filter-clamd` and `filter-freshclam` | every mail while the filter checks it; 11333 also the private DKIM keys. It could let a virus pass |
 | 10053, 10060, 11211 | the resolvers and the role groupware | no mail |
@@ -550,10 +550,11 @@ again with the same address, on the same store, and its mail is there again.
 4. **On every server, control first**, remove the containers and the volumes of the gates. These
    volumes hold only certificates and lists, which the agent and control write again. With the lists
    from after the backup in them, the gates would refuse the older ones of the restored
-   control. **Delete no other volume**: the others have your mail.
+   control. **Delete no other volume**: the others have your mail. `--remove-orphans` is for an
+   update that stopped halfway: it also removes a container that only 0.2.0 has.
 
    ```sh
-   docker compose down
+   docker compose down --remove-orphans
    docker volume rm nuntius_control-gate-pki nuntius_edge-gate-pki nuntius_store-gate-pki nuntius_filter-gate-pki
    ```
 
@@ -831,6 +832,7 @@ The agent of an edge or a filter tells control once a minute how mail goes, for 
 |---|---|
 | WARN ``mail status: control does not take the report, so `nuntius status` shows old figures`` | Normal while control is down. If it stays, look at control's log, and see whether control and this server have the same release |
 | WARN `mail status: the figures of Postfix cannot be right: it needs the release of this agent` | `edge-postfix` has another release than the agent, or `queue.json` in the volume `edge-queue` was changed. Run `docker compose up -d --no-build` on this server |
+| WARN `mail status: the figures of filter-rspamd or filter-clamd cannot be right: they need the release of this agent` | The same for these two services, and `status.json` in the volumes `filter-rspamd-status` and `filter-clamd-status` |
 | INFO `mail status: control has the figures again` | Nothing |
 
 ## Revocation messages

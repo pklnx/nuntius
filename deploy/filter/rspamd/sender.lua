@@ -181,6 +181,15 @@ local function leaves(recipients)
   return #recipients == 0
 end
 
+-- Whether one of these recipients is at another server, by its address alone.
+local function elsewhere(recipients)
+  for _, r in ipairs(recipients) do
+    local domain = split(r)
+    if domain and not own(domain) then return true end
+  end
+  return false
+end
+
 -- The domain of the one address of a From line, or nil. This does not use rspamd's own
 -- reading of addresses, which changes between versions. Whatever two programs could read in
 -- two ways gives nil: a group, a second address, also as a name without quotes, a quoted
@@ -437,6 +446,6 @@ return function(guard)
       end)()
     end,
   })
-  return { verdict = verdict, own = own, proved = proved, leaves = leaves, mail_name = mail_name, beside_us = beside_us,
+  return { verdict = verdict, own = own, proved = proved, leaves = leaves, elsewhere = elsewhere, mail_name = mail_name, beside_us = beside_us, trusted = trusted,
     split = split, from_domain = from_domain, most_from = MOST_FROM, most_head = MOST_HEAD }
 end

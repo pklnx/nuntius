@@ -45,7 +45,7 @@ func TestReadQueue(t *testing.T) {
 		"below 0":         {strings.Replace(good, `"mails": 2`, `"mails": -2`, 1), false},
 		"cut":             {good[:40], false},
 		"empty":           {"", false},
-		"too long":        {good + strings.Repeat(" ", maxQueueFile), false},
+		"too long":        {good + strings.Repeat(" ", maxFigures), false},
 	} {
 		dir := t.TempDir()
 		must(t, os.WriteFile(filepath.Join(dir, "queue.json"), []byte(c.text), 0644))
@@ -89,6 +89,65 @@ func TestReadQueue(t *testing.T) {
 	}
 }
 
+// What rspamd (deploy/filter/rspamd/status.lua) and nuntius-clamd write.
+func rspamdJSON(at int64) string {
+	return fmt.Sprintf(`{"version":1,"time":%d,"spam":412,"normal":380,"valkey_down":%d,"lists":[{"name":"spamhaus","state":"refused"}]}`+"\n", at, at-30)
+}
+
+func clamdJSON(at int64) string {
+	return fmt.Sprintf(`{"version":1,"time":%d,"number":28196,"made":%d,"newest_fail":true,"first_day":true}`+"\n", at, at-90000)
+}
+
+func TestReadFilterNumbers(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	at := now.Unix() - 40
+	read := func(checks bool, text string) (any, bool, bool) {
+		dir := t.TempDir()
+		if text != "none" {
+			must(t, os.WriteFile(filepath.Join(dir, "status.json"), []byte(text), 0644))
+		}
+		if checks {
+			c, ok := readChecks(dir, now)
+			return c, c == nil, ok
+		}
+		s, ok := readSignatures(dir, now)
+		return s, s == nil, ok
+	}
+	rspamd, clamd := rspamdJSON(at), clamdJSON(at)
+	for name, c := range map[string]struct {
+		checks bool
+		text   string
+		none   bool
+		ok     bool
+	}{
+		"rspamd":                         {true, rspamd, false, true},
+		"rspamd, no file":                {true, "none", true, true},
+		"rspamd, another version":        {true, strings.Replace(rspamd, `"version":1`, `"version":2`, 1), true, false},
+		"rspamd, below 0":                {true, strings.Replace(rspamd, "412", "-1", 1), true, false},
+		"rspamd, a list with an address": {true, strings.Replace(rspamd, "spamhaus", "ann@example.test", 1), true, false},
+		"rspamd, more than we know":      {true, strings.Replace(rspamd, `"spam"`, `"sender":"x","spam"`, 1), true, false},
+		"rspamd, too long":               {true, rspamd + strings.Repeat(" ", maxFigures), true, false},
+		"clamd":                          {false, clamd, false, true},
+		"clamd, no file":                 {false, "none", true, true},
+		"clamd, no signatures":           {false, fmt.Sprintf(`{"version":1,"time":%d,"number":0,"made":0,"newest_fail":false,"first_day":false}`, at), false, true},
+		"clamd, another version":         {false, strings.Replace(clamd, `"version":1`, `"version":2`, 1), true, false},
+		"clamd, cut":                     {false, clamd[:30], true, false},
+		"clamd, below 0":                 {false, strings.Replace(clamd, "28196", "-1", 1), true, false},
+	} {
+		if got, none, ok := read(c.checks, c.text); none != c.none || ok != c.ok {
+			t.Errorf("%s: %+v, %v", name, got, ok)
+		}
+	}
+	c, _, _ := read(true, rspamd)
+	if got := c.(*agentprotocol.FilterChecks); got.Age != 40 || got.Spam != 412 || got.Normal != 380 || *got.ValkeyDown != 70 || !slices.Equal(got.Lists, []agentprotocol.BlockList{{Name: "spamhaus", State: "refused"}}) {
+		t.Errorf("rspamd: %+v", got)
+	}
+	s, _, _ := read(false, clamd)
+	if got := *s.(*agentprotocol.Signatures); got != (agentprotocol.Signatures{Age: 40, Number: 28196, Made: 90000, NewestFail: true, FirstDay: true}) {
+		t.Errorf("clamd: %+v", got)
+	}
+}
+
 // fakeGate answers for a gate at a status socket of its own.
 type fakeGate struct {
 	dir    string
@@ -116,12 +175,18 @@ func (g *fakeGate) say(ready bool, mail string) {
 // The report of an agent through the real gate to the real control: what it says,
 // how often, and that the pass goes on without it (pklnx/nuntius#163).
 func TestMailStatusReachesControl(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	logs := &logBuffer{}
 	f.a.opt.Log = slog.New(slog.NewTextHandler(logs, nil))
 	f.a.cfg.QueueDir = t.TempDir()
 	figures := filepath.Join(f.a.cfg.QueueDir, "queue.json")
+	f.a.cfg.RspamdStatusDir, f.a.cfg.ClamdStatusDir = t.TempDir(), t.TempDir()
+	// There from the start: without the role filter they must not count, and control refuses them.
+	checks, signatures := filepath.Join(f.a.cfg.RspamdStatusDir, "status.json"), filepath.Join(f.a.cfg.ClamdStatusDir, "status.json")
+	must(t, os.WriteFile(checks, []byte(rspamdJSON(f.clock.Now().Unix())), 0644))
+	must(t, os.WriteFile(signatures, []byte(clamdJSON(f.clock.Now().Unix())), 0644))
 	real := f.a.cfg.Status[EdgeGate]
 	way, own := newFakeGate(t), newFakeGate(t)
 	f.a.cfg.Status[EdgeGate], f.a.cfg.Status[FilterGate] = way.dir, own.dir
@@ -186,6 +251,14 @@ func TestMailStatusReachesControl(t *testing.T) {
 	}
 	// With both roles both gates count.
 	roles := f.a.cfg.Roles
+	sql := func(q string) {
+		t.Helper()
+		must(t, f.st.PublicationTransaction(f.ctx, func(ctx context.Context, tx *store.PublicationTx) error {
+			_, err := tx.Tx.Exec(ctx, q)
+			return err
+		}))
+	}
+	sql("UPDATE servers SET roles = array_append(roles, 'filter')")
 	f.a.cfg.Roles = append(slices.Clone(roles), roleFilter)
 	for _, c := range []struct{ way, own string }{{gate.MailReady, "the filter has not refused the test virus"}, {gate.NoFilterAnswers, gate.MailReady}} {
 		for _, now := range []struct {
@@ -205,7 +278,8 @@ func TestMailStatusReachesControl(t *testing.T) {
 	f.a.cfg.Roles = []string{roleFilter}
 	way.say(true, gate.NoFilterAnswers)
 	f.clock.seconds.Add(60)
-	if n, m := pass(), control(); n != 1 || !m.FilterOpen || m.Queue != nil || m.Data != nil {
+	if n, m := pass(), control(); n != 1 || !m.FilterOpen || m.Queue != nil || m.Data != nil || m.Checks == nil || m.Checks.Spam != 412 || !slices.Equal(m.Checks.Refused, []string{"spamhaus"}) ||
+		m.Signatures == nil || m.Signatures.Number != 28196 || !m.Signatures.NewestFail || !m.Signatures.FirstDay {
 		t.Errorf("the role filter alone: %d requests, %+v", n, m)
 	}
 	f.a.cfg.Roles = roles
@@ -224,13 +298,23 @@ func TestMailStatusReachesControl(t *testing.T) {
 		t.Errorf("%d lines about bad figures, control has %+v", n, control().Queue)
 	}
 
+	must(t, os.Remove(figures))
+	f.a.cfg.Roles = []string{roleFilter}
+	must(t, os.WriteFile(checks, []byte(`{"version": 7}`), 0644))
+	for range 2 {
+		f.clock.seconds.Add(60)
+		pass()
+	}
+	if n, m := logs.count(mailStatusBadFilter), control(); n != 1 || m.Checks != nil || m.Signatures == nil {
+		t.Errorf("%d lines about bad numbers of the filter, control has %+v", n, m)
+	}
+	f.a.cfg.Roles = roles
+	sql("UPDATE servers SET roles = array_remove(roles, 'filter')")
+
 	// Control fails at this request alone: the publication still gets to the edge and
 	// to the store.
 	f.a.cfg.Status[EdgeGate] = real
-	must(t, f.st.PublicationTransaction(f.ctx, func(ctx context.Context, tx *store.PublicationTx) error {
-		_, err := tx.Tx.Exec(ctx, "DROP TABLE mail_status")
-		return err
-	}))
+	sql("DROP TABLE mail_status")
 	_, err := f.st.CreateGroup(f.ctx, "new")
 	must(t, err)
 	f.clock.seconds.Add(60)

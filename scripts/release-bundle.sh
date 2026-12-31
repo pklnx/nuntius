@@ -262,14 +262,15 @@ so that it replaces these files and keeps .env and the volumes:
   # Put the firewall files in place and load them, before "up", as the page
   # above says: deploy/edge/egress.nft (the old one lets no mail out) and,
   # with the role filter, deploy/filter/egress.nft.
-  docker compose down             # only from a version before 0.2.0: "up"
-                                  # alone would fail and leave mail down
+  docker compose down --remove-orphans   # only from a version before 0.2.0:
+                                  # "up" alone would fail and leave mail down
   ./nuntius migrate               # this also starts the new control
   # From 0.2.0, before "up": give this server the role filter. Without the second
   # command all mail waits for good.
   ./nuntius server roles mail-one --add filter
   ./nuntius server configure mail-one --filter-gate-ipv4 172.29.8.50
-  docker compose up -d --no-build
+  docker compose up -d --no-build --remove-orphans   # also removes the
+                                  # container "valkey" of 0.2.0
   # From 0.2.0: mail waits at the other servers for some minutes, until this
   # prints a line:
   docker compose logs filter-gate | grep 'mail may pass'

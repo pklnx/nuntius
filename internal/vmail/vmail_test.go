@@ -80,7 +80,7 @@ var oldIDAllowed = map[string]struct {
 	"internal/agent/dovecot_native_test.go":       {1, "the exact text of an old file"},
 	"internal/agent/oldvolume_test.go":            {0, "tests a volume that belongs to it"},
 	"internal/vmail/vmail_test.go":                {0, "this test"},
-	"docker-compose.yml":                          {2, "filter-clamd and filter-freshclam, see lowUsers"},
+	"docker-compose.yml":                          {3, "filter-clamd and filter-freshclam, see lowUsers, and the status volume of the first"},
 	"images/dovecot/nuntius-dovecot-start":        {1, "names a volume that belongs to it"},
 	"scripts/image-test.sh":                       {0, "tests a volume that belongs to it"},
 	"scripts/signatures-test.sh":                  {0, "the ClamAV image's user"},
@@ -166,7 +166,7 @@ func compose(t *testing.T) map[string]service {
 // container's files through /proc/<pid>/root.
 var lowUsers = map[string]string{
 	"service postgres 999":          "the official image's user; docs/operations/agent.md tells the operator",
-	"service valkey 999":            "the official image's user; docs/operations/agent.md tells the operator",
+	"service filter-valkey 999":     "the official image's user; docs/operations/agent.md tells the operator",
 	"service filter-clamd 1000":     "the official image's user, which alone may read the signatures; it reads every mail, and docs/operations/agent.md tells the operator",
 	"service filter-freshclam 1000": "the official image's user; it writes the signatures that filter-clamd reads, and docs/operations/agent.md tells the operator",
 	"service edge-dovecot 0":        "root of the host can read everything anyway; the processes drop to vmail and dovenull",

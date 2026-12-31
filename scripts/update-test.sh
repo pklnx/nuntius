@@ -190,7 +190,11 @@ else
 	documented mail.md './nuntius server roles mail-one --add filter'
 	documented mail.md './nuntius server configure mail-one --filter-gate-ipv4 172.29.8.50'
 	sh "$repo/scripts/no-signature-update.sh"
-	documented mail.md 'docker compose up -d --no-build'
+	services() { docker ps -a --filter label=com.docker.compose.project=nuntius --format '{{.Label "com.docker.compose.service"}}' | sort; }
+	services >"$tmp/services"
+	documented mail.md 'docker compose up -d --no-build --remove-orphans'
+	[ "$(services | comm -23 "$tmp/services" - | xargs)" = valkey ] || die "the update removes [$(services | comm -23 "$tmp/services" - | xargs)], not the container valkey alone"
+	pass "of the old containers only valkey is gone"
 	may_pass() { [ -n "$(documented mail.md "docker compose logs filter-gate | grep 'mail may pass'" 2>/dev/null)" ]; }
 	until_ok 300 "the filter lets mail pass" may_pass
 	until_ok 180 "a mail passes" takes text after
@@ -229,7 +233,7 @@ if [ "$half" != half ]; then
 	docker compose stop nuntius
 	eval "$drop" && eval "$restore"
 fi
-documented agent.md 'docker compose down'
+documented agent.md 'docker compose down --remove-orphans'
 # After half an update there is no volume of the filter gate: an error, as the guide says.
 gates='docker volume rm nuntius_control-gate-pki nuntius_edge-gate-pki nuntius_store-gate-pki nuntius_filter-gate-pki'
 stands agent.md "$gates"
