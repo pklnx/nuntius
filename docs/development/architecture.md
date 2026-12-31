@@ -2664,6 +2664,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Control: minutes that a try belongs to an edge | 10 | `ReleaseLease`, same file | The mail is due again. Longer than all that an edge does for one mail |
 | Control: pieces of released mail at once | 1 | `pieces`, `internal/agentapi/service.go` | 503 `busy`; the agent asks again |
 | Agent: seconds to fetch a released mail | 90 | `refusedFetch`, `internal/agent/refused.go` | The try failed, nobody has the mail |
+| Agent: seconds for a released mail and the answers | 420 | `lmtpMail`, `internal/agent/lmtp.go` | The connection is closed: the try failed, or after the end of the mail the result is unknown |
 | Agent: seconds for the answers of the stores | 150 | `lmtpLast`, `internal/agent/lmtp.go` | The result is unknown |
 | ACME responder: connections | 64 | `maxConns`, `internal/acmeresponder/responder.go` | Closed at once |
 | Firewall file: IMAP connections of one client | 250 | `clients`, `deploy/edge/egress.nft` | Refused at once by the host, only where the operator [loads the file](../operations/mail.md#load-the-firewall-file). 50 people with 4 each need 200. For IPv6 a client is a /64 |

@@ -138,6 +138,7 @@ var sources = map[string]struct{ file, expr string }{
 	"Control: minutes that a try belongs to an edge":       {releases, constant("ReleaseLease")},
 	"Control: pieces of released mail at once":             {"internal/agentapi/service.go", `pieces: make\(chan struct\{\}, (\d+)\)`},
 	"Agent: seconds to fetch a released mail":              {releasePass, constant("refusedFetch")},
+	"Agent: seconds for a released mail and the answers":   {releaseLMTP, constant("lmtpMail")},
 	"Agent: seconds for the answers of the stores":         {releaseLMTP, constant("lmtpLast")},
 	"ACME responder: connections":                          {"internal/acmeresponder/responder.go", constant("maxConns")},
 	"ACME responder: connections of one client":            {"internal/acmeresponder/responder.go", constant("maxSource")},
@@ -365,9 +366,13 @@ func TestReleasedMailTimes(t *testing.T) {
 		}
 		return n
 	}
-	most := number(releaseLMTP, "lmtpOpen") + number(releasePass, "refusedFetch") + 2*number(releaseLMTP, "lmtpWrite") + number(releaseLMTP, "lmtpLast")
+	most := number(releaseLMTP, "lmtpOpen") + number(releaseLMTP, "lmtpMail")
 	if got := number(releases, "ReleaseLease") * 60; got < most+60 {
 		t.Errorf("a try lasts %d s, an edge can need %d", got, most)
+	}
+	// It ends no mail whose parts are all within their own time.
+	if got, want := number(releaseLMTP, "lmtpMail"), number(releasePass, "refusedFetch")+2*number(releaseLMTP, "lmtpWrite")+number(releaseLMTP, "lmtpLast"); got < want {
+		t.Errorf("a mail and its answers have %d s, their parts can need %d", got, want)
 	}
 	// What control keeps, the edge takes.
 	if got, want := number("internal/agentprotocol/refused.go", "MaxRefusedMail"), regexp.MustCompile(`Copy: (\d+) << 20,`).FindStringSubmatch(read(t, copies))[1]; strconv.Itoa(got) != want {

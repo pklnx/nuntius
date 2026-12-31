@@ -25,6 +25,9 @@ const (
 	// together: a mailbox whose store is silent must not hold up the others for long.
 	lmtpReply = 10 * time.Second
 	lmtpOpen  = 60 * time.Second
+	// lmtpMail is for all that comes after: the mail and the answers to it. With lmtpOpen it
+	// is below the ten minutes that the mail belongs to this edge (store.ReleaseLease).
+	lmtpMail = 420 * time.Second
 	// lmtpWrite is how long Dovecot may take no bytes.
 	lmtpWrite = 30 * time.Second
 	// lmtpLast is for the answers after the end of the mail. The edge's Dovecot gives a
@@ -35,9 +38,9 @@ const (
 )
 
 // lmtpTimes are these limits; tests make them short.
-type lmtpTimes struct{ reply, open, write, last time.Duration }
+type lmtpTimes struct{ reply, open, fetch, mail, write, last time.Duration }
 
-var defaultLMTPTimes = lmtpTimes{lmtpReply, lmtpOpen, lmtpWrite, lmtpLast}
+var defaultLMTPTimes = lmtpTimes{lmtpReply, lmtpOpen, refusedFetch, lmtpMail, lmtpWrite, lmtpLast}
 
 // lmtpSession is an open session with the mailboxes that were accepted, in the order of
 // the answers after the mail.
@@ -46,6 +49,7 @@ type lmtpSession struct {
 	r        *textproto.Reader
 	times    lmtpTimes
 	accepted []agentprotocol.RefusedMailbox
+	over     *time.Timer // closes the connection when times.mail is over
 }
 
 // errSilent: no answer in time, or the connection ended.
@@ -194,6 +198,7 @@ func (s *lmtpSession) each(result, why string) []agentprotocol.RefusedResult {
 // send sends the mail that body writes, without its end. If anything goes wrong it closes
 // the connection: Dovecot throws away a mail without an end.
 func (s *lmtpSession) send(body func(*releasedMail) error) error {
+	s.over = time.AfterFunc(s.times.mail, func() { _ = s.c.Close() })
 	code, _, err := s.ask(s.times.reply, "DATA")
 	if err == nil && code != 354 {
 		err = fmt.Errorf("answer %d to DATA", code)
@@ -207,15 +212,20 @@ func (s *lmtpSession) send(body func(*releasedMail) error) error {
 		}
 	}
 	if err != nil {
-		_ = s.c.Close()
+		s.close()
 	}
 	return err
+}
+
+func (s *lmtpSession) close() {
+	s.over.Stop()
+	_ = s.c.Close()
 }
 
 // end sends the end of the mail and waits for the answer for each mailbox. From its first
 // byte on, a mailbox without an answer may have the mail.
 func (s *lmtpSession) end() []agentprotocol.RefusedResult {
-	defer func() { _ = s.c.Close() }()
+	defer s.close()
 	out := s.each(agentprotocol.RefusedUnknown, "")
 	if s.c.SetWriteDeadline(time.Now().Add(s.times.write)) != nil {
 		return out

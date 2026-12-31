@@ -91,7 +91,7 @@ func (a *Agent) deliverRefused(ctx context.Context, try agentprotocol.RefusedTry
 	if s == nil {
 		return
 	}
-	fetch, cancel := context.WithTimeout(ctx, refusedFetch)
+	fetch, cancel := context.WithTimeout(ctx, times.fetch)
 	defer cancel()
 	e := s.send(func(w *releasedMail) error {
 		w.add("X-Nuntius-Released", a.now().UTC().Format(time.RFC1123Z))

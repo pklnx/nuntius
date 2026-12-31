@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -114,6 +115,7 @@ type mailServer struct {
 	// entry is 250. gate holds the answers after the mail back until it is closed.
 	rcpt, last map[string]string
 	gate       chan struct{}
+	data       string              // the answer to DATA, if it is not 354
 	got        map[string][]string // the mails of each address
 	sessions   int
 	cut        int // mails that ended without their end
@@ -182,6 +184,13 @@ func (m *mailServer) serve(c net.Conn) {
 			}
 			say(a)
 		case line == "DATA":
+			m.mu.Lock()
+			no := m.data
+			m.mu.Unlock()
+			if no != "" {
+				say(no)
+				continue
+			}
 			say("354 OK")
 			var text strings.Builder
 			for {
@@ -264,7 +273,7 @@ func newReleaseWorld(t *testing.T) *releaseWorld {
 	log := slog.New(slog.NewTextHandler(w.logs, nil))
 	w.a.opt.Log = log
 	w.a.opt.LMTP = w.dovecot.dial
-	w.a.lmtpTimes = &lmtpTimes{reply: 500 * time.Millisecond, open: testwait.Limit(t), write: testwait.Limit(t), last: 500 * time.Millisecond}
+	w.a.lmtpTimes = &lmtpTimes{reply: 500 * time.Millisecond, open: testwait.Limit(t), fetch: testwait.Limit(t), mail: testwait.Limit(t), write: testwait.Limit(t), last: 500 * time.Millisecond}
 	stores, err := w.st.ListStores(w.ctx)
 	must(t, err)
 	must(t, w.st.SetStoreState(w.ctx, stores[0].GateName, store.StoreActive))
@@ -490,6 +499,226 @@ func TestAgentEndsBeforeTheEndOfTheMail(t *testing.T) {
 	w.ends()
 	w.states("done")
 	w.dovecot.copies(map[string]int{alice: 1})
+}
+
+// A mail whose pieces do not add up to its size goes out without its end: nobody has it.
+func TestReleasedMailOfAnotherSize(t *testing.T) {
+	for name, more := range map[string]int64{"a byte is missing": 1, "a byte too many": -1} {
+		w := newReleaseWorld(t)
+		w.order(false, alice)
+		try := w.try()
+		try.Size += more
+		if try.Pieces() != 3 {
+			t.Fatalf("%d pieces", try.Pieces())
+		}
+		w.a.deliverRefused(w.ctx, try)
+		if w.a.refused.answers != nil {
+			t.Fatalf("%s: the mail has its end", name)
+		}
+		testwait.Until(t, &w.dovecot.sig, "the connection ends", func() bool {
+			w.dovecot.mu.Lock()
+			defer w.dovecot.mu.Unlock()
+			return w.dovecot.cut == 1
+		})
+		w.dovecot.copies(map[string]int{})
+		w.a.reportRefused(w.ctx)
+		w.states("waiting edge")
+	}
+}
+
+// A sender that is no plain address stays out of the mail, and nothing else changes.
+func TestReleasedMailWithAnOddSender(t *testing.T) {
+	w := newReleaseWorld(t)
+	for name, sender := range map[string]string{
+		"a line end": "sender@example.com\r\nA: 1",
+		"a bare LF":  "sender@example.com\nA: 1",
+		"a blank":    "the sender@example.com",
+		"a bracket":  "<sender@example.com",
+		"too long":   strings.Repeat("a", 320) + "@example.com",
+		"none":       "",
+	} {
+		w.order(true, alice)
+		try := w.try()
+		try.Sender = sender
+		w.a.deliverRefused(w.ctx, try)
+		w.ends()
+		w.states("done")
+		w.dovecot.mu.Lock()
+		got := w.dovecot.got[alice]
+		clear(w.dovecot.got)
+		w.dovecot.mu.Unlock()
+		if len(got) != 1 {
+			t.Fatalf("%s: %d mails", name, len(got))
+		}
+		first, rest, _ := strings.Cut(got[0], "\r\n")
+		if !strings.HasPrefix(first, "X-Nuntius-Released: ") || !strings.HasPrefix(rest, "Subject: the invoice\r\n\r\n") {
+			t.Errorf("%s: the mail begins with %.300q", name, got[0])
+		}
+	}
+}
+
+// An answer of control that cannot be right begins no session.
+func TestReleasedMailToAnOddAddress(t *testing.T) {
+	w := newReleaseWorld(t)
+	w.order(false, alice)
+	must(t, w.st.PublicationTransaction(w.ctx, func(ctx context.Context, tx *store.PublicationTx) error {
+		if _, err := tx.Tx.Exec(ctx, "SET LOCAL session_replication_role = replica"); err != nil { // no triggers
+			return err
+		}
+		if _, err := tx.Tx.Exec(ctx, "ALTER TABLE mailboxes DROP CONSTRAINT mailboxes_local_part_format"); err != nil {
+			return err
+		}
+		_, err := tx.Tx.Exec(ctx, "UPDATE mailboxes SET local_part = 'al>ice' WHERE local_part = 'alice'")
+		return err
+	}))
+	w.ends()
+	w.states("sending")
+	if !strings.Contains(w.logs.text(), "control's answer cannot be right") {
+		t.Errorf("log %s", w.logs.text())
+	}
+	w.dovecot.mu.Lock()
+	defer w.dovecot.mu.Unlock()
+	if w.dovecot.sessions != 0 {
+		t.Errorf("%d sessions", w.dovecot.sessions)
+	}
+}
+
+// The edge's Dovecot refuses the mail before it comes: it gets no line of it.
+func TestReleasedMailThatDovecotDoesNotWant(t *testing.T) {
+	w := newReleaseWorld(t)
+	w.order(false, alice)
+	w.dovecot.data = "451 4.3.0 Temporary internal error"
+	w.ends()
+	w.dovecot.copies(map[string]int{})
+	w.states("waiting edge")
+}
+
+// Control was there for the claim and then stays away: the pass goes on after a time.
+func TestPiecesHaveATimeInAll(t *testing.T) {
+	w := newReleaseWorld(t)
+	w.order(false, alice)
+	try, dial := w.try(), w.a.transport.dial
+	var away atomic.Bool
+	away.Store(true)
+	w.a.transport.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if away.Load() {
+			return nil, errors.New("control is away")
+		}
+		return dial(ctx, network, address)
+	}
+	w.a.lmtpTimes.fetch = short
+	within(t, "the wait for a piece", func() { w.a.deliverRefused(w.ctx, try) })
+	away.Store(false)
+	w.ends()
+	w.dovecot.copies(map[string]int{})
+	w.states("waiting edge")
+}
+
+// A server that lost its place in the installation while it delivered: control takes no
+// report from it, and the agent does not keep it.
+func TestReportThatControlForbids(t *testing.T) {
+	w := newReleaseWorld(t)
+	w.order(false, alice)
+	w.a.deliverRefused(w.ctx, w.try())
+	must(t, w.st.PublicationTransaction(w.ctx, func(ctx context.Context, tx *store.PublicationTx) error {
+		_, err := tx.Tx.Exec(ctx, "UPDATE servers SET roles = '{control,store}'")
+		return err
+	}))
+	w.ends()
+	w.dovecot.copies(map[string]int{alice: 1})
+	if w.a.refused.report != nil {
+		t.Error("the agent keeps the report")
+	}
+	w.states("sending")
+}
+
+const short = 200 * time.Millisecond
+
+// within wants that do ends by itself.
+func within(t *testing.T, what string, do func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { do(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(testwait.Limit(t)):
+		t.Fatalf("%s has no limit", what)
+	}
+}
+
+// Each limit alone ends its part of a session, while the others are far away.
+func TestLMTPTimes(t *testing.T) {
+	far := lmtpTimes{reply: time.Hour, open: time.Hour, mail: time.Hour, write: time.Hour, last: time.Hour}
+	// The Dovecot of session answers DATA, and then reads if it is told to. It never answers.
+	session := func(times lmtpTimes, reads bool) *lmtpSession {
+		c, dovecot := net.Pipe()
+		t.Cleanup(func() { _ = dovecot.Close() })
+		go func() {
+			r := bufio.NewReader(dovecot)
+			_, _ = r.ReadString('\n')
+			_, _ = io.WriteString(dovecot, "354 OK\r\n")
+			if reads {
+				_, _ = io.Copy(io.Discard, r)
+			}
+		}()
+		return &lmtpSession{c: c, r: textproto.NewReader(bufio.NewReader(c)), accepted: []agentprotocol.RefusedMailbox{{ID: 1, Address: alice}}, times: times}
+	}
+	endless := func(w *releasedMail) error {
+		for w.w.Flush() == nil {
+			_, _ = w.Write([]byte("a line\r\n"))
+		}
+		return nil
+	}
+
+	times := far
+	times.open = short
+	within(t, "the start", func() {
+		s, results := openLMTP(context.Background(), func(context.Context) (net.Conn, error) {
+			c, dovecot := net.Pipe()
+			t.Cleanup(func() { _ = dovecot.Close() })
+			go func() {
+				r := bufio.NewReader(dovecot)
+				_, _ = io.WriteString(dovecot, "220 test ready\r\n")
+				for range 2 { // LHLO and MAIL
+					_, _ = r.ReadString('\n')
+					_, _ = io.WriteString(dovecot, "250 OK\r\n")
+				}
+				_, _ = io.Copy(io.Discard, r)
+			}()
+			return c, nil
+		}, times, []agentprotocol.RefusedMailbox{{ID: 1, Address: alice}, {ID: 2, Address: bob}})
+		want := []agentprotocol.RefusedResult{{Mailbox: 1, Result: "failed", Cause: "store"}, {Mailbox: 2, Result: "failed", Cause: "store"}}
+		if s != nil || !slices.Equal(results, want) {
+			t.Errorf("results %+v", results)
+		}
+	})
+
+	times = far
+	times.write = short
+	within(t, "a write", func() {
+		if session(times, false).send(endless) == nil {
+			t.Error("a mail that nobody read was sent")
+		}
+	})
+
+	// Every write is in time, and still the mail does not last for ever.
+	times = far
+	times.mail = short
+	within(t, "the mail", func() {
+		if session(times, true).send(endless) == nil {
+			t.Error("a mail without an end was sent")
+		}
+	})
+	within(t, "the answer", func() {
+		s := session(times, true)
+		if err := s.send(func(*releasedMail) error { return nil }); err != nil {
+			t.Error(err)
+			return
+		}
+		if got := s.end(); len(got) != 1 || got[0].Result != agentprotocol.RefusedUnknown {
+			t.Errorf("results %+v", got)
+		}
+	})
 }
 
 func (w *releaseWorld) try() agentprotocol.RefusedTry {

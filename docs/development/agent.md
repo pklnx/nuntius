@@ -967,7 +967,9 @@ repaired first. It never fails the pass and stores nothing on disk.
    in all. An answer `busy`, or none, is no failed try: it asks for the same piece again. If a piece
    does not come it closes the connection. Dovecot throws away a mail without its end.
 4. It sends the end of the mail. For 3 s the pass waits for the answers, after that the next passes
-   look for them, for 150 s in all. Meanwhile no other released mail begins.
+   look for them, for 150 s in all. Meanwhile no other released mail begins. Steps 3 and 4 together
+   have 420 s, then the agent closes the connection. So its try ends before control gives the mail
+   to another edge.
 5. It reports a result for each mailbox. If control does not take the report, the agent keeps it,
    tries again in each pass and delivers nothing until control has it.
 
@@ -980,9 +982,10 @@ repaired first. It never fails the pass and stores nothing on disk.
 | x.4.x or none after the end of the mail | **unknown**: the store may have the mail |
 
 **The mail** goes out as it came, with these changes: at its top are `X-Nuntius-Released` with the
-time and `X-Nuntius-Sender` with the old sender; every header line `X-Nuntius-…` that it had is left
-out, because only our filter may set one; a lone CR in the header becomes a blank. It does not pass
-the filter again.
+time and `X-Nuntius-Sender` with the old sender, if that is a plain address (control gives no other
+one, and the agent checks it again); every header line `X-Nuntius-…` that it had is left out, because
+only our filter may set one; a lone CR in the header becomes a blank. It does not pass the filter
+again.
 
 **At least once, and rarely twice.** An unknown result is not a failed try. The mail goes out once
 more to that mailbox, and if there is no answer again the state is `unclear`: it may have arrived.
