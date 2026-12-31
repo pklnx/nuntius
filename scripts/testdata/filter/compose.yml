@@ -164,4 +164,4 @@ configs:
   test-login-main:
     file: ${FILTER_TEST_DIR:-.}/main-login.cf
   test-postfix-master:
-    file: ./deploy/edge/postfix/master.cf
+    file: ${FILTER_TEST_DIR:-.}/master.cf

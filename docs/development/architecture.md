@@ -67,7 +67,7 @@ decisions.
 | Passwords | New passwords use Argon2id, m=64 MiB, t=3. Verification accepts bcrypt, SHA-crypt and SSHA, with a rehash on login. App passwords come in 0.4.0. | §4, §9 |
 | Minimum server | 12 GiB RAM, 2 vCPU | §9 |
 | mail_crypt key | One global pair, as before. `secrets export` and a first-start warning. | §5, §8 |
-| Alias targets | Nuntius addresses only. External forwarding needs SRS (0.3.0). | §10 |
+| Alias targets | Nuntius addresses only. Since 0.3.0 also addresses outside, with SRS (pklnx/nuntius#166) | §10 |
 | Disabled mailbox or domain | `550 5.1.1` at RCPT, the same as unknown (6875672751) | §2, §3, §10, §13 |
 | Edge Dovecot without a CRL check of store-gate certificates | Accepted, with two conditions (6875671914) | §4 |
 
@@ -571,9 +571,8 @@ the settings.
     better than a `250` for a mail that nobody reads, and `discard` for this address
     would throw away the mail of a real `postmaster@<mail name>`.
   - Postfix finds `postmaster` also in quotes, comments and other odd spellings. So the
-    filter does not name spellings. It lets through only what Postfix cannot read in two
-    ways: a source route or none, plain characters or complete quoted strings, `@domain`.
-    The rest gets `501`.
+    filter does not name spellings. It lets through only what cannot be read in two ways: a
+    plain name or one quoted string, `@domain`, no source route, only ASCII. The rest gets `501`.
   - Behind the filter, `smtpd_data_restrictions` asks about the recipient again at
     `DATA`, on port 25 too. Postfix does that only for a mail with one recipient.
   - An empty `address_verify_sender` ends the special case for `double-bounce`. Postfix's
@@ -651,10 +650,10 @@ the settings.
   4. The firewall file lets only Postfix reach port 25.
 - **`450` already at `RCPT`** while the domain is off, from the policy service of `nuntius-edge`
   on 465 and 587. It also sees an alias that leads outside, which Postfix's own rules do not.
-- **An alias that leads outside** is resolved only for mail with a login: 465 and 587 have the
+- **An alias that leads outside** is resolved at once only for mail with a login: 465 and 587 have the
   map `aliases_user` and a `cleanup` of their own with it. The one for notices has it too,
-  because such an alias can be the sender. Port 25 keeps `aliases`, which answers `TEMP`, until there is SRS
-  (pklnx/nuntius#166).
+  because such an alias can be the sender. Port 25 has `aliases_forward`, with which mail from outside takes
+  a second pass and leaves with a return address ([edge service](edge-service.md#forwarding)).
 - **Each `cleanup` removes `X-Nuntius-Junk`.** The three lines stand in each of them, and
   `TestCleanups` compares them.
 - **Names only from `edge-unbound`.** Docker's resolver answers for the names of containers. So the
@@ -2628,7 +2627,13 @@ what it is stands behind the links and in the budget above. For a larger server 
 | `nuntius-edge`: login requests at once | 32 | `maxAuthRequests`, same file | `503`, a temporary error for the login |
 | `nuntius-edge`: SMTP login connections | 64 | `maxSASLConnections`, `internal/edge/sasl.go` | Further ones wait. Postfix needs at most 30, one for each connection on 465 and 587 |
 | `nuntius-edge`: SMTP password checks | 4 | `maxSASLVerify`, same file | A further one waits up to 4 s, then the login fails for now. They are part of the 10 password places above |
-| `nuntius-edge`: policy connections | 64 | `maxPolicyConnections`, `internal/edge/policy.go` | Further ones wait. Postfix needs at most 30, as for logins |
+| `nuntius-edge`: policy connections | 96 | `maxPolicyConnections`, `internal/edge/policy.go` | Further ones wait. Postfix needs at most 73: one for each connection on 25, 465, 587 and the second pass |
+| Forwarded: recipients of one alias in an hour | 200 | `forwardHour`, `internal/edge/forward.go` | `450`, for all targets of the alias, also those here. What was taken before waits in the queue ([edge service](edge-service.md#forwarding)) |
+| Forwarded: recipients of one alias in a day | 1000 | `forwardDay`, same file | As above |
+| Forwarded: recipients of all aliases of one edge in an hour | 2000 | `forwardEdge`, same file | As above, for every alias that leads outside. Mailboxes have their own count |
+| Notices to one first sender in an hour | 20 | `noticeHour`, same file | `450`, the other server tries again |
+| Notices to all first senders of one edge in an hour | 200 | `noticeEdge`, same file | As above |
+| Postfix: second passes of forwarded mail | 3 | `127.0.0.1:10025`, `deploy/edge/postfix/master.cf`; `forward`, same file | Mail waits in the queue. The two must be the same (`TestReceivingNumbers`) |
 | Recipients of one mailbox in an hour | 200 | `mailbox_hour`, `internal/store/migrations/00010_sending.sql`; `sending-limit set`, `mailbox set` | `450`, or `550` for one mail with more. The mail program keeps the mail ([edge service](edge-service.md#sending-limits)). Never more than half of the edge's limit |
 | Recipients of one mailbox in a day | 1000 | `mailbox_day`, as above | As above |
 | Recipients of one edge in an hour | 2000 | `edge_hour`, same file; `sending-limit set` | `450` for every mailbox of this edge |
@@ -2790,7 +2795,7 @@ mailbox of an inactive domain (R-DISABLED-AS-UNKNOWN).
 | `alias_domains` | Alias domain → target domain (same group, enforced by trigger), active (inactive: every address of it is answered as unknown, R-DISABLED-AS-UNKNOWN). |
 | `mailboxes` | Mailbox: `domain_id`, local part, password hash, quota (0 = unlimited; weighs 10 GiB in placement, section 2), allowed protocols (IMAP, POP3, SMTP, ManageSieve, DAV), `webmail_access` (groupware webmail flag, section 4a), **`store_id` NOT NULL**, state (`active`, `disabled` (R-DISABLED-AS-UNKNOWN), `deleting` with `delete_after`). |
 | `app_passwords` | App password: mailbox, hash, exactly one protocol, name, last use. |
-| `aliases` | Alias or catch-all (`@domain`): domain, targets (Nuntius mailboxes only, #93 and #95 CD8; external targets need SRS, 0.3.0). |
+| `aliases` | Alias or catch-all (`@domain`): domain, targets here (#93 and #95 CD8). Targets outside are in `alias_external_targets`. |
 | `send_as` | Address or domain a mailbox may send as; only within its group (trigger). |
 | `sieve_prefilters` | Per-mailbox Sieve script delivered to the store as a `sieve_before` script. |
 | `bcc_maps`, `transport_maps` | Journaling copies per sender and recipient (alias domains resolved), and the transport to the archive. |
