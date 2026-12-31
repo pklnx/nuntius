@@ -137,7 +137,7 @@ func (s *Service) refusedPiece(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(plain)))
 	w.WriteHeader(200)
-	_, _ = w.Write(plain)
+	_, _ = w.Write(plain) //nolint:gosec // bytes for the agent, and nosniff
 }
 
 // refusedReport takes what became of a try. A report that comes too late is taken as well:

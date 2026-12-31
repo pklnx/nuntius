@@ -13,7 +13,8 @@ const (
 	// RefusedPiece is the size of every piece of a refused mail but its last one.
 	RefusedPiece = 1 << 20
 	// MaxRefusedMail and MaxRefusedMailboxes bound one mail.
-	MaxRefusedMail      = 25 << 20
+	MaxRefusedMail = 25 << 20
+	// MaxRefusedMailboxes bounds one try.
 	MaxRefusedMailboxes = 100
 	maxRefusedSender    = 320
 )

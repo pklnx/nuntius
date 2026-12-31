@@ -57,6 +57,9 @@ codes and never quote a decoder error, CSR, token, database URL or supplied text
 | 8081 | POST `/agent/v1/tls-status` | Edges only. `{version,tls_sequence,content_id,state,conflict,challenge,challenge_epoch,challenge_id,postfix_version,dovecot_version}`; observation only. Response `{version}`. |
 | 8081 | POST `/agent/v1/bans` | Edges only. `{version,reports}` with 0 to 100 bans of this edge. Response `{version,taken,bans}` with the bans of all edges ([Bans](#bans)). |
 | 8081 | POST `/agent/v1/mail-status` | Edges and filters only. `{version,queue,data_age_seconds,filter_open}`, numbers only. Response `{version}` ([Mail status](#mail-status)). |
+| 8081 | POST `/agent/v1/refused/claim` | Edges only. `{version}`. Response `{version,try}`: a refused mail to deliver, or null ([Released mail](#released-mail)). |
+| 8081 | GET `/agent/v1/refused/piece?claim=C&n=N` | Only the edge that has the try C now. Piece N, from 0, as `application/octet-stream`, at most 1 MiB. Every other question gets 403. |
+| 8081 | POST `/agent/v1/refused/report` | Edges only. `{version,claim,results}`. Response `{version}`, also when it comes too late. |
 
 The envelope's `dropped_sequence` is the T of the drop with `dropped`, else 0.
 The two public TLS routes are independent of G: they answer while the core
@@ -280,6 +283,29 @@ Revoked certificates do not count either, so a rejoin always starts from none. A
 that has reached the limit gets the next certificate at the latest after ten days, when
 the one in use still has 20.
 
+
+## Released mail
+
+What `./nuntius quarantine release` ordered goes to the edge that asks first
+(`internal/agentapi/refused.go`, `internal/store/refused_release.go`, pklnx/nuntius#167; what the
+edge does with it: [Agent](agent.md#released-mail-pklnxnuntius167)). The table
+`refused_mail_releases` has one row for each mail and mailbox, and it goes with the mail.
+
+- `try` is `{claim,mail,sender,size,mailboxes}`; `mailboxes` has 1 to 100 of `{id,address}`. `claim` is a
+  random secret of 32 hexadecimal digits. It names the try and belongs to the server that asked,
+  for ten minutes. All mailboxes of the mail that are due are in one try.
+- Control checks again at each claim that the mailbox and its domain are active. One that is not
+  ends as `failed`, cause `off`.
+- **Nobody else can read a refused mail:** a piece needs the certificate of an edge, a try of this very
+  server that is not over, and a mail that the operator released.
+- `results` has `{mailbox,result,cause}` with `stored`, `failed` (cause `full`, `store`, `refused` or
+  `edge`) or `unknown`. `stored` counts also after the ten minutes, by the name of the old try;
+  the others only for the current one. A mailbox without a result waits until the time is over.
+- A failed try is repeated after 1, 5, 15 and 60 minutes, then the state is `failed`. After an unknown
+  result the mail goes out once more, then the state is `unclear`.
+- An order takes the lock 16700 (`LockClassRelease`), then the row of the mail. The audit
+  row `quarantine.release` with the addresses is part of it: without the row there is no order.
+
 ## Admission and ownership
 
 All IPv4/IPv6 listeners share 32 agent and eight bootstrap connection slots,
@@ -295,7 +321,8 @@ There are two global response/render lanes and one lane per server. Every reques
 of an agent takes the lane of its server first, so one server never holds two
 places of a lane that all share. Manifest and status projection also consume the
 render lanes so small HTTP bodies cannot create unbounded full-source decoders.
-Four small-operation lanes, one redemption lane and one lane for the lists of the
+The pieces of released mail have one lane of their own and never take one that another
+agent needs. Four small-operation lanes, one redemption lane and one lane for the lists of the
 join side are separate: callers without a certificate never take a place that an
 agent needs. A request body is read before any lane is taken. Admission is
 immediate; excess requests get bounded 503 busy.

@@ -45,9 +45,10 @@ const (
 	// ReleaseLease is how long a try belongs to its edge. It is above everything that
 	// an edge does for one mail together (internal/agent/refused.go).
 	ReleaseLease = 10 * time.Minute
-	// MaxReleaseMailboxes bounds one mail, and MaxOpenReleases all that wait.
+	// MaxReleaseMailboxes bounds one mail.
 	MaxReleaseMailboxes = 100
-	MaxOpenReleases     = 1000
+	// MaxOpenReleases bounds all that are not over.
+	MaxOpenReleases = 1000
 )
 
 // releaseRetry is the time before each further try. After the last one a release ends.

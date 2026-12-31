@@ -161,7 +161,7 @@ func (a *Agent) claimRefused(ctx context.Context) (*agentprotocol.RefusedTry, er
 // as ctx lasts; a refusal is final.
 func (a *Agent) refusedPiece(ctx context.Context, try agentprotocol.RefusedTry, n int) ([]byte, error) {
 	for {
-		r, done, e := a.transport.request(ctx, false, [32]byte{}, nil, "GET", fmt.Sprintf("/agent/v1/refused/piece?claim=%s&n=%d", try.Claim, n), nil, "")
+		r, done, e := a.transport.request(ctx, false, [32]byte{}, nil, "GET", fmt.Sprintf("/agent/v1/refused/piece?claim=%s&n=%d", try.Claim, n), nil, "") //nolint:bodyclose // done closes it
 		if e == nil {
 			var p []byte
 			if r.ContentLength > agentprotocol.RefusedPiece {

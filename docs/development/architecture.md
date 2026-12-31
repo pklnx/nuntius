@@ -1643,6 +1643,10 @@ rspamd → filter gate, filter-private:7402 → control gate, mesh:7402 → nunt
   with 400 ms for each sync. The refusal of the mail stays.
 - **Locked:** without the key-encryption key `nuntius` does not listen on 8083.
 
+**Back out** a mail comes only when the operator releases it: an edge fetches it over the agent API
+and gives it to its own Dovecot, to mailboxes here only
+([Agent API](agent-api.md#released-mail), [Agent](agent.md#released-mail-pklnxnuntius167)).
+
 `internal/gatehttp` has what this API and the agent API share: the gate's addresses, the
 PROXY header, places, sizes and times. `scripts/quarantine-test.sh` tests the way with the real
 gate and database.
@@ -2655,6 +2659,13 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Control: size of a copy of a refused mail | 25 MiB | `Limits`, `internal/quarantine/copy.go` | Only the data about the mail are kept |
 | Control: all copies of refused mail | 2 GiB | As above | As above, until old ones go. Deleted ones count until the next `VACUUM` |
 | Control: refused mails in the list | 50000 | As above | Nothing about a new one is kept, WARN once a minute |
+| Control: mailboxes of one released mail | 100 | `MaxReleaseMailboxes`, `internal/store/refused_release.go` | The command says so and orders nothing |
+| Control: deliveries of released mail that are open | 1000 | `MaxOpenReleases`, same file | As above |
+| Control: minutes that a try belongs to an edge | 10 | `ReleaseLease`, same file | The mail is due again. Longer than all that an edge does for one mail |
+| Control: tries for one mailbox | 5 | `releaseRetry`, same file | `failed`; the operator can repeat the command |
+| Control: pieces of released mail at once | 1 | `pieces`, `internal/agentapi/service.go` | 503 `busy`; the agent asks again |
+| Agent: seconds to fetch a released mail | 90 | `refusedFetch`, `internal/agent/refused.go` | The try failed, nobody has the mail |
+| Agent: seconds for the answers of the stores | 150 | `lmtpLast`, `internal/agent/lmtp.go` | The result is unknown |
 | ACME responder: connections | 64 | `maxConns`, `internal/acmeresponder/responder.go` | Closed at once |
 | Firewall file: IMAP connections of one client | 250 | `clients`, `deploy/edge/egress.nft` | Refused at once by the host, only where the operator [loads the file](../operations/mail.md#load-the-firewall-file). 50 people with 4 each need 200. For IPv6 a client is a /64 |
 | Firewall file: POP3 connections of one client | 60 | As above | As above |
@@ -2802,7 +2813,7 @@ out of scope for 1.0. Nothing in this design blocks them.
 | Sieve scripts of users on the store, ManageSieve, internal submission (Sieve redirects, vacation; control's notifications: section 14, Known gaps) | store, edge | 0.4.0 |
 | Vacation and filters through SOGo | groupware via edge ManageSieve → store | 0.5.0 |
 | rspamd with Bayes, DKIM signing per domain, ClamAV, olefy, greylisting, rate limits per domain, DNS blocklists | filter (the edge gate brings it the mails, Valkey on control, `unbound` per role) | 0.3.0 |
-| Quarantine | filter → control (`refused_mails`): the filter's rule posts a copy of a refused mail through its gate to the control gate ([the way in](#the-way-in-for-refused-mail)), and control encrypts it under a quarantine key derived from the key-encryption key | 0.3.0 |
+| Quarantine | filter → control (`refused_mails`): the filter's rule posts a copy of a refused mail through its gate to the control gate ([the way in](#the-way-in-for-refused-mail)), and control encrypts it under a quarantine key derived from the key-encryption key. Control → edge: the pieces of a mail that the operator released | 0.3.0 |
 | Notifications about quarantined mail | control, over the internal submission relay | 0.4.0 |
 | A validating resolver | `unbound` per role (edge, filter, control) | 0.2.0 (control, only for the ACME issuer) / 0.3.0 (edge and filter, every name) |
 | Journaling copies (BCC maps per sender and recipient, also for alias domains) to an archive over a transport map | edge socketmap | 0.6.0 |

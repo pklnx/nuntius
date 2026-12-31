@@ -166,13 +166,13 @@ func releaseOutcome(out io.Writer, id int64, all []store.Release) error {
 	var b strings.Builder
 	open, missing := false, false
 	for _, v := range all {
-		switch {
-		case v.State == store.ReleaseDone:
+		switch v.State {
+		case store.ReleaseDone:
 			arrived = append(arrived, v.Address)
-		case v.State == store.ReleaseFailed:
+		case store.ReleaseFailed:
 			missing = true
 			fmt.Fprintf(&b, "mail %d did not reach %s: %s\n", id, v.Address, releaseCauses[v.Cause])
-		case v.State == store.ReleaseUnclear:
+		case store.ReleaseUnclear:
 			fmt.Fprintf(&b, "mail %d may have arrived: %s. No answer came\n", id, v.Address)
 		default:
 			open = true
