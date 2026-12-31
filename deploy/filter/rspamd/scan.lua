@@ -6,9 +6,10 @@
 --                    DNS about mail with a login and about the gate's proof
 --   NUNTIUS_SCAN     asks clamd about the mail and olefy about its Office files
 --   NUNTIUS_SENDER, NUNTIUS_CONFIRMED  in sender.lua: signs, and looks at who sends it
---   NUNTIUS_SPAM     in spam.lua: points for mail without a login, and mail in our name
---   NUNTIUS_VERDICT  last: 554 for a virus, a wrong From line or spam, 451 without an answer,
---                    or delivery, with the changes that all three files want. After a 554
+--   NUNTIUS_SPAM, NUNTIUS_POINTS  in spam.lua: points for mail without a login, and mail in our
+--                    name. What it must remember is in learn.lua
+--   NUNTIUS_VERDICT  last: 554 for a virus, a wrong From line or spam, 451 without an answer and
+--                    for a doubtful mail at its first try, or delivery, with the changes that all three files want. After a 554
 --                    quarantine.lua sends a copy to control
 --
 -- A check that ended without having seen everything (an encrypted file, a limit, a
@@ -36,6 +37,12 @@ local clamd, olefy = endpoint(cfg.clamd), endpoint(cfg.olefy)
 local function later(task, why)
   log.errx(task, 'nuntius: not checked: %s', why)
   task:set_pre_result('soft reject', 'this mail could not be checked, try again later', 'nuntius', 0, 1000)
+end
+
+-- A doubtful mail at its first try.
+local function put_off(task)
+  log.infox(task, 'nuntius: put off')
+  task:set_pre_result('soft reject', 'please try again in 5 minutes', 'nuntius', 0, 1000)
 end
 
 -- The copy for the quarantine. The refusal stands already, and nothing here changes it: not a
@@ -382,7 +389,8 @@ rspamd_config:register_symbol({
       if not s.clamd then return later(task, s.why or 'no answer of clamd') end
       if not s.olefy then return later(task, s.why or 'no answer of olefy') end
       local reason, finding
-      answer, text, reason, finding = spam.verdict(task, sender, s, reply)
+      answer, text, reason, finding = spam.verdict(task, sender, reply)
+      if answer == 'wait' then return put_off(task) end
       if answer == 'refuse' then return refuse(task, text, reason, finding) end
       if answer then return later(task, text) end
       if s.mark then reply.add_headers[HEADER] = 'incomplete (' .. s.mark .. ')' end

@@ -2,11 +2,13 @@
 -- our own addresses (pklnx/nuntius#165). scan.lua loads this file and asks it last, when no
 -- virus was found and every check has ended. The points are in points.lua.
 --
--- Mail with a login gets no points. For all other mail:
+-- Mail with a login gets no points; it can teach the filter what normal mail is. For all
+-- other mail:
 --   * One of our addresses, in the From line or as the sender, needs a proof: SPF or DKIM of
 --     that domain, or a trusted sender. Without one the mail goes into the folder Junk.
 --   * A program file or something that ClamAV thinks could be a virus: into Junk too.
---   * Otherwise the points decide.
+--   * Otherwise the points decide. A mail with a few of them waits at its first try: a server
+--     tries again, a program that only sends spam usually does not.
 -- The mark for the store is the header X-Nuntius-Junk, the text for people X-Nuntius-Reason.
 --
 -- Mail that goes on to another server, through an alias or to a return address
@@ -30,7 +32,9 @@ local util = require 'rspamd_util'
 local regexp = require 'rspamd_regexp'
 local addresses = require 'rspamd_ip'
 
-local STATE = 'nuntius_spam'
+local learn = dofile('/etc/nuntius/learn.lua')
+
+local STATE, SCAN, TEACH = 'nuntius_spam', 'nuntius_scan', 'nuntius_teach'
 local JUNK, REASON, STAY, FORWARDED = 'X-Nuntius-Junk', 'X-Nuntius-Reason', 'X-Nuntius-Stay', 'X-Nuntius-Forwarded'
 local OWN, SPAM = 'own address not confirmed', 'looks like spam'
 local KINDS = { 'sender', 'form', 'content' }
@@ -51,8 +55,10 @@ for _, kind in ipairs(KINDS) do
   assert(points[kind].most, 'points.lua: no most for ' .. kind)
   table.sort(names[kind])
 end
-assert(points.refuse and points.junk and points.through_list, 'points.lua is not complete')
+assert(points.refuse and points.junk and points.delay and points.through_list, 'points.lua is not complete')
 for name, number in pairs(points.through_list) do assert(known[name] and type(number) == 'number', 'points.lua: through_list') end
+
+for _, name in ipairs({ 'BAYES_SPAM', 'BAYES_HAM' }) do assert(type(points.learned[name]) == 'number', 'points.lua: learned') end
 
 local function set(text)
   local all = {}
@@ -347,9 +353,21 @@ end
 
 -- ---- the result -------------------------------------------------------------------
 
+-- The points for the words of the mail: more the surer Bayes is, which says it from 0 to 1.
+local function learned(task, said)
+  local total = 0
+  for name, most in pairs(points.learned) do
+    local symbol = (task:get_symbol(name) or {})[1]
+    local number = symbol and math.floor(most * math.min(1, math.abs(symbol.score or 0)) + 0.5) or 0
+    if number ~= 0 then table.insert(said, name .. ' ' .. number) end
+    total = total + number
+  end
+  return total
+end
+
 -- Adds up what was found, and says it for the log.
 local function sum(task, s, trusted)
-  local total, said = 0, {}
+  local total, said, sent = 0, {}, 0
   local list = task:has_symbol('MAILLIST')
   for _, kind in ipairs(KINDS) do
     local number = 0
@@ -365,7 +383,10 @@ local function sum(task, s, trusted)
     -- A device that we trust sends as it can.
     if trusted and kind ~= 'content' then number = 0 end
     total = total + number
+    if kind == 'sender' then sent = number end
   end
+  -- Normal words take nothing away from what is wrong with the sender: everybody can write them.
+  total = math.max(sent, total + learned(task, said))
   return total, table.concat(said, ', ') .. (list and ' (list)' or '') .. (trusted and ' (trusted)' or '')
 end
 
@@ -392,14 +413,9 @@ local function stays(task, sender, state, junk, unproved, beside)
   end
 end
 
--- As sender.verdict: 'refuse' and the text, 'later' and the reason, or nothing and the
--- changes in reply. After a refusal also the reason and the finding for the quarantine. scan has
--- what ClamAV and olefy said.
-local function verdict(task, sender, scan, reply)
-  for _, name in ipairs({ JUNK, REASON, STAY }) do reply.remove_headers[name] = 0 end
-  local state, s = task:cache_get('nuntius_sender'), task:cache_get(STATE)
-  if state.login then return end
-  if not s or not s.checked then return 'later', 'the check for spam did not end' end
+-- What is wrong with a mail from outside, in s: once, after all checks. scan has what ClamAV and
+-- olefy said.
+local function judge(task, sender, scan, state, s)
   if scan.phishing then find(s, 'phishing_guess') end
   if scan.macro then find(s, 'macro') end
   -- The highest weight of all links: 0.5 if the names have nothing in common.
@@ -418,22 +434,59 @@ local function verdict(task, sender, scan, reply)
 
   local total, said = sum(task, s, trusted)
   log.infox(task, 'nuntius: %s points: %s', total, said)
-  local list = total .. ' points: ' .. said
-  local reason = scan.possible_virus and 'possible virus' or s.found.program and 'program file attached'
+  s.total, s.list = total, total .. ' points: ' .. said
+  s.reason = scan.possible_virus and 'possible virus' or s.found.program and 'program file attached'
     or unproved and OWN or total >= points.junk and SPAM or nil
-  local stay, again = stays(task, sender, state, reason, unproved, beside)
+  s.stay, s.again = stays(task, sender, state, s.reason, unproved, beside)
+end
+
+-- Whether a mail waits at its first try. Not one of a mailing list whose server is confirmed: many
+-- of those have the points for what the list changed.
+local function is_doubtful(task, state, s)
+  return not s.reason and s.total >= points.delay and not (state.confirmed and task:has_symbol('MAILLIST'))
+end
+
+-- Asks whether a mail was here before. For a confirmed sender any of its servers may try again:
+-- a large provider has many. Otherwise it must be the same network.
+local function put_off(task, guard, state, s)
+  local ip = task:get_from_ip()
+  if not ip or not ip:is_valid() then return end
+  local from = state.confirmed and 'confirmed' or tostring(ip:apply_mask(ip:get_version() == 6 and 64 or 24))
+  learn.delay(task, state.sender, state.recipients, from, guard(task, 'answer about the delay', function(wait) s.wait = wait end))
+end
+
+-- Whether a mail with a login may teach what normal mail is: it was checked as a whole, nothing
+-- was found, it leaves for another server, and its From line is clear. Mail that stays here is
+-- left out, because people pass spam on to the one who looks after the server.
+local function is_example(task, sender, scan, state)
+  if state.refuse or state.why or not state.checked or not state.finished or state.asked then return false end
+  if not scan.started or scan.broken or not scan.clamd or not scan.olefy then return false end
+  if scan.virus or scan.mark or scan.possible_virus or scan.phishing or scan.macro then return false end
+  if task:has_symbol('BAYES_SPAM') or not sender.elsewhere(state.recipients) then return false end
+  return (from_domains(task, sender, {}))
+end
+
+-- As sender.verdict: 'refuse' and the text, 'later' and the reason, or nothing and the
+-- changes in reply. After a refusal also the reason and the finding for the quarantine.
+local function verdict(task, sender, reply)
+  for _, name in ipairs({ JUNK, REASON, STAY }) do reply.remove_headers[name] = 0 end
+  local state, s = task:cache_get('nuntius_sender'), task:cache_get(STATE)
+  if state.login then return end
+  if not s or not s.checked or not s.judged then return 'later', 'the check for spam did not end' end
+  local reason, stay = s.reason, s.stay
   if stay and sender.leaves(state.recipients) then
-    if again then return 'later', 'it goes to another server, but: ' .. stay end
-    return 'refuse', 'not forwarded to another server: ' .. stay, stay == SPAM and 'spam' or 'rule', stay == SPAM and list or stay
+    if s.again then return 'later', 'it goes to another server, but: ' .. stay end
+    return 'refuse', 'not forwarded to another server: ' .. stay, stay == SPAM and 'spam' or 'rule', stay == SPAM and s.list or stay
   end
-  if total >= points.refuse then return 'refuse', 'this mail looks like spam', 'spam', list end
+  if s.total >= points.refuse then return 'refuse', 'this mail looks like spam', 'spam', s.list end
+  if s.wait then return 'wait' end
   if stay then
     reply.add_headers[STAY] = stay
     log.infox(task, 'nuntius: not for other servers: %s', stay)
   end
   if reason then
     reply.add_headers[JUNK] = 'yes'
-    reply.add_headers[REASON] = string.format('%s (%d)', reason, total)
+    reply.add_headers[REASON] = string.format('%s (%d)', reason, s.total)
     log.infox(task, 'nuntius: into the folder Junk: %s', reason)
   end
 end
@@ -458,6 +511,30 @@ return function(guard, sender)
         check_texts(task, s)
         check_files(task, s)
         s.checked = true
+      end)()
+    end,
+  })
+  -- After NUNTIUS_CONFIRMED: of postfilters the lowest priority runs first. rspamd learns after all
+  -- postfilters, if the classifier's function in
+  -- rspamd.conf finds the word that stands under TEACH.
+  rspamd_config:register_symbol({
+    name = 'NUNTIUS_POINTS', type = 'postfilter', priority = 6, flags = 'empty,nostat,ignore_passthrough',
+    callback = function(task)
+      guard(task, 'points', function()
+        local scan, state, s = task:cache_get(SCAN), task:cache_get('nuntius_sender'), task:cache_get(STATE)
+        if state.login then
+          if is_example(task, sender, scan, state) then
+            learn.teach(task, task:get_user(), guard(task, 'answer about teaching', function(yes)
+              if yes then task:cache_set(TEACH, 'ham') end
+            end))
+          end
+          return
+        end
+        -- NUNTIUS_VERDICT refuses these or lets them wait before it looks at the points.
+        if not scan.started or scan.broken or scan.virus or state.refuse or not scan.clamd or not scan.olefy then return end
+        judge(task, sender, scan, state, s)
+        if is_doubtful(task, state, s) then put_off(task, guard, state, s) end
+        s.judged = true
       end)()
     end,
   })

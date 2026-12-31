@@ -1,0 +1,1 @@
+user default on nopass resetchannels ~* -@all +ping +hello +evalsha +script|load +get +set +incr +expire +scan +sscan +sadd +hget +hmget +hgetall +hset +hincrby +hdel +hlen +del +exists +rename
