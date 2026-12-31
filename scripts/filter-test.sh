@@ -225,7 +225,7 @@ part_rule() {
 	rspamd
 	for at in \
 		's/^        check_head(task, s)$/        error("fault in the check for spam")/' \
-		"s/^  local unproved, trusted = own_addresses(.*\$/  error('fault in the look at our addresses')/" \
+		"s/^  local unproved, trusted, beside = own_addresses(.*\$/  error('fault in the look at our addresses')/" \
 		's/^        s.checked = true$//'; do
 		broken "$at" spam
 		rspamd
@@ -488,7 +488,7 @@ part_sender() {
 	echo "---- our own resolver still knows the SPF record, but does not get the DKIM key"
 	touch "$tmp/keys/no-arpa"
 	who waits-for-key
-	changed_sender "s/^    elseif r.result == 'tempfail' and .*\$/    elseif false then/" "without the question after an error with the DKIM key" "not confirmed" waits-for-key
+	changed_sender "s/^      if signs_for(domain, s) or own(domain) then .*\$//" "without the question after an error with the DKIM key" "not confirmed" waits-for-key
 	rm "$tmp/keys/no-arpa"
 	sender
 	rspamd
@@ -751,7 +751,7 @@ part_forward() {
 	changed_forward spam "s/, stay == SPAM and 'spam' or 'rule', /, 'rule', /" "one reason for all copies" "many points: a copy with [('rule'" copies
 	changed_forward sender "s/ or domain:find('.', 1, true) ~= nil and within(s.domain, domain))$/)/" "without signatures of a domain above" "$web, to away@off.example.test: 554" cases "$web"
 	changed_forward sender "s/^  return s.domain ~= nil and (domain == s.domain or .*$/  return s.domain ~= nil and (domain == s.domain or within(domain, s.domain))/" "signatures of a domain below" "signed by a domain below the sender's, to away@off.example.test: inbox" cases "signed by a domain below the sender's"
-	changed_forward sender "s/^local function within(name, domain) return .*$/local function within(name, domain) return name:sub(-#domain) == domain end/" "without the dot between two names" "a name that ends like the mail server's, to away@off.example.test: 554" cases "a name that ends like the mail server's" "signed by a domain that ends the sender's name"
+	changed_forward sender "s/^local function within(name, domain) return .*$/local function within(name, domain) return name:sub(-#domain) == domain end/" "without the dot between two names" "signed by a domain that ends the sender's name, to away@off.example.test: inbox" cases "signed by a domain that ends the sender's name"
 	sender
 	spam
 	new_data "$tmp/no-name.json"

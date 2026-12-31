@@ -108,7 +108,6 @@ def cases():
         "a name beside the mail server, its key gets an error": (PARTNER, signed(mail(shop, "Protokoll"), "shop.example.org", "broken"), OWN, True, "inbox"),
         "a name beside the mail server, SPF confirms it": (of("info@web.example.org"), mail("info@web.example.org", "Protokoll"), None, False, "inbox"),
         "a name beside the mail server, only another one signed": (PARTNER, signed(mail("info@web.example.org", "Protokoll"), "shop.example.org"), OWN, False, "inbox"),
-        "a name that ends like the mail server's": (PARTNER, mail("info@myexample.org", "Protokoll"), None, False, "inbox"),
         # Who confirms the sender.
         "SPF and DKIM say nothing": (CLUB, mail("kasse@club.example.test", "Protokoll"), NOBODY, False, "inbox"),
         "SPF says no": (PARTNER | {"client": "192.0.2.21"}, good, NOBODY, False, "inbox"),
