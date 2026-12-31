@@ -2161,8 +2161,7 @@ takes a place without a mail:
   its sender tries again.
 - What is not the milter protocol, or a packet above 256 KiB, ends the connection, and
   the mail waits. Postfix's largest packet has 64 KiB.
-- **rspamd gets 1664 MiB**, 128 MiB of them since it keeps copies of refused mail
-  ([bounds](#the-way-in-for-refused-mail)). It keeps 250 to 340 MiB after such a mail, so with 1024 MiB a
+- **rspamd gets 1792 MiB** ([budget](#9-resource-budget)). It keeps 250 to 340 MiB after such a mail, so with 1024 MiB a
   series of nine reached the limit. Measured on arm64, always one large mail at a time: a series
   alone needs up to 1095 MiB and then grows no more; with six mails of 7.9 MiB and twenty
   of 0.9 MiB beside it all the time, 1495 MiB without the two places, and with them 1346
@@ -2431,6 +2430,10 @@ checks, in the CI `compose` job on GitHub's `ubuntu-24.04` runner
 (#26; 0.1.0's configuration, so no mail flows and nothing is
 cached yet).
 
+`scripts/target-load-test.sh` puts the load of 50 active mailboxes on an installation with
+all roles, from a second machine, and prints what each container needs. It judges only on a
+server with 12 GiB and 2 vCPU, so it does not run in CI (pklnx/nuntius#168).
+
 | Role | Container | Basis | Limit |
 |---|---|---|---:|
 | control | nuntius | measured idle 3.9 MiB (#26). The CLI runs in the same cgroup, with one Argon2id (64 MiB array, about 75 MiB) at a time under the hash lock. The peak with `serve` is about 90 MiB, and about 154 MiB if a release lags (predicted; #95's test 7b measures `memory.peak`; CD-C4 of #95 and #96). | 256 MiB |
@@ -2440,14 +2443,14 @@ cached yet).
 | edge | nuntius-edge | predicted: the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak; pklnx/nuntius#112 frees each array before its worker takes the next login ([Edge service](edge-service.md), "Throughput tuning"). | 384 MiB |
 | edge | edge-acme | measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
 | store | dovecot | measured idle 7.4 MiB (#26); 200 IMAP sessions hold 391 MiB after the login and up to 653 MiB under load (pklnx/nuntius#5, "The store limit scales with sessions" below) | 1 GiB for 200 IMAP, 20 POP3 and 20 LMTP sessions |
-| filter | rspamd | measured: about 900 MiB for one mail of 100 MiB, HTML with very many links; not all of it is given back, and a series of such mails reached 1024 MiB (pklnx/nuntius#160). A series with other large mails beside it: 1313 to 1414 MiB in CI. With two copies of 24.9 MiB always waiting for control 1401 to 1500 MiB in five runs on arm64, without them 1295 and 1323 MiB there (pklnx/nuntius#167). With Bayes 1455 (400 mails learned) to 1490 MiB in three runs on arm64 (pklnx/nuntius#165) | 1664 MiB |
+| filter | rspamd | measured: about 900 MiB for one mail of 100 MiB, HTML with very many links; not all of it is given back, and a series of such mails reached 1024 MiB (pklnx/nuntius#160). A series with other large mails beside it: 1313 to 1414 MiB in CI. With two copies of 24.9 MiB always waiting for control 1401 to 1500 MiB in five runs on arm64, without them 1295 and 1323 MiB there (pklnx/nuntius#167). With Bayes 1455 (400 mails learned) to 1490 MiB in three runs on arm64 (pklnx/nuntius#165), with the block lists on 1432 to 1507 MiB in CI (pklnx/nuntius#203). If an operator teaches it a mail with 600 parts 100 times during the largest mails: up to 1648 MiB. `scripts/filter-test.sh gates` fails above 90 % of the limit, so that the next growth shows in the pull request that brings it | 1792 MiB |
 | filter | clamd + freshclam | measured 956 MiB for clamd with its signatures loaded (#26); upstream: 1.2 GiB for the engine, about 2.4 GiB during the daily concurrent reload; 3 GiB minimum, 4 GiB preferred | 3 GiB (clamd 2944 MiB, freshclam 128 MiB) |
 | filter | olefy | measured: one 20 MB attachment is OOM-killed at 128 MiB and handled at 256 MiB (#44); idle 13.5 MiB (#26) | 256 MiB |
 | filter | valkey | measured: 1.5 million groups of words are 144 MiB of data, and 206 to 220 MiB in all while it saves and learns. It takes at most 160 MiB of data (pklnx/nuntius#165) | 256 MiB |
 | groupware | sogo | measured idle 24 MiB without a database (#26) | 512 MiB |
 | groupware | memcached | measured idle 2.1 MiB (#26) | 64 MiB |
 | groupware | groupware-web | predicted | 64 MiB |
-| every role | gate | Go TLS and passthrough proxy: about 256 KiB in socket buffers for each connection, and Go's memory ("The gates' limits" below). 0.2.0 runs three: control, edge and store. Filter (0.3.0) and groupware (0.5.0) follow. | 32 MiB; the edge gate 192 MiB, the store gate 128 MiB; 416 MiB for five roles |
+| every role | gate | Go TLS and passthrough proxy: about 256 KiB in socket buffers for each connection, and Go's memory ("The gates' limits" below). 0.3.0 runs four: control, edge, store and filter. Groupware (0.5.0) follows. | 32 MiB; the edge gate 224 MiB, the store gate 128 MiB, the filter gate 96 MiB; 512 MiB for five roles |
 | every server | agent | measured peak up to 67 MB with a replica of 20,000 users (#42) | 96 MiB |
 | edge, filter, control | unbound | measured idle 8.5 MiB each (#26) | 128 MiB each, 384 MiB for three |
 
@@ -2511,7 +2514,7 @@ about 6.7 MiB during these probes; this is not a saturated control benchmark.
 
 | Gate | Connections | Socket buffers, all full both ways | Go | Sum | `mem_limit` |
 |---|---:|---:|---:|---:|---:|
-| edge | 512 | 128 MiB | 24 MiB | 152 MiB | 192 MiB |
+| edge | 512, and 72 for the filter | 146 MiB | 24 MiB | 170 MiB | 224 MiB |
 | store | 256 | 64 MiB | 24 MiB | 88 MiB | 128 MiB |
 | control | 128 | 32 MiB | 24 MiB | 56 MiB | 32 MiB |
 
@@ -2552,15 +2555,15 @@ a machine that does not count it to the containers:
   (before 33). Without delay there is no loss.
 
 Per role (sum of the limits above, without gate, agent and `unbound`):
-control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 4992 MiB, groupware
+control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 5120 MiB, groupware
 640 MiB.
 
-- **All roles on one server:** the sum of the limits is **9664 MiB, about
-  9.4 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
+- **All roles on one server:** the sum of the limits is **9792 MiB, about
+  9.6 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
   of it.
 
-  Arithmetic: per role 896 + 1120 + 1024 + 4992 + 640 = 8672, plus gates
-  2 × 32 + 96 + 224 + 128 = 512, the agent 96 and `unbound` 3 × 128 = 384, gives 9664.
+  Arithmetic: per role 896 + 1120 + 1024 + 5120 + 640 = 8800, plus gates
+  2 × 32 + 96 + 224 + 128 = 512, the agent 96 and `unbound` 3 × 128 = 384, gives 9792.
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
@@ -2572,8 +2575,9 @@ control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 4992 MiB, groupware
   - For 0.3.0 (pklnx/nuntius#160) rspamd got 1024 MiB more, `filter-gate` 96 MiB and
     `edge-gate` 32 MiB more, and pklnx/nuntius#165 adds freshclam (128 MiB),
     Postfix got 64 MiB more for the mail to other servers (pklnx/nuntius#163), and rspamd
-    128 MiB more for the copies of refused mail (pklnx/nuntius#167): the
-    template totals **9568 MiB**.
+    128 MiB more for the copies of refused mail (pklnx/nuntius#167) and 128 MiB more for
+    learning and block lists (pklnx/nuntius#168): the
+    template totals **9696 MiB**.
   - The groupware gate (32 MiB) and groupware-web (64 MiB) add 96 MiB later. There is no `rspamd-proxy` on the edge (128 MiB in the first plan): the
     edge gate brings the mails to the filter.
 
@@ -2589,7 +2593,7 @@ control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 4992 MiB, groupware
   from 8 GiB with the Argon2id limits), **with Docker Engine 28 or later**
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
-  9664 MiB. All limits follow from one target size, 50 active mailboxes on
+  9792 MiB. All limits follow from one target size, 50 active mailboxes on
   such a server (maintainer, 2026-12-24; [Every limit](#every-limit)). The rest is for the host, Docker and the page cache. Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204
@@ -2648,7 +2652,7 @@ control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 4992 MiB, groupware
   reached and nothing was killed. While all 200 read, `edge-gate` needed up to 34 MiB
   (its limit was 192 then). Test 29 prints these figures in every CI run.
 - **Without ClamAV** (clamd and freshclam left out) the same server needs
-  about 6.4 GiB (6592 MiB, predicted from the limits). Option kept here:
+  about 6.6 GiB (6720 MiB, predicted from the limits). Option kept here:
   `ConcurrentDatabaseReload no` saves about 1.2 GiB (upstream) but blocks
   scans during the reload, which would defer mail; not chosen.
 - **CPU:** idle 0.00–0.02 % per Dovecot and Postfix container (measured,
@@ -2835,7 +2839,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `edge-dovecot` | 384 MiB / 200 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If a login process ends, up to 64 connections end with it |
 | Memory / processes of `edge-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
 | Memory / processes of `store-dovecot` | 1024 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. One process per session |
-| Memory / processes of `filter-rspamd` | 1664 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Mail waits until it is back. [Large mails](#large-mails) come one at a time, so that they fit |
+| Memory / processes of `filter-rspamd` | 1792 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Mail waits until it is back. [Large mails](#large-mails) come one at a time, so that they fit |
 | Memory / processes of `filter-clamd` | 2944 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. The daily reload needs most of it |
 | Memory / processes of `filter-freshclam` | 128 MiB / 32 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If it is away, mail still passes with the signatures from before |
 | Memory / processes of `filter-olefy` | 256 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
