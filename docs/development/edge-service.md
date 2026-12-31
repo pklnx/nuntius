@@ -778,8 +778,9 @@ moment is not recognized any more and stays until it is too old. Very rare.
 | wrong check, too old, or another address at the mail name | `550 5.1.1` |
 | on 465 and 587 | `550` |
 
-Port 25 takes no address with `%`, `!`, `"`, `\` or a second `@` inside its name. So a first sender with one of
-these gets no notice.
+**It counts only in the form that we write.** A name that needs quotes, or has `%`, `!` or a `=` at its
+start, stands there as `=` and its base32. So no return address needs quotes. In any other
+form it is `550 5.1.1`, also with a right check.
 
 **What the policy service answers** for port 25 and the second pass, at `RCPT`:
 

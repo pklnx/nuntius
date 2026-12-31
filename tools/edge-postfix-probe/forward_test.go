@@ -250,16 +250,12 @@ func TestForward(t *testing.T) {
 			}
 		},
 		"odd first senders, there and back", func(t *testing.T) {
-			for _, from := range []string{"a=b=c@second.test", "a#b+c@second.test", `"a b"@second.test`, `"a, b"@second.test`, `"a:b"@second.test`, "SRS0=ab12=XY=third.test=x@second.test", "Big.Name@Second.Test"} {
+			for _, from := range []string{"a=b=c@second.test", "a#b+c@second.test", `"a b"@second.test`, `"a, b"@second.test`, `"a:b"@second.test`, "SRS0=ab12=XY=third.test=x@second.test", "Big.Name@Second.Test",
+				`"a..b"@second.test`, `"Kim."@second.test`, `"a\"b"@second.test`, `"a\\b"@second.test`, `"at@home"@second.test`, "a!b@second.test", "a%b@second.test"} {
 				n, m := len(r.arrivals(0)), len(r.arrivals(1))
 				r.taken(from, "=100", "away@example.test")
 				address := r.arrive(n + 1)[n].from
-				// The stand-in cuts nothing: no name here has a ">".
-				raw := regexp.MustCompile(`(?m)^from (.*) \S+ (?:tls|plain)$`).FindAllStringSubmatch(r.must("logs", r.servers[0]), -1)
-				if strings.Contains(from, " ") {
-					address = raw[len(raw)-1][1]
-				}
-				if !strings.Contains(address, "@"+mailName) {
+				if !strings.HasSuffix(address, "@"+mailName) || strings.ContainsAny(address, `"\%! `) || strings.Contains(address, "..") || strings.Contains(address, ".@") {
 					t.Errorf("from %s it arrives from %q", from, address)
 					continue
 				}
@@ -269,16 +265,18 @@ func TestForward(t *testing.T) {
 					t.Errorf("from %s the notice went to\n%s", from, got)
 				}
 			}
-			// With one of these signs in the name such a mail goes on, but port 25 takes no
-			// address like that (main.cf, smtpd_command_filter and reject_unauth_destination),
-			// so no notice comes back.
-			for name, want := range map[string]string{`"a\"b"`: "501 5.1.3 ", `"a\\b"`: "501 5.1.3 ", `"at@home"`: "554 5.7.1 ", "a!b": "554 5.7.1 ", "a%b": "554 5.7.1 "} {
-				n := len(r.arrivals(0))
-				r.taken(name+"@second.test", "=100", "away@example.test")
-				if got := r.arrive(n + 1)[n].from; !strings.HasSuffix(got, "=second.test="+strings.TrimPrefix(name, `"`)+"@"+mailName) {
-					t.Errorf("%s in the name: %q", name, got)
-				} else if got := r.comes("", "=100", got); !strings.HasPrefix(got, want) {
-					t.Errorf("the notice for %s: %q", name, got)
+			// A name with such dots counts in no other form, on no port.
+			check := strings.Join(strings.SplitN(back, "=", 5)[:4], "=") + "="
+			for _, name := range []string{"a..b", "a.", ".a"} {
+				for _, to := range []string{check + name + "@" + mailName, `"` + check + name + `"@` + mailName} {
+					if got := r.comes("", "=100", to); !strings.HasPrefix(got, "550 5.1.1 ") {
+						t.Errorf("port 25 for %s: %q", to, got)
+					}
+					for _, address := range logins {
+						if got := last(r.talk(r.client, address, login(address, "PLAIN", user, "short", "MAIL FROM:<>", "RCPT TO:<"+to+">"))[0]); !strings.HasPrefix(got, "550 ") {
+							t.Errorf("%s for %s: %q", address, to, got)
+						}
+					}
 				}
 			}
 		},

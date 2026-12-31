@@ -157,7 +157,12 @@ func TestReturnAddress(t *testing.T) {
 		{`"a b"@second.test`, ""},
 		{`"a\"b\\c@d"@second.test`, ""},
 		{`"plain"@second.test`, "plain@second.test"},
-		{"x@[192.0.2.1]", ""},
+		{`"a..b"@second.test`, ""},
+		{`"Kim."@second.test`, ""},
+		{`".kim"@second.test`, ""},
+		{"a%b@second.test", ""},
+		{"a!b@second.test", ""},
+		{"=x@second.test", ""},
 		{"list@example.test", ""},
 		{"postmaster@mail.example.test", ""},
 		{"SRS0=ab=cd=third.test=x@mail.example.test", ""}, // looks like ours, and is not
@@ -166,7 +171,7 @@ func TestReturnAddress(t *testing.T) {
 			c.back = c.sender
 		}
 		out, status := l.ForwardSender(c.sender)
-		if status != Found || !strings.HasSuffix(out, "@mail.example.test") || !strings.HasPrefix(strings.TrimPrefix(out, `"`), "SRS0=") {
+		if status != Found || !strings.HasSuffix(out, "@mail.example.test") || !strings.HasPrefix(out, "SRS0=") || strings.ContainsAny(out, `"\%! `) || strings.Contains(out, "..") || strings.Contains(out, ".@") {
 			t.Errorf("%s: %q, %s", c.sender, out, status)
 			continue
 		}
@@ -188,7 +193,7 @@ func TestReturnAddress(t *testing.T) {
 			}
 		}
 	}
-	for _, none := range []string{"@second.test", `""@second.test`, "m\u00fcller@second.test", "x@m\u00fcller.test", "x\xff@second.test", "x\x01@second.test", "x\x7f@second.test", "SRS0=\xff@mail.example.test"} {
+	for _, none := range []string{"@second.test", `""@second.test`, "m\u00fcller@second.test", "x@m\u00fcller.test", "x\xff@second.test", "x\x01@second.test", "x\x7f@second.test", "SRS0=\xff@mail.example.test", "x@[192.0.2.1]", "x@second..test"} {
 		if out, status := l.ForwardSender(none); out != "<>" || status != Found {
 			t.Errorf("%q: %q, %s", none, out, status)
 		}
@@ -210,17 +215,18 @@ func TestReturnAddress(t *testing.T) {
 		other = "b"
 	}
 	for name, wrong := range map[string]string{
-		"another check":             join("SRS0", other+part[1][1:], part[2], part[3], part[4]),
-		"a short check":             join("SRS0", part[1][:4], part[2], part[3], part[4]),
-		"no check":                  join("SRS0", "", part[2], part[3], part[4]),
-		"another day":               join("SRS0", part[1], returnDay(fixtureTime, 1), part[3], part[4]),
-		"no day":                    join("SRS0", part[1], "", part[3], part[4]),
-		"another domain":            join("SRS0", part[1], part[2], "third.test", part[4]),
-		"another name":              join("SRS0", part[1], part[2], part[3], "y"),
-		"no name":                   join("SRS0", part[1], part[2], part[3], ""),
-		"a signed one with no name": join("SRS0", l.current.returnCheck(f.p.Role.SRSKeys[0], part[2], part[3], ""), part[2], part[3], ""),
-		"a part is missing":         join("SRS0", part[1], part[2], part[3]),
-		"nothing":                   "SRS0=@mail.example.test",
+		"another check":                   join("SRS0", other+part[1][1:], part[2], part[3], part[4]),
+		"a short check":                   join("SRS0", part[1][:4], part[2], part[3], part[4]),
+		"no check":                        join("SRS0", "", part[2], part[3], part[4]),
+		"another day":                     join("SRS0", part[1], returnDay(fixtureTime, 1), part[3], part[4]),
+		"no day":                          join("SRS0", part[1], "", part[3], part[4]),
+		"another domain":                  join("SRS0", part[1], part[2], "third.test", part[4]),
+		"another name":                    join("SRS0", part[1], part[2], part[3], "y"),
+		"no name":                         join("SRS0", part[1], part[2], part[3], ""),
+		"a signed one with no name":       join("SRS0", l.current.returnCheck(f.p.Role.SRSKeys[0], part[2], part[3], ""), part[2], part[3], ""),
+		"a signed one with an empty code": join("SRS0", l.current.returnCheck(f.p.Role.SRSKeys[0], part[2], part[3], "="), part[2], part[3], "="),
+		"a part is missing":               join("SRS0", part[1], part[2], part[3]),
+		"nothing":                         "SRS0=@mail.example.test",
 		// The parts together are the same text.
 		"moved":    join("SRS0", part[1], part[2], part[3]+"=x", ""),
 		"moved =":  join("SRS0", part[1], part[2], "second", "test=x"),
@@ -232,6 +238,23 @@ func TestReturnAddress(t *testing.T) {
 		}
 		if r := l.ForwardAliases(wrong); r.Status != Absent {
 			t.Errorf("the alias map has for %s: %+v", wrong, r)
+		}
+	}
+	// Our own check does not help an address that we would write in another way.
+	for _, name := range []string{"a..b", "a.", ".a", "a b", `a"b`, "a@b"} {
+		signed := "SRS0=" + l.current.returnCheck(f.p.Role.SRSKeys[0], part[2], part[3], name) + "=" + part[2] + "=" + part[3] + "=" + name
+		for _, wrong := range []string{signed + "@mail.example.test", quote(signed) + "@mail.example.test"} {
+			if back, form, status := l.ReturnAddress(wrong); !form || status != Absent {
+				t.Errorf("%s: %q, %t, %s", wrong, back, form, status)
+			}
+			if r := l.ForwardAliases(wrong); r.Status != Absent {
+				t.Errorf("the alias map has for %s: %+v", wrong, r)
+			}
+		}
+	}
+	for _, wrong := range []string{`"` + strings.Replace(good, "@", `"@`, 1), join("SRS0", l.current.returnCheck(f.p.Role.SRSKeys[0], part[2], part[3], "=1"), part[2], part[3], "=1")} {
+		if back, form, status := l.ReturnAddress(wrong); !form || status != Absent {
+			t.Errorf("%s: %q, %t, %s", wrong, back, form, status)
 		}
 	}
 	for _, not := range []string{strings.Replace(good, "SRS0", "SRS1", 1), strings.Replace(good, "mail.", "", 1), "postmaster@mail.example.test", "SRS0", "", "one@example.test"} {

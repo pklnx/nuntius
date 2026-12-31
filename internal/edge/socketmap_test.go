@@ -285,14 +285,14 @@ func TestSocketmapsForward(t *testing.T) {
 		}
 		return got
 	}
-	good, quoted := address("x@second.test"), address(`"a, b"@second.test`)
+	good, coded := address("x@second.test"), address(`"a, b"@second.test`)
 	wants("forward_sender "+good, "NOTFOUND")
 	wants("forward_sender x@"+strings.Repeat("a.", 110)+"test", "OK <>")
 	wants("domains mail.example.test", "OK 1")
 	wants("domains example.org", "NOTFOUND")
 	for _, table := range []string{"aliases_forward", "aliases_user"} {
 		wants(table+" "+good, "OK x@second.test")
-		wants(table+" "+quoted, `OK "a, b"@second.test`)
+		wants(table+" "+coded, `OK "a, b"@second.test`)
 		wants(table+" "+strings.Replace(good, "=x@", "=y@", 1), "NOTFOUND")
 	}
 	wants("mailboxes "+good, "NOTFOUND")

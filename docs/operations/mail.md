@@ -938,10 +938,9 @@ server's own answer, and that can name its machine or its domain.
 - The mail came from outside and [nothing confirms its sender](#mail-from-outside-whose-sender-is-not-confirmed).
 - The sender is at another server, and sending is off for all your domains.
 - The notice itself cannot be delivered.
-- The mail was forwarded, and the address of its first sender is so long that no return address can
-  be made, or has one of the signs `%`, `!`, `"`, `\` or a second `@` inside its name.
-- The mail was forwarded, and the address of its first sender has a letter outside `a` to `z`, such as
-  `ü`. Then the other server also gets the mail without a sender address.
+- The mail was forwarded, and no return address can be made for its first sender: the address is
+  very long, or has a letter outside `a` to `z`, such as `ü`. The other server then gets the mail
+  without a sender address.
 - The mail had no sender, and the filter had a doubt after the server had taken it. The log of
   `edge-postfix` shows it with `X-Nuntius-Stay` and the reason.
 

@@ -128,13 +128,24 @@ func (l *Loader) ForwardSender(sender string) (string, Status) {
 			return "", Absent
 		}
 	}
-	day := returnDay(now, 0)
-	out := quote("SRS0="+s.returnCheck(s.payload.Role.SRSKeys[0], day, domain, name)+"="+day+"="+domain+"="+name) + "@" + s.payload.MailName
+	day, written := returnDay(now, 0), returnName(name)
+	local := "SRS0=" + s.returnCheck(s.payload.Role.SRSKeys[0], day, domain, written) + "=" + day + "=" + domain + "=" + written
+	out := local + "@" + s.payload.MailName
 	odd := strings.ContainsFunc(sender, func(r rune) bool { return r < ' ' || r > '~' })
-	if name == "" || odd || len(out) > maxPath {
+	if name == "" || odd || quote(local) != local || len(out) > maxPath {
 		return "<>", Found
 	}
 	return out, Found
+}
+
+// returnName is the name of the first sender as it stands in a return address: as it is, or
+// "=" and its base32. So no return address needs quotes, which not every server keeps, or
+// has a sign that port 25 refuses.
+func returnName(name string) string {
+	if quote(name) == name && name[0] != '=' && !strings.ContainsAny(name, "%!") {
+		return name
+	}
+	return "=" + returnEncoding.EncodeToString([]byte(name))
 }
 
 // ReturnAddress returns the first sender behind an address of ForwardSender, in lower
@@ -166,7 +177,7 @@ func (s *snapshot) returnAddress(input string, now time.Time) (first string, for
 		return "", true, Temporary
 	}
 	part := strings.SplitN(local, "=", 5)
-	if len(part) != 5 || part[4] == "" {
+	if len(part) != 5 {
 		return "", true, Absent
 	}
 	check, day, domain, name := lowerASCII(part[1]), lowerASCII(part[2]), part[3], part[4]
@@ -179,6 +190,15 @@ func (s *snapshot) returnAddress(input string, now time.Time) (first string, for
 		good = hmac.Equal([]byte(s.returnCheck(key, day, domain, name)), []byte(check)) || good
 	}
 	if !young || !good {
+		return "", true, Absent
+	}
+	if code, coded := strings.CutPrefix(name, "="); coded {
+		plain, _ := returnEncoding.DecodeString(lowerASCII(code))
+		name = string(plain)
+	}
+	// It counts only in the form that we write. Postfix asks in the same way about a name with
+	// quotes and one whose quotes are missing.
+	if name == "" || input[:i] != local || lowerASCII(returnName(name)) != lowerASCII(part[4]) {
 		return "", true, Absent
 	}
 	return quote(name) + "@" + domain, true, Found
