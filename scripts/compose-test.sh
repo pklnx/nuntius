@@ -557,8 +557,15 @@ check_listeners() {
 			bad=$((bad + 1))
 		fi
 	done
+	# filter-valkey has no network and only a Unix socket: not even one on loopback.
+	if [ "$s" = filter-valkey ]; then
+		if [ "$n" = 0 ]; then
+			pass "$t: $s has no listening socket of a network"
+		else
+			fail "$t: $s has $n listening sockets, want none: $(paste -sd ' ' - <<<"$socks")"
+		fi
 	# Without a challenge edge-acme has at most the socket of Docker's DNS.
-	if [ "$n" = 0 ] && [ "$s" != edge-acme ]; then
+	elif [ "$n" = 0 ] && [ "$s" != edge-acme ]; then
 		fail "$t: $s has no listening socket"
 	elif [ "$bad" = 0 ]; then
 		pass "$t: $s: $n listening sockets: exactly [${planned[*]}], and $lo on loopback"
