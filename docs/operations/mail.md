@@ -1266,7 +1266,7 @@ Look at the mail first (`show`, `export`), then:
 - **Usually it is there within seconds.** If a mailbox is full or its store is away, Nuntius tries again
   after 1, 5, 15 and 60 minutes. If a server stops at the wrong moment, it can take more than ten
   minutes. `./nuntius quarantine show 5` says who has the mail and why somebody has not.
-- **`did not reach` or `did not arrive`:** all tries are over. Put the cause right and repeat the
+- **`did not reach` or `did not arrive`, without `yet`:** all tries are over. Put the cause right and repeat the
   command. It delivers only to those who do not have the mail.
 - **`may have arrived`:** the mail went out, but no answer came. Look into the mailbox. In
   such a case it can also be there twice.
