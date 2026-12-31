@@ -10,7 +10,7 @@
 -- Without a login:
 --   * Never signed, whatever address it comes from.
 --   * The sender is confirmed if SPF passes for its domain, a valid DKIM signature is of
---     exactly that domain, or the mail comes from a trusted sender of it. If not, the mail
+--     that domain or of one above it, or the mail comes from a trusted sender of it. If not, the mail
 --     gets the empty sender, so that nobody writes a notice to it, and the header
 --     X-Nuntius-Sender has the old one.
 --   * 451 only if our own resolver does not answer. A sender's broken DNS means "not
@@ -18,9 +18,11 @@
 --
 -- spam.lua uses what this file returns and, after NUNTIUS_CONFIRMED, task:cache_get('nuntius_sender'):
 -- `login` (true or nil), `confirmed` (true or nil, for the sender), `confirmed_domains` (a set:
--- the domains that SPF or DKIM has shown, also when the sender is empty) and `temporary` (a set:
--- the domains whose SPF or DKIM record got an error or no answer). A later rule is a
--- postfilter with a priority below 5.
+-- the domains that SPF or DKIM has shown, also when the sender is empty), `temporary` (a set:
+-- the domains whose SPF or DKIM record got an error or no answer, as far as they matter for the
+-- sender or are ours), `unanswered` (the same for the DKIM record of any domain) and `may_change`
+-- (true if the sender is not confirmed because of such an error). A later rule is a postfilter
+-- with a priority below 5.
 local log = require 'rspamd_logger'
 local ucl = require 'ucl'
 local spf = require 'rspamd_spf'
@@ -42,11 +44,14 @@ local ONCE = { 'To', 'Cc', 'Subject', 'Message-ID' }
 
 local data -- nil until the file was read once
 
+-- Whether a name is this domain or one below it.
+local function within(name, domain) return ('.' .. name):sub(-#domain - 1) == '.' .. domain end
+
 -- The domain above the mail name counts as ours too, if somebody can own it: of
 -- mail.example.org that is example.org, of example.org none.
 local function above(name)
   local parent, owned = name:match('^[^.]+%.(.+)$'), util.get_tld(name)
-  if parent and owned ~= name and ('.' .. parent):sub(-#owned - 1) == '.' .. owned then return parent end
+  if parent and owned ~= name and within(parent, owned) then return parent end
 end
 
 -- Builds everything before it returns, so a file that cannot be used changes nothing.
@@ -78,6 +83,7 @@ local function read(text)
     local parent = above(file.mail_name)
     new.names[file.mail_name] = true
     if parent then new.names[parent] = true end
+    new.mail_name, new.registered = file.mail_name, util.get_tld(file.mail_name)
   end
   for _, t in ipairs(file.trusted_senders or {}) do
     local net, bits = t.network:match('^([%x:.]+)/(%d+)$')
@@ -106,6 +112,15 @@ rspamd_config:add_map({
 -- server or the domain above it, or nil. Also nil while filter.json was not read.
 local function own(domain) return data and (data.own[domain] or data.names[domain] and domain) or nil end
 
+-- The name of the mail server, or nil if control has not said it.
+local function mail_name() return data and data.mail_name end
+
+-- Whether a name is in the domain that somebody registered for the name of the mail server: of
+-- mail.example.org every name in example.org. A mail that we pass on leaves with the mail
+-- server's name as the sender, and by the rules of DMARC the next server takes that as a proof
+-- for all of them.
+local function beside_us(domain) return mail_name() ~= nil and within(domain, data.registered) end
+
 -- The ids of our domains for which the client is a trusted sender.
 local function trusted(ip)
   local ids = {}
@@ -127,10 +142,11 @@ local function proved(s, id)
   return false
 end
 
--- The domain and the name of an address of the SMTP commands. nil: not readable in one way.
+-- The domain and the name of an address of the SMTP commands. nil: not readable in one way. One
+-- dot at the end of the domain goes, as in Postfix and at the edge.
 local function split(text)
   local name, domain = (text or ''):match('^([^%s%c"()<>,;:@\\%[%]]+)@([%w.-]+)$')
-  if name then return domain:lower(), name:lower() end
+  if name then return domain:lower():gsub('%.$', ''), name:lower() end
 end
 
 -- Whether mail to this address leaves, itself or through an alias: every spelling that the
@@ -146,6 +162,22 @@ end
 local function outside_alias(text)
   local domain = split(text)
   return domain ~= nil and data ~= nil and data.own[domain] ~= nil and leads_outside(text)
+end
+
+-- Whether mail to this address goes on to another server: through an alias, or because it is a
+-- return address of a mail that we passed on (internal/edgereplica/forward.go). No mailbox and
+-- no alias has such a name, so it counts at every domain and also without filter.json. rspamd
+-- has taken the quotes off.
+local function goes_on(text) return outside_alias(text) or text:lower():find('^srs0=') ~= nil end
+
+-- The same for one of these recipients. rspamd leaves an address out that it cannot read, such
+-- as one with two dots in its name. Of those the edge takes only return addresses, so a mail
+-- that has no readable recipient goes on.
+local function leaves(recipients)
+  for _, r in ipairs(recipients) do
+    if goes_on(r) then return true end
+  end
+  return #recipients == 0
 end
 
 -- The domain of the one address of a From line, or nil. This does not use rspamd's own
@@ -329,20 +361,29 @@ local function ask_resolver(task, s, guard)
   })
 end
 
+-- Whether a signature of this domain confirms a sender: of the same domain or of one above it.
+-- A web server often writes as www@web1.example.org, signed for example.org.
+local function signs_for(domain, s)
+  return s.domain ~= nil and (domain == s.domain or domain:find('.', 1, true) ~= nil and within(s.domain, domain))
+end
+
 local function confirm(task, s, guard)
   for _, r in ipairs(task:get_dkim_results() or {}) do
     local domain = (r.domain or ''):lower()
     if r.result == 'allow' then
       s.confirmed_domains[domain] = true
-    elseif r.result == 'tempfail' and (domain == s.domain or own(domain)) then
-      s.temporary[domain] = true
+      s.signed = s.signed or signs_for(domain, s)
+    elseif r.result == 'tempfail' then
+      s.unanswered[domain] = true
+      if signs_for(domain, s) or own(domain) then s.temporary[domain] = true end
     end
   end
-  s.confirmed = s.domain and (s.confirmed_domains[s.domain] or s.trusted[own(s.domain) or ''])
+  s.confirmed = s.domain and (s.confirmed_domains[s.domain] or s.signed or s.trusted[own(s.domain) or ''])
   local open
   for domain in pairs(s.temporary) do
     local id = own(domain)
-    open = open or not (domain == s.domain and s.confirmed or id and proved(s, id))
+    open = open or not (signs_for(domain, s) and s.confirmed or id and proved(s, id))
+    s.may_change = s.may_change or not s.confirmed and signs_for(domain, s)
   end
   if open then ask_resolver(task, s, guard) end
 end
@@ -371,7 +412,7 @@ return function(guard)
       guard(task, 'check of the sender', function()
         local user = task:get_user()
         local from = (task:get_from({ 'smtp', 'orig' }) or {})[1]
-        local s = { login = user and true, sender = from and from.addr or '', confirmed_domains = {}, temporary = {}, recipients = {} }
+        local s = { login = user and true, sender = from and from.addr or '', confirmed_domains = {}, temporary = {}, unanswered = {}, recipients = {} }
         s.shown = from and (from.raw or from.addr):gsub('^<(.*)>$', '%1'):gsub('%c', '?'):sub(1, 320)
         task:cache_set(STATE, s)
         for _, r in ipairs(task:get_recipients({ 'smtp', 'orig' }) or {}) do table.insert(s.recipients, r.addr or '') end
@@ -395,6 +436,6 @@ return function(guard)
       end)()
     end,
   })
-  return { verdict = verdict, own = own, proved = proved, outside_alias = outside_alias, split = split,
-    from_domain = from_domain, most_from = MOST_FROM, most_head = MOST_HEAD }
+  return { verdict = verdict, own = own, proved = proved, leaves = leaves, mail_name = mail_name, beside_us = beside_us,
+    split = split, from_domain = from_domain, most_from = MOST_FROM, most_head = MOST_HEAD }
 end

@@ -1,5 +1,5 @@
 {
-  "about": "Every spelling of a recipient that leads to an alias. The edge (internal/edgereplica) and the filter (pklnx/nuntius#165, #166) must agree: both run this file. Each alias here leads outside. alias is the alias that the recipient names, or empty for none.",
+  "about": "Every spelling of a recipient that leads to an alias. The edge (internal/edgereplica) and the filter (pklnx/nuntius#165, #166) must agree: both run this file. Each alias here leads outside. alias is the alias that the recipient names, or empty for none. A dot at the end is taken off before the maps are asked: by Postfix, and by the policy service.",
   "domains": [
     {"id": 1, "name": "example.test", "active": true},
     {"id": 2, "name": "off.test", "active": false}
@@ -38,7 +38,9 @@
     {"recipient": "team+a b@example.test", "alias": ""},
     {"recipient": "team+a\"b@example.test", "alias": ""},
     {"recipient": "\"team\"@example.test", "alias": ""},
-    {"recipient": "team@example.test.", "alias": ""},
+    {"recipient": "team@example.test.", "alias": "team@example.test"},
+    {"recipient": "Team+Word@ALIAS.test.", "alias": "team@example.test"},
+    {"recipient": "team@example.test..", "alias": ""},
     {"recipient": "team@sub.example.test", "alias": ""},
     {"recipient": "tеam@example.test", "alias": ""},
     {"recipient": "paused@example.test", "alias": ""},

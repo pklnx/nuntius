@@ -1,5 +1,5 @@
 """The name server of scripts/filter-test.sh. It knows the names of the senders in sender.py,
-ordinary.py and spam.py and no other, and writes down every question. The DKIM records are in /keys/records.json: name
+ordinary.py, spam.py and forward.py and no other, and writes down every question. The DKIM records are in /keys/records.json: name
 to text. A name with the label "broken" gets an error, one with "silent" no answer. With the
 file /keys/no-arpa the question for "arpa" gets an error, as from a resolver without a way out."""
 import json
@@ -30,6 +30,8 @@ RECORDS = {
     "big.example.test": "v=spf1 ip4:192.0.2.12 -all", "_dmarc.big.example.test": "v=DMARC1; p=reject",
     "news.example.test": "v=spf1 ip4:192.0.2.14 ~all", "_dmarc.news.example.test": "v=DMARC1; p=quarantine",
     "list.uni.example.test": "v=spf1 a -all",
+    # Beside the mail server's name (forward.py).
+    "web.example.org": "v=spf1 ip4:192.0.2.11 -all",
     # Ours: for a signed mail that another server passes on.
     "_dmarc.on-alias.example.test": "v=DMARC1; p=reject",
     # A key for the signature that a mailing list broke.

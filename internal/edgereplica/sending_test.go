@@ -321,8 +321,9 @@ func TestRecipientSpellings(t *testing.T) {
 		t.Run(c.Recipient, func(t *testing.T) {
 			// Exactly this alias answers: with its outside target the mail waits,
 			// with those of all others it does not.
-			only := loader(t, func(alias string) bool { return alias == c.Alias }).Resolve(c.Recipient)
-			others := loader(t, func(alias string) bool { return alias != c.Alias }).Resolve(c.Recipient)
+			asked := strings.TrimSuffix(c.Recipient, ".") // as Postfix and internal/edge do
+			only := loader(t, func(alias string) bool { return alias == c.Alias }).Resolve(asked)
+			others := loader(t, func(alias string) bool { return alias != c.Alias }).Resolve(asked)
 			if (only.Status == Temporary) != (c.Alias != "") || others.Status == Temporary {
 				t.Fatalf("want alias %q: %s with its outside target, %s with the others'", c.Alias, only.Status, others.Status)
 			}
