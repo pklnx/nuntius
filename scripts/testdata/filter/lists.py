@@ -8,7 +8,8 @@ is asked: no container of the test has a way out.
   lists.py nobody <what>        nobody was asked since the last order
   lists.py points <list>...     what each answer counts. For this points.lua has 0 as the limit for
                                 the folder Junk: then every mail says its points
-  lists.py place                a mail that two lists know reaches the folder Junk
+  lists.py place                a mail that two lists know reaches the folder Junk, and does not go on to
+                                another server
   lists.py refused <n>          a list that refuses us: n mails, and it is asked about the first only
   lists.py silent <how> <n>     no list answers (how: silent or broken): n mails arrive, and each zone is
                                 asked about one name for each of the first two only
@@ -144,6 +145,15 @@ def main():
         answers({ZEN: ["127.0.0.2"], DBL: ["127.0.1.2"]})
         got, _ = where(PARTNER, letter())
         sender.report(got == "junk, looks like spam", f"a mail that two lists know: {got}")
+        # A mail that is forwarded comes to the filter once, on port 25 (TestForward counts it). The
+        # lists are asked then, about the same names as for a mailbox.
+        for to in ([ANNA], ["away@off.example.test"], [ANNA, "away@off.example.test"]):
+            listed = "junk, looks like spam" if to == [ANNA] else forward.REFUSED + "looks like spam"
+            for found, want in (({ZEN: ["127.0.0.2"], DBL: ["127.0.1.2"]}, listed), ({}, "inbox")):
+                answers(found)
+                got, _ = where(PARTNER | {"to": to}, letter())
+                asked = answers({})
+                sender.report(got == want and asked == sorted([ZEN, DBL, SURBL, REP]), f"to {' and '.join(to)}, {'two lists know it' if found else 'on no list'}: {got}, asked about {' '.join(asked)}")
     elif mode == "refused":
         for zone, code in ((ZEN, "127.255.255.254"), (DBL, "127.255.255.255"), (SURBL, "127.0.0.1")):
             everything = {"*." + z: ["127.0.0.2"] for zones in LISTS.values() for z in zones if not zone.endswith(z)}
