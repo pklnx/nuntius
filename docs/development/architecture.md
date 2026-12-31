@@ -2747,13 +2747,13 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Filter: seconds of a question to olefy | 120 | `olefy_timeout`, same file | As above |
 | Filter: seconds of a mail in rspamd | 240 | `task_timeout`, same file | As above |
 | Filter: points for the folder Junk | 6 | `junk`, `deploy/filter/rspamd/points.lua` | From here on the mail goes into the folder Junk ([points](#points)) |
+| Filter: points for a refusal | 15 | `refuse`, same file | From here on `554` |
 | Filter: points for a delay | 4 | `delay`, same file | `451` at the first try of a mail that does not go into Junk |
 | Filter: seconds of that delay | 300 | `delay`, `deploy/filter/rspamd/rspamd.conf` | From then on the mail is accepted, for a day |
 | Filter: learned mails of each kind before words count | 200 | `min_learns`, same file | Fewer: 0 points |
 | Filter: mails of one mailbox that teach in a day | 10 | `mailbox_a_day`, same file | More teach nothing |
 | Filter: days until learned words end | 100 | `keep_days`, same file | The words are deleted |
 | Filter: size of a mail for `nuntius-teach` | 5 MiB | `most`, `deploy/filter/rspamd/nuntius-teach` | Refused with a text |
-| Filter: points for a refusal | 15 | `refuse`, same file | From here on `554` |
 | Filter: length of all header lines that are read | 1048576 | `MOST_HEAD`, `deploy/filter/rspamd/sender.lua` | Bytes, for the `From` line. More: as in the next row |
 | Filter: length of a `From` line that is read | 4096 | `MOST_FROM`, same file | Bytes. Longer: with a login `554`; from outside it counts as our address without a proof |
 | Filter: text of a mail in which letters of two alphabets are looked for | 1048576 | `MOST_TEXT` in bytes, `deploy/filter/rspamd/spam.lua` | The rest is not looked at for this one sign |

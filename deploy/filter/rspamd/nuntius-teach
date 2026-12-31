@@ -6,7 +6,7 @@
 # It gives the mail to rspamd over a socket in this container. rspamd takes the words and forgets
 # the mail; no file is written. The same mail as the other kind corrects the first.
 set -u
-most=5242880 # 5 MiB: the memory here is for mail that arrives
+most=$((5 * 1024 * 1024)) # bytes: the memory here is for mail that arrives
 fail() {
 	echo "nuntius-teach: $*" >&2
 	exit 1
@@ -25,7 +25,7 @@ mail=$(head -c "$((most + 1))" | base64 -w 0)
 [ -n "$mail" ] || fail "the file is empty"
 padding=${mail:${#mail}-2}
 padding=${padding//[^=]/}
-[ $((${#mail} / 4 * 3 - ${#padding})) -le "$most" ] || fail "the mail is larger than 5 MiB"
+[ $((${#mail} / 4 * 3 - ${#padding})) -le "$most" ] || fail "the mail is larger than $((most >> 20)) MiB"
 whole() { printf '%s' "$mail" | base64 -d; }
 
 # A mail begins with a line such as "Received: ...". A mailbox file has one more before it.
