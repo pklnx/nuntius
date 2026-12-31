@@ -183,6 +183,7 @@ printf '\nThe host in each step: CPU in use, CPU taken by other guests, and the 
 awk 'NR > 1 { t = $2 - at; all = $3 + $4 + $5 - busy - idle - other
 		if (t > 0 && all > 0) printf "| %s | %d | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% |\n", step, t, 100 * ($3 - busy) / all, 100 * ($5 - other) / all, ($6 - c) / t / 1e4, ($7 - d) / t / 1e4, ($8 - m) / t / 1e4 }
 	{ step = $1; at = $2; busy = $3; idle = $4; other = $5; c = $6; d = $7; m = $8 }' "$tmp/marks"
+grep -q some /proc/pressure/cpu 2>/dev/null || echo "(This kernel does not count who waits: the last three columns say nothing. psi=1 at its start can switch that on.)"
 printf '\nMemory in MiB: the most that each container held in each step, without the page cache; the highest value with it since the start of the container\n\n| Container | 0 | One of each kind | 1 | 2 | 3 | 4 | 5 | With page cache | Limit | Held of the limit |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n'
 while read -r service group; do
 	echo "$service $group $(cat "$group/memory.peak" "$group/memory.max" 2>/dev/null | paste -sd ' ')"

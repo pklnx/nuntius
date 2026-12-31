@@ -292,7 +292,7 @@ def judge(sent, there, ahead, times):
             if any((box == "Junk") != (kind == "junk") for box, _ in copies):
                 failures.append(f"a mail is in the folder {copies[0][0]}: {what}")
             group = "up to 1 MB" if int(size) <= ORDINARY else kind
-            took.setdefault((group, "2" if step == "2" else "0" if step == "0" else "3 and 4"), []).append(min(at for _, at in copies) - float(first) + float(ahead))
+            took.setdefault((group, "2" if step == "2" else "0" if step == "0" else "3 and 4"), []).append(max(0.0, min(at for _, at in copies) - float(first) + float(ahead)))  # the server counts whole seconds
     print(f"\n{len(sent)} mails were sent. Seconds from the first try to the mailbox (step 0: one of each kind, before the load):\n\n| Mails | Step | Number | Half within | 95 % within | Longest |\n|---|---|---:|---:|---:|---:|")
     for (group, step), all_of in sorted(took.items()):
         all_of.sort()
