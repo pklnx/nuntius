@@ -152,12 +152,13 @@ grep -q '^  install -m 600 \.env\.example \.env ' "$b/README.txt" && grep -q '^ 
 # An update that renames a network needs it.
 grep -q '^  docker compose down ' "$b/README.txt" && pass || fail "README" "no docker compose down before the update's up"
 # Before the update's up stand, in this order: the check of the new network, the
-# look for own changes and at the waiting mail, the new files, the pull, both firewall
+# look for own changes and at the waiting mail (what is older than 7 days is tried again,
+# or the update deletes it), the new files, the pull, both firewall
 # files, the role filter with its address (without that all mail waits), and the network
 # that is never banned. After it: the filter is ready, and one try of all waiting mail.
 upgrade=$(sed -n '/^Upgrade: /,$p' "$b/README.txt" | tr '\n' ' ')
 case $upgrade in
-*"networks 10 and 11"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"on an edge, look"*"postqueue -p"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"server roles mail-one --add filter"*"server configure mail-one --filter-gate-ipv4"*"./nuntius ban allow <network>"*"docker compose up -d --no-build"*"grep 'mail may pass'"*"on an edge: about a minute after"*"healthy"*"postqueue -f"*) pass ;;
+*"networks 10 and 11"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"on an edge, look"*"postqueue -p"*"first remove the reason that stands under it"*"postqueue -f"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"server roles mail-one --add filter"*"server configure mail-one --filter-gate-ipv4"*"./nuntius ban allow <network>"*"docker compose up -d --no-build"*"grep 'mail may pass'"*"on an edge: about a minute after"*"healthy"*"postqueue -f"*) pass ;;
 *) fail "README" "the upgrade does not name the networks, both firewall files, the role filter, the allowed network and the waiting mail in order: $upgrade" ;;
 esac
 grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/mail.md#update-from-020$' "$b/README.txt" && pass || fail "README" "no link to the update of the firewall files"
@@ -332,6 +333,10 @@ if out=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" 0.3.0 0.2.0 "$digests" 
 	contains "plain text" "(its whole text, for up to 7 days) are in plain text, and the mail key and the private DKIM keys are on the same server"
 	contains "breaking changes" "Read the breaking changes and database migrations below first."
 	contains "Junk without a login" "its mail now goes to the folder Junk, unless SPF or DKIM confirms it"
+	contains "sending limits" "at most 200 recipients in an hour and 1,000 in a day"
+	contains "port 53 for receiving" "Where the server cannot reach other name servers on port 53, it also gets no mail from outside"
+	contains "port 53 at the update" "The server must reach other name servers on port 53, over UDP and TCP"
+	contains "several servers" "Then follow [their order](https://github.com/pklnx/nuntius/blob/v0.3.0/docs/operations/agent.md#update-of-several-servers) instead"
 	for old in "sends no mail to the Internet" "no spam or virus filter" "does not ban" "does not replace a mail server" "up to 30 days) are in plain text" "planned for 0.3.0" "same installation"; do
 		case $out in
 		*"$old"*) fail "notes 0.3.0" "still says '$old'" ;;
@@ -340,7 +345,7 @@ if out=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" 0.3.0 0.2.0 "$digests" 
 	done
 	# The update in the order of the guide: what changes, then the steps.
 	case $(printf '%s\n' "$out" | tr '\n' ' ') in
-	*"back up first, and follow"*"Every mail now goes through a filter"*"is now banned"*"waits 7 days, not 30"*"networks 10 and 11"*"\`nuntius-filter\`"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"Back up the database"*"Then extract"*"Load the new firewall files"*"postqueue -p"*"./nuntius migrate"*"server roles <name> --add filter"*"--filter-gate-ipv4 <address>"*"./nuntius ban allow <network>"*"docker compose up -d --no-build --remove-orphans"*"nuntius_valkey-data"*"postqueue -f"*"back to 0.2.0"*) pass ;;
+	*"back up first, and follow"*"Every mail now goes through a filter"*"is now banned"*"waits 7 days, not 30"*"networks 10 and 11"*"\`nuntius-filter\`"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"Back up the database and check the backup"*"Then extract"*"Load the new firewall files"*"postqueue -p"*"older than 7 days?"*"remove the reason that stands under it"*"postqueue -f"*"look again"*"./nuntius migrate"*"\`COMPOSE_PROFILES\` in \`.env\` names \`filter\`"*"server roles <name> --add filter"*"--filter-gate-ipv4 <address>"*"./nuntius ban allow <network>"*"\`<address>\` is \`172.29.8.50\`"*"docker compose up -d --no-build --remove-orphans"*"nuntius_valkey-data"*"mail may pass"*"postqueue -f"*"back to 0.2.0"*) pass ;;
 	*) fail "notes 0.3.0" "the steps of the update are not all there in order" ;;
 	esac
 	# Every link into the docs leads to a page and a heading of this tree.

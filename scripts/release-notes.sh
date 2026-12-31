@@ -102,6 +102,7 @@ What it does:
 What it does not do yet:
 
 - **Where your provider blocks port 25 for outgoing mail, it cannot send to other servers.** There is no way to send through the server of another provider.
+- **Where the server cannot reach other name servers on port 53, it also gets no mail from outside:** the filter looks up each sender there. Some providers allow only their own name server.
 - **A sender at another server is not always told when a mail could not be delivered:** not while sending is off for all your domains, and not if neither SPF nor DKIM confirms the sender.
 - It has no webmail (planned for 0.5.0) and no web page for administration (planned for 0.4.0); you manage it with the command \`./nuntius\`. The SOGo container starts, but nobody can use it.
 - Users get no message about refused mail. They cannot set up rules or a reply for their holidays (planned for 0.4.0).
@@ -186,20 +187,23 @@ What changes for you:
 - **Mail that waits on an edge now waits 7 days, not 30.** Older mail is deleted when its next try fails, and a sender at another server is not told. The update also deletes the failure notices to other servers that $last could not send.
 - **A device or shop that sends with one of your addresses and without a login:** its mail now goes to the folder Junk, unless SPF or DKIM confirms it. Give it a login, or enter it with \`./nuntius trusted-sender add\` ([how]($docs/mail.md#devices-and-services-that-send-as-you)).
 - **A program that logs in with a mailbox** and writes an address of another domain into \`From\` is now refused (\`554\`). Before the update, give it an address of the domain that it sends as.
+- **One mailbox can now send to at most 200 recipients in an hour and 1,000 in a day,** those on this server included. Does a shop or a script need more? [Change the limits]($docs/mail.md#how-much-one-mailbox-can-send) after the update.
+- **The server must reach other name servers on port 53, over UDP and TCP.** $last could receive mail without that; now mail from outside waits.
 
-The most important steps, in this order:
+The most important steps for **one server**, in this order. Do you have several? Then follow [their order]($docs/agent.md#update-of-several-servers) instead.
 
 1. **Check that networks 10 and 11 and the name \`nuntius-filter\` are free on this server** ([how]($docs/mail.md#check-the-networks-first)). If not, stop: \`docker compose up\` could cut off another network of the server, perhaps your own access to it.
 2. **Before you extract the new release,** run \`diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft\` in your \`nuntius/\` directory. It shows your own changes to the firewall file. You put them into the new file later.
 3. **Back up the database and check the backup.** Without it there is no way back to $last. Then extract \`nuntius-$version.tar.gz\` in the directory above \`nuntius/\` (it keeps \`.env\` and the volumes), and run \`chmod 600 .env\` and \`docker compose pull\`.
 4. **Load the new firewall files,** the one of the edge and the one of the filter. With the old one no mail gets out.
-5. **Look at the mail that waits:** \`docker compose exec edge-postfix postqueue -p\`. Then run \`./nuntius migrate\`.
-6. **Before \`docker compose up\`,** give the server the role filter and the address of its gate, and allow the network of your office:
+5. **Look at the mail that waits:** \`docker compose exec edge-postfix postqueue -p\`. **Is some older than 7 days? The update deletes it, unless you act now:** remove the reason that stands under it (make room in the full mailbox, or bring the store back), run \`docker compose exec edge-postfix postqueue -f\`, wait a minute and look again. Then run \`./nuntius migrate\`.
+6. **Before \`docker compose up\`,** check that \`COMPOSE_PROFILES\` in \`.env\` names \`filter\`: without it no filter starts. The role needs about 5 GiB of memory. Then give the server the role and the address of its gate, and allow the network of your office:
    \`./nuntius server roles <name> --add filter\`,
    \`./nuntius server configure <name> --filter-gate-ipv4 <address>\`,
    \`./nuntius ban allow <network>\`.
+   \`<address>\` is \`172.29.8.50\`, unless you changed \`NUNTIUS_SUBNET4\` in \`.env\`.
 7. **\`docker compose up -d --no-build --remove-orphans\`.** Valkey now belongs to the filter: this removes the old container \`valkey\`. Its volume \`nuntius_valkey-data\` stays, but nothing uses it any more. You can delete it.
-8. **When everything is healthy, try all waiting mail once:** \`docker compose exec edge-postfix postqueue -f\`.
+8. **Wait until \`docker compose logs filter-gate | grep 'mail may pass'\` prints a line:** from then on mail arrives. When everything is healthy, try all waiting mail once: \`docker compose exec edge-postfix postqueue -f\`.
 
 **The way [back to $last]($docs/agent.md#back-to-020)** needs the backup from step 3. What you changed after it is then gone.
 EOF

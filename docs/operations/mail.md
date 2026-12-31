@@ -696,6 +696,9 @@ and a second control.
    `COMPOSE_PROFILES` in `.env` must name `filter`, as in the `.env.example` of 0.2.0; if not, add
    it. Then [check networks 10 and 11 and the name of the new bridge](#check-the-networks-first) there.
 
+   **Can the server with the filter reach other name servers on port 53,** over UDP and TCP? Some providers allow
+   only their own. 0.2.0 received mail without it; from 0.3.0 on mail from outside waits.
+
    **Is there enough room on the disk?** `df -h /var/lib/docker` must show at least 15 GB free on each
    server: about 3 GB for the new images, up to 2 GB for refused mail on the one with control, and
    below 8 GiB no mail arrives.
@@ -724,9 +727,17 @@ and a second control.
    ```
 
    The second command reads the whole file again. Both must print nothing; if one prints an error,
-   do not go on. Keep a copy on another machine. If you have no export of the keys yet, make one now:
-   `./nuntius secrets export`. Then unpack the new release and run
-   `docker compose pull`, as its `README.txt` says.
+   do not go on. Keep a copy on another machine.
+
+   If you have no export of the keys yet, make one now, and move both files away from this server,
+   each to another place:
+
+   ```sh
+   (umask 077; openssl rand -base64 32 > passphrase)
+   (umask 077; ./nuntius secrets export < passphrase > nuntius-export)
+   ```
+
+   Then unpack the new release and run `docker compose pull`, as its `README.txt` says.
 4. Copy the new file over the old one and put your own changes in again:
 
    ```sh
@@ -1078,7 +1089,8 @@ waiting mail without a sender, such as a read receipt, still goes out while anot
 ### Mail that is forwarded to other servers
 
 If an alias has a target at another server, mail from outside to this alias goes on to that
-server. Targets here get the mail as always. To make such an alias, and to change it later:
+server. Targets here get the mail as always. First [switch on sending](#before-you-send) for the
+domain of the alias, or the first command is refused. To make such an alias, and to change it later:
 
 ```sh
 ./nuntius alias add sales@example.org --target anna@example.org --add-external anna@example.net

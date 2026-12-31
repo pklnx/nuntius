@@ -262,7 +262,9 @@ explains:
   - on an edge, look at the mail that waits:
       docker compose exec edge-postfix postqueue -p
     From 0.3.0 on it waits 7 days, not 30. Older mail is deleted when its next
-    try fails.
+    try fails. So if you see some, first remove the reason that stands under it
+    (a full mailbox, a store that is away), then try it again and look again:
+      docker compose exec edge-postfix postqueue -f
 Then extract the newer nuntius-X.Y.Z.tar.gz in the directory above this one,
 so that it replaces these files and keeps .env and the volumes:
   chmod 600 .env                  # it holds the password of the database

@@ -464,7 +464,7 @@ enforce its original signed deadline independently of agent/control health.
 Version 0.3.0 works only with itself. **Update all servers on the same day,** control
 first:
 
-1. **Make an export and a backup.** On control run `./nuntius secrets export`, and back up the
+1. **Make an export and a backup.** On control, export the keys and back up the
    database with the commands in step 3 of [Update from 0.2.0](mail.md#update-from-020). **You can
    [go back to 0.2.0](#back-to-020) only with this backup:** 0.2.0 is not made for the database of
    0.3.0, and once that has a DKIM key, 0.2.0 does not start with it.
