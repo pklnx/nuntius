@@ -96,8 +96,14 @@ release() {
 		if [ -n "${!v:-}" ]; then export "NUNTIUS_$i=${!v}"; else unset "NUNTIUS_$i"; fi
 	done
 }
-# documented <page> <command>: runs a command of the docs, which must stand there.
-stands() { grep -qF -- "$2" "$repo/docs/operations/$1" || die "not in docs/operations/$1: $2"; }
+# documented <page> <command>: runs a command of the docs, which must stand there. The page
+# `update` is the section "Update from 0.2.0" of mail.md.
+sed -n '/^### Update from 0\.2\.0$/,/^### Check the firewall file$/p' "$repo/docs/operations/mail.md" >"$tmp/update"
+stands() {
+	local page=$repo/docs/operations/$1
+	[ "$1" != update ] || page=$tmp/update
+	grep -qF -- "$2" "$page" || die "not in the guide, $1: $2"
+}
 documented() {
 	stands "$@"
 	eval "$2" || die "$2"
@@ -221,7 +227,7 @@ takes eicar virus-old || die "0.2.0 does not take the test virus: $(once eicar v
 old_version=$(running nuntius)
 
 # The operator has a line of his own in the firewall file.
-documented mail.md 'sudo install -m 0644 deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft'
+documented update 'sudo install -m 0644 deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft'
 echo '# our own line' | sudo tee -a "$own" >/dev/null
 only_own() { [ "$(grep '^[<>]' <<<"$1")" = '> # our own line' ]; }
 # One mail finds the way to the store closed. Postfix tries it again after 5 minutes at
@@ -235,11 +241,11 @@ docker compose start store-gate
 echo "---- update: to this tree"
 stream up
 compare='diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft'
-stands mail.md "$compare"
+stands update "$compare"
 only_own "$(eval "$compare")" || die "before unpacking: $(eval "$compare")"
-documented mail.md '(umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-0.2.0.dump)'
+documented update '(umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-0.2.0.dump)'
 check='docker compose exec -T postgres pg_restore -f /dev/null < nuntius-0.2.0.dump'
-documented mail.md "$check"
+documented update "$check"
 # The check finds a file whose end is missing.
 head -c $(($(stat -c %s nuntius-0.2.0.dump) * 98 / 100)) nuntius-0.2.0.dump >"$tmp/cut"
 ! docker compose exec -T postgres pg_restore -f /dev/null <"$tmp/cut" || die "a cut backup passes the check"
@@ -248,12 +254,12 @@ release NEW
 [ "$(eval "$compare" | grep -c '^[<>]')" -gt 1 ] || die "the firewall file of this tree is the one of 0.2.0"
 cp "$old" "$tmp/nuntius-0.2.0.tar.gz"
 unpack='tar -xzOf ../nuntius-0.2.0.tar.gz nuntius/deploy/edge/egress.nft |' with='diff - /etc/nuntius-edge-firewall.nft'
-stands mail.md "$unpack" && stands mail.md "$with"
+stands update "$unpack" && stands update "$with"
 only_own "$(eval "$unpack $with")" || die "after unpacking: $(eval "$unpack $with")"
 pass "the own line of the firewall file is found before and after unpacking"
-got=$(documented mail.md 'docker compose exec edge-postfix postqueue -p')
+got=$(documented update 'docker compose exec edge-postfix postqueue -p')
 grep -q "^$queued" <<<"$got" || die "the queue does not show the waiting mail $queued: $got"
-documented mail.md './nuntius migrate' 2>&1 | tee "$tmp/migrate"
+documented update './nuntius migrate' 2>&1 | tee "$tmp/migrate"
 grep -q 'so mail waits' "$tmp/migrate" || die "migrate does not warn"
 [ "$(running nuntius)" != "$old_version" ] && [ "$(running agent)" = "$old_version" ] || die "control runs $(running nuntius), the agent $(running agent)"
 takes text between || die "the edge of 0.2.0 takes no mail any more: $(once text between)"
@@ -262,28 +268,28 @@ if [ "$half" = half ]; then
 	name=up # the same stream goes on
 	pass "the update stops here"
 else
-	documented mail.md './nuntius server roles mail-one --add filter'
-	documented mail.md './nuntius server configure mail-one --filter-gate-ipv4 172.29.8.50'
+	documented update './nuntius server roles mail-one --add filter'
+	documented update './nuntius server configure mail-one --filter-gate-ipv4 172.29.8.50'
 	allowed() { ./nuntius ban list | grep -q '^Never banned: 203\.0\.113\.0/24, '; }
 	! allowed || die "the network is allowed already"
-	documented mail.md './nuntius ban allow 203.0.113.0/24'
+	documented update './nuntius ban allow 203.0.113.0/24'
 	allowed || die "ban list: $(./nuntius ban list)"
 	sh "$repo/scripts/no-signature-update.sh"
 	services() { docker ps -a --filter label=com.docker.compose.project=nuntius --format '{{.Label "com.docker.compose.service"}}' | sort; }
 	services >"$tmp/services"
-	documented mail.md 'docker compose up -d --no-build --remove-orphans'
+	documented update 'docker compose up -d --no-build --remove-orphans'
 	until_ok 30 "the mail from before the update still waits" in_queue
 	allowed || die "after up, ban list: $(./nuntius ban list)"
 	[ "$(services | comm -23 "$tmp/services" - | xargs)" = valkey ] || die "the update removes [$(services | comm -23 "$tmp/services" - | xargs)], not the container valkey alone"
 	pass "of the old containers only valkey is gone"
-	documented mail.md 'docker volume rm nuntius_valkey-data' >/dev/null
+	documented update 'docker volume rm nuntius_valkey-data' >/dev/null
 	pass "its volume was still there, and can be deleted"
-	may_pass() { [ -n "$(documented mail.md "docker compose logs filter-gate | grep 'mail may pass'" 2>/dev/null)" ]; }
+	may_pass() { [ -n "$(documented update "docker compose logs filter-gate | grep 'mail may pass'" 2>/dev/null)" ]; }
 	until_ok 300 "the filter lets mail pass" may_pass
 	until_ok 180 "a mail passes" takes text after
 	settled up
 	until_ok 240 "every role is healthy" healthy_roles 5
-	documented mail.md 'docker compose exec edge-postfix postqueue -f'
+	documented update 'docker compose exec edge-postfix postqueue -f'
 	got=$(documented mail.md "docker compose logs filter-gate | grep -E 'mail may pass|stopped listening' | tail -n 1")
 	[[ $got == *"mail may pass"* ]] || die "the filter gate's last line is [$got]"
 	until_ok 60 "the mail that waited is there" has waits
