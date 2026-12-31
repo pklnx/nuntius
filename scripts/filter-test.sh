@@ -795,7 +795,7 @@ says() { # <n> <text>
 }
 
 part_quarantine() {
-	local cause mode short points='s/^  refuse = 15,/  refuse = 6,/'
+	local cause mode n short points='s/^  refuse = 15,/  refuse = 6,/'
 	short='s/^  copy_timeout = .*/  copy_timeout = 1s;/; s/^  copy_time = .*/  copy_time = 6s;/; s/^  copy_pauses = .*/  copy_pauses = [1s, 1s];/'
 	broken "$points" points
 	rspamd
@@ -833,12 +833,49 @@ part_quarantine() {
 
 	echo "---- twelve at once while control is silent: two have no place"
 	settings
+	quarantine_mode good
 	rspamd
-	quarantine_mode silent
 	log_mark
-	copies refused 12
+	copies crowd
 	says 2 'nuntius: no copy of the refused mail: too many copies at once'
 	[ "$(log_since | grep -c 'too many copies')" = 2 ] || fail "more than two had no place"
+
+	echo "---- when a copy has ended the next one starts at once, without the timer"
+	broken 's/add_periodic(base, 1\.0,/add_periodic(base, 600.0,/' quarantine
+	for cause in "" without; do
+		quarantine_mode silent
+		rspamd
+		log_mark
+		copies refused 6
+		quarantine_mode good
+		# The two that control kept waiting need another try, and so the timer.
+		if [ -z "$cause" ]; then
+			says 4 'nuntius: copy of the refused mail: kept'
+		elif logged 4 'nuntius: copy of the refused mail: kept'; then
+			fail "counter-proof: without the call after a request the next ones start too"
+		else
+			pass "counter-proof: without the call after a request the next ones wait for the timer"
+		fi
+		sed '/^      go_on()$/d' "$tmp/quarantine.lua" >"$tmp/changed.lua"
+		quarantine "$tmp/changed.lua"
+	done
+	quarantine
+
+	echo "---- 50 MiB: the third mail of 20 MiB has no place, and what has ended gives its bytes back"
+	quarantine_mode silent
+	rspamd
+	log_mark
+	copies large 3
+	says 1 'too many copies at once'
+	quarantine_mode good
+	says 2 'nuntius: copy of the refused mail: kept'
+	for n in 4 6; do
+		copies large 2
+		says "$n" 'nuntius: copy of the refused mail: kept'
+	done
+	[ "$(log_since | grep -c 'too many copies')" = 1 ] || fail "more than one had no place"
+	echo "---- 25 MiB"
+	copies limit
 
 	echo "---- quarantine.lua is empty, broken, or has an error: mail is refused all the same"
 	quarantine_mode good
@@ -858,10 +895,19 @@ part_quarantine() {
 	broken 's/^  local word = answer and .*$/  error("fault in the answer")/' quarantine
 	rspamd
 	log_mark
-	copies refused 12
+	# Never more than ten at once, but twelve in all: an error gives the place back.
+	copies refused 6
+	says 6 'fault in the answer'
+	copies refused 6
 	says 12 'fault in the answer'
-	copies refused 1
-	says 13 'fault in the answer'
+	sed 's/^    if not ok then finish(c, nil, \(.*\)) end$/    if not ok then none(c.id, c.reason, \1) end/' "$tmp/quarantine.lua" >"$tmp/changed.lua"
+	quarantine "$tmp/changed.lua"
+	rspamd
+	log_mark
+	copies refused 6
+	says 6 'fault in the answer'
+	copies refused 6
+	if logged 2 'too many copies at once'; then pass "counter-proof: without the end after an error the places stay taken"; else fail "counter-proof: without the end after an error there is a place for all"; fi
 	quarantine
 
 	echo "---- counter-proofs"
@@ -892,6 +938,26 @@ part_quarantine() {
 	broken "s/:sub(1, most):gsub/:gsub/" quarantine
 	rspamd
 	copies_fail "without the cut" "the longest line has" line
+	broken 's/ or bytes + size > cfg.max_copies_size then$/ then/' quarantine
+	quarantine_mode silent
+	rspamd
+	log_mark
+	copies large 3
+	if log_since | grep -qF 'too many copies'; then fail "counter-proof: there is still a bound in bytes"; else pass "counter-proof: without the bound in bytes all three wait"; fi
+	quarantine_mode good
+	broken 's/^  count, bytes = count - 1, bytes - c.size$/  count = count - 1/' quarantine
+	rspamd
+	log_mark
+	copies large 2
+	says 2 'nuntius: copy of the refused mail: kept'
+	copies large 1
+	if logged 1 'too many copies at once'; then pass "counter-proof: when the bytes are not given back the next one has no place"; else fail "counter-proof: the bytes are given back"; fi
+	broken 's/^  local whole = .*/  local whole = true/' quarantine
+	rspamd
+	copies_fail "with the whole mail above the limit" "one byte more" limit
+	broken 's/^local UPLOADS = 2$/local UPLOADS = 100/' quarantine
+	rspamd
+	copies_fail "with all requests at once" "10 at the same time" crowd
 	quarantine
 	settings 's/^  max_copies = .*/  max_copies = 100;/'
 	quarantine_mode silent

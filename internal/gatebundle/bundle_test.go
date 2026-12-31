@@ -415,8 +415,6 @@ func TestWriteRemovesStaleTemporaries(t *testing.T) {
 	}
 }
 
-// K4: while a new bundle is being written, a concurrent Read sees the old
-// complete bundle, and the generation moves only after bundle.pem.
 // The filter gate's client certificate is there before the generation that has it, goes
 // with the next one that has none, and a wrong one changes nothing.
 func TestWriteFilterCertificate(t *testing.T) {
@@ -469,6 +467,8 @@ func TestWriteFilterCertificate(t *testing.T) {
 	}
 }
 
+// K4: while a new bundle is being written, a concurrent Read sees the old
+// complete bundle, and the generation moves only after bundle.pem.
 func TestWriteIsAtomic(t *testing.T) {
 	keys := pkitest.NewKeys(t, testNow)
 	dir := t.TempDir()

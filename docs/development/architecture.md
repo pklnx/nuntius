@@ -1598,8 +1598,9 @@ rspamd → filter gate, filter-private:7402 → control gate, mesh:7402 → nunt
   after silence, a broken connection or `failed`. Then the log says that there is no copy, with
   the reason and the ID of the mail in the log, never an address or a subject. A mail that
   control has stored but could not answer comes twice; that does no harm.
-- **Bounds:** 10 copies and 50 MiB together, two on their way at once. Above that there is no
-  copy, and the log says so. A stop or a reload of rspamd loses the copies that wait.
+- **Bounds:** 10 copies and 50 MiB together, two on their way at once; when one ends the
+  next one starts. Above that there is no copy, and the log says so. A stop or a reload of
+  rspamd loses the copies that wait.
 - **The filter gate** connects to control's gate only: it checks the service anchor, its list, the
   purpose and the name `control.nuntius.internal`. A certificate of another gate at that address
   is refused. The port has four places of its own. A fault of `quarantine.pem`, or no certificate, closes
@@ -1838,7 +1839,8 @@ them: without the rule they do not run.
   does not find that: it can answer the test virus as it should. It has no
   certificate, and no way to the stores, to control's data or to the edge's keys. Like
   everything on filter-private it reaches control's agent and join port through
-  `filter-gate` (7400, 7401), and those want a certificate or a join token.
+  `filter-gate` (7400, 7401), and those want a certificate or a join token. Over 7402 it can
+  hand in copies of refused mail, also false ones, but it can read none.
 - **Its log has names from mails**: the message ID, sender, recipients, login name, the
   sender's IP address and the name of a virus.
 
@@ -2497,7 +2499,7 @@ control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 4992 MiB, groupware
   from 8 GiB with the Argon2id limits), **with Docker Engine 28 or later**
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
-  9536 MiB. All limits follow from one target size, 50 active mailboxes on
+  9664 MiB. All limits follow from one target size, 50 active mailboxes on
   such a server (maintainer, 2026-12-24; [Every limit](#every-limit)). The rest is for the host, Docker and the page cache. Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204

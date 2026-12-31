@@ -1212,7 +1212,8 @@ copy: they see the error at once.
 
 **If control cannot be reached**, the mail is refused all the same. The filter tries for a few
 minutes to hand over the copy. After that there is none, and the log of `filter-rspamd` says
-`no copy of the refused mail`.
+`no copy of the refused mail`. The same happens when many mails are refused at the same moment:
+at most ten copies, or 50 MiB, can wait.
 
 ```sh
 ./nuntius quarantine list
