@@ -45,6 +45,8 @@ type Options struct {
 	// greeting probe of a Dovecot volume (local fixtures only).
 	DovecotAPI func(Volume, string) (DovecotAPI, error)
 	Greeting   func(context.Context, Volume) (dovecotapi.Greeting, error)
+	// LMTP replaces the connection to the edge's Dovecot for released mail.
+	LMTP func(context.Context) (net.Conn, error)
 	// Log receives the apply's WARN and ERROR lines; nil discards them.
 	Log *slog.Logger
 }
@@ -93,6 +95,8 @@ type Agent struct {
 	// bansWarned is the last logged cause that stops the exchange of bans.
 	bansWarned string
 	mailStatus mailStatusMemory
+	refused    refusedMemory
+	lmtpTimes  *lmtpTimes // nil in production
 	// hook is the unexported crash hook of the writers, the Dovecot apply and
 	// the report; nil in production.
 	hook func(Volume, string) error
@@ -228,7 +232,7 @@ func waitContext(ctx context.Context, d time.Duration) error {
 
 // Reconcile stages the complete exact manifest before any consumer write. A
 // refused/mixed candidate leaves all active volumes unchanged.
-func (a *Agent) Reconcile(ctx context.Context) error {
+func (a *Agent) Reconcile(ctx context.Context) (err error) {
 	if !a.reconcile.TryLock() {
 		return ErrNotReady
 	}
@@ -252,7 +256,13 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 		}
 		a.log().Info("enrolled", "server_id", a.id.state.ServerID)
 	}
-	// After everything else, whatever the pass came to, and without a word in it.
+	// After everything else, whatever the pass came to, and without a word in it. The
+	// release of refused mail comes last: it can take minutes.
+	defer func() {
+		if !errors.Is(err, ErrRecovery) {
+			a.refusedPass(ctx)
+		}
+	}()
 	defer a.mailStatusPass(ctx)
 	// Before anything that needs control: revoked sessions end without it.
 	if e := a.kickPass(ctx); e != nil {

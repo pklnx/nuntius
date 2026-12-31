@@ -61,6 +61,9 @@ type options struct {
 	// cleanInterval, when set, replaces the hour between two clean-ups of
 	// refused mails.
 	cleanInterval time.Duration
+	// releaseWait, when set, replaces how long quarantine release waits for the
+	// delivery.
+	releaseWait time.Duration
 	// tlsIssuer, when set, replaces the client of the ACME issuer.
 	tlsIssuer secrets.TLSIssuer
 }

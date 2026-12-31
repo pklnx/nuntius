@@ -66,7 +66,10 @@ func (r *releaseFixture) claim(server int64) (claim [16]byte, to []string) {
 	r.t.Helper()
 	r.n++
 	claim[0] = r.n
-	must(r.t, r.agent(func(ctx context.Context, tx *store.AgentTx) error { return tx.ExpireReleases(ctx, r.now) }))
+	must(r.t, r.agent(func(ctx context.Context, tx *store.AgentTx) error {
+		_, err := tx.ExpireReleases(ctx, r.now)
+		return err
+	}))
 	must(r.t, r.agent(func(ctx context.Context, tx *store.AgentTx) error {
 		_, boxes, _, err := tx.ClaimRelease(ctx, server, claim, r.now)
 		for _, b := range boxes {
@@ -99,7 +102,9 @@ func (r *releaseFixture) piece(server int64, claim [16]byte, n int) error {
 
 func (r *releaseFixture) report(claim [16]byte, results ...store.ReleaseResult) {
 	r.t.Helper()
-	must(r.t, r.agent(func(ctx context.Context, tx *store.AgentTx) error { return tx.ReportRelease(ctx, claim, results, r.now) }))
+	must(r.t, r.agent(func(ctx context.Context, tx *store.AgentTx) error {
+		return tx.ReportRelease(ctx, claim, results, r.now)
+	}))
 }
 
 func (r *releaseFixture) done(box int64) store.ReleaseResult {

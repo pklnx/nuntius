@@ -274,22 +274,23 @@ type ReleaseTarget struct {
 }
 
 // ExpireReleases ends the tries whose edge did not report in time. A mail whose last piece
-// the edge got may have arrived.
-func (t *AgentTx) ExpireReleases(ctx context.Context, now time.Time) error {
+// the edge got may have arrived. If there were any, the transaction must end before
+// ClaimRelease: only here one locks several mails, in their order.
+func (t *AgentTx) ExpireReleases(ctx context.Context, now time.Time) (some bool, err error) {
 	q := db.New(t.tx)
 	mails, err := q.ExpiredReleases(ctx, tstz(now))
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, mail := range mails {
 		if _, err := q.LockRefusedMail(ctx, mail); errors.Is(err, pgx.ErrNoRows) {
 			continue
 		} else if err != nil {
-			return err
+			return false, err
 		}
 		rows, err := q.ExpiredClaims(ctx, db.ExpiredClaimsParams{MailID: mail, Now: tstz(now)})
 		if err != nil {
-			return err
+			return false, err
 		}
 		for _, r := range rows {
 			result := ReleaseResult{MailboxID: r.MailboxID, State: ReleaseFailed, Cause: ReleaseEdge}
@@ -297,11 +298,11 @@ func (t *AgentTx) ExpireReleases(ctx context.Context, now time.Time) error {
 				result = ReleaseResult{MailboxID: r.MailboxID, State: ReleaseUnclear}
 			}
 			if err := endTry(ctx, q, mail, r.Tries, r.Unknown, result, now); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
-	return nil
+	return len(mails) > 0, nil
 }
 
 // ClaimRelease gives the mail that waits longest to a server for ReleaseLease, for all of

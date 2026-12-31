@@ -21,9 +21,9 @@ import (
 func newQuarantineCmd(o options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "quarantine",
-		Short: "List, show, export and delete the mail that the filter refused",
+		Short: "List, show, export, release and delete the mail that the filter refused",
 	}
-	cmd.AddCommand(newQuarantineListCmd(o), newQuarantineShowCmd(o), newQuarantineExportCmd(o), newQuarantineDeleteCmd(o), newQuarantineRetentionCmd(o))
+	cmd.AddCommand(newQuarantineListCmd(o), newQuarantineShowCmd(o), newQuarantineExportCmd(o), newQuarantineReleaseCmd(o), newQuarantineDeleteCmd(o), newQuarantineRetentionCmd(o))
 	return cmd
 }
 
@@ -218,7 +218,11 @@ func quarantineFoot(ctx context.Context, st *store.Store, lim store.RefusedLimit
 	if use.Mails >= lim.Mails {
 		s += "The list is full: new mails are refused as before, but nothing about them is kept. Delete old ones with quarantine delete.\n"
 	}
-	return s, nil
+	filters, err := st.FiltersWithoutQuarantine(ctx, time.Now())
+	if err != nil {
+		return "", err
+	}
+	return s + noCopies(filters), nil
 }
 
 func newQuarantineShowCmd(o options) *cobra.Command {
@@ -244,10 +248,19 @@ func newQuarantineShowCmd(o options) *cobra.Command {
 				if errors.Is(headerErr, quarantine.ErrNoCopy) {
 					headerErr = nil
 				}
+				now := time.Now()
+				releases, err := r.Store.Releases(ctx, id, now)
+				if err != nil {
+					return err
+				}
+				var lines []string
+				for _, v := range releases {
+					lines = append(lines, releaseLine(v, now))
+				}
 				if err := r.Store.LogRefusedMails(ctx, "quarantine.show", strconv.FormatInt(id, 10), nil); err != nil {
 					return err
 				}
-				if _, err := io.WriteString(cmd.OutOrStdout(), showText(m, d, header, more)); err != nil {
+				if _, err := io.WriteString(cmd.OutOrStdout(), showText(m, d, lines, header, more)); err != nil {
 					return err
 				}
 				if headerErr != nil {
@@ -259,7 +272,7 @@ func newQuarantineShowCmd(o options) *cobra.Command {
 	}
 }
 
-func showText(m store.RefusedMail, d quarantine.Details, header []string, more bool) string {
+func showText(m store.RefusedMail, d quarantine.Details, releases, header []string, more bool) string {
 	to := make([]string, 0, len(d.To))
 	for _, a := range d.To {
 		to = append(to, quarantine.Printable(a))
@@ -282,6 +295,12 @@ func showText(m store.RefusedMail, d quarantine.Details, header []string, more b
 		{"Subject", quarantine.Printable(d.Subject)},
 	} {
 		fmt.Fprintf(&b, "%-9s %s\n", l[0]+":", l[1])
+	}
+	if len(releases) > 0 {
+		b.WriteString("\nReleased to:\n")
+	}
+	for _, l := range releases {
+		b.WriteString("  " + l + "\n")
 	}
 	if len(header) > 0 {
 		b.WriteString("\nHeader lines of the mail:\n")
