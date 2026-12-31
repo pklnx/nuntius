@@ -698,6 +698,7 @@ func TestWipedReplicaUnhealthy(t *testing.T) {
 // every row of the database is what the table of docs/development/agent.md
 // says.
 func TestReportsAccepted(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.a.cfg.Status[EdgeReplica] = "/edge-status"
 	fe := &fakeEdge{dir: f.cfg.Volumes[EdgeReplica], now: f.clock.Now}

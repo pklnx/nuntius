@@ -265,6 +265,7 @@ func (c *bansChain) step() *bansEdge {
 // An attack at the first edge: the second one refuses the address too, after the
 // next pass of both. Through the real edges, agents, gates, control and database.
 func TestBansReachTheOtherEdge(t *testing.T) {
+	t.Parallel()
 	const attacker, office = "198.51.100.7", "203.0.113.9"
 	c := newBansChain(t)
 	c.one.guess(attacker)
@@ -318,6 +319,7 @@ func TestBansReachTheOtherEdge(t *testing.T) {
 // wait a full minute, the second one passes just before the first, and other
 // parts of their passes still fail, so they go on waiting a minute.
 func TestBansAfterAnOutage(t *testing.T) {
+	t.Parallel()
 	const early, late = "198.51.100.7", "198.51.100.8"
 	c := newBansChain(t)
 	c.one.guess(early)
@@ -397,6 +399,7 @@ func TestBansAfterAnOutage(t *testing.T) {
 // A nuntius-edge that does not know bans, gives wrong ones, does not take the
 // list or does not run: the pass goes on, and each cause is logged once.
 func TestBansWithAnotherEdge(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	logs := &logBuffer{}

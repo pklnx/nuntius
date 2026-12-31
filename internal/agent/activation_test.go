@@ -17,6 +17,7 @@ import (
 // gate and Dovecot run the published G does it. The agent then applies the G
 // that carries the store's routes.
 func TestAgentActivatesItsStore(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.a.cfg.Status[EdgeReplica] = "/edge-status"
 	fe := &fakeEdge{dir: f.cfg.Volumes[EdgeReplica], now: f.clock.Now}
@@ -63,6 +64,7 @@ func TestAgentActivatesItsStore(t *testing.T) {
 // refuse the publication. The agent names the store and the address, once until
 // the cause is gone.
 func TestAgentNamesStoreOutsideMesh(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	logs := &logBuffer{}

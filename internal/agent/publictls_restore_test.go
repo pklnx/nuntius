@@ -52,6 +52,7 @@ func (f *producerFixture) restore() {
 // it back afterwards keeps it. After an import before that word, the certificate of
 // the backup never reaches the edge.
 func TestPublicTLSAfterRestore(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"assigned", "old drop", "import before the raise"} {
 		t.Run(name, func(t *testing.T) {
 			dropped, first := name == "old drop", name == "import before the raise"
@@ -160,6 +161,7 @@ func TestPublicTLSAfterRestore(t *testing.T) {
 // else of the refused publication. The restored control gives the numbers 2 and 3
 // again, and no report or status mixes them up with those from before.
 func TestPublicTLSAfterRestoreWithGBehind(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.cfg.Volumes[EdgeACME] = ownDir(t)
 	f.provision()
@@ -380,6 +382,7 @@ func (l lineSignal) Write(p []byte) (int, error) {
 // certificate that is due, which nobody gave a word: T stays, and the services keep
 // the newer certificate. After the word the worker starts.
 func TestPublicTLSOldCopyWithWorker(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.cfg.Volumes[EdgeACME] = ownDir(t)
 	f.provision()
@@ -471,6 +474,7 @@ func TestPublicTLSOldCopyWithWorker(t *testing.T) {
 
 // When the certificate may go to the services without a publication, and when not.
 func TestHeldCertificateStepGuards(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.cfg.Volumes[EdgeACME] = ownDir(t)
 	f.provision()

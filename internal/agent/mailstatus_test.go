@@ -175,6 +175,7 @@ func (g *fakeGate) say(ready bool, mail string) {
 // The report of an agent through the real gate to the real control: what it says,
 // how often, and that the pass goes on without it (pklnx/nuntius#163).
 func TestMailStatusReachesControl(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	logs := &logBuffer{}

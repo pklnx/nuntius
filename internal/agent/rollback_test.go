@@ -19,8 +19,10 @@ import (
 )
 
 func TestAgentControlRollbackDiagnostic(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"lower-g", "conflicting-g", "held-list", "conflicting-list", "journal-list", "recovery-list", "run-expired-recovery", "restart-history", "diagnostic-write-failure"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newProducerFixture(t)
 			f.provision()
 			must(t, f.st.SetStoreState(f.ctx, f.cfg.Name+".store.nuntius.internal", store.StoreActive))

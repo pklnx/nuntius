@@ -55,7 +55,8 @@ jobs:
   test:
     name: test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Longer than go test's own limit below, which prints what still ran.
+    timeout-minutes: 30
     services:
       postgres:
         # The runner pulls service images before any step: the image is
@@ -107,13 +108,15 @@ jobs:
       # runner's sudo (sudo-rs) drops the environment and ignores -E: name
       # every variable the tests need. CI=true makes a test fail, not skip,
       # when the database or the group is missing.
+      # -timeout is for one package: Go's 10 minutes were too close for
+      # internal/agent and internal/secrets on a slow runner.
       - run: >-
           sudo setpriv --reuid "$(id -u)" --regid "$(id -g)"
           --groups "$(id -G | tr ' ' ','),61143"
           env "PATH=$PATH" "HOME=$HOME" CI=true "GOTOOLCHAIN=$GOTOOLCHAIN"
           "TEST_DATABASE_URL=$TEST_DATABASE_URL"
           "TMPDIR=$TMPDIR" "GOTMPDIR=$GOTMPDIR"
-          go test -exec "env -u GOTMPDIR" -race -shuffle=on -count=1 ./...
+          go test -exec "env -u GOTMPDIR" -race -shuffle=on -count=1 -timeout=20m ./...
         env:
           TEST_DATABASE_URL: postgres://nuntius:nuntius@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/nuntius?sslmode=disable
           TMPDIR: /tmp/ram
