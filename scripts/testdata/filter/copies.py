@@ -113,7 +113,7 @@ def crowd():
         if number >= 10 or time.monotonic() > end:
             break
         time.sleep(0.2)
-    sender.report(number == 10 and got["most"] == 2, f"{number} of the twelve left a copy, {got['most']} at the same time")
+    sender.report(number == 10 and got["most"] == 2, f"{number} of the twelve left a copy, {got['most']} at the same time" + (", more than two" if got["most"] > 2 else ""))
 
 
 def large(number):

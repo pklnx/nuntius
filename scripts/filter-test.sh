@@ -951,7 +951,7 @@ part_quarantine() {
 	copies_fail "with the whole mail above the limit" "one byte more" limit
 	broken 's/^local UPLOADS = 2$/local UPLOADS = 100/' quarantine
 	rspamd
-	copies_fail "with all requests at once" "10 at the same time" crowd
+	copies_fail "with all requests at once" "at the same time, more than two" crowd
 	quarantine
 	settings 's/^  max_copies = .*/  max_copies = 100;/'
 	quarantine_mode silent
