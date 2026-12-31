@@ -101,6 +101,7 @@ their mail.
 | One of your users sends with a `From` line of another domain | The mail is refused: `554 5.7.1 the From line must hold one address of the domain of the sender` ([below](#mail-from-your-own-users)) |
 | One of your users sends a mail that has the line `To`, `Cc`, `Subject` or `Message-ID` twice | The mail is refused: `554 5.7.1 the mail must not have the same header line twice: To`, with the name of the line ([below](#mail-from-your-own-users)) |
 | It could be spam, or a sender uses one of your addresses without proof | The mail arrives in [the folder Junk](#the-folder-junk). The line `X-Nuntius-Reason` in its header says why |
+| It has a few signs of spam, too few for the folder Junk | The first try is put off: `451 4.7.1 please try again in 5 minutes`. Other servers try again by themselves, and then the mail arrives |
 | The mail goes to an alias with a target outside, and it could be spam, holds a program file, uses one of your addresses without proof, or nothing confirms its sender | The mail is refused: `554 5.7.1 not forwarded to another server:` and the reason. Usually there is [a copy](#refused-mail) |
 | It cannot check the mail now | The mail waits at the sender: `451`, for example `451 4.7.1 this mail could not be checked, try again later` |
 | It cannot look into all of the mail | The mail arrives, with a line in its header (below) |
@@ -119,9 +120,11 @@ or of the source.
 - **Virus signatures** are fetched from ClamAV's server 12 times a day. If a new set is damaged,
   the last good one stays in use. Nuntius does not warn you yet when they get old:
   [look now and then](#the-virus-signatures).
-- **Much ordinary spam still arrives in the inbox.** The filter looks at the sender, the form
-  of the mail, its links and its files. It does not learn yet, and it asks no block list.
-- **Mail of your own users is checked for viruses, not for spam.**
+- **Much ordinary spam still arrives in the inbox until you have taught the filter about 200 spam
+  mails.** Before that it looks only at the sender, the form of the mail, its links and its files.
+  It asks no block list. It learns spam only from you: [teach the filter](#teach-the-filter).
+- **Mail of your own users is checked for viruses, not for spam. It teaches the filter what normal
+  mail is**, by itself: [what is stored](#what-the-filter-learns-from-your-users).
 - **The filter asks the DNS for the domain of every sender from outside**, for its mail servers, for
   the domains that signed the mail, and for the name of the address that the mail comes from. For a
   notice without a sender it asks for the name with which the other server greets. The name
@@ -135,6 +138,72 @@ or of the source.
 - **What leaves the server:** the filter asks ClamAV's server for new signatures. That server sees
   your server's address, the version of ClamAV, the kind of system, and a random number by which
   it can recognise the installation. It learns nothing about your mail.
+
+### Teach the filter
+
+The filter learns the words of spam and of normal mail. It uses them only when it knows **at least
+200 mails of each kind**. Normal mail comes from [your users](#what-the-filter-learns-from-your-users)
+by itself. **Spam comes only from you: if you teach none, it stays as it is, and much spam arrives.**
+
+Save the mail as a file. Most programs do that with "Save as", and the name ends in `.eml`. Then,
+on the server with the role filter:
+
+```sh
+docker compose exec -T filter-rspamd nuntius-teach spam < mail.eml
+docker compose exec -T filter-rspamd nuntius-teach normal < mail.eml
+```
+
+It answers `learned as spam` or `learned as normal`. The second command also corrects the first. All
+files of a folder, here `spam`:
+
+```sh
+for mail in spam/*.eml; do
+  docker compose exec -T filter-rspamd nuntius-teach spam < "$mail" || echo "not learned: $mail"
+done
+```
+
+- **Outlook for Windows often saves `.msg`. That does not work**, and the command says so. Save the
+  mail in another program, for example in Thunderbird.
+- A mail may have at most 5 MiB, and it needs some words: one that is only a picture teaches nothing.
+- **Teach again from time to time.** What the filter has learned ends 100 days after the first time, also
+  if you teach the same mail again before.
+- Teach normal mail too if it lands in Junk by mistake.
+- Learned words alone can put a mail into Junk, or keep it out. Together with other signs they can
+  also refuse it (`554`). Then there is [a copy](#refused-mail).
+- Moving a mail into the folder Junk or out of it teaches nothing. Neither does `quarantine release`.
+
+#### What the filter learns from your users
+
+**Mail that your users send with a login teaches the filter what normal mail is.** Tell them, as part
+of what you say about their data.
+
+- **What is stored:** numbers for groups of words, and how often each group was in spam and in normal
+  mail. Also a number for each learned mail, so that it does not count twice. No text, no
+  subject and no address. Somebody who has these data cannot read a mail in them, but can test
+  whether certain words were learned.
+- **For how long:** at most 100 days after a group of words was learned for the first time. If the
+  filter is switched off, what it learned in the day before can stay longer by the time it is off.
+- **For whom:** all mailboxes share what was learned.
+- **Which mail:** only mail to somebody at another server that was checked as a whole and in which
+  nothing was found. At most 10 mails of one mailbox in a day, so that one stolen password
+  cannot shape the filter. And no more normal mail once there is twice as much of it as spam and
+  200 more.
+- **Where:** in the volume `filter-valkey-data` on the server with the role filter. The backup of the
+  database does not have it. If it is lost, the filter begins to learn again.
+
+The same place has a number for each doubtful mail, made from sender, recipients and the network it
+came from. It is deleted after a day.
+
+**To delete all of it:**
+
+```sh
+docker compose rm --stop --force filter-valkey
+docker volume rm nuntius_filter-valkey-data
+docker compose up -d --no-build
+```
+
+**If `filter-valkey` is away, mail goes on.** Learned words then do not count, and doubtful mail is
+not put off. All other checks go on. The log of `filter-rspamd` has `no answer of Valkey`.
 
 ### The virus signatures
 
@@ -600,8 +669,10 @@ and a second control.
    `NUNTIUS_SUBNET4`. With another one in `.env`, put that in the place of `172.29`.
 
    Now enter the [trusted senders](#devices-and-services-that-send-as-you) too, if you need any.
-10. **Update the rest:** `docker compose up -d --no-build`. **No `docker compose down`:** the
-    networks of 0.2.0 stay as they are.
+10. **Update the rest:** `docker compose up -d --no-build --remove-orphans`. **No `docker compose
+    down`:** the networks of 0.2.0 stay as they are. `--remove-orphans` also removes the old container
+    `valkey`, which nothing uses any more; its volume `nuntius_valkey-data` stays. If you have added containers of your own to this Compose
+    project, name their file with `-f` too, or they are removed as well.
 
     From now on mail waits at the other servers, and nobody can send, until the filter is ready.
     That takes some minutes. Nothing is lost; only for mail older than 7 days see step 7. Mail
@@ -629,7 +700,7 @@ and a second control.
 **Back to 0.2.0:** follow [the steps](agent.md#back-to-020). You can keep the new firewall files.
 The edge's lets nothing out there, as the old one.
 
-**From a version before 0.2.0** run `docker compose down` before step 8. An `up` alone removes
+**From a version before 0.2.0** run `docker compose down --remove-orphans` before step 8. An `up` alone removes
 the old network, fails, and leaves mail down; `down` and `up` repair that too.
 
 ### Check the firewall file
@@ -1200,7 +1271,8 @@ The line `X-Nuntius-Reason` in the header of the mail says why, with the points 
 | `program file attached` | A file that starts a program, also in an archive |
 | `possible virus` | ClamAV has a suspicion, but knows no virus of that kind |
 
-- Look into it now and then: a normal mail can be there by mistake. Move it to the inbox.
+- Look into it now and then: a normal mail can be there by mistake. Move it to the inbox, and
+  [teach the filter](#teach-the-filter).
 - Nuntius deletes nothing from it, and it counts for the quota.
 - If a mail program shows two such folders, for example "Spam" and "Junk", doubtful mail
   is in `Junk`.

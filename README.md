@@ -8,10 +8,10 @@ stores and routes all traffic to them, so servers can be added without
 changing how mail reaches a mailbox.
 
 **Status: In development, not ready for production use.**
-Nuntius receives mail, checks it for viruses, stores it encrypted and serves it
-over IMAP and POP3, and sends mail to other servers. It does not filter spam yet
-(planned for 0.3.0), and SOGo cannot be used yet (0.5.0). The Compose template sets up one
-server with all roles.
+Nuntius receives mail, checks it for viruses and spam, stores it encrypted and serves it
+over IMAP and POP3, and sends mail to other servers. The spam filter has to learn first, and
+it asks no block list yet (planned for 0.3.0). SOGo cannot be used yet (0.5.0). The Compose
+template sets up one server with all roles.
 
 Nuntius is developed with AI assistance; every change goes through
 independent reviews and automated checks.
