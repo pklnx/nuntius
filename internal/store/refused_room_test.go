@@ -60,8 +60,10 @@ func (r *refusedFixture) copies(want ...int64) {
 // released says that somebody ordered the release of a mail, and what became of it.
 func (r *refusedFixture) released(mail int64, state string) {
 	r.t.Helper()
-	exec(r.t, r.conn, `INSERT INTO refused_mail_releases (mail_id, mailbox_id, state, ordered_at, due_at, ended_at)
-		VALUES ($1, $2, $3, now(), now(), CASE WHEN $3 = 'waiting' THEN NULL ELSE now() END)`, mail, r.f.alice, state)
+	exec(r.t, r.conn, `INSERT INTO refused_mail_releases (mail_id, mailbox_id, state, ordered_at, due_at, ended_at, error, server_id, claim, lease_until)
+		SELECT $1, $2, $3, now(), now(), CASE WHEN $3 IN ('done', 'failed', 'unclear') THEN now() END, CASE WHEN $3 = 'failed' THEN 'full' END,
+			s.id, CASE WHEN $3 = 'sending' THEN decode(repeat('ab', 16), 'hex') END, CASE WHEN $3 = 'sending' THEN now() + interval '10 minutes' END
+		FROM (SELECT CASE WHEN $3 = 'sending' THEN $4::bigint END AS id) s`, mail, r.f.alice, state, r.f.srv2)
 }
 
 // The oldest copies with a virus go for a mail without one: only as many as it needs, and
@@ -103,6 +105,44 @@ func TestCopiesWithAVirusMakeRoom(t *testing.T) {
 	}
 }
 
+// With some room left, only what is missing goes. What went counts as space that is not
+// free again yet, so that the clean-up wakes for it.
+func TestOnlyTheMissingRoomIsMade(t *testing.T) {
+	r := newRefusedFixture(t)
+	r.lim = store.RefusedLimits{Copy: 300, Total: 400, Dead: 1000, Mails: 100}
+	r.has("virus", 50, 3*time.Hour)
+	next, spam := r.has("virus", 50, 2*time.Hour), r.has("spam", 250, time.Hour)
+	m := r.mail(60) // 50 are free, 10 are missing
+	m.Reason = "spam"
+	_, state, use, err := r.st.ReserveRefusedMail(context.Background(), m, r.lim)
+	if err != nil || state != store.CopyWriting || use.Dead != 50 {
+		t.Errorf("%q with %d bytes not free yet (%v), want 50", state, use.Dead, err)
+	}
+	r.copies(next, spam)
+}
+
+// A copy that is not there, as after a restore without the copies, and one that is still
+// being stored are no room.
+func TestCopiesThatAreNotThereMakeNoRoom(t *testing.T) {
+	for _, state := range []string{store.CopyKept, store.CopyWriting} {
+		r := newRefusedFixture(t)
+		r.lim = store.RefusedLimits{Copy: 200, Total: 200, Dead: 1000, Mails: 100}
+		virus, pieces := r.has("virus", 100, time.Hour), int64(1)
+		if state == store.CopyKept {
+			exec(t, r.conn, "DELETE FROM refused_mail_pieces WHERE mail_id = $1", virus)
+			r.has("spam", 100, time.Hour)
+			pieces = 0
+		} else {
+			exec(t, r.conn, "UPDATE refused_mails SET copy = 'writing' WHERE id = $1", virus)
+		}
+		r.has("spam", 100, time.Hour)
+		r.asks("spam", 100, store.CopyFull)
+		if got, n := r.state(virus); got != state || n != pieces {
+			t.Errorf("%s with %d pieces became %s with %d", state, pieces, got, n)
+		}
+	}
+}
+
 // If all of them together are too few, none goes.
 func TestTooFewCopiesWithAVirusStay(t *testing.T) {
 	r := newRefusedFixture(t)
@@ -116,7 +156,7 @@ func TestTooFewCopiesWithAVirusStay(t *testing.T) {
 
 // A mail that was ordered for release keeps its copy, whatever became of the order.
 func TestReleasedCopiesDoNotMakeRoom(t *testing.T) {
-	for _, state := range []string{store.ReleaseWaiting, store.ReleaseDone, store.ReleaseUnclear} {
+	for _, state := range []string{store.ReleaseWaiting, store.ReleaseSending, store.ReleaseDone, store.ReleaseFailed, store.ReleaseUnclear} {
 		r := newRefusedFixture(t)
 		r.lim = store.RefusedLimits{Copy: 200, Total: 200, Dead: 1000, Mails: 100}
 		released, other := r.has("virus", 100, 2*time.Hour), r.has("virus", 100, time.Hour)

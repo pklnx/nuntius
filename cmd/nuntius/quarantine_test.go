@@ -148,6 +148,10 @@ func TestQuarantineOfACopyThatMadeRoom(t *testing.T) {
 			t.Errorf("no %q:\n%s", want, out)
 		}
 	}
+	// A mail without a virus found no room: nothing of its own went.
+	if out := q.out("show", fmt.Sprint(q.keep("spam", refusedBody, nil))); !strings.Contains(out, "\nCopy:     none: store full\n") {
+		t.Errorf("a mail without a virus:\n%s", out)
+	}
 	q.fail(t, exitFailed, "there is no copy of mail "+virus, "", "quarantine", "release", virus, "--with-virus")
 }
 
