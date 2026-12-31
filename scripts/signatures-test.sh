@@ -497,8 +497,9 @@ part_fetch() {
 	cat deploy/filter/clamav/freshclam.conf >"$tmp/freshclam.conf"
 	for n in rspamd.conf scan.lua sender.lua spam.lua points.lua; do cp "deploy/filter/rspamd/$n" "$tmp/$n"; done
 	sed "s/@NET@/$NUNTIUS_SUBNET4/; s/@MILTER@/$NUNTIUS_SUBNET4.5.10:11332/" scripts/testdata/filter/main.cf >"$tmp/main.cf"
+	bash scripts/testdata/filter/master.sh
 	mode ok
-	chmod -R a+rX "$tmp/mirror" "$tmp/state" "$tmp"/*.conf "$tmp/main.cf" "$tmp"/*.lua "$tmp/data" "$tmp/keys"
+	chmod -R a+rX "$tmp/mirror" "$tmp/state" "$tmp"/*.conf "$tmp"/*.cf "$tmp"/*.lua "$tmp/data" "$tmp/keys"
 
 	check "the template lets clamd only read what freshclam has fetched" \
 		"$(jq -c '.services["filter-clamd"].volumes[] | select(.target == "/signatures") | [.source, .read_only]' <<<"$config")" '["clamav-signatures",true]'
