@@ -49,16 +49,17 @@ if refuse released-1 5000000 mixed@example.test; then
 	[ "$before" -gt 0 ] || fail "the log of rspamd does not name the mail"
 	got=$(./nuntius quarantine release "$copy" 2>&1 || true)
 	[[ $got == *"this mail contains a virus. If you are sure, repeat with --with-virus"* ]] && pass "without --with-virus: refused" || fail "without --with-virus: $got"
-	# Control stands still when it is asked for the fourth piece, and only then: other
-	# queries only count the pieces.
-	control_write "ALTER TABLE refused_mail_pieces RENAME TO refused_mail_pieces_real;
-		CREATE VIEW refused_mail_pieces AS SELECT mail_id, n, CASE WHEN n < 3 OR pg_sleep(50) IS NOT NULL THEN sealed END AS sealed FROM refused_mail_pieces_real" || die "the view"
+	# Control stands still when it is asked for the fourth piece, and only then: stable, so
+	# that a query which only counts the pieces does not call it.
+	control_write "CREATE FUNCTION stand_still() RETURNS boolean STABLE LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(50); RETURN true; END';
+		ALTER TABLE refused_mail_pieces RENAME TO refused_mail_pieces_real;
+		CREATE VIEW refused_mail_pieces AS SELECT mail_id, n, CASE WHEN n < 3 OR stand_still() THEN sealed END AS sealed FROM refused_mail_pieces_real" || die "the view"
 	control_write "INSERT INTO refused_mail_releases (mail_id, mailbox_id, ordered_at, due_at) SELECT $copy, id, now(), now() FROM mailboxes WHERE local_part = 'frank'" || die "the order"
 	stands_still() { [ "$(control_sql "SELECT count(*) > 0 FROM pg_stat_activity WHERE wait_event = 'PgSleep'")" = t ] && released frank sending; }
 	until_ok 60 "the agent has sent three pieces" stands_still || true
 	docker compose kill -s KILL agent || die "kill the agent"
 	control_write "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE wait_event = 'PgSleep';
-		DROP VIEW refused_mail_pieces; ALTER TABLE refused_mail_pieces_real RENAME TO refused_mail_pieces" >/dev/null || die "the table"
+		DROP VIEW refused_mail_pieces; DROP FUNCTION stand_still; ALTER TABLE refused_mail_pieces_real RENAME TO refused_mail_pieces" >/dev/null || die "the table"
 	released frank sending || fail "control does not know the try of the killed agent"
 	held "the agent is killed" released-1
 	docker compose up -d --no-deps --wait --wait-timeout 120 --no-build --pull never agent || die "the agent does not come back"
@@ -72,7 +73,7 @@ if refuse released-1 5000000 mixed@example.test; then
 	until_ok 120 "frank has the mail" released frank done || fail "$(docker compose logs --no-log-prefix --tail 20 agent edge-dovecot 2>&1)"
 	lies "the released mail" released-1 "store-two frank"
 	[ "$(looks released-1)" = "$before" ] && pass "the filter did not look at it again" || fail "the log of rspamd names the mail $before times before and $(looks released-1) after"
-	got=$(on store-two doveadm fetch -u frank@example.test text mailbox INBOX header message-id "<released-1@probe.example.test>" | head -n 20 | tr -d '\r')
+	got=$(on store-two doveadm fetch -u frank@example.test text mailbox INBOX header message-id "<released-1@probe.example.test>" | sed -n 1,20p | tr -d '\r')
 	[[ $got == *$'\nX-Nuntius-Released: '* && $got == *$'\nX-Nuntius-Sender: dave@elsewhere.test'* && $got == *"Return-Path: <>"* ]] &&
 		pass "its header has the time and the old sender, and its envelope none" || fail "the header of the released mail: $got"
 	got=$(./nuntius quarantine show "$copy" 2>/dev/null || true)
