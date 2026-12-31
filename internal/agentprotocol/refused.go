@@ -35,7 +35,8 @@ type RefusedClaimResponse struct {
 type RefusedTry struct {
 	Claim string `json:"claim"`
 	Mail  int64  `json:"mail"`
-	// Sender is the envelope sender that the mail had, as the filter wrote it down.
+	// Sender is the envelope sender that the mail had, or empty if there was none or it is
+	// not a PlainAddress.
 	Sender    string           `json:"sender"`
 	Size      int64            `json:"size"`
 	Mailboxes []RefusedMailbox `json:"mailboxes"`

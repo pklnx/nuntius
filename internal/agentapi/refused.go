@@ -76,7 +76,10 @@ func (s *Service) nextRefused(r *http.Request) (try *agentprotocol.RefusedTry, m
 	if err != nil || m.Copy != store.CopyKept || quarantine.Missing(m) || m.Size > agentprotocol.MaxRefusedMail {
 		return nil, true, s.endRefused(r, m.ID, err)
 	}
-	try = &agentprotocol.RefusedTry{Claim: hex.EncodeToString(claim[:]), Mail: m.ID, Sender: d.From, Size: m.Size}
+	try = &agentprotocol.RefusedTry{Claim: hex.EncodeToString(claim[:]), Mail: m.ID, Size: m.Size}
+	if agentprotocol.PlainAddress(d.From) { // the agent checks it as well
+		try.Sender = d.From
+	}
 	for _, b := range to {
 		try.Mailboxes = append(try.Mailboxes, agentprotocol.RefusedMailbox{ID: b.MailboxID, Address: b.Address})
 	}

@@ -294,6 +294,7 @@ edge does with it: [Agent](agent.md#released-mail-pklnxnuntius167)). The table
 - `try` is `{claim,mail,sender,size,mailboxes}`; `mailboxes` has 1 to 100 of `{id,address}`. `claim` is a
   random secret of 32 hexadecimal digits. It names the try and belongs to the server that asked,
   for ten minutes. All mailboxes of the mail that are due are in one try.
+  `sender` is empty if the old sender is not a plain address.
 - Control checks again at each claim that the mailbox and its domain are active. One that is not
   ends as `failed`, cause `off`.
 - **Nobody else can read a refused mail:** a piece needs the certificate of an edge, a try of this very

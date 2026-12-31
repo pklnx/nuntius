@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/pklnx/nuntius/internal/edgereplica"
 	"github.com/pklnx/nuntius/internal/quarantine"
 	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/testwait"
 )
 
 const (
@@ -88,9 +90,20 @@ func (w *refusedWorld) order(again bool, to ...string) {
 	}
 }
 
+// ask asks again while control is busy: a place is free only a moment after its answer.
+func (w *refusedWorld) ask(leaf *x509.Certificate, method, path, body string) (*http.Response, []byte) {
+	w.t.Helper()
+	for until := time.Now().Add(testwait.Limit(w.t)); ; time.Sleep(time.Millisecond) {
+		r, b := w.dial(w.t, true, leaf).request(method, path, body, "")
+		if r.StatusCode != 503 || !strings.Contains(string(b), `"busy"`) || time.Now().After(until) {
+			return r, b
+		}
+	}
+}
+
 func (w *refusedWorld) claim(leaf *x509.Certificate) *agentprotocol.RefusedTry {
 	w.t.Helper()
-	r, b := w.dial(w.t, true, leaf).request("POST", claimPath, claimBody, "")
+	r, b := w.ask(leaf, "POST", claimPath, claimBody)
 	status(w.t, r, 200, b)
 	var resp agentprotocol.RefusedClaimResponse
 	must(w.t, desiredstate.DecodeJSON(b, &resp))
@@ -100,13 +113,28 @@ func (w *refusedWorld) claim(leaf *x509.Certificate) *agentprotocol.RefusedTry {
 	return resp.Try
 }
 
+// A sender that is no plain address does not go to the edge. The mail does.
+func TestOddSenderStaysAtControl(t *testing.T) {
+	w := newRefusedWorld(t)
+	for _, from := range []string{"the sender@example.com", "sender@example.com\r\nA: 1", "<sender@example.com>", ""} {
+		w.clock.Add(1)
+		_, err := w.keeperOfMails.Keep(context.Background(), quarantine.Mail{ServerID: w.sid, Reason: "spam", Size: 1, Details: quarantine.Details{From: from}}, strings.NewReader("a"))
+		must(t, err)
+		must(t, w.sql.QueryRow(context.Background(), "SELECT max(id) FROM refused_mails").Scan(&w.mail))
+		w.order(false, "alice@example.org")
+		if try := w.claim(w.leaf); try == nil || try.Mail != w.mail || try.Sender != "" {
+			t.Errorf("sender %q: %+v", from, try)
+		}
+	}
+}
+
 func piecePath(claim string, n int) string {
 	return fmt.Sprintf("/agent/v1/refused/piece?claim=%s&n=%d", claim, n)
 }
 
 func (w *refusedWorld) piece(leaf *x509.Certificate, claim string, n int) (int, []byte) {
 	w.t.Helper()
-	r, b := w.dial(w.t, true, leaf).request("GET", piecePath(claim, n), "", "")
+	r, b := w.ask(leaf, "GET", piecePath(claim, n), "")
 	return r.StatusCode, b
 }
 
@@ -119,7 +147,7 @@ func reportBody(t *testing.T, claim string, results ...agentprotocol.RefusedResu
 
 func (w *refusedWorld) report(leaf *x509.Certificate, claim string, results ...agentprotocol.RefusedResult) {
 	w.t.Helper()
-	r, b := w.dial(w.t, true, leaf).request("POST", reportPath, reportBody(w.t, claim, results...), "")
+	r, b := w.ask(leaf, "POST", reportPath, reportBody(w.t, claim, results...))
 	status(w.t, r, 200, b)
 }
 
@@ -268,8 +296,8 @@ func TestPiecesOfRefusedMailHaveTheirPlace(t *testing.T) {
 	w.order(false, "alice@example.org")
 	try := w.claim(w.leaf)
 	w.s.pieces <- struct{}{}
-	if code, b := w.piece(w.leaf, try.Claim, 0); code != 503 || !strings.Contains(string(b), "busy") {
-		t.Errorf("a second reader: %d %s", code, b)
+	if r, b := w.dial(t, true, w.leaf).request("GET", piecePath(try.Claim, 0), "", ""); r.StatusCode != 503 || !strings.Contains(string(b), "busy") {
+		t.Errorf("a second reader: %d %s", r.StatusCode, b)
 	}
 	if n := len(w.s.small) + len(w.s.large) + len(w.s.db); n != 0 {
 		t.Errorf("%d places of others are taken", n)
