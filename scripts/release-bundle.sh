@@ -241,6 +241,14 @@ Move both files away from this server, each to another place.
 Then get the certificate. Without one no mail program can log in:
 https://github.com/pklnx/nuntius/blob/v$version/docs/operations/tls.md
 
+Then:
+  - make the first domain and mailbox:
+    https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#the-first-domain-and-mailbox
+  - allow the network of your office, so that devices with an old password
+    never get it banned:  ./nuntius ban allow <network>
+  - mail to other servers is off for each domain until you switch it on:
+    https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#before-you-send
+
 Upgrade: back up first. From 0.2.0 also do these, which
 https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#update-from-020
 explains:
@@ -269,6 +277,9 @@ so that it replaces these files and keeps .env and the volumes:
   # command all mail waits for good.
   ./nuntius server roles mail-one --add filter
   ./nuntius server configure mail-one --filter-gate-ipv4 172.29.8.50
+  # From 0.2.0, also before "up": allow the network of your office. Otherwise
+  # devices with old passwords can get it banned for an hour or longer.
+  ./nuntius ban allow <network>
   docker compose up -d --no-build --remove-orphans   # also removes the
                                   # container "valkey" of 0.2.0
   # From 0.2.0: mail waits at the other servers for some minutes, until this
@@ -286,8 +297,10 @@ EOF
 Before 1.0, \`latest\` follows every 0.x release and can include breaking
 changes: pin X.Y.Z or a digest.
 
-$version is for trying out and does not replace a mail server yet. The
-release page above says what it does and what it does not do.
+$version is for trying out. It can do the daily mail of a small company. What a
+server that you depend on also needs is still missing: a complete way to
+restore a backup, webmail, and a web page for administration. The release
+page above says what it does and what it does not do.
 EOF
 	fi
 } > "$dir/README.txt"

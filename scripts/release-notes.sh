@@ -47,8 +47,8 @@ for v in "$version" ${last:+"$last"}; do
 done
 
 # about: what this 0.x release does and does not do. Check every sentence
-# against docs/operations before a minor release gets its text; replace the
-# old text, do not add its version to the pattern.
+# against docs/operations before a minor release gets its text: a new text of its
+# own. Do not add a version to the pattern of an older text.
 about() {
 	docs=https://github.com/pklnx/nuntius/blob/v$version/docs/operations
 	case $version in
@@ -76,6 +76,42 @@ Before you use it:
 
 - **Does a test version from before 0.2.0 run on this server?** Copy the mail you need with a mail program first, while that version still runs. $version [cannot use its volumes]($docs/agent.md#volumes-that-belong-to-1000).
 - **Not everything is encrypted.** The index of the stored mail (senders, recipients, subjects, names of attachments) and mail that waits for delivery (its whole text, for up to 30 days) are in plain text, and the mail key is on the same server. So [encrypt the server's disk]($docs/mail.md#what-is-encrypted-and-what-is-not).
+- **Export the keys** with \`./nuntius secrets export\` and keep the export apart from the server. Without the mail key nobody can read the stored mail.
+- **Get the certificate** ([how]($docs/tls.md)). Without one no mail program can log in.
+- Read the [known limits]($docs/mail.md#known-limits) for mail programs.
+EOF
+		;;
+	0.3.*)
+		cat << EOF
+**Nuntius $version is for trying out.** It can now do the daily mail of a small company. What a server that you depend on also needs is still missing: a complete way to restore a backup, webmail, and a web page for administration.
+
+What it does:
+
+- It receives mail from the Internet for your domains and stores it encrypted.
+- It delivers mail between its own mailboxes, and **sends mail to other servers**, signed with DKIM. That is off for each domain until you [switch it on]($docs/mail.md#before-you-send).
+- Mail programs read mail over IMAP and POP3, and send over SMTP.
+- **It checks every mail for viruses, and mail from outside also for spam.** Mail with a virus and clear spam are refused. Doubtful mail goes to [the folder Junk]($docs/mail.md#the-folder-junk), which POP3 programs do not show, or comes some minutes later.
+- **The filter has to learn first.** Until it knows about 200 spam mails and 200 normal mails, much spam still arrives. Spam it learns [only from you]($docs/mail.md#teach-the-filter); normal mail it learns from what your users send to other servers.
+- **It asks no block list** until you [switch one on]($docs/mail.md#block-lists). The provider of a list then learns something about your mail, and not everybody may use each list free of charge: check the terms first.
+- It keeps an encrypted copy of refused mail from outside for up to 30 days, if the mail has at most 25 MiB and there is room. You can [look at it and deliver it after all]($docs/mail.md#refused-mail).
+- An alias can [lead to an address at another server]($docs/mail.md#mail-that-is-forwarded-to-other-servers).
+- It [bans addresses]($docs/mail.md#when-an-address-is-banned) that guess passwords, and limits [how much one mailbox can send]($docs/mail.md#how-much-one-mailbox-can-send).
+- It gets its public certificate from Let's Encrypt and renews it by itself, once you have [switched that on]($docs/tls.md). You can also import a certificate of your own.
+- One control can manage several mail servers. The Compose template in this release sets up one server with all roles; for [a mail store on another server]($docs/agent.md#a-store-on-another-server) you have to change the template and the network yourself.
+
+What it does not do yet:
+
+- **Where your provider blocks port 25 for outgoing mail, it cannot send to other servers.** There is no way to send through the server of another provider.
+- **A sender at another server is not always told when a mail could not be delivered:** not while sending is off for all your domains, and not if neither SPF nor DKIM confirms the sender.
+- It has no webmail (planned for 0.5.0) and no web page for administration (planned for 0.4.0); you manage it with the command \`./nuntius\`. The SOGo container starts, but nobody can use it.
+- Users get no message about refused mail. They cannot set up rules or a reply for their holidays (planned for 0.4.0).
+- It cannot delete a mailbox or an alias. You can only disable them. Deleting mailboxes is planned for 0.6.0.
+- It has no complete way to restore a backup (planned for 0.6.0).
+
+Before you use it:
+
+- **Does a test version from before 0.2.0 run on this server?** Copy the mail you need with a mail program first, while that version still runs. $version [cannot use its volumes]($docs/agent.md#volumes-that-belong-to-1000).
+- **Not everything is encrypted.** The index of the stored mail (senders, recipients, subjects, names of attachments) and mail that waits for delivery (its whole text, for up to 7 days) are in plain text, and the mail key and the private DKIM keys are on the same server. So [encrypt the server's disk]($docs/mail.md#what-is-encrypted-and-what-is-not).
 - **Export the keys** with \`./nuntius secrets export\` and keep the export apart from the server. Without the mail key nobody can read the stored mail.
 - **Get the certificate** ([how]($docs/tls.md)). Without one no mail program can log in.
 - Read the [known limits]($docs/mail.md#known-limits) for mail programs.
@@ -131,16 +167,43 @@ prev_file=${NUNTIUS_PREVIOUS_RELEASE_FILE:-$(cd "$(dirname "$0")/.." && pwd)/.gi
 if [ -n "$last" ] && [ -f "$prev_file" ] && [ "$(cat "$prev_file")" = "$last" ]; then
 	echo "First release from the public repository pklnx/nuntius, which starts with a fresh history after $last. This and later versions are licensed under the PolyForm Strict License 1.0.0 (\`LICENSE\`, \`NOTICE\`). The images of $last are no longer available, so there is nothing to upgrade from: install as described above."
 elif [ -n "$last" ]; then
-	echo "**Upgrade from $last:** back up, extract \`nuntius-$version.tar.gz\` in the directory above your \`nuntius/\` directory (it keeps \`.env\` and the volumes), run \`chmod 600 .env\` (it holds the password of the database), then \`docker compose pull\`, \`./nuntius migrate\` and \`docker compose up -d --no-build --remove-orphans\` (read the breaking changes and database migrations below first)."
+	from02=
 	case "$last $version" in
 	"0.2."*" 0.2."*) ;;
-	"0.2."*)
-		echo
-		echo "**Every mail now goes through a virus filter, and without one all mail waits.** So one server needs the role filter, and control must know the address of its gate *before* \`docker compose up\`: \`./nuntius server roles <name> --add filter\`, then \`./nuntius server configure <name> --filter-gate-ipv4 <address>\`. [All steps of the update](https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#update-from-020). During the update mail waits for some minutes at the servers that send it."
-		echo
-		echo "**Mail that waits on an edge now waits 7 days, not 30.** Mail that is older is deleted when its next try fails, and a sender at another server is not told. [Look at it before the update, and try all of it once after it](https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#update-from-020). The update also deletes the failure notices to other servers that $last could not send."
-		;;
+	"0.2."*) from02=1 ;;
 	esac
+	if [ -z "$from02" ]; then
+		echo "**Upgrade from $last:** back up, extract \`nuntius-$version.tar.gz\` in the directory above your \`nuntius/\` directory (it keeps \`.env\` and the volumes), run \`chmod 600 .env\` (it holds the password of the database), then \`docker compose pull\`, \`./nuntius migrate\` and \`docker compose up -d --no-build --remove-orphans\` (read the breaking changes and database migrations below first)."
+	else
+		docs=https://github.com/pklnx/nuntius/blob/v$version/docs/operations
+		cat << EOF
+**Upgrade from $last: back up first, and follow [all steps of the guide]($docs/mail.md#update-from-020) in their order.** Read the breaking changes and database migrations below first.
+
+What changes for you:
+
+- **Every mail now goes through a filter, and without one all mail waits.** So one server needs the role filter. During the update mail waits for some minutes at the servers that send it.
+- **An address is now banned after many wrong logins,** for an hour or longer. Devices with old passwords can get a whole office banned: allow its network, step 6 below.
+- **Mail that waits on an edge now waits 7 days, not 30.** Older mail is deleted when its next try fails, and a sender at another server is not told. The update also deletes the failure notices to other servers that $last could not send.
+- **A device or shop that sends with one of your addresses and without a login:** its mail now goes to the folder Junk, unless SPF or DKIM confirms it. Give it a login, or enter it with \`./nuntius trusted-sender add\` ([how]($docs/mail.md#devices-and-services-that-send-as-you)).
+- **A program that logs in with a mailbox** and writes an address of another domain into \`From\` is now refused (\`554\`). Before the update, give it an address of the domain that it sends as.
+
+The most important steps, in this order:
+
+1. **Check that networks 10 and 11 and the name \`nuntius-filter\` are free on this server** ([how]($docs/mail.md#check-the-networks-first)). If not, stop: \`docker compose up\` could cut off another network of the server, perhaps your own access to it.
+2. **Before you extract the new release,** run \`diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft\` in your \`nuntius/\` directory. It shows your own changes to the firewall file. You put them into the new file later.
+3. **Back up the database and check the backup.** Without it there is no way back to $last. Then extract \`nuntius-$version.tar.gz\` in the directory above \`nuntius/\` (it keeps \`.env\` and the volumes), and run \`chmod 600 .env\` and \`docker compose pull\`.
+4. **Load the new firewall files,** the one of the edge and the one of the filter. With the old one no mail gets out.
+5. **Look at the mail that waits:** \`docker compose exec edge-postfix postqueue -p\`. Then run \`./nuntius migrate\`.
+6. **Before \`docker compose up\`,** give the server the role filter and the address of its gate, and allow the network of your office:
+   \`./nuntius server roles <name> --add filter\`,
+   \`./nuntius server configure <name> --filter-gate-ipv4 <address>\`,
+   \`./nuntius ban allow <network>\`.
+7. **\`docker compose up -d --no-build --remove-orphans\`.** Valkey now belongs to the filter: this removes the old container \`valkey\`. Its volume \`nuntius_valkey-data\` stays, but nothing uses it any more. You can delete it.
+8. **When everything is healthy, try all waiting mail once:** \`docker compose exec edge-postfix postqueue -f\`.
+
+**The way [back to $last]($docs/agent.md#back-to-020)** needs the backup from step 3. What you changed after it is then gone.
+EOF
+	fi
 else
 	echo "This is the first release: there is nothing to upgrade from."
 fi
