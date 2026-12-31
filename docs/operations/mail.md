@@ -1403,8 +1403,8 @@ edge, usually within seconds:
 
 - **The mails themselves are encrypted** on the volume `store-mail`, with one mail key
   for the whole installation. Without that key nobody can read them, you neither: run
-  `./nuntius secrets export` once and keep the export and its passphrase apart from
-  the server.
+  `./nuntius secrets export` once ([the commands](#update-from-020), step 3), and keep the
+  export and its passphrase apart from the server.
 - **The index is not encrypted**, so that mail programs show folders fast. The volume
   `store-index` holds of every mail, in plain text:
   - the header fields `Date`, `Subject`, `From`, `Sender`, `Reply-To`, `To`, `Cc`, `Bcc`,
