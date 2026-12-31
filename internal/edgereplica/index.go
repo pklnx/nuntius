@@ -168,22 +168,8 @@ func (l *Loader) Resolve(input string) Result {
 // resolveLocked with outside also gives the targets of an alias outside this
 // installation, and their number. Without it the mail of such an alias waits.
 func (l *Loader) resolveLocked(s *snapshot, input string, outside bool) (Result, int) {
-	local, base, name, valid := parseRecipient(input)
-	if !valid {
-		return result(Absent, s.generation), 0
-	}
-	d, active := s.recipientDomain(name)
-	if !active {
-		return result(Absent, s.generation), 0
-	}
-	// A mailbox or alias that has the plus in its own name comes first. No such
-	// name is valid today (validLocal).
-	key := addressKey{d.ID, local}
-	if s.addresses[key] == 0 && s.alias(key).ID == 0 {
-		local = base
-		key.local = base
-	}
-	if id := s.addresses[key]; id != 0 {
+	d, local, id, a := s.find(input)
+	if id != 0 {
 		m := s.mailbox(id)
 		if !s.eligible(m) {
 			return result(Absent, s.generation), 0
@@ -193,13 +179,7 @@ func (l *Loader) resolveLocked(s *snapshot, input string, outside bool) (Result,
 		}
 		return Result{Status: Found, Generation: s.generation, Recipients: []string{strings.Clone(address(d, local))}}, 0
 	}
-	a := s.alias(key)
-	// Inactive exact alias is absent and may fall through. An ACTIVE alias with
-	// zero eligible targets stops below and may not be rescued by the catch-all.
-	if a.ID == 0 || !a.Active {
-		a = s.alias(addressKey{domain: d.ID})
-	}
-	if a.ID == 0 || !a.Active {
+	if a.ID == 0 {
 		return result(Absent, s.generation), 0
 	}
 	// Mail from other servers waits until an edge can forward (pklnx/nuntius#166): a
