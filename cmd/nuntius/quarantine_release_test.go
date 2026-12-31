@@ -74,10 +74,14 @@ func (r *releaseCLI) release(results []store.ReleaseResult, args ...string) (cod
 	root.SetArgs(append([]string{"quarantine", "release"}, args...))
 	root.SetOut(&b)
 	root.SetErr(io.Discard)
+	begin := time.Now()
 	code, msg = exitStatus(root.ExecuteContext(context.Background()))
 	if results != nil {
 		if err := <-reported; err != nil {
 			r.t.Fatal(err)
+		}
+		if time.Since(begin) >= wait {
+			r.t.Fatal("the command waited although every mailbox had its result")
 		}
 	}
 	return code, b.String(), msg

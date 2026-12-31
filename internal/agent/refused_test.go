@@ -11,6 +11,8 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/textproto"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -263,16 +265,11 @@ func newReleaseWorld(t *testing.T) *releaseWorld {
 	w.a.opt.Log = log
 	w.a.opt.LMTP = w.dovecot.dial
 	w.a.lmtpTimes = &lmtpTimes{reply: 500 * time.Millisecond, open: testwait.Limit(t), write: testwait.Limit(t), last: 500 * time.Millisecond}
-	_, err := w.st.CreateGroup(w.ctx, "acme")
-	must(t, err)
-	_, err = w.st.CreateDomain(w.ctx, "example.org", "acme")
-	must(t, err)
 	stores, err := w.st.ListStores(w.ctx)
 	must(t, err)
 	must(t, w.st.SetStoreState(w.ctx, stores[0].GateName, store.StoreActive))
 	for _, a := range []string{"alice", "bob"} {
-		_, err := w.st.CreateMailbox(w.ctx, store.NewMailbox{Address: store.Address{LocalPart: a, Domain: "example.org"}, PasswordHash: "{SSHA}cGxhY2Vob2xkZXI=", StoreID: w.storeID, IMAP: true})
-		must(t, err)
+		addMailbox(t, w.producerFixture, "example.org", a)
 	}
 	w.text = "Subject: the invoice\r\nX-Nuntius-Junk: yes\r\n\r\n" + strings.Repeat(".a line of the text\r\n", 2*agentprotocol.RefusedPiece/20)
 	keeper := &quarantine.Keeper{Store: w.st, Key: w.kr.Quarantine(), Limits: quarantine.Limits, Log: log, Now: w.clock.Now, Cleaner: quarantine.NewCleaner(w.st, log)}
@@ -331,7 +328,6 @@ func TestReleasedMailArrives(t *testing.T) {
 	if err := w.a.Reconcile(w.ctx); err == nil {
 		t.Fatal("the pass has no error")
 	}
-	w.ends()
 	w.dovecot.copies(map[string]int{alice: 1})
 	w.states("done")
 	want := fmt.Sprintf("X-Nuntius-Released: %s\r\nX-Nuntius-Sender: sender@example.com\r\n", w.clock.Now().UTC().Format("Mon, 02 Jan 2006 15:04"))
@@ -355,6 +351,21 @@ func TestReleasedMailArrives(t *testing.T) {
 	if w.calls.Load() != n {
 		t.Error("a store asks for released mail")
 	}
+}
+
+// While the operator has to repair the agent first, it delivers nothing.
+func TestNoReleasedMailBeforeRecovery(t *testing.T) {
+	w := newReleaseWorld(t)
+	w.publish()
+	w.order(false, alice)
+	for _, name := range []string{"generation", "egress.json"} {
+		must(t, os.Remove(filepath.Join(w.cfg.Volumes[EdgeGate], name)))
+	}
+	if err := w.a.Reconcile(w.ctx); !errors.Is(err, ErrRecovery) {
+		t.Fatalf("a wiped edge gate: %v", err)
+	}
+	w.dovecot.copies(map[string]int{})
+	w.states("waiting")
 }
 
 // Each mailbox has its own result: one is full, one has a silent store, and the others get
