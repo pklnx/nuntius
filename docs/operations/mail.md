@@ -899,8 +899,12 @@ often, the other server gets `450` for the rest and sends them again later.
 **At most 200 mails an hour and 1,000 a day are forwarded for one alias, and 2,000 an hour for all
 aliases of a server.** Each target outside counts. While an alias is at its limit, new mail to it waits at
 its sender (`450`), also for targets here. Mail that your server has already taken waits here and
-goes out later. The log of `nuntius-edge` then says `limit for
-forwarded mail reached`, at most once an hour for each alias. Your users' own limits do not change.
+goes out later. The log of `nuntius-edge` then says
+`limit for forwarded mail reached`, at most once an hour for each alias. Your users' own limits do
+not change.
+
+**At most 20 failure notices an hour come back to one first sender, and 200 to all.** More wait at
+the server that sends them (`450`).
 
 **Sending must be on for the domain of the alias.** If it is off, mail from outside to this alias
 waits at its sender (`450`), also for targets here. After some days the sender gives up. Mail that
@@ -936,6 +940,8 @@ server's own answer, and that can name its machine or its domain.
 - The notice itself cannot be delivered.
 - The mail was forwarded, and the address of its first sender is so long that no return address can
   be made, or has one of the signs `%`, `!`, `"`, `\` or a second `@` inside its name.
+- The mail was forwarded, and the address of its first sender has a letter outside `a` to `z`, such as
+  `ü`. Then the other server also gets the mail without a sender address.
 - The mail had no sender, and the filter had a doubt after the server had taken it. The log of
   `edge-postfix` shows it with `X-Nuntius-Stay` and the reason.
 

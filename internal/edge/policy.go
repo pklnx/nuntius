@@ -37,19 +37,20 @@ const (
 // policyQuestion is what counts of a question of Postfix.
 type policyQuestion struct {
 	state, login, sender, recipient string
+	port                            string // of our side
 	instance                        string // the same for all questions about one mail
 	recipients                      int    // only at DATA
 }
 
 // policyMail is the mail that Postfix asks about on one connection. more is what its
-// aliases add to the number of its recipients. marked: a forwarded mail has its header.
+// aliases add to the number of its recipients. mailName is for the header of a forwarded mail.
 // named: how often it names an alias that leads outside (port 25), or a target of one
 // (second pass). Only recipients that were taken are in it, and it ends with the mail: the
 // next one has another instance, and port 25 has a new connection for each session.
 type policyMail struct {
 	instance string
 	more     int
-	marked   bool
+	mailName string
 	named    map[string]int
 }
 
@@ -112,7 +113,7 @@ func readPolicyQuestion(r *bufio.Reader) (policyQuestion, bool) {
 			return policyQuestion{}, false
 		}
 		switch name {
-		case "request", "protocol_state", "sasl_username", "sender", "recipient", "instance", "recipient_count":
+		case "request", "protocol_state", "sasl_username", "sender", "recipient", "instance", "recipient_count", "server_port":
 			if _, twice := question[name]; twice {
 				return policyQuestion{}, false
 			}
@@ -121,7 +122,7 @@ func readPolicyQuestion(r *bufio.Reader) (policyQuestion, bool) {
 	}
 	q := policyQuestion{
 		state: question["protocol_state"], login: question["sasl_username"], sender: question["sender"],
-		recipient: question["recipient"], instance: question["instance"],
+		recipient: question["recipient"], instance: question["instance"], port: question["server_port"],
 	}
 	n, err := strconv.Atoi(question["recipient_count"])
 	q.recipients = n
@@ -134,6 +135,9 @@ func readPolicyQuestion(r *bufio.Reader) (policyQuestion, bool) {
 // is newer than the mail, the mail has to come again.
 func (s *service) answerPolicy(q policyQuestion, mail *policyMail) string {
 	if q.state == "DATA" {
+		if q.port == secondPassPort {
+			return s.secondPassData(q, mail)
+		}
 		if q.login == "" {
 			return policyGoOn // the last restriction refuses it (master.cf)
 		}

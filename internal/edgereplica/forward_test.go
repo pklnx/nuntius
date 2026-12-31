@@ -31,7 +31,7 @@ func TestForwardAlias(t *testing.T) {
 		"list+name+word@example.test": "#list+name+word@example.test.forward.invalid",
 	} {
 		want := []string{"b#outside.test" + tail, "name+word#outside.test" + tail, "one@example.test"}
-		if r := l.Aliases(written); r.Status != Found || !reflect.DeepEqual(r.Recipients, want) {
+		if r := l.ForwardAliases(written); r.Status != Found || !reflect.DeepEqual(r.Recipients, want) {
 			t.Errorf("%s: %+v, want %q", written, r, want)
 		}
 		alias := Forward{Status: Found, Alias: "list@example.test", Ready: true, MailName: "mail.example.test"}
@@ -58,10 +58,16 @@ func TestForwardAlias(t *testing.T) {
 	for _, wrong := range []string{
 		"c#outside.test#list@example.test", "b#outside.test#one@example.test", "b#outside.test#inactive@example.test", "b#outside.test#",
 		"b#outside.test", "#", "", "b", "one#example.test#list@example.test", "@outside.test#list@example.test", "b@outside.test", "b#outside.test#list@example.test#",
+		"b#outside.test#\xff@example.test", "b#outside.test#list@\u00fc", "\x01", "b#outside.test#list\x00@example.test", "\u212a",
 	} {
 		if got, second := l.ForwardTarget(wrong + ".forward.invalid"); !second || got.Status != Absent {
 			t.Errorf("%s: %+v %t", wrong, got, second)
 		}
+	}
+
+	// Postfix of 0.2.0 asks `aliases`, and knows no second pass.
+	if r := l.Aliases("list@example.test"); r.Status != Temporary || len(r.Recipients) != 0 {
+		t.Errorf("for a Postfix without a second pass: %+v", r)
 	}
 
 	// A target that is taken away takes no more mail, also not what is on its way.
@@ -112,7 +118,7 @@ func TestForwardNotReady(t *testing.T) {
 			l := loadFixture(t, f, newClock(fixtureTime))
 			// The alias domain has a switch of its own. The domain of the alias decides.
 			for _, written := range []string{"list@example.test", "list+word@example.test", "list@alias.test"} {
-				if r := l.Aliases(written); r.Status != Temporary || len(r.Recipients) != 0 {
+				if r := l.ForwardAliases(written); r.Status != Temporary || len(r.Recipients) != 0 {
 					t.Errorf("%s: %+v", written, r)
 				}
 				if got := l.ForwardAlias(written); got.Status != Found || got.Ready {
@@ -125,7 +131,7 @@ func TestForwardNotReady(t *testing.T) {
 			if r, outside := l.UserAliases("list@example.test"); r.Status != Found || outside != 2 {
 				t.Errorf("the mail of a user: %+v, %d outside", r, outside)
 			}
-			if r := l.Aliases("one+word@example.test"); r.Status != Found {
+			if r := l.ForwardAliases("one+word@example.test"); r.Status != Found {
 				t.Errorf("an address here: %+v", r)
 			}
 		})
@@ -151,7 +157,6 @@ func TestReturnAddress(t *testing.T) {
 		{`"a b"@second.test`, ""},
 		{`"a\"b\\c@d"@second.test`, ""},
 		{`"plain"@second.test`, "plain@second.test"},
-		{"m\u00fcller@second.test", ""},
 		{"x@[192.0.2.1]", ""},
 		{"list@example.test", ""},
 		{"postmaster@mail.example.test", ""},
@@ -177,10 +182,15 @@ func TestReturnAddress(t *testing.T) {
 				t.Errorf("%s: back to %q, %s", changed, back, status)
 			}
 		}
-		for _, lookup := range []func(string) Result{l.Aliases, func(a string) Result { r, _ := l.UserAliases(a); return r }} {
+		for _, lookup := range []func(string) Result{l.ForwardAliases, func(a string) Result { r, _ := l.UserAliases(a); return r }} {
 			if r := lookup(out); r.Status != Found || !reflect.DeepEqual(r.Recipients, []string{c.back}) {
 				t.Errorf("the alias map has for %s: %+v", out, r)
 			}
+		}
+	}
+	for _, none := range []string{"@second.test", `""@second.test`, "m\u00fcller@second.test", "x@m\u00fcller.test", "x\xff@second.test", "x\x01@second.test", "x\x7f@second.test", "SRS0=\xff@mail.example.test"} {
+		if out, status := l.ForwardSender(none); out != "<>" || status != Found {
+			t.Errorf("%q: %q, %s", none, out, status)
 		}
 	}
 	for _, same := range []string{"x", "", "@mail.example.test"} {
@@ -200,16 +210,17 @@ func TestReturnAddress(t *testing.T) {
 		other = "b"
 	}
 	for name, wrong := range map[string]string{
-		"another check":     join("SRS0", other+part[1][1:], part[2], part[3], part[4]),
-		"a short check":     join("SRS0", part[1][:4], part[2], part[3], part[4]),
-		"no check":          join("SRS0", "", part[2], part[3], part[4]),
-		"another day":       join("SRS0", part[1], returnDay(fixtureTime, 1), part[3], part[4]),
-		"no day":            join("SRS0", part[1], "", part[3], part[4]),
-		"another domain":    join("SRS0", part[1], part[2], "third.test", part[4]),
-		"another name":      join("SRS0", part[1], part[2], part[3], "y"),
-		"no name":           join("SRS0", part[1], part[2], part[3], ""),
-		"a part is missing": join("SRS0", part[1], part[2], part[3]),
-		"nothing":           "SRS0=@mail.example.test",
+		"another check":             join("SRS0", other+part[1][1:], part[2], part[3], part[4]),
+		"a short check":             join("SRS0", part[1][:4], part[2], part[3], part[4]),
+		"no check":                  join("SRS0", "", part[2], part[3], part[4]),
+		"another day":               join("SRS0", part[1], returnDay(fixtureTime, 1), part[3], part[4]),
+		"no day":                    join("SRS0", part[1], "", part[3], part[4]),
+		"another domain":            join("SRS0", part[1], part[2], "third.test", part[4]),
+		"another name":              join("SRS0", part[1], part[2], part[3], "y"),
+		"no name":                   join("SRS0", part[1], part[2], part[3], ""),
+		"a signed one with no name": join("SRS0", l.current.returnCheck(f.p.Role.SRSKeys[0], part[2], part[3], ""), part[2], part[3], ""),
+		"a part is missing":         join("SRS0", part[1], part[2], part[3]),
+		"nothing":                   "SRS0=@mail.example.test",
 		// The parts together are the same text.
 		"moved":    join("SRS0", part[1], part[2], part[3]+"=x", ""),
 		"moved =":  join("SRS0", part[1], part[2], "second", "test=x"),
@@ -219,7 +230,7 @@ func TestReturnAddress(t *testing.T) {
 		if back, form, status := l.ReturnAddress(wrong); !form || status != Absent {
 			t.Errorf("%s, %s: %q, %t, %s", name, wrong, back, form, status)
 		}
-		if r := l.Aliases(wrong); r.Status != Absent {
+		if r := l.ForwardAliases(wrong); r.Status != Absent {
 			t.Errorf("the alias map has for %s: %+v", wrong, r)
 		}
 	}
@@ -274,7 +285,7 @@ func TestReturnKeys(t *testing.T) {
 	if out, status := l.ForwardSender("x@second.test"); status != Temporary {
 		t.Errorf("without a key: %q, %s", out, status)
 	}
-	if r := l.Aliases(first); r.Status != Temporary {
+	if r := l.ForwardAliases(first); r.Status != Temporary {
 		t.Errorf("the alias map without a key: %+v", r)
 	}
 	// The mail name is signed too.

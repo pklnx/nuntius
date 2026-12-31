@@ -168,7 +168,17 @@ func TestNoOpenRelay(t *testing.T) {
 	inner := []string{
 		"secret#outside.test#away@example.test.forward.invalid", "someone#outside.test#nobody@nowhere.test.forward.invalid", "someone@example.test.forward.invalid",
 		"SECRET#Outside.test#away@example.test.FORWARD.Invalid", "secret#outside.test#away@example.test.forward.invalid.", `"secret#outside.test#away"@example.test.forward.invalid`,
-		"@example.test:secret#outside.test#away@example.test.forward.invalid", "secret#outside.test#away%example.test.forward.invalid@example.test.forward.invalid",
+		"@example.test:secret#outside.test#away@example.test.forward.invalid", "secret#outside.test#away%example.test.forward.invalid@example.test.forward.invalid", "someone@forward.invalid",
+	}
+	// The same with bytes that no address here has.
+	var odd []string
+	for _, b := range []string{"\u00fc", "\xfc", "\xff\xfe", "\x01"} {
+		odd = append(odd, "secret#outside.test#"+b+"@example.test.forward.invalid", b+"#outside.test#away@example.test.forward.invalid",
+			"secret#outside.test#away@"+b+".forward.invalid", "secret#outside.test#away"+b+"@example.test.FORWARD.invalid.", b+"@forward.invalid")
+	}
+	// Postfix itself takes no such byte in the domain.
+	noAddress := func(to, got string) bool {
+		return slices.Contains(odd, to) && strings.HasSuffix(to, ".forward.invalid") && !strings.Contains(to, "example.test.") && strings.HasPrefix(got, "501 5.1.3 ")
 	}
 	refused := func(client, address string) {
 		t.Helper()
@@ -200,8 +210,8 @@ func TestNoOpenRelay(t *testing.T) {
 			}
 			for _, address := range port25 {
 				for _, from := range []string{"outside@sender.test", ""} {
-					for _, to := range inner {
-						if got := last(r.talk(r.client, address, envelope(from, "<"+to+">"))[0]); !strings.HasPrefix(got, "554 5.7.1 ") {
+					for _, to := range append(slices.Clone(inner), odd...) {
+						if got := last(r.talk(r.client, address, envelope(from, "<"+to+">"))[0]); !strings.HasPrefix(got, "554 5.7.1 ") && !noAddress(to, got) {
 							t.Errorf("from <%s> to %s over %s: %q, want 554", from, to, address, got)
 						}
 					}
@@ -219,7 +229,7 @@ func TestNoOpenRelay(t *testing.T) {
 			// From inside the container, too, only what an alias has now.
 			const loopback = "127.0.0.1:10025"
 			for _, from := range []string{"outside@sender.test", user, ""} {
-				for _, to := range append([]string{user, "away@example.test", "someone@forward.invalid", "a#b@forward.invalid"}, forms...) {
+				for _, to := range append([]string{user, "away@example.test", "someone@forward.invalid", "a#b@forward.invalid"}, append(slices.Clone(forms), odd...)...) {
 					if got := last(r.talk(r.post, loopback, envelope(from, "<"+to+">"))[0]); !strings.HasPrefix(got, "5") {
 						t.Errorf("from <%s> to %s on loopback: %q, want 5xx", from, to, got)
 					}
@@ -243,7 +253,7 @@ func TestNoOpenRelay(t *testing.T) {
 			for _, address := range logins {
 				hello := slices.DeleteFunc(login(address, "PLAIN", "", ""), func(s string) bool { return strings.HasPrefix(s, "AUTH") })
 				for _, from := range []string{user, ""} {
-					for _, to := range append(slices.Clone(forms), inner...) {
+					for _, to := range slices.Concat(forms, inner, odd) {
 						if got := last(r.talk(r.client, address, slices.Concat(hello, []string{"MAIL FROM:<" + from + ">", "RCPT TO:<" + to + ">"}))[0]); !strings.HasPrefix(got, "5") {
 							t.Errorf("from <%s> to %s over %s: %q, want 5xx", from, to, address, got)
 						}
@@ -268,9 +278,9 @@ func TestNoOpenRelay(t *testing.T) {
 			}
 			for _, address := range logins {
 				for _, from := range []string{user, ""} {
-					for _, to := range inner {
-						if got := last(r.talk(r.client, address, login(address, "PLAIN", user, "short", "MAIL FROM:<"+from+">", "RCPT TO:<"+to+">"))[0]); !strings.HasPrefix(got, "550 ") {
-							t.Errorf("from <%s> to %s over %s: %q, want 550", from, to, address, got)
+					for _, to := range append(slices.Clone(inner), odd...) {
+						if got := last(r.talk(r.client, address, login(address, "PLAIN", user, "short", "MAIL FROM:<"+from+">", "RCPT TO:<"+to+">"))[0]); !strings.HasPrefix(got, "550 ") && !noAddress(to, got) {
+							t.Errorf("from <%s> to %q over %s: %q, want 550", from, to, address, got)
 						}
 					}
 				}

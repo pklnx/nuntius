@@ -1349,9 +1349,9 @@ configs:
       smtpd_data_restrictions = reject_unauth_destination, reject_unlisted_recipient
       virtual_mailbox_domains = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:domains
       virtual_mailbox_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:mailboxes
-      virtual_alias_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:aliases
+      virtual_alias_maps = proxy:socketmap:unix:/run/nuntius-edge-maps/maps.sock:aliases_forward
       # For the mail of our own users and for Postfix's own notices (master.cf): with
-      # the addresses at other servers behind an alias. For mail from outside `aliases`
+      # the addresses at other servers behind an alias. For mail from outside `aliases_forward`
       # gives them in a form for a second pass (pklnx/nuntius#166; master.cf, `forward`):
       # there forward_alias_maps makes the real address of it, and forward_sender_maps
       # a return address of the sender.

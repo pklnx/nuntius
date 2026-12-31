@@ -109,6 +109,7 @@ func TestPolicyProtocol(t *testing.T) {
 		"a number too large":      replace("_count=1\n", "_count=99999999999999999999\n"),
 		"a line without a value":  replace("queue_id=4X\n", "queue_id\n"),
 		"two logins":              replace("sasl_sender=\n", "sasl_username=\n"),
+		"two ports":               replace("sasl_sender=\n", "server_port=25\nserver_port=10025\n"),
 		"two numbers":             replace("sasl_sender=\n", "recipient_count=1\n"),
 		"a line too long":         replace("=4X\n", "="+strings.Repeat("x", maxPolicyLine)+"\n"),
 		"a question too long":     replace("queue_id=4X\n", strings.Repeat("x="+long+"\n", maxPolicyQuestion/1000+1)),
@@ -118,6 +119,10 @@ func TestPolicyProtocol(t *testing.T) {
 		if got := policyRequest(t, c, bad); got != "closed" {
 			t.Errorf("%s: %q", what, got)
 		}
+	}
+	// The port of the second pass, before the text of a mail that this connection does not know.
+	if got := policyRequest(t, dialPolicy(t, path, name), replace("sasl_sender=\n", "server_port=10025\n")); got != policyUnavailable {
+		t.Errorf("the port of the second pass: %q", got)
 	}
 	// What a client can choose fits.
 	if got := policyRequest(t, dialPolicy(t, path, name), replace("queue_id=4X\n", strings.Repeat("x="+strings.Repeat("x", 2048)+"\n", 3))); got != "DUNNO" {

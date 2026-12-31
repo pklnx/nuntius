@@ -638,7 +638,8 @@ address here that cannot be resolved at the moment the answer stays `TEMP`, and 
 |---|---|---|
 | `domains` | canonical and alias domains, also inactive ones, and the mail name | `1` |
 | `mailboxes` | complete recipient resolution | `1` |
-| `aliases` | a required complete rewrite only, never a bare `@domain`; a valid return address | comma-separated canonical recipients, then the forms of the second pass; the first sender ("Forwarding") |
+| `aliases` | a required complete rewrite only, never a bare `@domain`. `TEMP` for an alias that leads outside. Only a Postfix from before the second pass asks it, for some seconds in an update | comma-separated canonical recipients |
+| `aliases_forward` | the same for mail from outside, also with the addresses outside; a valid return address | comma-separated canonical recipients, then the forms of the second pass; the first sender ("Forwarding") |
 | `aliases_user` | the same with the addresses outside, for mail with a login and for notices | comma-separated canonical recipients, then addresses outside; the first sender |
 | `forward_sender` | the sender of a mail in the second pass | its return address, or `<>` |
 | `way_out` | whether mail of this sender may go to other servers (architecture, "Mail to other servers") | `smtp:`, or for the empty sender `discard:` while every domain is off |
@@ -748,10 +749,10 @@ get it as always (pklnx/nuntius#166; `internal/edgereplica/forward.go`, `interna
 **Two passes.** Each mail in Postfix's queue has one sender, but targets here need the first
 sender and those outside a return address. So the mail goes through Postfix a second time:
 
-1. On port 25 `aliases` turns the alias into its targets here and, for each target outside,
+1. On port 25 `aliases_forward` turns the alias into its targets here and, for each target outside,
    `<name>#<domain>#<alias>@<alias domain>.forward.invalid`.
 2. The transport `forward` gives those recipients to a listener on `127.0.0.1:10025`. It takes
-   nothing else. The policy service adds `X-Nuntius-Forwarded: <mail name>`, by which the filter
+   nothing else. The policy service adds `X-Nuntius-Forwarded: <mail name>` before the text, by which the filter
    knows a mail that comes back. `cleanup-forward` replaces the sender by its return address and the recipient by the
    target, and refuses a mail with the header `X-Nuntius-Stay`, which the filter sets on mail that
    must not leave. Then the mail goes out like every other.
@@ -765,7 +766,8 @@ of base32 from HMAC-SHA256 over the day, the domain, the name and the mail name 
 `role.srs_keys`; every key there is accepted. The day has two characters, and an address counts for
 21 days. Capitals do not matter in any part. It is not the usual form with its 4
 characters, which can be guessed; nobody else has to read it. An empty sender stays empty, and one whose
-return address would be longer than 254 characters becomes empty. The mail name comes from
+return address would be longer than 254 characters, or that has a byte outside printable ASCII (Postfix
+would write it as `?` in the notice), becomes empty. The mail name comes from
 control, not from the edge's `.env`. If it changes, forwarded mail that waits for another server at that
 moment is not recognized any more and stays until it is too old. Very rare.
 
@@ -807,9 +809,12 @@ these gets no notice.
 - **These counts are apart from those of the mailboxes.** A flood from outside stops no user.
 - The log says `limit for forwarded mail reached` (WARN) at most once an hour for each alias.
 
-**No way in from elsewhere.** The internal domain ends in `.invalid`. Port 25 answers `554` for it,
-465 and 587 `550`, and the listener is on loopback only, inside the container. It also asks the
-policy service, so even there only what an alias has now is taken. DSN is off on it as on every port:
+**No way in from elsewhere.** The internal domain ends in `.invalid`, and only the domain decides,
+whatever bytes stand before it. Port 25 answers `554` for it, because it is no domain here. 465 and 587
+answer `550` by a fixed rule in `master.cf`, and the policy service refuses it on every port but the
+inner one. That listener is on loopback only, inside the container. It takes a recipient only after an
+`OK` of the policy service: the alias has this target now. After any other answer comes `reject`, and
+without an answer `451`. DSN is off on it as on every port:
 a report would show the internal form.
 
 **Notices show the alias, and the other server's own words**, without the addresses in them; these words

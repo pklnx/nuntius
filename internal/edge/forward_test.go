@@ -34,8 +34,19 @@ func forwardFixture(t *testing.T) (*edgeFixture, *bytes.Buffer) {
 	return f, log
 }
 
+// rcpt asks as the port that such a recipient comes to.
 func (f *edgeFixture) rcpt(login, from, to string) string {
-	return f.s.answerPolicy(policyQuestion{state: "RCPT", login: login, sender: from, recipient: to, instance: "1"}, &policyMail{})
+	port := "25"
+	if login != "" {
+		port = "587"
+	} else if strings.Contains(strings.ToLower(to), ".forward.invalid") {
+		port = secondPassPort
+	}
+	return f.ask(port, login, from, to)
+}
+
+func (f *edgeFixture) ask(port, login, from, to string) string {
+	return f.s.answerPolicy(policyQuestion{state: "RCPT", port: port, login: login, sender: from, recipient: to, instance: "1"}, &policyMail{})
 }
 
 func (f *edgeFixture) wants(t *testing.T, login, from, to, want string) {
@@ -45,7 +56,7 @@ func (f *edgeFixture) wants(t *testing.T, login, from, to, want string) {
 	}
 }
 
-const marked = "PREPEND X-Nuntius-Forwarded: mail.example.test"
+const header = "PREPEND X-Nuntius-Forwarded: mail.example.test"
 
 func TestForwardPolicy(t *testing.T) {
 	f, _ := forwardFixture(t)
@@ -64,8 +75,8 @@ func TestForwardPolicy(t *testing.T) {
 		{"sending off for the domain of the alias", "", "x@second.test", "off@other.test", policyNotNow},
 		{"the same with a route", "", "x@second.test", "@second.test:off@other.test", policyNotNow},
 
-		{"second pass", "", "x@second.test", second, marked},
-		{"second pass, another spelling", "", "", "A#Outside.test#away+word@ALIAS.test.Forward.Invalid", marked},
+		{"second pass", "", "x@second.test", second, policyYes},
+		{"second pass, another spelling", "", "", "A#Outside.test#away+word@ALIAS.test.Forward.Invalid", policyYes},
 		{"second pass, sending off", "", "", "d#outside.test#off@other.test.forward.invalid", policyNotNow},
 		{"second pass, a target of another alias", "", "", "c#outside.test#away@example.test.forward.invalid", policyNoTarget},
 		{"second pass, a made-up alias", "", "", "x#third.test#nobody@nowhere.test.forward.invalid", policyNoTarget},
@@ -94,12 +105,48 @@ func TestForwardPolicy(t *testing.T) {
 		t.Errorf("%d forwards counted, want 2: port 25 counts too, or the second pass does not", n)
 	}
 
-	// One header for one mail.
+	// Whatever stands before the internal domain, and nothing else on the inner port.
+	for _, odd := range []string{"", "x", "a#outside.test#\u00fc@example.test", "a#outside.test#away@example.test\x01", "\xff#outside.test#away@example.test", "a#outside.test#\xff@b", "a#outside.test#\x7f@b", "\u212a", strings.Repeat("x", 300)} {
+		for _, dot := range []string{"", "."} {
+			to := odd + ".Forward.INVALID" + dot
+			if got := f.ask(secondPassPort, "", "", to); got != policyNoTarget {
+				t.Errorf("%q in the second pass: %q", to, got)
+			}
+			if got := f.ask("25", "", "", to); got != policyNoAddress {
+				t.Errorf("%q on port 25: %q", to, got)
+			}
+			for _, port := range []string{"465", "587"} {
+				if got := f.ask(port, login, "one@example.test", to); got != policyNoAddress {
+					t.Errorf("%q on port %s: %q", to, port, got)
+				}
+			}
+		}
+	}
+	if got := f.ask("25", "", "", second); got != policyNoAddress {
+		t.Errorf("the second pass on port 25: %q", got)
+	}
+	if got := f.ask(secondPassPort, login, "", second); got != policyNoAddress {
+		t.Errorf("a login in the second pass: %q", got)
+	}
+	for _, to := range []string{"away@example.test", "one@example.test", "x@outside.test", good, "x@forward.invalid", "\xff@example.test", "\xff", "@"} {
+		if got := f.ask(secondPassPort, "", "", to); got != policyNoAddress {
+			t.Errorf("%q in the second pass: %q", to, got)
+		}
+	}
+
+	// The header comes before the text, from the mail that had the recipient.
 	var mail policyMail
-	for i, want := range []string{marked, "DUNNO", "DUNNO", marked} {
-		q := policyQuestion{state: "RCPT", recipient: second, instance: fmt.Sprint(i / 3)}
-		if got := f.s.answerPolicy(q, &mail); got != want {
-			t.Errorf("recipient %d: %q, want %q", i, got, want)
+	for i, c := range []struct{ state, instance, to, want string }{
+		{"DATA", "1", "", policyUnavailable},
+		{"RCPT", "1", second, policyYes},
+		{"DATA", "1", "", header},
+		{"DATA", "2", "", policyUnavailable},
+		{"RCPT", "2", "b#outside.test#both@example.test.forward.invalid", policyNoTarget},
+		{"DATA", "2", "", policyUnavailable},
+	} {
+		q := policyQuestion{state: c.state, port: secondPassPort, recipient: c.to, instance: c.instance, recipients: 1}
+		if got := f.s.answerPolicy(q, &mail); got != c.want {
+			t.Errorf("question %d: %q, want %q", i, got, c.want)
 		}
 	}
 
@@ -118,6 +165,10 @@ func TestForwardPolicy(t *testing.T) {
 		}
 		f.p = old
 	}
+	f.l.Close()
+	if got := f.s.forwardLookup(f.l, policyQuestion{port: secondPassPort, recipient: second}, &policyMail{}); got != policyUnavailable {
+		t.Errorf("without a replica between the two looks: %q", got)
+	}
 	f.s.loader.Store(nil)
 	for _, to := range []string{"away@example.test", second, good, "one@example.test"} {
 		f.wants(t, "", "", to, policyUnavailable)
@@ -130,7 +181,7 @@ func TestForwardExpires(t *testing.T) {
 	good, _ := f.l.ForwardSender("x@second.test")
 	now, deadline := f.clock.Now(), f.l.Receipt().StoreDeadline
 	g := f.l.Receipt().Generation
-	for to, want := range map[string]string{"away@example.test": "DUNNO", "a#outside.test#away@example.test.forward.invalid": marked, good: "DUNNO"} {
+	for to, want := range map[string]string{"away@example.test": "DUNNO", "a#outside.test#away@example.test.forward.invalid": policyYes, good: "DUNNO"} {
 		f.clock.jump(1000, deadline)
 		f.wants(t, "", "", to, want)
 		looks := 1000 - f.clock.looks
@@ -161,10 +212,10 @@ func TestForwardLimits(t *testing.T) {
 		f.wants(t, "", "x@second.test", to(target, alias), want)
 	}
 
-	pass("a", "away+1@example.test", marked)
-	pass("b", "away+2@alias.test", marked)
+	pass("a", "away+1@example.test", policyYes)
+	pass("b", "away+2@alias.test", policyYes)
 	port25("away+3@example.test", "DUNNO") // room for one of its two targets
-	pass("a", "Away+4@example.test", marked)
+	pass("a", "Away+4@example.test", policyYes)
 	pass("b", "away@example.test", policyNotNow)
 	pass("b", "away+5@example.test", policyNotNow)
 	for _, alias := range []string{"away@example.test", "AWAY+6@example.test", "away+7@alias.test"} {
@@ -175,23 +226,23 @@ func TestForwardLimits(t *testing.T) {
 		t.Errorf("log at the hour's limit of one alias:\n%s", got)
 	}
 	// The edge's hour: 3 of this alias and 4 of the other are 7.
-	pass("c", "both@example.test", marked)
+	pass("c", "both@example.test", policyYes)
 	at(59 * time.Minute)
-	pass("c", "both@example.test", marked)
+	pass("c", "both@example.test", policyYes)
 	at(time.Hour)
-	pass("a", "away@example.test", marked)
-	pass("a", "away@example.test", marked)
+	pass("a", "away@example.test", policyYes)
+	pass("a", "away@example.test", policyYes)
 	pass("a", "away@example.test", policyNotNow) // the day of the alias
 	port25("away@example.test", policyNotNow)
 	at(24*time.Hour + time.Minute)
-	pass("a", "away@example.test", marked)
+	pass("a", "away@example.test", policyYes)
 
 	f.s.forwards = newLimited(3, 5, 4)
 	log.Reset()
 	for range 3 {
-		pass("a", "away@example.test", marked)
+		pass("a", "away@example.test", policyYes)
 	}
-	pass("c", "both@example.test", marked)
+	pass("c", "both@example.test", policyYes)
 	pass("c", "both@example.test", policyNotNow)
 	port25("both@example.test", policyNotNow)
 	port25("list@example.test", "DUNNO") // an alias here does not count
@@ -214,7 +265,11 @@ func TestForwardNames(t *testing.T) {
 	var mail policyMail
 	asks := func(instance, login, to, want string) {
 		t.Helper()
-		if got := f.s.answerPolicy(policyQuestion{state: "RCPT", login: login, sender: "one@example.test", recipient: to, instance: instance}, &mail); got != want {
+		q := policyQuestion{state: "RCPT", login: login, sender: "one@example.test", recipient: to, instance: instance}
+		if strings.HasSuffix(to, ".forward.invalid") {
+			q.port = secondPassPort
+		}
+		if got := f.s.answerPolicy(q, &mail); got != want {
 			t.Errorf("mail %s to %s: %q, want %q", instance, to, got, want)
 		}
 	}
@@ -241,20 +296,18 @@ func TestForwardNames(t *testing.T) {
 	}
 
 	f.s.forwards = newLimited(3, 5, 7)
-	want := marked
 	for i := range 10 {
 		for _, target := range []string{"a", "b"} {
-			asks("second", "", fmt.Sprintf("%s#outside.test#away+%d@example.test.forward.invalid", target, i), want)
-			want = "DUNNO"
+			asks("second", "", fmt.Sprintf("%s#outside.test#away+%d@example.test.forward.invalid", target, i), policyYes)
 		}
 	}
 	if n := f.s.forwards.edge.last(minutesOfHour, 0); n != 2 {
 		t.Errorf("%d counted for two targets, want 2", n)
 	}
-	asks("next", "", "a#outside.test#away@example.test.forward.invalid", marked)
+	asks("next", "", "a#outside.test#away@example.test.forward.invalid", policyYes)
 	asks("next", "", "b#outside.test#away@example.test.forward.invalid", policyNotNow)
 	asks("next", "", "b#outside.test#away+1@example.test.forward.invalid", policyNotNow)
-	asks("next", "", "a#outside.test#away+1@example.test.forward.invalid", "DUNNO")
+	asks("next", "", "a#outside.test#away+1@example.test.forward.invalid", policyYes)
 }
 
 func TestNoticeLimits(t *testing.T) {

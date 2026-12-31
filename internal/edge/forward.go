@@ -22,6 +22,13 @@ const (
 	aliasNames = 2
 )
 
+// secondPassPort is the port of the listener for the second pass (master.cf). It takes a
+// recipient only after policyYes, never after policyGoOn.
+const (
+	secondPassPort = "10025"
+	policyYes      = "OK"
+)
+
 const (
 	policyNoAddress   = "550 5.1.1 no such address"
 	policyNoTarget    = "550 5.1.1 this alias does not lead there"
@@ -59,9 +66,13 @@ func (s *service) forwardAnswer(q policyQuestion, mail *policyMail) string {
 }
 
 func (s *service) forwardLookup(l *edgereplica.Loader, q policyQuestion, mail *policyMail) string {
-	if f, second := l.ForwardTarget(q.recipient); second {
+	f, second := l.ForwardTarget(q.recipient)
+	if q.port != secondPassPort && second {
+		return policyNoAddress
+	}
+	if q.port == secondPassPort {
 		switch {
-		case q.login != "":
+		case !second || q.login != "":
 			return policyNoAddress
 		case f.Status == edgereplica.Temporary:
 			return policyUnavailable
@@ -114,13 +125,12 @@ func (s *service) forwardLookup(l *edgereplica.Loader, q policyQuestion, mail *p
 	}
 }
 
-// secondPass counts one target, and marks the mail once with our mail name: the filter
-// refuses to forward such a mail again. A target that the mail already has through another
+// secondPass counts one target. A target that the mail already has through another
 // spelling of the alias does not count: Postfix sends it there once.
 func (s *service) secondPass(f edgereplica.Forward, mail *policyMail) string {
 	target := f.Alias + "\x00" + f.Target
 	if mail.named[target] > 0 {
-		return policyGoOn
+		return policyYes
 	}
 	reached, warn := s.forwards.take(s.elapsed(), f.Alias, 1, s.forwards.hour, s.forwards.day, s.forwards.all)
 	s.warnForward(f.Alias, reached, warn)
@@ -128,11 +138,17 @@ func (s *service) secondPass(f edgereplica.Forward, mail *policyMail) string {
 		return policyNotNow
 	}
 	mail.name(target)
-	if mail.marked {
-		return policyGoOn
+	mail.mailName = f.MailName
+	return policyYes
+}
+
+// secondPassData marks the mail once with our mail name: the filter refuses to forward such
+// a mail again. If this connection is newer than the mail, the mail has to come again.
+func (s *service) secondPassData(q policyQuestion, mail *policyMail) string {
+	if q.instance != mail.instance || mail.mailName == "" {
+		return policyUnavailable
 	}
-	mail.marked = true
-	return "PREPEND X-Nuntius-Forwarded: " + f.MailName
+	return "PREPEND X-Nuntius-Forwarded: " + mail.mailName
 }
 
 func (s *service) warnForward(alias, reached string, warn bool) {

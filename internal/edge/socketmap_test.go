@@ -101,7 +101,7 @@ func TestSocketmapsRealSequentialFraming(t *testing.T) {
 	for _, space := range []string{" ", "\t", "\r", "\n", "\x00"} {
 		for _, key := range []string{"a#b@sender.test", `"a#b"@sender.test`, "a#b@example.test", `"a#b"@example.test`, "one#@example.test", "#one@example.test", "one+a#b@example.test", `"one+a#b"@example.test`, "one@example.test#", "one@#example.test", "a#b", "#"} {
 			key = strings.ReplaceAll(key, "#", space)
-			for _, name := range []string{"domains", "mailboxes", "aliases", "aliases_user", "sender_logins"} {
+			for _, name := range []string{"domains", "mailboxes", "aliases", "aliases_forward", "aliases_user", "sender_logins"} {
 				if got := mapRequest(t, c, name+" "+key); got != "NOTFOUND" {
 					t.Errorf("%s %q: %q, want NOTFOUND", name, key, got)
 				}
@@ -290,13 +290,14 @@ func TestSocketmapsForward(t *testing.T) {
 	wants("forward_sender x@"+strings.Repeat("a.", 110)+"test", "OK <>")
 	wants("domains mail.example.test", "OK 1")
 	wants("domains example.org", "NOTFOUND")
-	for _, table := range []string{"aliases", "aliases_user"} {
+	for _, table := range []string{"aliases_forward", "aliases_user"} {
 		wants(table+" "+good, "OK x@second.test")
 		wants(table+" "+quoted, `OK "a, b"@second.test`)
 		wants(table+" "+strings.Replace(good, "=x@", "=y@", 1), "NOTFOUND")
 	}
 	wants("mailboxes "+good, "NOTFOUND")
-	wants("aliases away@example.test", "OK a#outside.test#away@example.test.forward.invalid,b#outside.test#away@example.test.forward.invalid")
+	wants("aliases away@example.test", "TEMP unavailable") // Postfix of 0.2.0
+	wants("aliases_forward away@example.test", "OK a#outside.test#away@example.test.forward.invalid,b#outside.test#away@example.test.forward.invalid")
 	wants("aliases_user away@example.test", "OK a@outside.test,b@outside.test")
 	wants("way_out "+good, "OK smtp:")
 	wants("way_out x@mail.example.test", "NOTFOUND")
@@ -306,16 +307,16 @@ func TestSocketmapsForward(t *testing.T) {
 	_, _ = rand.Read(key)
 	f.p.Role.SRSKeys = []string{base64.RawURLEncoding.EncodeToString(key)}
 	f.publish(t, 3, f.clock.Now())
-	wants("aliases "+good, "NOTFOUND")
+	wants("aliases_forward "+good, "NOTFOUND")
 	wants("way_out "+good, "OK smtp:")
 	f.p.Domains[0].Sending = false
 	f.publish(t, 4, f.clock.Now())
 	wants("way_out "+good, "NOTFOUND")
-	wants("aliases away@example.test", "TEMP unavailable")
+	wants("aliases_forward away@example.test", "TEMP unavailable")
 	f.p.Role.SRSKeys = []string{}
 	f.publish(t, 5, f.clock.Now())
 	wants("forward_sender x@second.test", "TEMP unavailable")
-	wants("aliases "+good, "TEMP unavailable")
+	wants("aliases_forward "+good, "TEMP unavailable")
 	f.s.loader.Store(nil)
 	wants("forward_sender x@second.test", "TEMP unavailable")
 }

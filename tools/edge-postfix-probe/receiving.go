@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,7 +60,7 @@ func talk(ctx context.Context, address, ca, sessions string, parallel bool) erro
 // talkSession runs one session and returns the replies, the greeting first; a
 // reply is "code text", lines joined by "|". A command "=<n>" writes n bytes of
 // text without reading a reply, "+<text>" that text as it is, "=." ends the text, but
-// only if the last reply asked for one, "!<file>" makes the file, "?<file>" waits until the file is
+// only if the last reply asked for one, "0x<hex>" is a command with any bytes, "!<file>" makes the file, "?<file>" waits until the file is
 // there, and "<" only reads one more reply. A closed connection ends a session
 // with the reply "closed". After STARTTLS, and before the greeting of port 465,
 // there is one more reply, "tls <serial number>" of the server's certificate, or
@@ -107,6 +108,13 @@ func talkSession(ctx context.Context, address, ca string, commands []string) (ou
 		if _, err := fmt.Sscanf(line, "=%d", &n); err == nil {
 			_, _ = io.WriteString(c, "Subject: test\r\n\r\n"+strings.Repeat(strings.Repeat("x", 70)+"\r\n", n/72+1))
 			continue
+		}
+		if code, coded := strings.CutPrefix(line, "0x"); coded {
+			b, err := hex.DecodeString(code)
+			if err != nil {
+				return nil, err
+			}
+			line = string(b)
 		}
 		if text, raw := strings.CutPrefix(line, "+"); raw {
 			_, _ = io.WriteString(c, text)

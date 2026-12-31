@@ -653,7 +653,7 @@ the settings.
   on 465 and 587. It also sees an alias that leads outside, which Postfix's own rules do not.
 - **An alias that leads outside** is resolved at once only for mail with a login: 465 and 587 have the
   map `aliases_user` and a `cleanup` of their own with it. The one for notices has it too,
-  because such an alias can be the sender. Port 25 keeps `aliases`, with which mail from outside takes
+  because such an alias can be the sender. Port 25 has `aliases_forward`, with which mail from outside takes
   a second pass and leaves with a return address ([edge service](edge-service.md#forwarding)).
 - **Each `cleanup` removes `X-Nuntius-Junk`.** The three lines stand in each of them, and
   `TestCleanups` compares them.

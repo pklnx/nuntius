@@ -42,14 +42,15 @@ smtp       inet        n       -       n      -      40      smtpd
 
 # The second pass of mail from outside to an alias with a target at another server
 # (pklnx/nuntius#166; docs/development/edge-service.md, "Forwarding"). In the first
-# pass `aliases` gives such a target as name#domain#alias....forward.invalid, and
+# pass `aliases_forward` gives such a target as name#domain#alias....forward.invalid, and
 # transport_maps (main.cf) sends it here. `forward` hands the mail to the port below,
 # in this container. There cleanup-forward writes the real recipient and a return
 # address as the sender, and the mail leaves through the service smtp like any other.
 #
 # The port is on loopback, so no other container reaches it. It takes only recipients
 # of that form, and nuntius-edge checks each: the alias must have this target now, its
-# domain may send, and there must be room for it. The answer also adds the header
+# domain may send, and there must be room for it. Only its "OK" lets a recipient in: after
+# any other answer `reject` stands. Before the text its answer adds the header
 # X-Nuntius-Forwarded. No filter: it has seen the mail on port 25. No limit for the
 # size and no queue_minfree of its own: the mail has grown, and is here already. Many
 # refused recipients are no attack here: when an alias has used up its limit, the session
@@ -82,8 +83,8 @@ forward    unix        -       -       n      -      3       smtp
   -o smtpd_hard_error_limit=1000
   -o smtpd_client_restrictions=
   -o { smtpd_relay_restrictions = check_recipient_access regexp:{{/^[^#@]+#[^#@]+#.+@.+\.forward\.invalid$$/ OK}}, reject }
-  -o smtpd_recipient_restrictions=check_policy_service,unix:/run/nuntius-edge-maps/policy.sock
-  -o smtpd_data_restrictions=
+  -o smtpd_recipient_restrictions=check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,reject
+  -o smtpd_data_restrictions=check_policy_service,unix:/run/nuntius-edge-maps/policy.sock
 
 # Ports 465 and 587, for the mail programs of our users: nothing without TLS and
 # a login. nuntius-edge checks the password (main.cf, smtpd_sasl_path), and the
@@ -110,6 +111,9 @@ forward    unix        -       -       n      -      3       smtp
 # the whole edge. Above a limit the mail gets 450, and 550 if it alone has more
 # recipients than the mailbox may ever send to at once. Without an answer it is 451.
 #
+# forward.invalid is the domain of the second pass above. Nobody writes to it, whatever
+# stands before the domain. Port 25 refuses it as a domain that is not here.
+#
 # user_alias_maps: an alias also leads to its addresses at other servers, for the
 # check of a recipient here and for the delivery in cleanup-user. This mail needs no
 # second pass: the user's domain may send, and the filter has signed it.
@@ -134,7 +138,7 @@ submissions inet       n       -       n      -      15      smtpd
   -o smtpd_hide_client_session=yes
   -o cleanup_service_name=cleanup-user
   -o virtual_alias_maps=$user_alias_maps
-  -o smtpd_recipient_restrictions=reject_unlisted_recipient,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock
+  -o { smtpd_recipient_restrictions = check_recipient_access regexp:{{/[.@]forward\.invalid\.?$$/ 550 5.1.1 no such address}}, reject_unlisted_recipient, check_policy_service,unix:/run/nuntius-edge-maps/policy.sock }
   -o smtpd_sender_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,reject_sender_login_mismatch
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
   -o smtpd_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,permit_sasl_authenticated,reject
@@ -150,7 +154,7 @@ submission inet        n       -       n      -      15      smtpd
   -o smtpd_hide_client_session=yes
   -o cleanup_service_name=cleanup-user
   -o virtual_alias_maps=$user_alias_maps
-  -o smtpd_recipient_restrictions=reject_unlisted_recipient,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock
+  -o { smtpd_recipient_restrictions = check_recipient_access regexp:{{/[.@]forward\.invalid\.?$$/ 550 5.1.1 no such address}}, reject_unlisted_recipient, check_policy_service,unix:/run/nuntius-edge-maps/policy.sock }
   -o smtpd_sender_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,reject_sender_login_mismatch
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
   -o smtpd_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,permit_sasl_authenticated,reject

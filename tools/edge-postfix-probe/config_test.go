@@ -106,6 +106,7 @@ func TestReceivingSettings(t *testing.T) {
 	submission := regexp.MustCompile(`(?m)^submission +inet .*\n(?:  -o .*\n)+`).FindString(master)
 	const session = "check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session"
 	const limits = "check_policy_service,unix:/run/nuntius-edge-maps/policy.sock"
+	const notInner = `check_recipient_access regexp:{{/[.@]forward\.invalid\.?$$/ 550 5.1.1 no such address}}`
 	out := regexp.MustCompile(`(?m)^smtp +unix .*\n(?:  -o .*\n(?:    .*\n)*)+`).FindString(master)
 	for _, c := range []struct{ in, text, line string }{
 		// The last two words at DATA are the second lock behind the refusal at RCPT,
@@ -118,8 +119,8 @@ func TestReceivingSettings(t *testing.T) {
 		{"submissions inet", submissions, "  -o smtpd_end_of_data_restrictions=" + session},
 		{"submission inet", submission, "  -o smtpd_end_of_data_restrictions=" + session},
 		// TestWayOut and TestNoOpenRelay show what these do.
-		{"submissions inet", submissions, "  -o smtpd_recipient_restrictions=reject_unlisted_recipient," + limits},
-		{"submission inet", submission, "  -o smtpd_recipient_restrictions=reject_unlisted_recipient," + limits},
+		{"submissions inet", submissions, "  -o { smtpd_recipient_restrictions = " + notInner + ", reject_unlisted_recipient, " + limits + " }"},
+		{"submission inet", submission, "  -o { smtpd_recipient_restrictions = " + notInner + ", reject_unlisted_recipient, " + limits + " }"},
 		{"submissions inet", submissions, "  -o cleanup_service_name=cleanup-user"},
 		{"submission inet", submission, "  -o cleanup_service_name=cleanup-user"},
 		{"submissions inet", submissions, "  -o virtual_alias_maps=$user_alias_maps"},
@@ -143,7 +144,8 @@ func TestReceivingSettings(t *testing.T) {
 		{"127.0.0.1:10025 inet", second, "  -o smtpd_discard_ehlo_keywords=dsn,etrn,starttls"},
 		{"127.0.0.1:10025 inet", second, "  -o smtpd_milters="},
 		{"127.0.0.1:10025 inet", second, "  -o smtpd_hard_error_limit=1000"},
-		{"127.0.0.1:10025 inet", second, "  -o smtpd_recipient_restrictions=" + limits},
+		{"127.0.0.1:10025 inet", second, "  -o smtpd_recipient_restrictions=" + limits + ",reject"},
+		{"127.0.0.1:10025 inet", second, "  -o smtpd_data_restrictions=" + limits},
 		// TestReceiving runs without this line.
 		{"smtp inet", smtp, connectionRate},
 		{"submissions inet", submissions, connectionRate},

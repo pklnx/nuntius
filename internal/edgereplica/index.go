@@ -257,11 +257,17 @@ func (l *Loader) resolveLocked(s *snapshot, input string, outside func(string) s
 	return Result{Status: Found, Generation: s.generation, Recipients: recipients}, len(external)
 }
 
-// Aliases returns only rewrites after complete recipient validation, for mail from
-// outside. A bare @domain is never a fallback answer; canonical mailboxes need no rewrite.
-// A target outside has the form of the second pass, and the whole alias is Temporary while
-// it cannot be forwarded. A return address of forwarded mail leads to the first sender.
+// Aliases returns only rewrites after complete recipient validation. A bare @domain is
+// never a fallback answer; canonical mailboxes need no rewrite. An alias that leads outside
+// is Temporary: a Postfix that asks this knows no second pass (0.2.0, during an update).
 func (l *Loader) Aliases(input string) Result {
+	r, _ := l.aliases(input, func(*snapshot) func(string) string { return nil })
+	return r
+}
+
+// ForwardAliases is Aliases for mail from outside. A target outside has the form of the
+// second pass, and the whole alias is Temporary while it cannot be forwarded. A return address of forwarded mail leads to the first sender.
+func (l *Loader) ForwardAliases(input string) Result {
 	r, _ := l.aliases(input, func(s *snapshot) func(string) string { return s.secondPass(input) })
 	return r
 }

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pklnx/nuntius/internal/testwait"
 )
@@ -99,6 +100,14 @@ func (r *receiving) startPostfix(name, spool string) {
 // talk runs the sessions from a client container and returns the replies.
 func (r *receiving) talk(client, address string, sessions ...[]string) [][]string {
 	r.t.Helper()
+	for i, commands := range sessions {
+		sessions[i] = slices.Clone(commands)
+		for j, line := range commands {
+			if !utf8.ValidString(line) { // JSON would change it
+				sessions[i][j] = "0x" + hex.EncodeToString([]byte(line))
+			}
+		}
+	}
 	in, _ := json.Marshal(sessions)
 	var out [][]string
 	raw := r.must("exec", client, "/probe", "-mode", "talk", "-addr", address, "-ca", r.ca, string(in))

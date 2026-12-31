@@ -56,11 +56,10 @@ func (l *Loader) ForwardAlias(input string) Forward {
 	return l.forward(input, func([]ExternalTarget) bool { return true })
 }
 
-// ForwardTarget looks at a recipient of the second pass. second is false for any other
-// address.
+// ForwardTarget looks at a recipient of the second pass. second is true for every address
+// under the internal domain, whatever bytes stand before it.
 func (l *Loader) ForwardTarget(input string) (f Forward, second bool) {
-	input, _ = asciiLower(input)
-	form, second := strings.CutSuffix(input, forwardSuffix)
+	form, second := strings.CutSuffix(lowerASCII(input), forwardSuffix)
 	if !second {
 		return Forward{Status: Absent}, false
 	}
@@ -109,7 +108,8 @@ func (s *snapshot) secondPass(input string) func(string) string {
 }
 
 // ForwardSender is the sender of a forwarded mail: a return address that leads to this
-// one. It is "<>", the empty sender, if no such address can be made. Absent means that
+// one. It is "<>", the empty sender, if no such address can be made, or if the sender has a
+// byte that Postfix would write as "?" in the notice that comes back. Absent means that
 // the sender stays: Postfix asks again with each answer until nothing changes.
 func (l *Loader) ForwardSender(sender string) (string, Status) {
 	s, ok := l.begin()
@@ -130,7 +130,8 @@ func (l *Loader) ForwardSender(sender string) (string, Status) {
 	}
 	day := returnDay(now, 0)
 	out := quote("SRS0="+s.returnCheck(s.payload.Role.SRSKeys[0], day, domain, name)+"="+day+"="+domain+"="+name) + "@" + s.payload.MailName
-	if name == "" || len(out) > maxPath {
+	odd := strings.ContainsFunc(sender, func(r rune) bool { return r < ' ' || r > '~' })
+	if name == "" || odd || len(out) > maxPath {
 		return "<>", Found
 	}
 	return out, Found

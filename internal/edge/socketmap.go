@@ -78,6 +78,9 @@ func (s *service) mapReply(data []byte) string {
 	case "aliases":
 		r = l.Aliases(key)
 		value = strings.Join(r.Recipients, ",")
+	case "aliases_forward":
+		r = l.ForwardAliases(key)
+		value = strings.Join(r.Recipients, ",")
 	case "aliases_user":
 		r, _ = l.UserAliases(key)
 		value = strings.Join(r.Recipients, ",")
