@@ -36,6 +36,7 @@ const (
 	policyOnlyNotices = "550 5.7.1 this address takes only failure notices"
 	policyNoticesFull = "450 4.7.1 too many failure notices, try again later"
 	policyAlone       = "450 4.7.1 send the mail to a return address on its own"
+	policyAgain       = "450 4.7.1 send the mail again later"
 )
 
 // limited is a counter with its limits.
@@ -78,12 +79,13 @@ func (s *service) receivedAnswer(q policyQuestion, mail *policyMail) string {
 }
 
 // receivedData is the same question before the text. A mail with more recipients goes on only
-// if this connection knows them all: it can be newer than the mail.
+// if this connection knows them all: it can be newer than the mail. Most such mails have no
+// return address, so the answer does not speak of one.
 func receivedData(q policyQuestion, mail *policyMail) string {
 	if q.recipients == 1 || q.instance == mail.instance && q.recipients == mail.taken {
 		return policyGoOn
 	}
-	return policyAlone
+	return policyAgain
 }
 
 // forwardAnswer is Postfix's action for a recipient of forwarded mail, in its first or

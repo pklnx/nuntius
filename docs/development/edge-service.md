@@ -791,7 +791,7 @@ form it is `550 5.1.1`, also with a right check.
 | port 25: nothing is free any more for the alias, or for all; or the mail names the alias a third time | the same |
 | port 25: a notice, and its first sender or the edge had too many | `450 4.7.1 too many failure notices, try again later` |
 | second pass: the alias does not lead to this address now | `550 5.1.1` |
-| port 25, before the text: a mail with more recipients of which this connection does not know all | `450 4.7.1 send the mail to a return address on its own` |
+| port 25, before the text: a mail with more recipients of which this connection does not know all | `450 4.7.1 send the mail again later` |
 | second pass: sending is off, no key, or the limit is reached | `450`; the mail waits in the queue |
 
 - **The limits** are for the alias itself, not its spelling, and each address outside counts one.

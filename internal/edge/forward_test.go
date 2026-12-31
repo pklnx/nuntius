@@ -317,9 +317,10 @@ func TestReturnAddressAlone(t *testing.T) {
 	const box, alias, nobody = "one@example.test", "away@example.test", "nobody@other.test"
 	var mail policyMail
 	instance := 0
+	sender := ""
 	rcpt := func(to, want string) {
 		t.Helper()
-		if got := f.s.answerPolicy(policyQuestion{state: "RCPT", port: "25", recipient: to, instance: fmt.Sprint(instance)}, &mail); got != want {
+		if got := f.s.answerPolicy(policyQuestion{state: "RCPT", port: "25", sender: sender, recipient: to, instance: fmt.Sprint(instance)}, &mail); got != want {
 			t.Errorf("mail %d to %s: %q, want %q", instance, to, got, want)
 		}
 	}
@@ -338,7 +339,7 @@ func TestReturnAddressAlone(t *testing.T) {
 			rcpt(to, policyAlone)
 		}
 		data(1, "DUNNO")
-		data(2, policyAlone)
+		data(2, policyAgain)
 		instance++
 		for _, to := range []string{box, "one+word@alias.test", alias, "both@example.test", "list@example.test"} {
 			rcpt(to, "DUNNO")
@@ -346,8 +347,8 @@ func TestReturnAddressAlone(t *testing.T) {
 		rcpt(good, policyAlone)
 		rcpt(nobody, "DUNNO") // Postfix refuses it, so it does not count
 		data(5, "DUNNO")
-		data(6, policyAlone)
-		data(4, policyAlone)
+		data(6, policyAgain)
+		data(4, policyAgain)
 		instance++
 		rcpt(nobody, "DUNNO")
 		rcpt(strings.Replace(good, "=x@", "=y@", 1), "DUNNO")
@@ -362,15 +363,22 @@ func TestReturnAddressAlone(t *testing.T) {
 	rcpt(good, "DUNNO")
 	mail = policyMail{}
 	rcpt(box, "DUNNO")
-	data(2, policyAlone)
+	data(2, policyAgain)
 	mail = policyMail{}
-	data(2, policyAlone)
+	data(2, policyAgain)
 	data(1, "DUNNO")
 	// What it knows of the mail before does not count.
 	rcpt(box, "DUNNO")
 	rcpt(alias, "DUNNO")
 	instance++
-	data(2, policyAlone)
+	data(2, policyAgain)
+	// With another sender it is no notice: it is refused for good, and the others go on.
+	instance++
+	sender = "x@third.test"
+	rcpt(box, "DUNNO")
+	rcpt(good, policyOnlyNotices)
+	rcpt(alias, "DUNNO")
+	data(2, "DUNNO")
 }
 
 func TestNoticeLimits(t *testing.T) {
