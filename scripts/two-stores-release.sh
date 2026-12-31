@@ -2,8 +2,8 @@
 # Sourced by scripts/two-stores-mail.sh (test 29): `nuntius quarantine release`, from the
 # refused mail to the mailbox (pklnx/nuntius#167).
 #
-#  1. A mail with the test virus, to an alias with frank on store-two and an address
-#     outside. It is refused, and control has the copy.
+#  1. A mail with the test virus, to an alias of frank on store-two. It is refused, and control
+#     has the copy. Then the alias also leads to an address outside.
 #  2. The agent is killed when it has sent three of the five pieces to edge Dovecot:
 #     nobody has the mail. When the time of that try is over, it arrives once and only at
 #     frank, without another look of the filter and with nothing sent outside.
@@ -36,12 +36,15 @@ released() {
 }
 
 echo "---- 29: a refused mail is released, and the agent is killed meanwhile"
-{
-	./nuntius dkim add example.test --selector one && ./nuntius dkim activate example.test --selector one && ./nuntius domain sending on example.test &&
-		./nuntius alias add mixed@example.test --target frank@example.test --add-external x@elsewhere.test
-} >/dev/null || die "an alias that leads outside"
-in_force_now "both servers know the alias that leads outside"
+./nuntius alias add mixed@example.test --target frank@example.test >/dev/null || die "the alias"
+in_force_now "both servers know the alias"
 if refuse released-1 5000000 mixed@example.test; then
+	# What counts is where the alias leads at the release.
+	{
+		./nuntius dkim add example.test --selector one && ./nuntius dkim activate example.test --selector one && ./nuntius domain sending on example.test &&
+			./nuntius alias set mixed@example.test --add-external x@elsewhere.test
+	} >/dev/null || die "an alias that leads outside"
+	in_force_now "both servers know that the alias leads outside"
 	before=$(looks released-1)
 	[ "$before" -gt 0 ] || fail "the log of rspamd does not name the mail"
 	got=$(./nuntius quarantine release "$copy" 2>&1 || true)
