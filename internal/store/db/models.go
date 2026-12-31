@@ -242,6 +242,17 @@ type MailStatus struct {
 	UntriedOldest    pgtype.Timestamptz
 	NoConnection     int32
 	UnreachedServers int32
+	CheckedAt        pgtype.Timestamptz
+	LearnedSpam      *int32
+	LearnedNormal    *int32
+	ValkeyDownSince  pgtype.Timestamptz
+	Lists            []string
+	ListsRefused     []string
+	ListsSilent      []string
+	SignaturesAt     pgtype.Timestamptz
+	SignaturesNumber *int32
+	SignaturesMade   pgtype.Timestamptz
+	SignaturesFail   *bool
 }
 
 type Mailbox struct {

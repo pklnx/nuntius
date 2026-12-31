@@ -22,14 +22,15 @@ const (
 	mailStatusTime = 5 * time.Second
 	// mailStatusEvery: Postfix counts once a minute.
 	mailStatusEvery = time.Minute
-	// maxQueueFile is far above what nuntius-queue writes.
-	maxQueueFile = 4 << 10
+	// maxFigures is far above what nuntius-queue, rspamd and nuntius-clamd write.
+	maxFigures = 4 << 10
 )
 
 // What stops the report, for the log.
 const (
 	mailStatusNoControl  = "control does not take the report, so `nuntius status` shows old figures"
 	mailStatusBadFigures = "the figures of Postfix cannot be right: it needs the release of this agent"
+	mailStatusBadFilter  = "the figures of filter-rspamd or filter-clamd cannot be right: they need the release of this agent"
 )
 
 // mailStatusMemory is what the last report was about.
@@ -91,6 +92,14 @@ func (a *Agent) mailStatusPass(ctx context.Context) {
 			}
 		}
 	}
+	if filter {
+		var checks, signatures bool
+		req.Checks, checks = readChecks(a.cfg.RspamdStatusDir, now)
+		req.Signatures, signatures = readSignatures(a.cfg.ClamdStatusDir, now)
+		if !checks || !signatures {
+			cause = mailStatusBadFilter
+		}
+	}
 	if a.sendMailStatus(ctx, req) != nil {
 		cause = mailStatusNoControl
 	}
@@ -130,24 +139,30 @@ func secondsSince(t, now time.Time) int64 {
 	return min(max(0, int64(now.Sub(t)/time.Second)), agentprotocol.MaxMailAge)
 }
 
-// readQueue reads the figures of Postfix. None without a file: Postfix has not
-// counted yet. Without ok there is one, but it cannot be right.
-func readQueue(dir string, now time.Time) (q *agentprotocol.MailQueue, ok bool) {
-	// Postfix's container writes it as root, so this is no private directory.
-	fd, e := unix.Open(filepath.Join(dir, "queue.json"), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+// readFigures reads a small JSON file that a service of this host writes for us. Without
+// found there is none yet; without ok there is one, but it cannot be right.
+func readFigures(dir, name string, into any) (found, ok bool) {
+	// Another container writes it, so this is no private directory.
+	fd, e := unix.Open(filepath.Join(dir, name), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if e != nil {
-		return nil, e == unix.ENOENT //nolint:errorlint // unix.Open returns the bare number.
+		return false, e == unix.ENOENT //nolint:errorlint // unix.Open returns the bare number.
 	}
-	f := os.NewFile(uintptr(fd), "queue.json") // #nosec G115 -- a descriptor
+	f := os.NewFile(uintptr(fd), name) // #nosec G115 -- a descriptor
 	defer func() { _ = f.Close() }()
 	info, e := f.Stat()
 	if e != nil || !info.Mode().IsRegular() {
-		return nil, false
+		return true, false
 	}
-	raw, e := io.ReadAll(io.LimitReader(f, maxQueueFile+1))
+	raw, e := io.ReadAll(io.LimitReader(f, maxFigures+1))
+	return true, e == nil && len(raw) <= maxFigures && desiredstate.DecodeJSON(raw, into) == nil
+}
+
+// readQueue reads the figures of Postfix. None without a file: Postfix has not
+// counted yet. Without ok there is one, but it cannot be right.
+func readQueue(dir string, now time.Time) (q *agentprotocol.MailQueue, ok bool) {
 	var c queueFile
-	if e != nil || len(raw) > maxQueueFile || desiredstate.DecodeJSON(raw, &c) != nil || c.Version != 1 {
-		return nil, false
+	if found, ok := readFigures(dir, "queue.json", &c); !found || !ok || c.Version != 1 {
+		return nil, !found && ok
 	}
 	counted := time.Unix(c.Time, 0)
 	group := func(g queueGroup) agentprotocol.MailGroup {
@@ -161,4 +176,56 @@ func readQueue(dir string, now time.Time) (q *agentprotocol.MailQueue, ok bool) 
 		return nil, false
 	}
 	return q, true
+}
+
+// rspamdFile is what rspamd writes (deploy/filter/rspamd/status.lua), clamdFile what
+// nuntius-clamd does. Their times are of the clock of this host.
+type rspamdFile struct {
+	Version    int                       `json:"version"`
+	Time       int64                     `json:"time"`
+	Spam       int                       `json:"spam"`
+	Normal     int                       `json:"normal"`
+	ValkeyDown int64                     `json:"valkey_down"` // since when, or 0
+	Lists      []agentprotocol.BlockList `json:"lists"`
+}
+
+type clamdFile struct {
+	Version    int   `json:"version"`
+	Time       int64 `json:"time"`
+	Number     int   `json:"number"`
+	Made       int64 `json:"made"`
+	NewestFail bool  `json:"newest_fail"`
+}
+
+// readChecks is as readQueue, for the numbers of rspamd.
+func readChecks(dir string, now time.Time) (c *agentprotocol.FilterChecks, ok bool) {
+	var f rspamdFile
+	if found, ok := readFigures(dir, "status.json", &f); !found || !ok || f.Version != 1 {
+		return nil, !found && ok
+	}
+	c = &agentprotocol.FilterChecks{Age: secondsSince(time.Unix(f.Time, 0), now), Spam: f.Spam, Normal: f.Normal, Lists: f.Lists}
+	if f.ValkeyDown != 0 {
+		c.ValkeyDown = new(secondsSince(time.Unix(f.ValkeyDown, 0), now))
+	}
+	if agentprotocol.ValidateMailStatus(agentprotocol.MailStatusRequest{Version: agentprotocol.Version, Checks: c}) != nil {
+		return nil, false
+	}
+	return c, true
+}
+
+// readSignatures is as readQueue, for what clamd says about its signatures.
+func readSignatures(dir string, now time.Time) (s *agentprotocol.Signatures, ok bool) {
+	var f clamdFile
+	if found, ok := readFigures(dir, "status.json", &f); !found || !ok || f.Version != 1 {
+		return nil, !found && ok
+	}
+	said := time.Unix(f.Time, 0)
+	s = &agentprotocol.Signatures{Age: secondsSince(said, now), Number: f.Number, NewestFail: f.NewestFail}
+	if f.Number > 0 {
+		s.Made = secondsSince(time.Unix(f.Made, 0), said)
+	}
+	if agentprotocol.ValidateMailStatus(agentprotocol.MailStatusRequest{Version: agentprotocol.Version, Signatures: s}) != nil {
+		return nil, false
+	}
+	return s, true
 }

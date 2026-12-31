@@ -26,6 +26,24 @@ type MailQueue struct {
 	NoConnection, Servers int
 }
 
+// Signatures is what the filter's clamd said about its virus signatures at the time Asked.
+// Made is nil, and Number 0, if it names none.
+type Signatures struct {
+	Asked      time.Time
+	Number     int
+	Made       *time.Time
+	NewestFail bool // the newest ones do not load, and older ones are in use
+}
+
+// FilterChecks is what the filter's rspamd wrote at the time Written.
+type FilterChecks struct {
+	Written      time.Time
+	Spam, Normal int        // learned mails
+	ValkeyDown   *time.Time // since when filter-valkey does not answer
+	// Lists are the block lists that are on; Refused and Silent are some of them.
+	Lists, Refused, Silent []string
+}
+
 // MailStatus is what a server said last about its mail.
 type MailStatus struct {
 	Reported time.Time
@@ -37,6 +55,9 @@ type MailStatus struct {
 	Data *time.Time
 	// Queue is nil without the role edge, or if there are no numbers.
 	Queue *MailQueue
+	// Both nil without the role filter, or if there are no numbers.
+	Signatures *Signatures
+	Checks     *FilterChecks
 }
 
 // ServerMailStatus is the status of one server; nil before its first report.
@@ -64,6 +85,15 @@ func (t *AgentTx) ReportMailStatus(ctx context.Context, serverID int64, m MailSt
 		p.UntriedMails, p.UntriedOldest = int32(q.Untried.Mails), timeOrNull(q.Untried.Oldest) // #nosec G115 -- as above
 		p.NoConnection, p.UnreachedServers = int32(q.NoConnection), int32(q.Servers)           // #nosec G115 -- as above
 	}
+	if g := m.Signatures; g != nil {
+		p.SignaturesAt, p.SignaturesMade, p.SignaturesFail = tstz(g.Asked), timeOrNull(g.Made), &g.NewestFail
+		p.SignaturesNumber = new(int32(g.Number)) // #nosec G115 -- as above
+	}
+	if c := m.Checks; c != nil {
+		p.CheckedAt, p.ValkeyDownSince = tstz(c.Written), timeOrNull(c.ValkeyDown)
+		p.LearnedSpam, p.LearnedNormal = new(int32(c.Spam)), new(int32(c.Normal)) // #nosec G115 -- as above
+		p.Lists, p.ListsRefused, p.ListsSilent = c.Lists, c.Refused, c.Silent
+	}
 	return t.PKI.q.UpsertMailStatus(ctx, p)
 }
 
@@ -83,6 +113,13 @@ func (s *Store) ListMailStatus(ctx context.Context) ([]ServerMailStatus, error) 
 				sv.Status.Queue = &MailQueue{Counted: r.CountedAt.Time, Here: group(r.HereMails, r.HereOldest), Outside: group(r.OutsideMails, r.OutsideOldest), Untried: group(r.UntriedMails, r.UntriedOldest),
 					NoConnection: int(*r.NoConnection), Servers: int(*r.UnreachedServers)}
 			}
+		}
+		if r.SignaturesAt.Valid {
+			sv.Status.Signatures = &Signatures{Asked: r.SignaturesAt.Time, Number: int(*r.SignaturesNumber), Made: optionalTime(r.SignaturesMade), NewestFail: *r.SignaturesFail}
+		}
+		if r.CheckedAt.Valid {
+			sv.Status.Checks = &FilterChecks{Written: r.CheckedAt.Time, Spam: int(*r.LearnedSpam), Normal: int(*r.LearnedNormal), ValkeyDown: optionalTime(r.ValkeyDownSince),
+				Lists: r.Lists, Refused: r.ListsRefused, Silent: r.ListsSilent}
 		}
 		out = append(out, sv)
 	}

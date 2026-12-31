@@ -37,6 +37,12 @@ func TestMailStatusOfServers(t *testing.T) {
 				if q := s.Status.Queue; q != nil {
 					times = append(times, &q.Counted, q.Here.Oldest, q.Outside.Oldest, q.Untried.Oldest)
 				}
+				if g := s.Status.Signatures; g != nil {
+					times = append(times, &g.Asked, g.Made)
+				}
+				if c := s.Status.Checks; c != nil {
+					times = append(times, &c.Written, c.ValkeyDown)
+				}
 				for _, at := range times {
 					if at != nil {
 						*at = at.UTC()
@@ -54,14 +60,18 @@ func TestMailStatusOfServers(t *testing.T) {
 	// Every number and every time of the two reports is another one.
 	ago := func(minutes int) *time.Time { return new(b.now.Add(-time.Duration(minutes) * time.Minute)) }
 	first := store.MailStatus{Reported: b.now, FilterOpen: true, Data: ago(1), Queue: &store.MailQueue{Counted: *ago(2),
-		Here: store.MailGroup{Mails: 11, Oldest: ago(3)}, Outside: store.MailGroup{Mails: 12, Oldest: ago(4)}, Untried: store.MailGroup{Mails: 13, Oldest: ago(5)}, NoConnection: 9, Servers: 8}}
+		Here: store.MailGroup{Mails: 11, Oldest: ago(3)}, Outside: store.MailGroup{Mails: 12, Oldest: ago(4)}, Untried: store.MailGroup{Mails: 13, Oldest: ago(5)}, NoConnection: 9, Servers: 8},
+		Signatures: &store.Signatures{Asked: *ago(6), Number: 14, Made: ago(7), NewestFail: true},
+		Checks:     &store.FilterChecks{Written: *ago(8), Spam: 15, Normal: 16, ValkeyDown: ago(9), Lists: []string{"a", "b", "c"}, Refused: []string{"a"}, Silent: []string{"b"}}}
 	b.mailStatus(b.f.srv2, first)
 	first.FilterSince = b.now
 	two.Status = &first
 	list(two, four)
 
 	next := store.MailStatus{Reported: b.now.Add(time.Minute), FilterOpen: true, Data: ago(21), Queue: &store.MailQueue{Counted: *ago(22),
-		Here: store.MailGroup{Mails: 31, Oldest: ago(23)}, Outside: store.MailGroup{Mails: 32, Oldest: ago(24)}, Untried: store.MailGroup{Mails: 33, Oldest: ago(25)}, NoConnection: 29, Servers: 28}}
+		Here: store.MailGroup{Mails: 31, Oldest: ago(23)}, Outside: store.MailGroup{Mails: 32, Oldest: ago(24)}, Untried: store.MailGroup{Mails: 33, Oldest: ago(25)}, NoConnection: 29, Servers: 28},
+		Signatures: &store.Signatures{Asked: *ago(26)},
+		Checks:     &store.FilterChecks{Written: *ago(28), Spam: 35, Normal: 36, Lists: []string{}, Refused: []string{}, Silent: []string{}}}
 	b.mailStatus(b.f.srv2, next)
 	next.FilterSince = first.FilterSince // still open
 	two.Status = &next
@@ -106,5 +116,36 @@ func TestMailStatusConstraints(t *testing.T) {
 		{"more without a connection than there are", []string{row(id, now, "0", no, "2", now, "0", no, "3", "1")}, false, "23514", "mail_status_no_connection_range"},
 		{"no connection to no server", []string{row(id, now, "0", no, "2", now, "0", no, "1", "0")}, false, "23514", "mail_status_unreached_servers"},
 		{"numbers of no time", []string{row(id, no, "1", now, "0", no, "0", no, "0", "0")}, false, "23514", "mail_status_counted"},
+	})
+}
+
+// The same for 00016 (pklnx/nuntius#165).
+func TestFilterNumbersConstraints(t *testing.T) {
+	b := newBanFixture(t)
+	insert := fmt.Sprintf(`INSERT INTO mail_status (server_id, reported_at, filter_open, filter_since, here_mails, outside_mails, untried_mails, no_connection, unreached_servers)
+		VALUES (%d, now(), true, now(), 0, 0, 0, 0, 0)`, b.f.srv2)
+	set := func(what string) []string { return []string{insert, "UPDATE mail_status SET " + what} }
+	const checks = "checked_at = now(), learned_spam = 0, learned_normal = 0, lists = '{a,b}', lists_refused = '{}', lists_silent = '{}'"
+	const signatures = "signatures_at = now(), signatures_number = 1, signatures_made = now(), signatures_fail = false"
+	runRuleCases(t, b.conn, []ruleCase{
+		{"none", []string{insert}, false, "", ""},
+		{"all", set(checks + ", valkey_down_since = now(), " + signatures), false, "", ""},
+		{"only rspamd", set(checks), false, "", ""},
+		{"only clamd", set(signatures), false, "", ""},
+		{"clamd names no signatures", set("signatures_at = now(), signatures_number = 0, signatures_fail = false"), false, "", ""},
+		{"one list refuses, the other is silent", append(set(checks), "UPDATE mail_status SET lists_refused = '{a}', lists_silent = '{b}'"), false, "", ""},
+		{"numbers of no time", append(set(checks), "UPDATE mail_status SET checked_at = NULL"), false, "23514", "mail_status_checked"},
+		{"no word about the lists", append(set(checks), "UPDATE mail_status SET lists_silent = NULL"), false, "23514", "mail_status_checked"},
+		{"only Valkey", set("valkey_down_since = now()"), false, "23514", "mail_status_checked"},
+		{"spam below 0", append(set(checks), "UPDATE mail_status SET learned_spam = -1"), false, "23514", "mail_status_learned"},
+		{"normal below 0", append(set(checks), "UPDATE mail_status SET learned_normal = -1"), false, "23514", "mail_status_learned"},
+		{"a list that is not on refuses", append(set(checks), "UPDATE mail_status SET lists_refused = '{c}'"), false, "23514", "mail_status_lists"},
+		{"a list that is not on is silent", append(set(checks), "UPDATE mail_status SET lists_silent = '{c}'"), false, "23514", "mail_status_lists"},
+		{"a list refuses and is silent", append(set(checks), "UPDATE mail_status SET lists_refused = '{a}', lists_silent = '{a}'"), false, "23514", "mail_status_lists"},
+		{"signatures of no time", append(set(signatures), "UPDATE mail_status SET signatures_at = NULL"), false, "23514", "mail_status_signatures"},
+		{"a number without a date", append(set(signatures), "UPDATE mail_status SET signatures_made = NULL"), false, "23514", "mail_status_signatures"},
+		{"a date without a number", append(set(signatures), "UPDATE mail_status SET signatures_number = 0"), false, "23514", "mail_status_signatures"},
+		{"only a date", set("signatures_made = now()"), false, "23514", "mail_status_signatures"},
+		{"a number below 0", append(set(signatures), "UPDATE mail_status SET signatures_number = -1, signatures_made = NULL"), false, "23514", "mail_status_signatures"},
 	})
 }

@@ -82,21 +82,20 @@ hear() {
 	done
 }
 tell() { printf 'z%s\0' "$1" | nc -U -q 1 -w 3 "$socket" 2>/dev/null | tr -d '\0'; }
-# report: writes what clamd itself says about its signatures, whole in one step (docs/development/agent.md,
-# "Mail status"): their number, when they were made, and whether the newest ones do not load. Without
-# a file daily.cvd clamd names none: then both are 0. No mail depends on this.
+# report: writes for `nuntius status` (docs/development/agent.md, "Mail status") what clamd says about
+# the signatures that it has loaded: their number and when they were made, both 0 without a file
+# daily.cvd; and whether the newest ones do not load. No mail depends on it. The path of mv is
+# written out because the tests count the steps of keep().
 newest_fail=false complained=
 report() {
 	local text number=0 made=0
 	text=$(tell VERSION)
 	[ -n "$text" ] || return 0
-	if [[ $text =~ ^ClamAV\ [^/]+/([0-9]+)/(.+)$ ]] && made=$(date -d "${BASH_REMATCH[2]}" +%s 2>/dev/null); then
-		number=${BASH_REMATCH[1]}
-	else
-		made=0
+	if [[ $text =~ ^ClamAV\ [^/]+/([0-9]+)/(.+)$ ]]; then
+		made=$(date -d "${BASH_REMATCH[2]}" +%s 2>/dev/null) && number=${BASH_REMATCH[1]} || made=0
 	fi
 	if { printf '{"version":1,"time":%d,"number":%d,"made":%d,"newest_fail":%s}\n' "$(date +%s)" "$number" "$made" "$newest_fail" >"$status/status.new" &&
-		mv -T "$status/status.new" "$status/status.json"; } 2>/dev/null; then
+		/usr/bin/mv -T "$status/status.new" "$status/status.json"; } 2>/dev/null; then
 		complained=
 	elif [ -z "$complained" ]; then
 		complained=1

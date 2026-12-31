@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -422,16 +423,53 @@ type MailQueue struct {
 	Servers      int `json:"servers"`
 }
 
+// Signatures is what clamd says about the virus signatures that it uses
+// (deploy/filter/clamav/nuntius-clamd).
+type Signatures struct {
+	Age int64 `json:"age_seconds"` // of this answer
+	// Number and Made are 0 if clamd names none.
+	Number int   `json:"number"`
+	Made   int64 `json:"made_age_seconds"` // at the answer
+	// NewestFail: the newest ones do not load, and older ones are in use.
+	NewestFail bool `json:"newest_fail"`
+}
+
+// What a block list says about our questions.
+const (
+	ListOK      = "ok"
+	ListRefused = "refused" // we may not ask
+	ListSilent  = "silent"  // no answer for an hour
+)
+
+// BlockList is one list of others that the operator has switched on.
+type BlockList struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
+// FilterChecks is what rspamd writes (deploy/filter/rspamd/status.lua).
+type FilterChecks struct {
+	Age int64 `json:"age_seconds"`
+	// How many mails of each kind are learned.
+	Spam   int `json:"spam"`
+	Normal int `json:"normal"`
+	// ValkeyDown is for how long filter-valkey has not answered, null if it does.
+	ValkeyDown *int64      `json:"valkey_down_seconds"`
+	Lists      []BlockList `json:"lists"`
+}
+
 // MailStatusRequest says how mail goes at a server with the role edge or filter:
 // numbers and times, never an address. Queue and DataAge are null without the role
-// edge, or when they are not known.
+// edge, Signatures and Checks without the role filter, and each when it is not known.
 type MailStatusRequest struct {
 	Version int        `json:"version"`
 	Queue   *MailQueue `json:"queue"`
 	// DataAge is the age of the signed data that the edge works with.
 	DataAge *int64 `json:"data_age_seconds"`
 	// FilterOpen: the way of mail to the filter, and the own filter gate.
-	FilterOpen bool `json:"filter_open"`
+	FilterOpen bool          `json:"filter_open"`
+	Signatures *Signatures   `json:"signatures"`
+	Checks     *FilterChecks `json:"checks"`
 }
 
 // MailStatusResponse acknowledges the report.
@@ -444,12 +482,34 @@ const (
 	maxMails = 100_000_000
 	// MaxMailAge is the highest age in a report, in seconds: 10 years.
 	MaxMailAge = 10 * 365 * 24 * 60 * 60
+	maxLists   = 16
 )
+
+var listName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+func validFilter(s *Signatures, c *FilterChecks, age func(int64) bool) bool {
+	if s != nil && (!age(s.Age) || !age(s.Made) || s.Number < 0 || s.Number > maxMails || s.Number == 0 && s.Made != 0) {
+		return false
+	}
+	if c == nil {
+		return true
+	}
+	if !age(c.Age) || c.Spam < 0 || c.Spam > maxMails || c.Normal < 0 || c.Normal > maxMails || c.ValkeyDown != nil && !age(*c.ValkeyDown) || c.Lists == nil || len(c.Lists) > maxLists {
+		return false
+	}
+	for i, l := range c.Lists {
+		if !listName.MatchString(l.Name) || l.State != ListOK && l.State != ListRefused && l.State != ListSilent ||
+			slices.ContainsFunc(c.Lists[:i], func(o BlockList) bool { return o.Name == l.Name }) {
+			return false
+		}
+	}
+	return true
+}
 
 // ValidateMailStatus checks a report on the mail of a server.
 func ValidateMailStatus(r MailStatusRequest) error {
 	age := func(n int64) bool { return n >= 0 && n <= MaxMailAge }
-	if r.Version != Version || r.DataAge != nil && !age(*r.DataAge) {
+	if r.Version != Version || r.DataAge != nil && !age(*r.DataAge) || !validFilter(r.Signatures, r.Checks, age) {
 		return ErrInvalid
 	}
 	q := r.Queue
