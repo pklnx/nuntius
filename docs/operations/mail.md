@@ -885,6 +885,10 @@ of these reasons:
 | `looks like spam`, `program file attached`, `possible virus` | To a mailbox here such mail goes into Junk. It never leaves your server |
 | `it was already forwarded once` | The other server sends the mail back to you. Take the target out of the alias, or end the forward there |
 
+**If the other server sends the mail on to a mailbox here, it can land in Junk** with the reason
+`own address not confirmed`, because it comes back with a return address of your server as its
+sender. Let the alias lead to that mailbox directly.
+
 The answer is for the whole mail: if it also had recipients here, they do not get it either. A copy
 is usually [in the quarantine](#refused-mail). `quarantine release` delivers it only to mailboxes
 here, never to the target outside.
