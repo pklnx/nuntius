@@ -49,11 +49,12 @@ if refuse released-1 5000000 mixed@example.test; then
 	[ "$before" -gt 0 ] || fail "the log of rspamd does not name the mail"
 	got=$(./nuntius quarantine release "$copy" 2>&1 || true)
 	[[ $got == *"this mail contains a virus. If you are sure, repeat with --with-virus"* ]] && pass "without --with-virus: refused" || fail "without --with-virus: $got"
-	# Control stands still when it is asked for the fourth piece.
+	# Control stands still when it is asked for the fourth piece, and only then: other
+	# queries only count the pieces.
 	control_write "ALTER TABLE refused_mail_pieces RENAME TO refused_mail_pieces_real;
-		CREATE VIEW refused_mail_pieces AS SELECT * FROM refused_mail_pieces_real WHERE n < 3 OR pg_sleep(50) IS NOT NULL" || die "the view"
+		CREATE VIEW refused_mail_pieces AS SELECT mail_id, n, CASE WHEN n < 3 OR pg_sleep(50) IS NOT NULL THEN sealed END AS sealed FROM refused_mail_pieces_real" || die "the view"
 	control_write "INSERT INTO refused_mail_releases (mail_id, mailbox_id, ordered_at, due_at) SELECT $copy, id, now(), now() FROM mailboxes WHERE local_part = 'frank'" || die "the order"
-	stands_still() { [ "$(control_sql "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep'")" != 0 ]; }
+	stands_still() { [ "$(control_sql "SELECT count(*) > 0 FROM pg_stat_activity WHERE wait_event = 'PgSleep'")" = t ] && released frank sending; }
 	until_ok 60 "the agent has sent three pieces" stands_still || true
 	docker compose kill -s KILL agent || die "kill the agent"
 	control_write "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE wait_event = 'PgSleep';
@@ -61,9 +62,10 @@ if refuse released-1 5000000 mixed@example.test; then
 	released frank sending || fail "control does not know the try of the killed agent"
 	held "the agent is killed" released-1
 	docker compose up -d --no-deps --wait --wait-timeout 120 --no-build --pull never agent || die "the agent does not come back"
-	control_write "UPDATE refused_mail_releases SET lease_until = now(), due_at = now()" || die "the lease"
+	control_write "UPDATE refused_mail_releases SET lease_until = now() WHERE state = 'sending'" || die "the lease"
 	until_ok 60 "control knows that the try is over" released frank waiting || true
 	held "the agent is back" released-1
+	control_write "UPDATE refused_mail_releases SET due_at = now()" || die "the next try"
 	got=$(./nuntius quarantine release "$copy" --with-virus 2>/dev/null || true)
 	echo "$got"
 	[[ $got == *"not sent to an address outside this installation: x@elsewhere.test"* ]] || fail "release does not name the address outside: $got"
