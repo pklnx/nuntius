@@ -56,6 +56,17 @@ func (g *Gate) wayKey() string {
 	return "filter"
 }
 
+// fromRspamd tells whether grp takes c. The listener for copies takes only rspamd: what
+// comes in there reaches control under the certificate of this filter, and the other
+// containers of the private network have nothing to hand over.
+func (g *Gate) fromRspamd(grp *group, c net.Conn) bool {
+	if grp.class() != classCopies {
+		return true
+	}
+	from, ok := c.RemoteAddr().(*net.TCPAddr)
+	return ok && from.AddrPort().Addr().Unmap() == g.cfg.Target
+}
+
 // loadQuarantine is the way to the control gate; nil while there is no certificate.
 func (g *Gate) loadQuarantine(now time.Time) *filterPart {
 	raw, err := readBounded(filepath.Join(g.cfg.Dir, QuarantineFileName), maxQuarantineFile)

@@ -136,6 +136,8 @@ type service struct {
 	log       *slog.Logger
 	started   time.Time // with the monotonic clock's reading: sending limits and bans need elapsed time
 	sending   sending
+	forwards  limited // by alias
+	notices   limited // by first sender
 	bans      bans
 }
 
@@ -144,7 +146,8 @@ func newService(clock edgereplica.Clock, gateIP string) *service {
 		clock = edgereplica.SystemClock{}
 	}
 	s := &service{clock: clock, gateIP: gateIP, passwords: defaultPasswordAdmission(), requests: make(chan struct{}, maxAuthRequests), sasl: make(chan struct{}, maxSASLVerify), verify: password.Verify,
-		log: slog.Default(), started: clock.Now(), sending: sending{mailboxes: map[string]*sender{}}, bans: newBans()}
+		log: slog.Default(), started: clock.Now(), sending: sending{mailboxes: map[string]*sender{}}, bans: newBans(),
+		forwards: newLimited(forwardHour, forwardDay, forwardEdge), notices: newLimited(noticeHour, noticeEdge*24, noticeEdge)}
 	_, _ = rand.Read(s.nameKey[:]) // never fails (crypto/rand)
 	_, _ = rand.Read(s.bans.key[:])
 	return s

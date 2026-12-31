@@ -101,7 +101,7 @@ their mail.
 | One of your users sends with a `From` line of another domain | The mail is refused: `554 5.7.1 the From line must hold one address of the domain of the sender` ([below](#mail-from-your-own-users)) |
 | One of your users sends a mail that has the line `To`, `Cc`, `Subject` or `Message-ID` twice | The mail is refused: `554 5.7.1 the mail must not have the same header line twice: To`, with the name of the line ([below](#mail-from-your-own-users)) |
 | It could be spam, or a sender uses one of your addresses without proof | The mail arrives in [the folder Junk](#the-folder-junk). The line `X-Nuntius-Reason` in its header says why |
-| The mail goes to an alias with a target outside, and it could be spam, holds a program file, uses one of your addresses without proof, or nothing confirms its sender | The mail is refused: `554 5.7.1 not forwarded to another server:` and the reason. Usually there is [a copy](#refused-mail) |
+| The mail goes to [an alias with a target outside](#mail-that-is-forwarded-to-other-servers), and it could be spam, holds a program file, uses one of your addresses without proof, or nothing confirms its sender | The mail is refused: `554 5.7.1 not forwarded to another server:` and the reason. Usually there is [a copy](#refused-mail) |
 | It cannot check the mail now | The mail waits at the sender: `451`, for example `451 4.7.1 this mail could not be checked, try again later` |
 | It cannot look into all of the mail | The mail arrives, with a line in its header (below) |
 
@@ -829,8 +829,9 @@ into the folder for spam.
      that is another server, add `ip4:<EDGE_IPV4>`, and `ip6:<EDGE_IPV6>` only if you use IPv6. If
      other servers also send mail for this domain, for example those of a newsletter service, they
      must be in the record too.
-   - The second is for [failure notices](#failure-notices), which come from your mail name and have
-     no DKIM signature. Without it other servers can refuse them. You need it once for all
+   - The second is for mail that comes from your mail name: [failure notices](#failure-notices),
+     and [mail that is forwarded](#mail-that-is-forwarded-to-other-servers). Without it other servers
+     can refuse the notices, and they refuse most of the forwarded mail. You need it once for all
      domains. If your mail name is itself one of your domains, it has the first record already, and
      that is enough: a name can have only one.
 4. **DKIM:** `./nuntius dkim add example.org --selector <name>` prints a DNS record. Put it into
@@ -856,9 +857,9 @@ waiting mail without a sender, such as a read receipt, still goes out while anot
   see it. The other server gets the mail with its whole text, but not the IP address of
   the person who sent it.
 - **An address with a number instead of a domain**, such as `name@[192.0.2.1]`, is refused.
-- **An alias that leads to other servers** works for mail of a sender whose domain may send. The
-  domain of the alias does not matter for that. Mail from outside to such an alias still waits at
-  its sender (`451`).
+- **An alias that leads to other servers** works for mail of your users and for mail from outside.
+  For your users' mail, sending must be on for the domain of the user; for mail from outside, for
+  the domain of the alias ([below](#mail-that-is-forwarded-to-other-servers)).
 - **Some mails arrive with a broken signature:** those with a line of more than 998 characters,
   and those with letters such as `ä` in plain 8-bit form, if a server on the way cannot take
   them so. They are changed on the way. Usual mail programs avoid both; a script or a device
@@ -866,12 +867,69 @@ waiting mail without a sender, such as a read receipt, still goes out while anot
 - If an answer of the other server gets lost at the very end, it can get a mail twice. That is so
   with every mail server.
 
+### Mail that is forwarded to other servers
+
+If an alias has a target at another server, mail from outside to this alias goes on to that
+server. Targets here get the mail as always.
+
+**The other server sees another sender.** The sender address on the envelope becomes a return
+address of your server, such as `SRS0=…@mail.example.org`. Without this the other server would
+refuse most mail, because your server may not send for the domain of the first sender. The `From`
+line and the text do not change.
+
+**Your mail name needs two things in the DNS:** its own SPF record
+([step 3](#before-you-send)), or other servers refuse most of this mail; and an address that
+leads to a server with the role edge, because the notices come back to it.
+
+**If the other server refuses the mail,** its first sender gets a notice. The notice names the
+alias, not the target. But it repeats the answer of the other server, without mail addresses, and
+that text can name the server or its domain. A return address works for 21 days and takes only such notices.
+
+**Some mail is not forwarded.** The sender gets `554 5.7.1 not forwarded to another server:` and one
+of these reasons:
+
+| The reason | What to do |
+|---|---|
+| `neither SPF nor DKIM confirms the sender` | The owner of the sender's domain must set up SPF or DKIM. Until then the mail can only go to a mailbox here |
+| `own address not confirmed` | See [Devices and services that send as you](#devices-and-services-that-send-as-you) |
+| `looks like spam`, `program file attached`, `possible virus` | To a mailbox here such mail goes into Junk. It never leaves your server |
+| `it was already forwarded once` | The other server sends the mail back to you. Take the target out of the alias, or end the forward there |
+
+**If the other server sends the mail on to a mailbox here, it can land in Junk** with the reason
+`own address not confirmed`, because it comes back with a return address of your server as its
+sender. Let the alias lead to that mailbox directly.
+
+The answer is for the whole mail: if it also had recipients here, they do not get it either. A copy
+is usually [in the quarantine](#refused-mail). `quarantine release` delivers it only to mailboxes
+here, never to the target outside.
+
+**Some mail is refused by the other server** although all is well here: mail of domains that ask
+for refusal (DMARC `reject`) and that have no DKIM signature. The first sender gets a notice. Only a
+mailbox here helps.
+
+**One mail can name an alias twice**, for example with two different `+word`. If it does so more
+often, the other server gets `450` for the rest and sends them again later.
+
+**At most 200 mails an hour and 1,000 a day are forwarded for one alias, and 2,000 an hour for all
+aliases of a server.** Each target outside counts. While an alias is at its limit, new mail to it waits at
+its sender (`450`), also for targets here. Mail that your server has already taken waits here and
+goes out later. The log of `nuntius-edge` then says
+`limit for forwarded mail reached`, at most once an hour for each alias. Your users' own limits do
+not change.
+
+**At most 20 failure notices an hour come back to one first sender, and 200 to all.** More wait at
+the server that sends them (`450`).
+
+**Sending must be on for the domain of the alias.** If it is off, mail from outside to this alias
+waits at its sender (`450`), also for targets here. After some days the sender gives up. Mail that
+already waits for the other server can still go out while sending is on for another domain.
+
 ### Failure notices
 
 If a mail cannot be delivered, the sender gets a mail from `MAILER-DAEMON`. It has the
 address that the sender wrote to, the reason, and the header lines of the mail, not its text.
-If the address was an alias, the notice does not say where it leads. Only the other server's own
-answer can name its machine.
+If the address was an alias, Nuntius does not say where it leads. But the notice repeats the other
+server's own answer, and that can name its machine or its domain.
 
 | The notice says | It means |
 |---|---|
@@ -884,6 +942,9 @@ answer can name its machine.
 | `the other server did not take this mail` | It gave no reason that can be shown |
 | `the mailbox could not take this mail`, some with the answer of the store | A mailbox here, for example a full one |
 | `the server of the mailbox was not reached` | A store here was away for 7 days |
+| `this mail waits to be forwarded` | It could not be forwarded for 7 days. Either sending is off for the domain of the alias: switch it [on](#before-you-send). Or the alias is always at [its limit](#mail-that-is-forwarded-to-other-servers): the log of `nuntius-edge` says `limit for forwarded mail reached`. Then use fewer targets, or a mailbox here |
+| `this mail could not be forwarded` | The alias does not lead to this address any more |
+| `not forwarded: the filter has a doubt` | The filter did not know yet that the alias leads outside. If the alias is new, send the mail again. If it happens again, the filter's server perhaps does not reach control: `./nuntius server list` shows it |
 
 **Nobody gets a notice** in these cases:
 
@@ -891,6 +952,11 @@ answer can name its machine.
 - The mail came from outside and [nothing confirms its sender](#mail-from-outside-whose-sender-is-not-confirmed).
 - The sender is at another server, and sending is off for all your domains.
 - The notice itself cannot be delivered.
+- The mail was forwarded, and no return address can be made for its first sender: the address is
+  very long, or has a letter outside `a` to `z`, such as `ü`. The other server then gets the mail
+  without a sender address.
+- The mail had no sender, and the filter had a doubt after the server had taken it. The log of
+  `edge-postfix` shows it with `X-Nuntius-Stay` and the reason.
 
 ### A password was stolen
 
@@ -940,7 +1006,8 @@ and each alias domain:
    still on its way with the old signature can then be refused or land in spam.
 
 Every edge has the SRS key, which protects the return addresses of forwarded mail. If that was stolen:
-`./nuntius srs rotate --now`.
+`./nuntius srs rotate --now`. Notices for mail that was forwarded in the last 21 days then do not come
+back to their senders.
 
 If control's log says `a DKIM key does not open and is not published`, the stored key is
 damaged. Do steps 1 to 3; mail from this domain to the internet waits until then.
@@ -1142,7 +1209,9 @@ edge, usually within seconds:
   can change this to between 1 and 90 days. The copy, the addresses and the subject are
   encrypted; the time, the size and the kind of reason are not. Whoever runs this server can
   read these copies. Each look with the `quarantine` commands is written to the audit log and
-  stays there for 30 days. Tell your users that refused mail is kept.
+  stays there for 30 days. When you release a mail, the database also has, not encrypted, which
+  mailbox it went to and when. That goes with the mail; the audit log keeps the mailbox
+  addresses for 30 days, also after you deleted the mail. Tell your users that refused mail is kept.
   More: [Refused mail](#refused-mail).
 - The mail key is on the same disk too: in the volume with the keys, and as a copy inside
   the container `store-dovecot`, until the container is made again. So are the private key
@@ -1220,6 +1289,7 @@ at most ten copies, or 50 MiB, can wait.
 ./nuntius quarantine list
 ./nuntius quarantine show 5
 ./nuntius quarantine export 5 > refused.eml
+./nuntius quarantine release 5
 ./nuntius quarantine delete 5
 ```
 
@@ -1228,10 +1298,11 @@ at most ten copies, or 50 MiB, can wait.
   The reason `rule` means: the mail was for an alias with a target outside and was not allowed to
   leave. `show` says why.
 - **`show`** shows sender, recipients, subject, the address that sent the mail, what was found
-  and the header lines. It never shows the text.
+  and the header lines, and who got the mail after a release. It never shows the text.
 - **`export`** writes the mail to a file, as it came. A mail with a virus also needs
   `--with-virus`. **The file can be dangerous:** keep the ending `.eml`, and do not open it on
   the server or in a mail program with real accounts.
+- **`release`** delivers the mail after all: [below](#release-a-mail).
 - **`delete`** also takes many at once: `--reason spam`, `--before 2027-01-31` or both. It only
   counts them until you add `--yes`.
 
@@ -1253,8 +1324,41 @@ to 50,000 mails. Above that:
 
 The mail is refused in all these cases, and the sender learns it.
 
+If the list ends with `No copies come from the filter of …`, that server has no certificate to hand
+over copies. Mail is refused as before; `docker compose logs agent` there says why.
+
+#### Release a mail
+
+**Before you release:** a mail that urges you to do so is not a reason. Look at the sender and the
+finding with `show`.
+
+```sh
+./nuntius quarantine release 5
+```
+
+- **Who gets it:** the mailboxes here that its recipients lead to **today**, also through an alias.
+  An address outside this installation gets nothing, and the command names it. If the mail had
+  more than 20 recipients, at most the first 20 are known.
+- **It passes no filter again** and lies in the inbox like any other mail, without a warning. With the
+  reason `rule` this means: nothing shows that the sender address, one of yours, is real.
+- **A mail with a virus** also needs `--with-virus`. **It can harm the computer of whoever opens
+  it.** Ask the sender for a clean file instead.
+- **Usually it is there within seconds.** If a mailbox is full or its store is away, Nuntius tries again
+  after 1, 5, 15 and 60 minutes. If a server stops at the wrong moment, it can take more than ten
+  minutes. `./nuntius quarantine show 5` says who has the mail and why somebody has not.
+- **`did not reach` or `did not arrive`, without `yet`:** all tries are over. Put the cause right and repeat the
+  command. It delivers only to those who do not have the mail.
+- **`may have arrived`:** the mail went out, but no answer came. Look into the mailbox. In
+  such a case it can also be there twice.
+- **Once more:** `--again` also delivers to those who have it already.
+- **The copy stays** in the quarantine until its time is over. After that, or after `delete`, whoever does
+  not have the mail does not get it.
+- Released mail has the line `X-Nuntius-Released` with the time, and `X-Nuntius-Sender` with the
+  sender that it came from.
+
 **In the database** all this is encrypted, except the time, the size, the kind of reason, the
-name of the filter's server and the state of the copy. The key comes from the key-encryption
+name of the filter's server, the state of the copy, and, after a release, the mailboxes and what
+became of it. The key comes from the key-encryption
 key: without it nobody can read the copies, you neither.
 
 **Backups** of the database contain the copies. That is up to 2 GiB more, and in plain
@@ -1265,7 +1369,8 @@ docker compose exec -T postgres pg_dump -U nuntius -Fc --exclude-table-data=refu
 ```
 
 After a restore, mail that you had deleted by hand is there again: delete it once more. What is
-due goes by itself.
+due goes by itself. A release that was not finished at the time of the backup goes on, so a mail can
+arrive once more.
 
 ### Number of connections
 

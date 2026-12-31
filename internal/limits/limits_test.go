@@ -21,6 +21,7 @@ const (
 	replica         = "internal/edgereplica/format.go"
 	counts          = "internal/store/limits.go"
 	admission       = "internal/edge/admission.go"
+	forwards        = "internal/edge/forward.go"
 	gate            = "internal/gate/config.go"
 	gateBuffers     = "internal/gate/buffers.go"
 	postfixServices = "deploy/edge/postfix/master.cf"
@@ -33,6 +34,9 @@ const (
 	filterWay       = "internal/gate/filterway.go"
 	intake          = "internal/quarantine/intake.go"
 	copies          = "internal/quarantine/copy.go"
+	releases        = "internal/store/refused_release.go"
+	releasePass     = "internal/agent/refused.go"
+	releaseLMTP     = "internal/agent/lmtp.go"
 )
 
 // constant is a Go constant or a setting at the start of a line.
@@ -130,6 +134,13 @@ var sources = map[string]struct{ file, expr string }{
 	"Control: size of a copy of a refused mail":            {copies, `Copy: (\d+) << 20,`},
 	"Control: all copies of refused mail":                  {copies, `Total: (\d+) << 30,`},
 	"Control: refused mails in the list":                   {copies, `Mails: (\d+_\d+)\}`},
+	"Control: mailboxes of one released mail":              {releases, constant("MaxReleaseMailboxes")},
+	"Control: deliveries of released mail that are open":   {releases, constant("MaxOpenReleases")},
+	"Control: minutes that a try belongs to an edge":       {releases, constant("ReleaseLease")},
+	"Control: pieces of released mail at once":             {"internal/agentapi/service.go", `pieces: make\(chan struct\{\}, (\d+)\)`},
+	"Agent: seconds to fetch a released mail":              {releasePass, constant("refusedFetch")},
+	"Agent: seconds for a released mail and the answers":   {releaseLMTP, constant("lmtpMail")},
+	"Agent: seconds for the answers of the stores":         {releaseLMTP, constant("lmtpLast")},
 	"ACME responder: connections":                          {"internal/acmeresponder/responder.go", constant("maxConns")},
 	"ACME responder: connections of one client":            {"internal/acmeresponder/responder.go", constant("maxSource")},
 	"Firewall file: IMAP connections of one client":        {firewall, oneClient("993")},
@@ -189,6 +200,13 @@ var sources = map[string]struct{ file, expr string }{
 	"Filter: length of all header lines that are read":                        {"deploy/filter/rspamd/sender.lua", `(?m)^local MOST_HEAD = (\d+)$`},
 	"Filter: points for a refusal":                                            {"deploy/filter/rspamd/points.lua", `(?m)^  refuse = (\d+),`},
 	"Filter: text of a mail in which letters of two alphabets are looked for": {"deploy/filter/rspamd/spam.lua", `(?m)^local MOST_TEXT = (\d+)$`},
+
+	"Forwarded: recipients of one alias in an hour":               {forwards, constant("forwardHour")},
+	"Forwarded: recipients of one alias in a day":                 {forwards, constant("forwardDay")},
+	"Forwarded: recipients of all aliases of one edge in an hour": {forwards, constant("forwardEdge")},
+	"Notices to one first sender in an hour":                      {forwards, constant("noticeHour")},
+	"Notices to all first senders of one edge in an hour":         {forwards, constant("noticeEdge")},
+	"Postfix: second passes of forwarded mail":                    {postfixServices, `(?m)^127\.0\.0\.1:10025 +inet .* (\d+) +smtpd$`},
 }
 
 func read(t *testing.T, name string) string {
@@ -338,6 +356,35 @@ func TestFilterLimits(t *testing.T) {
 		if got, want := number(filterConf, constant(name)), number(compose, `(?m)^\s*`+setting+` (\d+)M$`)<<20; got != want {
 			t.Errorf("%s is %d, ClamAV's %s is %d", name, got, setting, want)
 		}
+	}
+}
+
+// A try to deliver a released mail belongs to its edge for longer than everything that the
+// edge does for it together. Otherwise another edge would deliver it as well.
+func TestReleasedMailTimes(t *testing.T) {
+	number := func(file, name string) int {
+		t.Helper()
+		found := regexp.MustCompile(constant(name)).FindStringSubmatch(read(t, file))
+		if found == nil {
+			t.Fatalf("no %s in %s", name, file)
+		}
+		n, err := strconv.Atoi(found[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	most := number(releaseLMTP, "lmtpOpen") + number(releaseLMTP, "lmtpMail")
+	if got := number(releases, "ReleaseLease") * 60; got < most+60 {
+		t.Errorf("a try lasts %d s, an edge can need %d", got, most)
+	}
+	// It ends no mail whose parts are all within their own time.
+	if got, want := number(releaseLMTP, "lmtpMail"), number(releasePass, "refusedFetch")+2*number(releaseLMTP, "lmtpWrite")+number(releaseLMTP, "lmtpLast"); got < want {
+		t.Errorf("a mail and its answers have %d s, their parts can need %d", got, want)
+	}
+	// What control keeps, the edge takes.
+	if got, want := number("internal/agentprotocol/refused.go", "MaxRefusedMail"), regexp.MustCompile(`Copy: (\d+) << 20,`).FindStringSubmatch(read(t, copies))[1]; strconv.Itoa(got) != want {
+		t.Errorf("an edge takes %d MiB, control keeps %s", got, want)
 	}
 }
 

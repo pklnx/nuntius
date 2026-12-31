@@ -1,14 +1,15 @@
 """A mail program, and another mail server, for scripts/sending-test.sh.
 
-send.py <address> <port> <sender> <recipient> <subject>: one mail. Prints the answer that
+send.py <address> <port> <sender> <recipient> <subject> [<address in From>]: one mail. Prints the answer that
 decides: "250 ..." when it is taken, else the first refusal. With a port other than 25 it
 logs in; stdin has the address and the password. It does not check the certificate."""
 import smtplib
 import ssl
 import sys
 
-host, port, sender, to, subject = sys.argv[1:]
-text = f"From: {sender}\r\nTo: {to}\r\nSubject: {subject}\r\nMessage-ID: <{subject}@probe.example.test>\r\n\r\nA text.\r\n"
+host, port, sender, to, subject = sys.argv[1:6]
+shown = sys.argv[6] if len(sys.argv) > 6 else sender
+text = f"From: {shown}\r\nTo: {to}\r\nSubject: {subject}\r\nMessage-ID: <{subject}@probe.example.test>\r\n\r\nA text.\r\n"
 context = ssl.create_default_context()
 context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
 try:

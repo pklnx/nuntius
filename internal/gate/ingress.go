@@ -113,6 +113,11 @@ func (g *Gate) accept(grp *group, ln net.Listener) {
 			continue
 		}
 		backoff = 0
+		if !g.fromRspamd(grp, c) {
+			g.rate.warn(grp.spec.Name, "connection refused: only rspamd hands over refused mail", "peer", c.RemoteAddr().String())
+			_ = c.Close()
+			continue
+		}
 		if !g.conns.acquire(grp.class()) {
 			g.rate.warn(grp.spec.Name, "connection refused: the connection cap is reached", "peer", c.RemoteAddr().String(), "max", g.cfg.MaxConns, "port max", g.conns.portMax(grp.class()))
 			_ = c.Close()
@@ -131,7 +136,12 @@ func (g *Gate) accept(grp *group, ln net.Listener) {
 			}()
 			continue
 		case Encrypt:
-			go g.serveEncrypt(grp, c)
+			go func() {
+				if limited {
+					defer g.endLater(c, class.lifetime())()
+				}
+				g.serveEncrypt(grp, c)
+			}()
 			continue
 		}
 		free := func() {}

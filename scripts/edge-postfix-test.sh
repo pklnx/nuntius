@@ -18,7 +18,10 @@
 # (TestWaitingMail), and that mail and Postfix itself end in order (TestEnds). The way
 # out to other servers (pklnx/nuntius#163), with stand-ins for them: no open relay
 # (TestNoOpenRelay), whose mail leaves (TestWayOut), how (TestOtherServers), each mail
-# once (TestOutage), and what a failure notice shows (TestNotices).
+# once (TestOutage), and what a failure notice shows (TestNotices). Mail from outside
+# that goes on to other servers (pklnx/nuntius#166): what they get and what comes back
+# (TestForward), what happens when something on the way is missing (TestForwardFailures),
+# and how much goes on (TestForwardLimits).
 set -eu
 : "${NUNTIUS_EDGE_TEST_IMAGE:?set the verified Nuntius image ID}"
 : "${NUNTIUS_DOVECOT_TEST_IMAGE:?set the verified nuntius-dovecot image ID}"
@@ -38,7 +41,7 @@ docker image inspect "$NUNTIUS_EDGE_TEST_IMAGE" "$NUNTIUS_POSTFIX_TEST_IMAGE" "$
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 # Two parts side by side, each about half of the time. Every test must be in one of them.
-one='TestPostfixIntegration TestSubmission TestBans TestSending TestOldQueue TestMark'
+one='TestPostfixIntegration TestSubmission TestBans TestSending TestOldQueue TestMark TestForward TestForwardFailures TestForwardLimits'
 two='TestReceiving TestFilter TestSessions TestEnds TestWaitingMail TestNoOpenRelay TestWayOut TestOtherServers TestOutage TestNotices'
 part() { # <name> <tests>
   GOMAXPROCS=2 go test -count=1 -v -timeout=10m -run "^($(echo "$2" | tr ' ' '|'))\$" ./tools/edge-postfix-probe >"$out/$1" 2>&1

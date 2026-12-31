@@ -52,11 +52,11 @@ sub each_mail { # calls the function with each waiting mail
 }
 
 # The reasons that say that a mail is for another server: default_transport in main.cf,
-# and what master.cf makes of the reasons of the service smtp. Every reason that is not
+# and what master.cf makes of the reasons of the services smtp and forward. Every reason that is not
 # one of these is about a mailbox here. qmgr has no reasons of its own about a server,
 # because it never pauses one (main.cf, default_destination_concurrency_failed_cohort_limit).
 my $no_connection = qr/^no connection to the other server: |^no mail server was found for the domain of this address$/;
-my $outside = qr/^sending to other servers is off for this domain$|^the other server |^the connection to the other server |^this mail is too large for the other server$|^the domain of this address takes no mail$/;
+my $outside = qr/^sending to other servers is off for this domain$|^the other server |^the connection to the other server |^this mail is too large for the other server$|^the domain of this address takes no mail$|^this mail waits to be forwarded$/;
 
 sub count {
 	my $dir = shift;

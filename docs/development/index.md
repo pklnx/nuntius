@@ -542,9 +542,10 @@ write), and the hash never appears in an audit row, an output or an error.
 | `ban list` | `--all` | `NETWORK  STARTED  ENDS  PROTOCOL  GUESSES  EDGE` (with `--all` also `STATE`), and the networks that are never banned |
 | `ban remove <address or network>` | | `the ban of <network> is removed; each edge follows with its next exchange, usually within 15 seconds` |
 | `ban allow <network>` | `--remove` | `<network> is never banned from now on (bans ended: <n>)`, or `<network> can be banned again` |
-| `quarantine list` | `--reason`, `--from`, `--to`, `--limit` (default 50) | `NUMBER  RECEIVED  SIZE  REASON  COPY  FROM  TO  SUBJECT`, then how much is used and how many mails have no copy |
-| `quarantine show <number>` | | the data about the mail and its header lines, never the text |
+| `quarantine list` | `--reason`, `--from`, `--to`, `--limit` (default 50) | `NUMBER  RECEIVED  SIZE  REASON  COPY  FROM  TO  SUBJECT`, then how much is used, how many mails have no copy, and which filters hand over none now |
+| `quarantine show <number>` | | the data about the mail, to whom it was released and what became of it, and its header lines, never the text |
 | `quarantine export <number>` | `--with-virus` | the mail, byte for byte; never to a terminal |
+| `quarantine release <number>` | `--again`, `--with-virus` | who has the mail after at most 30 seconds, and what goes on by itself; exit 1 if nothing was ordered or a mailbox did not get it |
 | `quarantine delete <number>...` | or `--reason`, `--before <day>` and `--yes` | `refused mail <numbers> deleted`, or `refused mails deleted: <n>`; without `--yes` it only counts |
 | `quarantine retention [<days>]` | `--yes` | `refused mail is kept for <n> days` |
 
@@ -576,9 +577,8 @@ write), and the hash never appears in an audit row, an output or an error.
   - **An alias leads outside** with `--add-external`, while sending is on for its domain.
     A catch-all cannot. The address may have capitals, which become small letters, and
     `+`, `=` and `'` before the `@`. It must not be in a domain, an alias domain or at
-    the mail name of this installation. The first one makes the SRS key. Until
-    pklnx/nuntius#166 mail to such an alias waits at the sender. If #166 is not in 0.3.0,
-    these options are taken out before the release.
+    the mail name of this installation. The first one makes the SRS key. Mail
+    from outside goes there with a return address ([edge service](edge-service.md#forwarding)).
   - `srs rotate` keeps the key before and refuses another change within 22 days,
     because the addresses of forwarded mail count for 21 days. `--now` keeps only
     the new key.
@@ -595,6 +595,9 @@ write), and the hash never appears in an audit row, an output or an error.
   counts in the 2 GiB until a `VACUUM`; the clean-up in `serve` runs one every hour, and
   earlier above 256 MiB. It needs no key, so it runs while the secrets are locked.
   The mails come in through [a port of the control gate](architecture.md#the-way-in-for-refused-mail).
+  `release` finds the mailboxes with the same code as an edge
+  (`internal/edgereplica/recipient.go`), at the time of the order. An edge
+  [delivers it](agent.md#released-mail-pklnxnuntius167); the command only looks at the state.
 - **Limits.** One installation has at most 20,000 mailboxes and 20,000
   aliases, disabled ones included, an alias at most 100 targets, and all
   records together at most 95,904 (fewer if they are large,
@@ -1221,8 +1224,8 @@ It stops each of the five parts of the way to the filter, starts them in the wro
 takes the role filter away and gives it back. Each time no port takes a mail, and what waited
 at its sender arrives once afterwards. `scripts/sending-test.sh` (test 31, pklnx/nuntius#163)
 sends mail to a server outside, a container behind an interface of its own on the host: its
-address, the signature, notices only to confirmed senders, and the warning of `nuntius status`
-about a server that refuses connections. Next to it, `scripts/store-only-test.sh` (test 28,
+address, the signature, notices only to confirmed senders, an alias that leads there
+(pklnx/nuntius#166), and the warning of `nuntius status` about a server that refuses connections. Next to it, `scripts/store-only-test.sh` (test 28,
 pklnx/nuntius#45) starts a server with the role store alone as a second Compose project
 in the first one's mesh (`scripts/testdata/store-only`), delivers and logs in through the
 first server's edge, stops and starts control, and lets the first server rejoin with the
@@ -1254,6 +1257,9 @@ mail. At the end 50 users with 200 IMAP sessions wait for mail and then read one
 The memory of each container is printed
 ([architecture section 9](architecture.md#9-resource-budget)), but not judged: the test fails if a
 session is lost, a limit is reached, or a container runs out of memory or restarts.
+
+`scripts/two-stores-release.sh` releases refused mail: to an alias that also leads outside, with the
+agent killed after three of five pieces, and to two mailboxes of which one is full.
 
 Last, `scripts/two-stores-slow.sh` opens 20 slow IMAP connections of one user and reads what
 their sockets hold in edge Dovecot (`sock` in `memory.stat`): 46 such connections must fit

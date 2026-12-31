@@ -67,7 +67,7 @@ decisions.
 | Passwords | New passwords use Argon2id, m=64 MiB, t=3. Verification accepts bcrypt, SHA-crypt and SSHA, with a rehash on login. App passwords come in 0.4.0. | §4, §9 |
 | Minimum server | 12 GiB RAM, 2 vCPU | §9 |
 | mail_crypt key | One global pair, as before. `secrets export` and a first-start warning. | §5, §8 |
-| Alias targets | Nuntius addresses only. External forwarding needs SRS (0.3.0). | §10 |
+| Alias targets | Nuntius addresses only. Since 0.3.0 also addresses outside, with SRS (pklnx/nuntius#166) | §10 |
 | Disabled mailbox or domain | `550 5.1.1` at RCPT, the same as unknown (6875672751) | §2, §3, §10, §13 |
 | Edge Dovecot without a CRL check of store-gate certificates | Accepted, with two conditions (6875671914) | §4 |
 
@@ -571,9 +571,8 @@ the settings.
     better than a `250` for a mail that nobody reads, and `discard` for this address
     would throw away the mail of a real `postmaster@<mail name>`.
   - Postfix finds `postmaster` also in quotes, comments and other odd spellings. So the
-    filter does not name spellings. It lets through only what Postfix cannot read in two
-    ways: a source route or none, plain characters or complete quoted strings, `@domain`.
-    The rest gets `501`.
+    filter does not name spellings. It lets through only what cannot be read in two ways: a
+    plain name or one quoted string, `@domain`, no source route, only ASCII. The rest gets `501`.
   - Behind the filter, `smtpd_data_restrictions` asks about the recipient again at
     `DATA`, on port 25 too. Postfix does that only for a mail with one recipient.
   - An empty `address_verify_sender` ends the special case for `double-bounce`. Postfix's
@@ -651,10 +650,10 @@ the settings.
   4. The firewall file lets only Postfix reach port 25.
 - **`450` already at `RCPT`** while the domain is off, from the policy service of `nuntius-edge`
   on 465 and 587. It also sees an alias that leads outside, which Postfix's own rules do not.
-- **An alias that leads outside** is resolved only for mail with a login: 465 and 587 have the
+- **An alias that leads outside** is resolved at once only for mail with a login: 465 and 587 have the
   map `aliases_user` and a `cleanup` of their own with it. The one for notices has it too,
-  because such an alias can be the sender. Port 25 keeps `aliases`, which answers `TEMP`, until there is SRS
-  (pklnx/nuntius#166).
+  because such an alias can be the sender. Port 25 has `aliases_forward`, with which mail from outside takes
+  a second pass and leaves with a return address ([edge service](edge-service.md#forwarding)).
 - **Each `cleanup` removes `X-Nuntius-Junk`.** The three lines stand in each of them, and
   `TestCleanups` compares them.
 - **Names only from `edge-unbound`.** Docker's resolver answers for the names of containers. So the
@@ -1554,7 +1553,7 @@ names. Control also binds 7400 and 7401 on control-private.
 | edge | edge-private | P / P+1 / P+2 | keyless passthrough to store mesh:7143 / :7110 / :7024 |
 | filter | mesh | 7332 | verified edge mTLS to rspamd:11332, only with [the proof](#the-proof-of-the-filter) |
 | filter | filter-private | 7400 / 7401 | as store and edge |
-| filter | filter-private | 7402 | rspamd's copies of [refused mail](#the-way-in-for-refused-mail), plain, over mTLS to control mesh:7402; only with a certificate `filter` |
+| filter | filter-private | 7402 | rspamd's copies of [refused mail](#the-way-in-for-refused-mail), plain, only from rspamd's address, over mTLS to control mesh:7402; only with a certificate `filter`; at most 90 s |
 | edge | edge-private | 7332 | mTLS to filter mesh:7332 ([the way](#the-way-to-the-filter)) |
 
 Store and edge Dovecot answer POP3 since pklnx/nuntius#5.
@@ -1642,6 +1641,10 @@ rspamd → filter gate, filter-private:7402 → control gate, mesh:7402 → nunt
   and the answer is `failed`. In tests 40 MB/s was enough; 20 MB/s was not, nor was a fast disk
   with 400 ms for each sync. The refusal of the mail stays.
 - **Locked:** without the key-encryption key `nuntius` does not listen on 8083.
+
+**Back out** a mail comes only when the operator releases it: an edge fetches it over the agent API
+and gives it to its own Dovecot, to mailboxes here only
+([Agent API](agent-api.md#released-mail), [Agent](agent.md#released-mail-pklnxnuntius167)).
 
 `internal/gatehttp` has what this API and the agent API share: the gate's addresses, the
 PROXY header, places, sizes and times. `scripts/quarantine-test.sh` tests the way with the real
@@ -1840,7 +1843,8 @@ them: without the rule they do not run.
   certificate, and no way to the stores, to control's data or to the edge's keys. Like
   everything on filter-private it reaches control's agent and join port through
   `filter-gate` (7400, 7401), and those want a certificate or a join token. Over 7402 it can
-  hand in copies of refused mail, also false ones, but it can read none.
+  hand in copies of refused mail, also false ones, but it can read none. The other
+  containers there cannot: the gate takes copies only from rspamd's address.
 - **Its log has names from mails**: the message ID, sender, recipients, login name, the
   sender's IP address and the name of a virus.
 
@@ -2623,7 +2627,13 @@ what it is stands behind the links and in the budget above. For a larger server 
 | `nuntius-edge`: login requests at once | 32 | `maxAuthRequests`, same file | `503`, a temporary error for the login |
 | `nuntius-edge`: SMTP login connections | 64 | `maxSASLConnections`, `internal/edge/sasl.go` | Further ones wait. Postfix needs at most 30, one for each connection on 465 and 587 |
 | `nuntius-edge`: SMTP password checks | 4 | `maxSASLVerify`, same file | A further one waits up to 4 s, then the login fails for now. They are part of the 10 password places above |
-| `nuntius-edge`: policy connections | 64 | `maxPolicyConnections`, `internal/edge/policy.go` | Further ones wait. Postfix needs at most 30, as for logins |
+| `nuntius-edge`: policy connections | 96 | `maxPolicyConnections`, `internal/edge/policy.go` | Further ones wait. Postfix needs at most 73: one for each connection on 25, 465, 587 and the second pass |
+| Forwarded: recipients of one alias in an hour | 200 | `forwardHour`, `internal/edge/forward.go` | `450`, for all targets of the alias, also those here. What was taken before waits in the queue ([edge service](edge-service.md#forwarding)) |
+| Forwarded: recipients of one alias in a day | 1000 | `forwardDay`, same file | As above |
+| Forwarded: recipients of all aliases of one edge in an hour | 2000 | `forwardEdge`, same file | As above, for every alias that leads outside. Mailboxes have their own count |
+| Notices to one first sender in an hour | 20 | `noticeHour`, same file | `450`, the other server tries again |
+| Notices to all first senders of one edge in an hour | 200 | `noticeEdge`, same file | As above |
+| Postfix: second passes of forwarded mail | 3 | `127.0.0.1:10025`, `deploy/edge/postfix/master.cf`; `forward`, same file | Mail waits in the queue. The two must be the same (`TestReceivingNumbers`) |
 | Recipients of one mailbox in an hour | 200 | `mailbox_hour`, `internal/store/migrations/00010_sending.sql`; `sending-limit set`, `mailbox set` | `450`, or `550` for one mail with more. The mail program keeps the mail ([edge service](edge-service.md#sending-limits)). Never more than half of the edge's limit |
 | Recipients of one mailbox in a day | 1000 | `mailbox_day`, as above | As above |
 | Recipients of one edge in an hour | 2000 | `edge_hour`, same file; `sending-limit set` | `450` for every mailbox of this edge |
@@ -2683,6 +2693,13 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Control: size of a copy of a refused mail | 25 MiB | `Limits`, `internal/quarantine/copy.go` | Only the data about the mail are kept |
 | Control: all copies of refused mail | 2 GiB | As above | As above, until old ones go. Deleted ones count until the next `VACUUM` |
 | Control: refused mails in the list | 50000 | As above | Nothing about a new one is kept, WARN once a minute |
+| Control: mailboxes of one released mail | 100 | `MaxReleaseMailboxes`, `internal/store/refused_release.go` | The command says so and orders nothing |
+| Control: deliveries of released mail that are open | 1000 | `MaxOpenReleases`, same file | As above |
+| Control: minutes that a try belongs to an edge | 10 | `ReleaseLease`, same file | The mail is due again. Longer than all that an edge does for one mail |
+| Control: pieces of released mail at once | 1 | `pieces`, `internal/agentapi/service.go` | 503 `busy`; the agent asks again |
+| Agent: seconds to fetch a released mail | 90 | `refusedFetch`, `internal/agent/refused.go` | The try failed, nobody has the mail |
+| Agent: seconds for a released mail and the answers | 420 | `lmtpMail`, `internal/agent/lmtp.go` | The connection is closed: the try failed, or after the end of the mail the result is unknown |
+| Agent: seconds for the answers of the stores | 150 | `lmtpLast`, `internal/agent/lmtp.go` | The result is unknown |
 | ACME responder: connections | 64 | `maxConns`, `internal/acmeresponder/responder.go` | Closed at once |
 | Firewall file: IMAP connections of one client | 250 | `clients`, `deploy/edge/egress.nft` | Refused at once by the host, only where the operator [loads the file](../operations/mail.md#load-the-firewall-file). 50 people with 4 each need 200. For IPv6 a client is a /64 |
 | Firewall file: POP3 connections of one client | 60 | As above | As above |
@@ -2777,7 +2794,7 @@ mailbox of an inactive domain (R-DISABLED-AS-UNKNOWN).
 | `alias_domains` | Alias domain → target domain (same group, enforced by trigger), active (inactive: every address of it is answered as unknown, R-DISABLED-AS-UNKNOWN). |
 | `mailboxes` | Mailbox: `domain_id`, local part, password hash, quota (0 = unlimited; weighs 10 GiB in placement, section 2), allowed protocols (IMAP, POP3, SMTP, ManageSieve, DAV), `webmail_access` (groupware webmail flag, section 4a), **`store_id` NOT NULL**, state (`active`, `disabled` (R-DISABLED-AS-UNKNOWN), `deleting` with `delete_after`). |
 | `app_passwords` | App password: mailbox, hash, exactly one protocol, name, last use. |
-| `aliases` | Alias or catch-all (`@domain`): domain, targets (Nuntius mailboxes only, #93 and #95 CD8; external targets need SRS, 0.3.0). |
+| `aliases` | Alias or catch-all (`@domain`): domain, targets here (#93 and #95 CD8). Targets outside are in `alias_external_targets`. |
 | `send_as` | Address or domain a mailbox may send as; only within its group (trigger). |
 | `sieve_prefilters` | Per-mailbox Sieve script delivered to the store as a `sieve_before` script. |
 | `bcc_maps`, `transport_maps` | Journaling copies per sender and recipient (alias domains resolved), and the transport to the archive. |
@@ -2830,7 +2847,7 @@ out of scope for 1.0. Nothing in this design blocks them.
 | Sieve scripts of users on the store, ManageSieve, internal submission (Sieve redirects, vacation; control's notifications: section 14, Known gaps) | store, edge | 0.4.0 |
 | Vacation and filters through SOGo | groupware via edge ManageSieve → store | 0.5.0 |
 | rspamd with Bayes, DKIM signing per domain, ClamAV, olefy, greylisting, rate limits per domain, DNS blocklists | filter (the edge gate brings it the mails, Valkey on control, `unbound` per role) | 0.3.0 |
-| Quarantine | filter → control (`refused_mails`): the filter's rule posts a copy of a refused mail through its gate to the control gate ([the way in](#the-way-in-for-refused-mail)), and control encrypts it under a quarantine key derived from the key-encryption key | 0.3.0 |
+| Quarantine | filter → control (`refused_mails`): the filter's rule posts a copy of a refused mail through its gate to the control gate ([the way in](#the-way-in-for-refused-mail)), and control encrypts it under a quarantine key derived from the key-encryption key. Control → edge: the pieces of a mail that the operator released | 0.3.0 |
 | Notifications about quarantined mail | control, over the internal submission relay | 0.4.0 |
 | A validating resolver | `unbound` per role (edge, filter, control) | 0.2.0 (control, only for the ACME issuer) / 0.3.0 (edge and filter, every name) |
 | Journaling copies (BCC maps per sender and recipient, also for alias domains) to an archive over a transport map | edge socketmap | 0.6.0 |

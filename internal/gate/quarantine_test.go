@@ -137,9 +137,12 @@ func (w *copyWorld) controlLeaf() issued {
 }
 
 // rspamd is a connection of rspamd to the listener.
-func (w *copyWorld) rspamd() net.Conn {
+func (w *copyWorld) rspamd() net.Conn { w.t.Helper(); return w.from(w.tgtIP) }
+
+// from is a connection of the container at ip.
+func (w *copyWorld) from(ip netip.Addr) net.Conn {
 	w.t.Helper()
-	c, err := net.Dial("tcp", w.copies())
+	c, err := (&net.Dialer{LocalAddr: net.TCPAddrFromAddrPort(netip.AddrPortFrom(ip, 0))}).Dial("tcp", w.copies())
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -313,4 +316,41 @@ func TestCopyPlacesAreApart(t *testing.T) {
 	if err := echo(w.rspamd(), "a refused mail"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// The others on the private network have nothing to hand over, and take no place.
+func TestCopiesComeFromRspamdOnly(t *testing.T) {
+	w := newCopyWorld(t)
+	got := w.controlAs(w.controlLeaf())
+	w.publish(w.pem(w.cert, w.list()))
+	for range copiesConns {
+		if err := echo(w.rspamd(), "a refused mail"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := got.Load()
+	refused(t, w.from(testIP(t)))
+	w.log.waitLine(t, "only rspamd hands over refused mail", "listener=quarantine")
+	if n := got.Load(); n != before {
+		t.Errorf("control got %d bytes of another container", n-before)
+	}
+	w.mailGoesOn()
+}
+
+// A copy that does not end gives its place back, as at the control gate.
+func TestCopyEndsAfterItsTime(t *testing.T) {
+	w := newCopyWorld(t)
+	w.controlAs(w.controlLeaf())
+	w.publish(w.pem(w.cert, w.list()))
+	c := w.rspamd()
+	if err := echo(c, "a refused mail"); err != nil {
+		t.Fatal(err)
+	}
+	w.fc.Advance(quarantineLifetime - time.Second)
+	if err := echo(c, "still"); err != nil {
+		t.Fatalf("a copy ended early: %v", err)
+	}
+	w.fc.Advance(time.Second)
+	closed(t, c)
+	testwait.Until(t, &w.log.sig, "the place is free", func() bool { return w.g.conns.copies.Load() == 0 })
 }

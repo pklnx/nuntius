@@ -48,9 +48,9 @@ const quarantineConns = 8
 // connections that are just ending.
 const copiesConns = 4
 
-// quarantineLifetime is controlLifetime for them. The handshake takes up to 10 s,
+// quarantineLifetime is controlLifetime for them, at both gates. The handshake takes up to 10 s,
 // the wait for a place and the upload up to 34 s each (internal/quarantine,
-// internal/gatehttp). So it never cuts a good upload.
+// internal/gatehttp), and rspamd gives up after 40 s. So it never cuts a good upload.
 const quarantineLifetime = 90 * time.Second
 
 // class is a kind of connection with a cap of its own, inside the gate's.
@@ -85,7 +85,7 @@ func (k class) lifetime() time.Duration {
 	switch k {
 	case classAgent, classJoin:
 		return controlLifetime
-	case classQuarantine:
+	case classQuarantine, classCopies:
 		return quarantineLifetime
 	}
 	return 0
