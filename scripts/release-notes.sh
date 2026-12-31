@@ -131,7 +131,7 @@ prev_file=${NUNTIUS_PREVIOUS_RELEASE_FILE:-$(cd "$(dirname "$0")/.." && pwd)/.gi
 if [ -n "$last" ] && [ -f "$prev_file" ] && [ "$(cat "$prev_file")" = "$last" ]; then
 	echo "First release from the public repository pklnx/nuntius, which starts with a fresh history after $last. This and later versions are licensed under the PolyForm Strict License 1.0.0 (\`LICENSE\`, \`NOTICE\`). The images of $last are no longer available, so there is nothing to upgrade from: install as described above."
 elif [ -n "$last" ]; then
-	echo "**Upgrade from $last:** back up, extract \`nuntius-$version.tar.gz\` in the directory above your \`nuntius/\` directory (it keeps \`.env\` and the volumes), run \`chmod 600 .env\` (it holds the password of the database), then \`docker compose pull\`, \`./nuntius migrate\` and \`docker compose up -d --no-build\` (read the breaking changes and database migrations below first)."
+	echo "**Upgrade from $last:** back up, extract \`nuntius-$version.tar.gz\` in the directory above your \`nuntius/\` directory (it keeps \`.env\` and the volumes), run \`chmod 600 .env\` (it holds the password of the database), then \`docker compose pull\`, \`./nuntius migrate\` and \`docker compose up -d --no-build --remove-orphans\` (read the breaking changes and database migrations below first)."
 	case "$last $version" in
 	"0.2."*" 0.2."*) ;;
 	"0.2."*)

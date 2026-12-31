@@ -127,6 +127,7 @@ if tar -tvzf "$tarball" | awk '{ print $2 }' | grep -vqx '0/0'; then
 else
 	pass
 fi
+if [ -x "$b/deploy/filter/rspamd/nuntius-teach" ]; then pass; else fail "nuntius-teach" "not executable"; fi
 if [ -x "$b/nuntius" ] && cmp -s "$b/nuntius" "$repo/nuntius"; then pass; else fail "nuntius" "not executable or changed"; fi
 for f in LICENSE NOTICE; do
 	if cmp -s "$b/$f" "$repo/$f"; then pass; else fail "$f" "missing or changed in the bundle"; fi
