@@ -2662,7 +2662,6 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Control: mailboxes of one released mail | 100 | `MaxReleaseMailboxes`, `internal/store/refused_release.go` | The command says so and orders nothing |
 | Control: deliveries of released mail that are open | 1000 | `MaxOpenReleases`, same file | As above |
 | Control: minutes that a try belongs to an edge | 10 | `ReleaseLease`, same file | The mail is due again. Longer than all that an edge does for one mail |
-| Control: tries for one mailbox | 5 | `releaseRetry`, same file | `failed`; the operator can repeat the command |
 | Control: pieces of released mail at once | 1 | `pieces`, `internal/agentapi/service.go` | 503 `busy`; the agent asks again |
 | Agent: seconds to fetch a released mail | 90 | `refusedFetch`, `internal/agent/refused.go` | The try failed, nobody has the mail |
 | Agent: seconds for the answers of the stores | 150 | `lmtpLast`, `internal/agent/lmtp.go` | The result is unknown |

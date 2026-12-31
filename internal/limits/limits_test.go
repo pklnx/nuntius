@@ -33,6 +33,9 @@ const (
 	filterWay       = "internal/gate/filterway.go"
 	intake          = "internal/quarantine/intake.go"
 	copies          = "internal/quarantine/copy.go"
+	releases        = "internal/store/refused_release.go"
+	releasePass     = "internal/agent/refused.go"
+	releaseLMTP     = "internal/agent/lmtp.go"
 )
 
 // constant is a Go constant or a setting at the start of a line.
@@ -130,6 +133,12 @@ var sources = map[string]struct{ file, expr string }{
 	"Control: size of a copy of a refused mail":            {copies, `Copy: (\d+) << 20,`},
 	"Control: all copies of refused mail":                  {copies, `Total: (\d+) << 30,`},
 	"Control: refused mails in the list":                   {copies, `Mails: (\d+_\d+)\}`},
+	"Control: mailboxes of one released mail":              {releases, constant("MaxReleaseMailboxes")},
+	"Control: deliveries of released mail that are open":   {releases, constant("MaxOpenReleases")},
+	"Control: minutes that a try belongs to an edge":       {releases, constant("ReleaseLease")},
+	"Control: pieces of released mail at once":             {"internal/agentapi/service.go", `pieces: make\(chan struct\{\}, (\d+)\)`},
+	"Agent: seconds to fetch a released mail":              {releasePass, constant("refusedFetch")},
+	"Agent: seconds for the answers of the stores":         {releaseLMTP, constant("lmtpLast")},
 	"ACME responder: connections":                          {"internal/acmeresponder/responder.go", constant("maxConns")},
 	"ACME responder: connections of one client":            {"internal/acmeresponder/responder.go", constant("maxSource")},
 	"Firewall file: IMAP connections of one client":        {firewall, oneClient("993")},
@@ -338,6 +347,31 @@ func TestFilterLimits(t *testing.T) {
 		if got, want := number(filterConf, constant(name)), number(compose, `(?m)^\s*`+setting+` (\d+)M$`)<<20; got != want {
 			t.Errorf("%s is %d, ClamAV's %s is %d", name, got, setting, want)
 		}
+	}
+}
+
+// A try to deliver a released mail belongs to its edge for longer than everything that the
+// edge does for it together. Otherwise another edge would deliver it as well.
+func TestReleasedMailTimes(t *testing.T) {
+	number := func(file, name string) int {
+		t.Helper()
+		found := regexp.MustCompile(constant(name)).FindStringSubmatch(read(t, file))
+		if found == nil {
+			t.Fatalf("no %s in %s", name, file)
+		}
+		n, err := strconv.Atoi(found[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	most := number(releaseLMTP, "lmtpOpen") + number(releasePass, "refusedFetch") + 2*number(releaseLMTP, "lmtpWrite") + number(releaseLMTP, "lmtpLast")
+	if got := number(releases, "ReleaseLease") * 60; got < most+60 {
+		t.Errorf("a try lasts %d s, an edge can need %d", got, most)
+	}
+	// What control keeps, the edge takes.
+	if got, want := number("internal/agentprotocol/refused.go", "MaxRefusedMail"), regexp.MustCompile(`Copy: (\d+) << 20,`).FindStringSubmatch(read(t, copies))[1]; strconv.Itoa(got) != want {
+		t.Errorf("an edge takes %d MiB, control keeps %s", got, want)
 	}
 }
 
