@@ -7,7 +7,6 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
@@ -467,15 +466,8 @@ func TestFilterCertificates(t *testing.T) {
 	_, err = pki.IssueForServer(ctx, f.st, f.p.Keyring, "mail-one", pki.PurposeGate, "filter", key.Public(), f.now)
 	filterMust(t, err)
 	f.server("mail-three", []string{"store"}, 4)
-	// Control does not issue this one before pklnx/nuntius#167.
-	client, err := pki.ClientLeaf(pki.PurposeFilter, f.ids["mail-one"])
+	_, err = pki.IssueForServer(ctx, f.st, f.p.Keyring, "mail-one", pki.PurposeFilter, "filter", key.Public(), f.now)
 	filterMust(t, err)
-	c, err := pki.Issue(f.p.Keyring.Anchor(pki.AnchorService), client, key.Public(), f.now)
-	filterMust(t, err)
-	spki := sha256.Sum256(c.RawSubjectPublicKeyInfo)
-	filterMust(t, f.st.PKIWrite(ctx, "fixture.certificate", func(ctx context.Context, tx *store.PKITx) (string, map[string]any, error) {
-		return "mail-one", nil, tx.InsertCertificate(ctx, store.CertificateRow{Serial: c.SerialNumber.Bytes(), Anchor: "service", ServerID: f.ids["mail-one"], Purpose: "filter", SPKISHA256: spki[:], NotBefore: c.NotBefore, NotAfter: c.NotAfter, DER: c.Raw})
-	}))
 	pub := f.publish()
 	if _, err := pub.Bundle(KindEdgeGate, f.ids["mail-three"], f.p.Keyring, f.now); !errors.Is(err, ErrConfiguration) {
 		t.Errorf("the bundle edge-gate for a server without the role edge: %v", err)

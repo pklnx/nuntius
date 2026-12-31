@@ -249,7 +249,8 @@ one file is now `images/olefy/nuntius-olevba`, and the rule that decides is
 `deploy/filter/rspamd/scan.lua` ([architecture](architecture.md#the-rule-of-the-filter),
 pklnx/nuntius#160). Signatures and the sender are in `sender.lua` beside it
 ([architecture](architecture.md#who-sends-a-mail), pklnx/nuntius#163), points in `spam.lua` and
-`points.lua` ([architecture](architecture.md#points), pklnx/nuntius#165).
+`points.lua` ([architecture](architecture.md#points), pklnx/nuntius#165), the copies of refused mail
+in `quarantine.lua` ([architecture](architecture.md#the-way-in-for-refused-mail), pklnx/nuntius#167).
 
 ## SRS and network boundary
 

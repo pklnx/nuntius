@@ -54,7 +54,7 @@ type identity struct {
 
 // keyKinds are the kinds of keys a server can have, one of each. edge-gate is the
 // edge gate's client key for the filter, filter-gate the filter gate's server key.
-var keyKinds = []string{"agent", "store-gate", "edge-dovecot", agentprotocol.KindEdgeGate, string(FilterGate)}
+var keyKinds = []string{"agent", "store-gate", "edge-dovecot", agentprotocol.KindEdgeGate, string(FilterGate), filterClient}
 
 // maxIdentity bounds identity.json.
 const maxIdentity = 256 << 10

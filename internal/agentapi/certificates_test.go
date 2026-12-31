@@ -23,7 +23,7 @@ import (
 // the anchor whose list names them.
 var purposes = []struct{ purpose, role, anchor string }{
 	{"agent", "agent", "agent"}, {"gate", "store", "service"}, {"edge-dovecot", "edge-dovecot", "store-client"},
-	{"edge", "edge-gate", "service"}, {"gate", "filter", "service"},
+	{"edge", "edge-gate", "service"}, {"gate", "filter", "service"}, {"filter", "filter", "service"},
 }
 
 func certificateBody(t *testing.T, purpose, role string) string {
@@ -130,10 +130,12 @@ func TestCertificatesOfTheWayToTheFilter(t *testing.T) {
 	}
 	ask("edge", "edge-gate", 200)
 	ask("gate", "filter", 403)
+	ask("filter", "filter", 403)
 	must(t, f.st.SetServerRoles(context.Background(), "edge-one", []string{"store", "filter"}))
 	ask("edge", "edge-gate", 403)
 	ask("gate", "filter", 200)
-	for _, no := range [][2]string{{"edge", "edge"}, {"gate", "edge"}, {"gate", "edge-gate"}, {"filter", "filter"}} {
+	ask("filter", "filter", 200)
+	for _, no := range [][2]string{{"edge", "edge"}, {"gate", "edge"}, {"gate", "edge-gate"}, {"filter", "edge"}, {"filter", "store"}} {
 		ask(no[0], no[1], 403)
 	}
 }

@@ -1,4 +1,6 @@
 """A small client of the milter protocol, for mails that Postfix would change first."""
+import json
+import os
 import socket
 import struct
 
@@ -6,6 +8,13 @@ import struct
 # (libmilter, mfdef.h).
 SKIP = {b"C": 0x1, b"H": 0x2, b"M": 0x4, b"R": 0x8, b"B": 0x10, b"L": 0x20, b"N": 0x40, b"T": 0x200}
 SILENT = {b"L": 0x80, b"C": 0x1000, b"H": 0x2000, b"M": 0x4000, b"R": 0x8000, b"T": 0x10000, b"N": 0x40000, b"B": 0x80000}
+
+
+def quarantine(order):
+    """An order for quarantine.py, and its answer."""
+    with socket.create_connection((os.environ["FILTER_NET"] + ".48", 7403), timeout=60) as connection:
+        connection.sendall(order.encode() + b"\n")
+        return json.loads(connection.makefile("rb").read())
 
 
 def ask(host, mail, port=11332, timeout=300, login=None, sender="a@example.test", to=("b@example.test",), client="192.0.2.1", changes=None, helo="client.example.test"):

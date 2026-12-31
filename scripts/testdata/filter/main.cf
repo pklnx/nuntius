@@ -4,6 +4,7 @@ myhostname = mail.example.test
 maillog_file = /dev/stdout
 inet_interfaces = all
 inet_protocols = ipv4
+smtputf8_enable = no
 mydestination =
 mynetworks =
 smtpd_relay_restrictions = reject_unauth_destination
@@ -13,8 +14,9 @@ lmtp_host_lookup = native
 alias_maps =
 alias_database =
 local_recipient_maps =
-virtual_mailbox_domains = inline:{example.test=1}
-virtual_mailbox_maps = inline:{b@example.test=1}
+virtual_mailbox_domains = inline:{example.test=1, mail.example.org=1}
+# Every return address too: what counts here is what the filter hears of it.
+virtual_mailbox_maps = inline:{b@example.test=1}, regexp:{{/^srs0=/ 1}}
 virtual_transport = lmtp:inet:[@NET@.5.42]:24
 message_size_limit = 104857600
 # The test opens more connections than one client may.

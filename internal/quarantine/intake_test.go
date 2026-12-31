@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -93,7 +94,7 @@ func (f *intakeFixture) joined(name string, roles ...string) (int64, *x509.Certi
 	return res.ServerID, agent
 }
 
-// sign makes a certificate that control does not issue yet (pklnx/nuntius#167).
+// sign makes a certificate without the checks of control, also a wrong one.
 func (f *intakeFixture) sign(p pki.Purpose, server int64) *x509.Certificate {
 	f.t.Helper()
 	l, err := pki.ClientLeaf(p, server)
@@ -594,4 +595,25 @@ func TestUploadLine(t *testing.T) {
 	if string(b)+"\n" != upload(5) {
 		t.Errorf("%s", b)
 	}
+}
+
+// The longest line that rspamd can send, with characters that JSON must escape, bytes that
+// are no UTF-8 and 1000 recipients. scripts/filter-test.sh compares the file with what
+// rspamd sends (copies.py line).
+func TestLongestLineOfTheFilter(t *testing.T) {
+	line, err := os.ReadFile("testdata/line-from-rspamd.json")
+	must(t, err)
+	var u Upload
+	must(t, json.Unmarshal(line, &u))
+	f := newIntake(t)
+	mail := random(int(u.Size))
+	f.want(f.leaf, string(line), mail, 200, "kept")
+	d, err := Open(f.keeper.Key, f.newest())
+	must(t, err)
+	if len(u.To) != 20 || len(d.To) == 0 || len(d.To) > 20 || d.Recipients != 1000 || len(d.To[0]) != 320 || !strings.HasPrefix(d.Subject, "\\\"") || !strings.Contains(d.Subject, "\uFFFD") {
+		t.Errorf("%d of %d recipients, the first with %d bytes, subject %.40q", len(d.To), d.Recipients, len(d.To[0]), d.Subject)
+	}
+	// Without the cut of the texts it would be longer than the intake reads.
+	long := strings.Replace(string(line), `"subject":"`, `"subject":"`+strings.Repeat(`\u0001`, maxLine/6), 1)
+	f.want(f.leaf, long, mail, 400, "invalid_request")
 }

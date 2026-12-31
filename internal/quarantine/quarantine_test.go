@@ -181,6 +181,25 @@ type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, errors.New("broken") }
 
+// A piece that opens but has another size than its place in the mail is not taken.
+func TestPieceOfAnotherSize(t *testing.T) {
+	f := newFixture(t)
+	kek := f.keeper.Key.KEKID()
+	m := store.RefusedMail{UID: [16]byte{1}, KEKID: kek[:], Size: 2*PieceSize + 100}
+	for _, c := range []struct {
+		n, size int
+		want    error
+	}{
+		{0, PieceSize, nil}, {0, PieceSize - 1, ErrDamaged}, {1, PieceSize + 1, ErrDamaged}, {1, 100, ErrDamaged},
+		{2, 100, nil}, {2, 99, ErrDamaged}, {2, 101, ErrDamaged}, {2, 0, ErrDamaged},
+	} {
+		sealed := f.keeper.Key.SealPiece(nil, m.UID, c.n, c.n == LastPiece(m), random(c.size))
+		if p, err := OpenPiece(f.keeper.Key, m, c.n, sealed); !errors.Is(err, c.want) || err == nil && len(p) != c.size {
+			t.Errorf("piece %d of %d bytes: %d bytes, %v, want %v", c.n, c.size, len(p), err, c.want)
+		}
+	}
+}
+
 // Whoever changes the stored mail in the database gets no part of it exported.
 func TestChangedMail(t *testing.T) {
 	f := newFixture(t)

@@ -542,9 +542,10 @@ write), and the hash never appears in an audit row, an output or an error.
 | `ban list` | `--all` | `NETWORK  STARTED  ENDS  PROTOCOL  GUESSES  EDGE` (with `--all` also `STATE`), and the networks that are never banned |
 | `ban remove <address or network>` | | `the ban of <network> is removed; each edge follows with its next exchange, usually within 15 seconds` |
 | `ban allow <network>` | `--remove` | `<network> is never banned from now on (bans ended: <n>)`, or `<network> can be banned again` |
-| `quarantine list` | `--reason`, `--from`, `--to`, `--limit` (default 50) | `NUMBER  RECEIVED  SIZE  REASON  COPY  FROM  TO  SUBJECT`, then how much is used and how many mails have no copy |
-| `quarantine show <number>` | | the data about the mail and its header lines, never the text |
+| `quarantine list` | `--reason`, `--from`, `--to`, `--limit` (default 50) | `NUMBER  RECEIVED  SIZE  REASON  COPY  FROM  TO  SUBJECT`, then how much is used, how many mails have no copy, and which filters hand over none now |
+| `quarantine show <number>` | | the data about the mail, to whom it was released and what became of it, and its header lines, never the text |
 | `quarantine export <number>` | `--with-virus` | the mail, byte for byte; never to a terminal |
+| `quarantine release <number>` | `--again`, `--with-virus` | who has the mail after at most 30 seconds, and what goes on by itself; exit 1 if nothing was ordered or a mailbox did not get it |
 | `quarantine delete <number>...` | or `--reason`, `--before <day>` and `--yes` | `refused mail <numbers> deleted`, or `refused mails deleted: <n>`; without `--yes` it only counts |
 | `quarantine retention [<days>]` | `--yes` | `refused mail is kept for <n> days` |
 
@@ -594,6 +595,9 @@ write), and the hash never appears in an audit row, an output or an error.
   counts in the 2 GiB until a `VACUUM`; the clean-up in `serve` runs one every hour, and
   earlier above 256 MiB. It needs no key, so it runs while the secrets are locked.
   The mails come in through [a port of the control gate](architecture.md#the-way-in-for-refused-mail).
+  `release` finds the mailboxes with the same code as an edge
+  (`internal/edgereplica/recipient.go`), at the time of the order. An edge
+  [delivers it](agent.md#released-mail-pklnxnuntius167); the command only looks at the state.
 - **Limits.** One installation has at most 20,000 mailboxes and 20,000
   aliases, disabled ones included, an alias at most 100 targets, and all
   records together at most 95,904 (fewer if they are large,
@@ -1253,6 +1257,9 @@ mail. At the end 50 users with 200 IMAP sessions wait for mail and then read one
 The memory of each container is printed
 ([architecture section 9](architecture.md#9-resource-budget)), but not judged: the test fails if a
 session is lost, a limit is reached, or a container runs out of memory or restarts.
+
+`scripts/two-stores-release.sh` releases refused mail: to an alias that also leads outside, with the
+agent killed after three of five pieces, and to two mailboxes of which one is full.
 
 Last, `scripts/two-stores-slow.sh` opens 20 slow IMAP connections of one user and reads what
 their sockets hold in edge Dovecot (`sock` in `memory.stat`): 46 such connections must fit

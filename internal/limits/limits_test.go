@@ -34,6 +34,9 @@ const (
 	filterWay       = "internal/gate/filterway.go"
 	intake          = "internal/quarantine/intake.go"
 	copies          = "internal/quarantine/copy.go"
+	releases        = "internal/store/refused_release.go"
+	releasePass     = "internal/agent/refused.go"
+	releaseLMTP     = "internal/agent/lmtp.go"
 )
 
 // constant is a Go constant or a setting at the start of a line.
@@ -119,6 +122,11 @@ var sources = map[string]struct{ file, expr string }{
 	"Gates: receive buffer, each side":                     {gateBuffers, `recvBuffer = (\d+) << 10`},
 	"Gates: send buffer, each side":                        {gateBuffers, `sendBuffer = (\d+) << 10`},
 	"Control: agent connections":                           {"internal/agentapi/service.go", `agentSlots: make\(chan struct\{\}, (\d+)\)`},
+	"Filter gate: connections with copies of refused mail": {gateLimits, `(?m)^const copiesConns = (\d+)$`},
+	"Filter: copies of refused mail that wait for control": {filterConf, constant("max_copies")},
+	"Filter: bytes of these copies":                        {filterConf, constant("max_copies_size")},
+	"Filter: seconds of one try to hand over a copy":       {filterConf, seconds("copy_timeout")},
+	"Filter: seconds of all tries":                         {filterConf, seconds("copy_time")},
 	"Control gate: connections with refused mail":          {gateLimits, `(?m)^const quarantineConns = (\d+)$`},
 	"Control gate: seconds of one with refused mail":       {gateLimits, `(?m)^const quarantineLifetime = (\d+) \* time\.Second$`},
 	"Control: refused mails that come in at once":          {intake, constant("Uploads")},
@@ -126,6 +134,13 @@ var sources = map[string]struct{ file, expr string }{
 	"Control: size of a copy of a refused mail":            {copies, `Copy: (\d+) << 20,`},
 	"Control: all copies of refused mail":                  {copies, `Total: (\d+) << 30,`},
 	"Control: refused mails in the list":                   {copies, `Mails: (\d+_\d+)\}`},
+	"Control: mailboxes of one released mail":              {releases, constant("MaxReleaseMailboxes")},
+	"Control: deliveries of released mail that are open":   {releases, constant("MaxOpenReleases")},
+	"Control: minutes that a try belongs to an edge":       {releases, constant("ReleaseLease")},
+	"Control: pieces of released mail at once":             {"internal/agentapi/service.go", `pieces: make\(chan struct\{\}, (\d+)\)`},
+	"Agent: seconds to fetch a released mail":              {releasePass, constant("refusedFetch")},
+	"Agent: seconds for a released mail and the answers":   {releaseLMTP, constant("lmtpMail")},
+	"Agent: seconds for the answers of the stores":         {releaseLMTP, constant("lmtpLast")},
 	"ACME responder: connections":                          {"internal/acmeresponder/responder.go", constant("maxConns")},
 	"ACME responder: connections of one client":            {"internal/acmeresponder/responder.go", constant("maxSource")},
 	"Firewall file: IMAP connections of one client":        {firewall, oneClient("993")},
@@ -344,6 +359,35 @@ func TestFilterLimits(t *testing.T) {
 	}
 }
 
+// A try to deliver a released mail belongs to its edge for longer than everything that the
+// edge does for it together. Otherwise another edge would deliver it as well.
+func TestReleasedMailTimes(t *testing.T) {
+	number := func(file, name string) int {
+		t.Helper()
+		found := regexp.MustCompile(constant(name)).FindStringSubmatch(read(t, file))
+		if found == nil {
+			t.Fatalf("no %s in %s", name, file)
+		}
+		n, err := strconv.Atoi(found[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	most := number(releaseLMTP, "lmtpOpen") + number(releaseLMTP, "lmtpMail")
+	if got := number(releases, "ReleaseLease") * 60; got < most+60 {
+		t.Errorf("a try lasts %d s, an edge can need %d", got, most)
+	}
+	// It ends no mail whose parts are all within their own time.
+	if got, want := number(releaseLMTP, "lmtpMail"), number(releasePass, "refusedFetch")+2*number(releaseLMTP, "lmtpWrite")+number(releaseLMTP, "lmtpLast"); got < want {
+		t.Errorf("a mail and its answers have %d s, their parts can need %d", got, want)
+	}
+	// What control keeps, the edge takes.
+	if got, want := number("internal/agentprotocol/refused.go", "MaxRefusedMail"), regexp.MustCompile(`Copy: (\d+) << 20,`).FindStringSubmatch(read(t, copies))[1]; strconv.Itoa(got) != want {
+		t.Errorf("an edge takes %d MiB, control keeps %s", got, want)
+	}
+}
+
 // A connection with refused mail lasts longer than the handshake, a wait behind an
 // upload and its own upload, each upload with 4 s for its headers.
 func TestRefusedMailTimes(t *testing.T) {
@@ -365,6 +409,18 @@ func TestRefusedMailTimes(t *testing.T) {
 	most := handshake + (conns+places-1)/places*upload
 	if got := number(gateLimits, sources["Control gate: seconds of one with refused mail"].expr); got <= most {
 		t.Errorf("the gate ends a connection after %d s, an upload can need %d", got, most)
+	}
+	// The filter waits as long as control may need, sends what control keeps, and has a
+	// place for the largest one while another is on its way.
+	if got := number(filterConf, seconds("copy_timeout")); got <= upload {
+		t.Errorf("the filter waits %d s for control, an upload can need %d", got, upload)
+	}
+	largest := number(copies, `Copy: (\d+) << 20,`) << 20
+	if got := number(filterConf, constant("max_copy")); got != largest {
+		t.Errorf("the filter sends copies up to %d bytes, control keeps up to %d", got, largest)
+	}
+	if got := number(filterConf, constant("max_copies_size")); got < 2*largest {
+		t.Errorf("the filter keeps %d bytes of copies, want two of %d", got, largest)
 	}
 }
 

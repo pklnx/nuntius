@@ -64,7 +64,26 @@ func (r Reader) piece(ctx context.Context, m store.RefusedMail, n int) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
-	return r.Key.OpenPiece(m.UID, m.KEKID, n, n == pieceCount(m.Size)-1, sealed)
+	return r.Key.OpenPiece(m.UID, m.KEKID, n, n == LastPiece(m), sealed)
+}
+
+// LastPiece is the number of the last piece of m. They count from 0.
+func LastPiece(m store.RefusedMail) int { return pieceCount(m.Size) - 1 }
+
+// OpenPiece opens piece n of m, and checks that it has the size that belongs to it.
+func OpenPiece(key *secrets.QuarantineKey, m store.RefusedMail, n int, sealed []byte) ([]byte, error) {
+	p, err := key.OpenPiece(m.UID, m.KEKID, n, n == LastPiece(m), sealed)
+	if err != nil {
+		return nil, readable(err)
+	}
+	want := int64(PieceSize)
+	if n == LastPiece(m) {
+		want = m.Size - int64(n)*PieceSize
+	}
+	if int64(len(p)) != want {
+		return nil, ErrDamaged
+	}
+	return p, nil
 }
 
 // Check opens every piece of the copy of m and compares their size.

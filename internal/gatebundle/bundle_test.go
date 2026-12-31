@@ -197,13 +197,16 @@ func TestClientBundle(t *testing.T) {
 		return b
 	}
 	good := bundle(pki.PurposeEdge)
-	raw, err := EncodeClient(good)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := DecodeClient(raw)
-	if err != nil || !got.Leaf().Equal(good.Leaf()) || !good.Key.(*ecdsa.PrivateKey).Equal(got.Key) {
-		t.Fatalf("DecodeClient: %v", err)
+	var raw []byte
+	for _, b := range []*Bundle{bundle(pki.PurposeFilter), good} {
+		var err error
+		if raw, err = EncodeClient(b); err != nil {
+			t.Fatal(err)
+		}
+		got, err := DecodeClient(raw)
+		if err != nil || !got.Leaf().Equal(b.Leaf()) || !b.Key.(*ecdsa.PrivateKey).Equal(got.Key) {
+			t.Fatalf("DecodeClient: %v", err)
+		}
 	}
 	if _, err := Write(t.TempDir(), good); !errors.Is(err, ErrRefused) {
 		t.Errorf("a gate takes a client certificate: %v", err)
@@ -211,7 +214,7 @@ func TestClientBundle(t *testing.T) {
 	other := bundle(pki.PurposeEdge)
 	other.Key = bundle(pki.PurposeEdge).Key
 	for name, b := range map[string]*Bundle{
-		"a server certificate": controlBundle(t, keys), "purpose filter": bundle(pki.PurposeFilter), "another key": other,
+		"a server certificate": controlBundle(t, keys), "purpose store": bundle(pki.PurposeStore), "another key": other,
 	} {
 		if _, err := EncodeClient(b); !errors.Is(err, ErrRefused) {
 			t.Errorf("%s: %v, want ErrRefused", name, err)
@@ -409,6 +412,58 @@ func TestWriteRemovesStaleTemporaries(t *testing.T) {
 	ents, _ := os.ReadDir(dir)
 	if len(ents) != 2 {
 		t.Errorf("directory holds %d entries, want bundle.pem and generation", len(ents))
+	}
+}
+
+// The filter gate's client certificate is there before the generation that has it, goes
+// with the next one that has none, and a wrong one changes nothing.
+func TestWriteFilterCertificate(t *testing.T) {
+	keys := pkitest.NewKeys(t, testNow)
+	dir := agentDir(t)
+	file := filepath.Join(dir, QuarantineFile)
+	client := controlBundle(t, keys)
+	leaf, err := pki.ClientLeaf(pki.PurposeFilter, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.Chain[0], err = pki.Issue(keys.Anchor(pki.AnchorService), leaf, client.Key.Public(), testNow); err != nil {
+		t.Fatal(err)
+	}
+	write := func(client *Bundle, generation int64) error {
+		_, err := WriteFilterWithFloorState(dir, controlBundle(t, keys), client, uint64(generation-1), generation > 1, generation, func(uint64) error { return nil })
+		return err
+	}
+	early := false
+	afterWriteStep = func(step string) error {
+		if _, err := os.Lstat(file); step == "bundle-renamed" {
+			early = err == nil
+		}
+		return nil
+	}
+	t.Cleanup(func() { afterWriteStep = nil })
+	if err := write(client, 1); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(file)
+	if err != nil || !early || mode(t, file) != 0o400 {
+		t.Fatalf("the file: %v, before the generation %v, mode %v", err, early, mode(t, file))
+	}
+	if got, err := DecodeClient(b); err != nil || !got.Leaf().Equal(client.Leaf()) {
+		t.Errorf("it does not read back: %v", err)
+	}
+	if err := write(controlBundle(t, keys), 2); !errors.Is(err, ErrRefused) {
+		t.Errorf("a server certificate in its place: %v", err)
+	}
+	if g, err := ReadGeneration(dir); err != nil || g != 1 {
+		t.Errorf("then the generation is %d, %v", g, err)
+	}
+	for generation := int64(2); generation < 4; generation++ {
+		if err := write(nil, generation); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("generation %d without a certificate still has the file: %v", generation, err)
+		}
 	}
 }
 

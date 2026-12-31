@@ -55,7 +55,43 @@ func WriteWithFloorState(dir string, b *Bundle, reserved uint64, published bool,
 	if err != nil {
 		return 0, err
 	}
-	return PublishWithFloorState(dir, BundleFile, content, reserved, published, generation, reserve)
+	return publish(dir, BundleFile, content, nil, reserved, published, generation, reserve)
+}
+
+// QuarantineFile is the filter gate's client certificate for the copies of refused
+// mail (EncodeClient), beside its bundle.pem.
+const QuarantineFile = "quarantine.pem"
+
+// WriteFilterWithFloorState is WriteWithFloorState for the filter gate, with its client
+// certificate in the same generation. Without one (nil) an older file goes away.
+func WriteFilterWithFloorState(dir string, b, client *Bundle, reserved uint64, published bool, generation int64, reserve func(uint64) error) (uint64, error) {
+	content, err := encode(b)
+	if err != nil {
+		return 0, err
+	}
+	beside := &besideFile{}
+	if client != nil {
+		if beside.content, err = EncodeClient(client); err != nil {
+			return 0, err
+		}
+	}
+	return publish(dir, BundleFile, content, beside, reserved, published, generation, reserve)
+}
+
+// besideFile is QuarantineFile of one publication; without content there is none.
+type besideFile struct{ content []byte }
+
+func (f *besideFile) write(d *privatefile.Dir) error {
+	if f == nil {
+		return nil
+	}
+	if len(f.content) > 0 {
+		return d.Write(QuarantineFile, f.content, 0o400)
+	}
+	if err := d.Remove(QuarantineFile, 0o400); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // PublishWithFloor publishes a validated bundle or egress routes, with generation
@@ -82,6 +118,10 @@ func maxContent(name string) int {
 // above the reservation. Any leftover of an interrupted write is still
 // refused for operator recovery.
 func PublishWithFloorState(dir, name string, content []byte, reserved uint64, published bool, generation int64, reserve func(uint64) error) (uint64, error) {
+	return publish(dir, name, content, nil, reserved, published, generation, reserve)
+}
+
+func publish(dir, name string, content []byte, beside *besideFile, reserved uint64, published bool, generation int64, reserve func(uint64) error) (uint64, error) {
 	if (name != BundleFile && name != "egress.json") || len(content) == 0 || len(content) > maxContent(name) || reserve == nil {
 		return 0, ErrRefused
 	}
@@ -93,7 +133,11 @@ func PublishWithFloorState(dir, name string, content []byte, reserved uint64, pu
 	if err := d.Lock(); err != nil {
 		return 0, err
 	}
-	if err := d.CheckNames([]string{name, name + ".tmp", GenerationFile, GenerationFile + ".tmp", pendingFile, pendingFile + ".tmp"}); err != nil {
+	names := []string{name, name + ".tmp", GenerationFile, GenerationFile + ".tmp", pendingFile, pendingFile + ".tmp"}
+	if beside != nil {
+		names = append(names, QuarantineFile, QuarantineFile+".tmp")
+	}
+	if err := d.CheckNames(names); err != nil {
 		return 0, err
 	}
 	cur, err := ReadCounter(d)
@@ -103,7 +147,7 @@ func PublishWithFloorState(dir, name string, content []byte, reserved uint64, pu
 		if published {
 			return 0, ErrRefused
 		}
-		for _, n := range []string{BundleFile, "egress.json", pendingFile, BundleFile + ".tmp", "egress.json.tmp", GenerationFile + ".tmp"} {
+		for _, n := range []string{BundleFile, "egress.json", pendingFile, BundleFile + ".tmp", "egress.json.tmp", GenerationFile + ".tmp", QuarantineFile, QuarantineFile + ".tmp"} {
 			mode := fs.FileMode(0o400)
 			if n == GenerationFile+".tmp" {
 				mode = 0o444
@@ -131,6 +175,9 @@ func PublishWithFloorState(dir, name string, content []byte, reserved uint64, pu
 		return 0, err
 	}
 	if err := writeStep("marker-durable"); err != nil {
+		return 0, err
+	}
+	if err := beside.write(d); err != nil {
 		return 0, err
 	}
 	if err := d.Write(name, content, 0o400); err != nil {

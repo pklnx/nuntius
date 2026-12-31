@@ -332,6 +332,23 @@ type RefusedMailPiece struct {
 	Sealed []byte
 }
 
+type RefusedMailRelease struct {
+	MailID     int64
+	MailboxID  int64
+	State      string
+	Tries      int32
+	Unknown    int32
+	OrderedAt  pgtype.Timestamptz
+	DueAt      pgtype.Timestamptz
+	ServerID   *int64
+	Claim      []byte
+	LeaseUntil pgtype.Timestamptz
+	LastPiece  bool
+	OldClaims  [][]byte
+	EndedAt    pgtype.Timestamptz
+	Error      *string
+}
+
 type SecretKeyring struct {
 	ID           bool
 	KekID        []byte

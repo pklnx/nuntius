@@ -11,7 +11,9 @@
                                    the most seconds for one of the first and the others
   ask.py series <n> <m> <s>        through both gates: n of the costliest mails of
                                    100 MiB, one after another, and all the time m of
-                                   7.9 MiB and s of 0.9 MiB beside them
+                                   7.9 MiB and s of 0.9 MiB beside them; and refused
+                                   ones of 24.9 MiB, so that two copies always wait for
+                                   control (test-quarantine), which is silent
   ask.py envelope                  through both gates: three open sessions with ten times
                                    1000 recipients and RSET, and beside them mails of
                                    2 and 9 MiB, and one with a header of 100 KiB
@@ -208,7 +210,7 @@ def envelope():
         smtp.quit()
 
 
-def series(large, medium, small):
+def series(large, medium, small, copies=1):
     # One after another each, so that these are the numbers at the same time.
     done = threading.Event()
     passed, tried = {}, {}
@@ -234,6 +236,20 @@ def series(large, medium, small):
     threads = [threading.Thread(target=loop, args=(size, 0))
                for size, n in zip(mails.SERIES[1:], (medium, small)) for _ in range(n)]
     first = threading.Thread(target=loop, args=(mails.SERIES[0], large))
+    refused, two = [], 0
+
+    def keep_copies():
+        nonlocal two
+        mail = mails.refused(mails.COPY)
+        while not done.is_set():
+            if milter.quarantine("open")["open"] == 2:
+                two += 1
+                done.wait(1)
+                continue
+            refused.append(through_postfix("gates", mail, False)[0])
+
+    milter.quarantine("mode silent")
+    threads += [threading.Thread(target=keep_copies)] * copies
     for thread in [first] + threads:
         thread.start()
     first.join()
@@ -243,6 +259,8 @@ def series(large, medium, small):
     # A thread that ended with an error of its own would only leave mails out.
     if tried.get(mails.SERIES[0]) != large or len(tried) != len(mails.SERIES):
         report(False, f"the series sent only {tried}")
+    report(not copies or refused and all(r.startswith(WANT["554"]) for r in refused) and two > 10,
+           f"{len(refused)} mails of {mails.COPY / mails.MIB:.1f} MiB refused beside them, and two copies on their way for {two} s")
     for size, times in sorted(passed.items()):
         report(True, f"{len(times)} mails of {size / mails.MIB:.1f} MiB passed, the slowest after {max(times):.1f} s")
     print("     the largest ones one after another: " + ", ".join(f"{t:.1f} s" for t in passed.get(mails.SERIES[0], [])))

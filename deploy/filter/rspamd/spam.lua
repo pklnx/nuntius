@@ -4,13 +4,18 @@
 --
 -- Mail with a login gets no points. For all other mail:
 --   * One of our addresses, in the From line or as the sender, needs a proof: SPF or DKIM of
---     that domain, or a trusted sender. Without one the mail goes into the folder Junk; to an
---     alias that leads outside it is refused, because Junk is only here. If the DNS record for
---     the proof got an error, it waits there.
+--     that domain, or a trusted sender. Without one the mail goes into the folder Junk.
 --   * A program file or something that ClamAV thinks could be a virus: into Junk too.
 --   * Otherwise the points decide.
 -- The mark for the store is the header X-Nuntius-Junk, the text for people X-Nuntius-Reason.
--- Lines of these names from outside are removed.
+--
+-- Mail that goes on to another server, through an alias or to a return address
+-- (pklnx/nuntius#166), leaves with our name, and Junk is only here. So whatever would go into
+-- Junk is refused there, and stays() has more reasons. Every other mail gets its reason in the
+-- header X-Nuntius-Stay: the edge can know an alias earlier than this server, and its second
+-- pass refuses a mail with this header (deploy/edge/postfix/master.cf).
+--
+-- Lines of these three names from outside are removed.
 --
 -- NUNTIUS_SPAM looks at the mail and asks the DNS for the name of the client and the mail
 -- server of the sender's domain. An error in it delays the mail, as everywhere in the rule.
@@ -26,7 +31,8 @@ local regexp = require 'rspamd_regexp'
 local addresses = require 'rspamd_ip'
 
 local STATE = 'nuntius_spam'
-local JUNK, REASON = 'X-Nuntius-Junk', 'X-Nuntius-Reason'
+local JUNK, REASON, STAY, FORWARDED = 'X-Nuntius-Junk', 'X-Nuntius-Reason', 'X-Nuntius-Stay', 'X-Nuntius-Forwarded'
+local OWN, SPAM = 'own address not confirmed', 'looks like spam'
 local KINDS = { 'sender', 'form', 'content' }
 -- Of all texts of a mail together, bytes.
 local MOST_TEXT = 1048576
@@ -219,9 +225,10 @@ local function several_from(task, state, all)
 end
 
 -- What is wrong with our addresses: nil, 'unproved', or 'later' if only the DNS could not say
--- it. And whether one comes from a trusted sender.
+-- it. Whether one comes from a trusted sender. And the first for the other names beside the mail
+-- server's, which count only for mail that goes on.
 local function own_addresses(task, sender, state, s)
-  local all, wrong, trusted, waits = {}, nil, false, {}
+  local all, wrong, trusted, beside, waits = {}, nil, false, nil, {}
   local clear, hides = from_domains(task, sender, all)
   if hides then wrong = 'unproved' end
   if not clear and several_from(task, state, all) then find(s, 'several_from') end
@@ -235,8 +242,11 @@ local function own_addresses(task, sender, state, s)
     local id = sender.own(domain)
     if id and state.trusted[id] then trusted = true end
     if id and not sender.proved(state, id) then wrong = wrong ~= 'unproved' and waits[id] and 'later' or 'unproved' end
+    if not id and sender.beside_us(domain) and not state.confirmed_domains[domain] then
+      beside = beside ~= 'unproved' and (state.temporary[domain] or state.unanswered[domain]) and 'later' or 'unproved'
+    end
   end
-  return wrong, trusted
+  return wrong, trusted, beside
 end
 
 -- ---- what is in the mail ----------------------------------------------------------
@@ -359,10 +369,34 @@ local function sum(task, s, trusted)
   return total, table.concat(said, ', ') .. (list and ' (list)' or '') .. (trusted and ' (trusted)' or '')
 end
 
+-- Whether this mail was here before and went on to another server: the second pass of the edge
+-- writes the name of the mail server into it.
+local function was_here(task, name)
+  for _, header in ipairs(task:get_header_full(FORWARDED) or {}) do
+    if (header.value or ''):lower():match('%S+') == name then return true end
+  end
+  return false
+end
+
+-- Why a mail must not go on to another server, or nil. And whether that can be different at the
+-- next try. junk is the reason for the folder Junk. A mail that comes back to us has our own
+-- return address as its sender, so was_here goes first: it names the cause.
+local function stays(task, sender, state, junk, unproved, beside)
+  local name = sender.mail_name()
+  if not name then return 'the filter does not know the name of the mail server yet', true end
+  if was_here(task, name) then return 'it was already forwarded once', false end
+  if junk then return junk, junk == OWN and unproved == 'later' end
+  if beside then return OWN, beside == 'later' end
+  if state.sender ~= '' and not state.confirmed then
+    return 'neither SPF nor DKIM confirms the sender', state.may_change
+  end
+end
+
 -- As sender.verdict: 'refuse' and the text, 'later' and the reason, or nothing and the
--- changes in reply. scan has what ClamAV and olefy said.
+-- changes in reply. After a refusal also the reason and the finding for the quarantine. scan has
+-- what ClamAV and olefy said.
 local function verdict(task, sender, scan, reply)
-  reply.remove_headers[JUNK], reply.remove_headers[REASON] = 0, 0
+  for _, name in ipairs({ JUNK, REASON, STAY }) do reply.remove_headers[name] = 0 end
   local state, s = task:cache_get('nuntius_sender'), task:cache_get(STATE)
   if state.login then return end
   if not s or not s.checked then return 'later', 'the check for spam did not end' end
@@ -371,7 +405,7 @@ local function verdict(task, sender, scan, reply)
   -- The highest weight of all links: 0.5 if the names have nothing in common.
   local link = (task:get_symbol('PHISHING') or {})[1]
   if link then find(s, (link.score or 0) > 0.5 and 'similar_link' or 'other_link') end
-  local unproved, trusted = own_addresses(task, sender, state, s)
+  local unproved, trusted, beside = own_addresses(task, sender, state, s)
   if unproved then
     find(s, 'own_address')
     trusted = false
@@ -384,17 +418,19 @@ local function verdict(task, sender, scan, reply)
 
   local total, said = sum(task, s, trusted)
   log.infox(task, 'nuntius: %s points: %s', total, said)
-  if unproved then
-    for _, r in ipairs(state.recipients) do
-      if sender.outside_alias(r) then
-        if unproved == 'later' then return 'later', 'the DNS did not answer about our own domain' end
-        return 'refuse', 'the sender address could not be confirmed'
-      end
-    end
-  end
-  if total >= points.refuse then return 'refuse', 'this mail looks like spam' end
+  local list = total .. ' points: ' .. said
   local reason = scan.possible_virus and 'possible virus' or s.found.program and 'program file attached'
-    or unproved and 'own address not confirmed' or total >= points.junk and 'looks like spam'
+    or unproved and OWN or total >= points.junk and SPAM or nil
+  local stay, again = stays(task, sender, state, reason, unproved, beside)
+  if stay and sender.leaves(state.recipients) then
+    if again then return 'later', 'it goes to another server, but: ' .. stay end
+    return 'refuse', 'not forwarded to another server: ' .. stay, stay == SPAM and 'spam' or 'rule', stay == SPAM and list or stay
+  end
+  if total >= points.refuse then return 'refuse', 'this mail looks like spam', 'spam', list end
+  if stay then
+    reply.add_headers[STAY] = stay
+    log.infox(task, 'nuntius: not for other servers: %s', stay)
+  end
   if reason then
     reply.add_headers[JUNK] = 'yes'
     reply.add_headers[REASON] = string.format('%s (%d)', reason, total)

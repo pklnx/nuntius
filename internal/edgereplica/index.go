@@ -167,39 +167,6 @@ func (l *Loader) Resolve(input string) Result {
 	return r
 }
 
-// find returns the domain of a recipient and what takes its mail: a mailbox, also a
-// disabled one, with its name, or an active alias. Both are 0 if nothing does.
-func (s *snapshot) find(input string) (d Domain, local string, mailbox int64, a Alias) {
-	local, base, name, valid := parseRecipient(input)
-	if !valid {
-		return Domain{}, "", 0, Alias{}
-	}
-	d, active := s.recipientDomain(name)
-	if !active {
-		return Domain{}, "", 0, Alias{}
-	}
-	// A mailbox or alias that has the plus in its own name comes first. No such
-	// name is valid today (validLocal).
-	key := addressKey{d.ID, local}
-	if s.addresses[key] == 0 && s.alias(key).ID == 0 {
-		local = base
-		key.local = base
-	}
-	if id := s.addresses[key]; id != 0 {
-		return d, local, id, Alias{}
-	}
-	a = s.alias(key)
-	// Inactive exact alias is absent and may fall through. An ACTIVE alias with
-	// zero eligible targets stops below and may not be rescued by the catch-all.
-	if a.ID == 0 || !a.Active {
-		a = s.alias(addressKey{domain: d.ID})
-	}
-	if !a.Active {
-		a = Alias{}
-	}
-	return d, local, 0, a
-}
-
 // resolveLocked with outside also gives the targets of an alias outside this
 // installation, each in the form that outside makes, and their number. Without it the
 // mail of such an alias waits: a delivery to the targets inside alone would lose the others.

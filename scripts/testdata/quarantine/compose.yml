@@ -13,6 +13,7 @@ x-probe: &probe
   volumes:
     - ${QUARANTINE_TEST_DIR:-.}/quarantine-probe:/quarantine-probe:ro
     - nuntius-kek:/var/lib/nuntius/kek:ro
+    - filter-gate-pki:/var/lib/nuntius/filter-gate
 
 services:
   # The filters and the agents, in the mesh. Its way to the database is only for its
@@ -25,6 +26,9 @@ services:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.1.60
       mesh:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.8.60
+      # In the place of rspamd: the filter gate takes copies only from there.
+      filter-private:
+        ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.5.${QUARANTINE_TEST_HOST:-10}
   # In the place of nuntius, with a smaller limit for all copies.
   test-intake:
     <<: *probe

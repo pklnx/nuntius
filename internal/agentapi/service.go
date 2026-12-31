@@ -53,6 +53,7 @@ type Service struct {
 	afterSelect                func() // test-only barrier after authorization releases its DB transaction
 	small, large, db, joins    chan struct{}
 	lists                      chan struct{} // the join side's reads, which never take small
+	pieces                     chan struct{} // of refused mail (refused.go), which never take small or large
 	agentSlots, bootstrapSlots chan struct{}
 	mu                         sync.Mutex
 	rendering                  map[int64]bool
@@ -65,7 +66,7 @@ func New(st *store.Store, kr *secrets.Keyring, release string) (*Service, error)
 	if st == nil || len(agentprotocol.Compatible(release)) == 0 {
 		return nil, errors.New("unsupported control release")
 	}
-	return &Service{Store: st, Keyring: kr, Release: release, activateLimit: activationLimit, agentSlots: make(chan struct{}, 32), bootstrapSlots: make(chan struct{}, 8), small: make(chan struct{}, 4), large: make(chan struct{}, 2), db: make(chan struct{}, 4), joins: make(chan struct{}, 1), lists: make(chan struct{}, 1), rendering: map[int64]bool{}, limitWarned: map[string]time.Time{}, releases: map[int64]releaseNote{}}, nil
+	return &Service{Store: st, Keyring: kr, Release: release, activateLimit: activationLimit, agentSlots: make(chan struct{}, 32), bootstrapSlots: make(chan struct{}, 8), small: make(chan struct{}, 4), large: make(chan struct{}, 2), db: make(chan struct{}, 4), joins: make(chan struct{}, 1), lists: make(chan struct{}, 1), pieces: make(chan struct{}, 1), rendering: map[int64]bool{}, limitWarned: map[string]time.Time{}, releases: map[int64]releaseNote{}}, nil
 }
 func (s *Service) now() time.Time {
 	if s.Now != nil {
@@ -177,6 +178,12 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request, agent bool) {
 			s.bans(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/agent/v1/mail-status" && r.URL.RawQuery == "":
 			s.mailStatus(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/agent/v1/refused/claim" && r.URL.RawQuery == "":
+			s.refusedClaim(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == "/agent/v1/refused/piece":
+			s.refusedPiece(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/agent/v1/refused/report" && r.URL.RawQuery == "":
+			s.refusedReport(w, r)
 		default:
 			fixed(w, 404, "not_found")
 		}
@@ -484,7 +491,7 @@ func (s *Service) certificate(w http.ResponseWriter, r *http.Request) {
 		fixed(w, 400, "invalid_request")
 		return
 	}
-	if !slices.Contains([]string{"agent/agent", "edge-dovecot/edge-dovecot", "edge/" + agentprotocol.KindEdgeGate, "gate/store", "gate/filter"}, req.Purpose+"/"+req.Role) {
+	if !slices.Contains([]string{"agent/agent", "edge-dovecot/edge-dovecot", "edge/" + agentprotocol.KindEdgeGate, "gate/store", "gate/filter", "filter/filter"}, req.Purpose+"/"+req.Role) {
 		fixed(w, 403, "forbidden")
 		return
 	}

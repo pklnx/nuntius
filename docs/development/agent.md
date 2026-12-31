@@ -14,7 +14,8 @@ remain pklnx/nuntius#5. No rehash or ACME operation is added.
 
 The operator supplies a fixed server name, enabled `control,edge,store` roles,
 local role-gate IP literals, private/mesh prefixes and separate volume roots.
-Only configured private gates on ports 7400/7401 are dialed. A gate address in the
+Only configured private gates on ports 7400/7401 are dialed. (Port 7402 of control is for
+the filter gate.) A gate address in the
 mesh, a public address, DNS name, wildcard, redirect, proxy environment or overlapping
 volume root is refused. The control TLS name is always `control.nuntius.internal`.
 The command receives its token through `--token-file`; there is no token argument
@@ -86,7 +87,8 @@ nothing.
   `control_rollback`. Within a known generation only one change is allowed: the digest of
   the filter may be new, because `server roles --add` and the profile come at different
   times. A digest that was noted never changes.
-- **What it writes:** `filter-gate-pki` as for the other gates, and `filter.json` in
+- **What it writes:** `filter-gate-pki` as for the other gates, with the client certificate for
+  the copies of refused mail in `quarantine.pem`, and `filter.json` in
   `filter-data`: the domains and the private DKIM keys, mode 0440, group 11333 (rspamd's).
   Only rspamd mounts `filter-data` too, read-only. No key goes into a log, a status or the
   report. **The file goes when the profile has no filter any more**, with the keys in it. It
@@ -107,8 +109,11 @@ nothing.
   service list that it has accepted. Revoked certificates do not count for the limit of
   four in ten days, and a request with the same key gets the same certificate, so this
   cannot use up the limit.
-- **Keys:** `identity.json` holds up to five: `agent`, `edge-dovecot`, `gate` (store),
-  `edge-gate` and `filter-gate`. An edge always asks for `edge-gate`, so that the first
+- **The certificate for refused mail** (purpose `filter`, key `filter-client`) is asked for after
+  that of the filter gate, and like it renewed, and revoked with the role. Without it mail goes on: the log says once
+  `refused mail leaves no copy: no certificate for the quarantine`, and the agent asks again.
+- **Keys:** `identity.json` holds up to six: `agent`, `edge-dovecot`, `gate` (store),
+  `edge-gate`, `filter-gate` and `filter-client`. An edge always asks for `edge-gate`, so that the first
   filter needs no second round.
 
 After all fetches finish, each role is reopened and validated sequentially. The
@@ -944,6 +949,49 @@ or closes. It has five seconds, never fails the pass, and stores nothing on disk
   a report is older than 10 minutes.
 
 Each cause is logged once (WARN `mail status: …`), and once when it is over.
+
+## Released mail (pklnx/nuntius#167)
+
+`./nuntius quarantine release` orders the delivery of a refused mail, and the agent of an edge does
+it (`internal/agent/refused.go`, `lmtp.go`; the routes are in [Agent API](agent-api.md#released-mail)).
+It is the last step of a pass, also after an error elsewhere, but not when the journal has to be
+repaired first. It never fails the pass and stores nothing on disk.
+
+1. It asks control for a mail that is due and gets the number, the size, the old sender and at most
+   100 mailboxes. The try belongs to this edge for ten minutes.
+2. It opens an LMTP session with the edge's own Dovecot, the way that Postfix takes. The envelope
+   sender is empty, so a mail that cannot be delivered is never returned to anyone. A mailbox that
+   is refused has its result now. One that gets no answer within 10 s is given up, and
+   the session begins again without it, for 60 s at most.
+3. **Only when a mailbox was accepted** it asks for the mail, piece by piece of 1 MiB, at most 90 s
+   in all. An answer `busy`, or none, is no failed try: it asks for the same piece again. If a piece
+   does not come it closes the connection. Dovecot throws away a mail without its end.
+4. It sends the end of the mail. For 3 s the pass waits for the answers, after that the next passes
+   look for them, for 150 s in all. Meanwhile no other released mail begins. Steps 3 and 4 together
+   have 420 s, then the agent closes the connection. So its try ends before control gives the mail
+   to another edge.
+5. It reports a result for each mailbox. If control does not take the report, the agent keeps it,
+   tries again in each pass and delivers nothing until control has it.
+
+| Answer for a mailbox | Result |
+|---|---|
+| 2xx after the mail | arrived |
+| x.2.2 | failed: full |
+| 5xx before the mail, or any other refusal after it | failed: refused |
+| 4xx or none before the mail | failed: store |
+| x.4.x or none after the end of the mail | **unknown**: the store may have the mail |
+
+**The mail** goes out as it came, with these changes: at its top are `X-Nuntius-Released` with the
+time and `X-Nuntius-Sender` with the old sender, if that is a plain address (control gives no other
+one, and the agent checks it again); every header line `X-Nuntius-…` that it had is left out, because
+only our filter may set one; a lone CR in the header becomes a blank. It does not pass the filter
+again.
+
+**At least once, and rarely twice.** An unknown result is not a failed try. The mail goes out once
+more to that mailbox, and if there is no answer again the state is `unclear`: it may have arrived.
+The same holds for an edge that got the last piece and did not report within ten minutes. An agent
+that ends before that has delivered nothing. "It arrived" counts whenever it comes; any other late
+report changes nothing.
 
 ## Public TLS (pklnx/nuntius#100)
 

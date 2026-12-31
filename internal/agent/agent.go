@@ -45,6 +45,8 @@ type Options struct {
 	// greeting probe of a Dovecot volume (local fixtures only).
 	DovecotAPI func(Volume, string) (DovecotAPI, error)
 	Greeting   func(context.Context, Volume) (dovecotapi.Greeting, error)
+	// LMTP replaces the connection to the edge's Dovecot for released mail.
+	LMTP func(context.Context) (net.Conn, error)
 	// Log receives the apply's WARN and ERROR lines; nil discards them.
 	Log *slog.Logger
 }
@@ -93,6 +95,8 @@ type Agent struct {
 	// bansWarned is the last logged cause that stops the exchange of bans.
 	bansWarned string
 	mailStatus mailStatusMemory
+	refused    refusedMemory
+	lmtpTimes  *lmtpTimes // nil in production
 	// hook is the unexported crash hook of the writers, the Dovecot apply and
 	// the report; nil in production.
 	hook func(Volume, string) error
@@ -228,7 +232,7 @@ func waitContext(ctx context.Context, d time.Duration) error {
 
 // Reconcile stages the complete exact manifest before any consumer write. A
 // refused/mixed candidate leaves all active volumes unchanged.
-func (a *Agent) Reconcile(ctx context.Context) error {
+func (a *Agent) Reconcile(ctx context.Context) (err error) {
 	if !a.reconcile.TryLock() {
 		return ErrNotReady
 	}
@@ -252,7 +256,13 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 		}
 		a.log().Info("enrolled", "server_id", a.id.state.ServerID)
 	}
-	// After everything else, whatever the pass came to, and without a word in it.
+	// After everything else, whatever the pass came to, and without a word in it. The
+	// release of refused mail comes last: it can take minutes.
+	defer func() {
+		if !errors.Is(err, ErrRecovery) {
+			a.refusedPass(ctx)
+		}
+	}()
 	defer a.mailStatusPass(ctx)
 	// Before anything that needs control: revoked sessions end without it.
 	if e := a.kickPass(ctx); e != nil {
@@ -506,7 +516,8 @@ func (a *Agent) ensureCertificates(ctx context.Context) error {
 		kinds = append(kinds, "edge-dovecot", agentprotocol.KindEdgeGate)
 	}
 	if a.filterOffered && slices.Contains(a.cfg.Roles, roleFilter) {
-		kinds = append(kinds, string(FilterGate))
+		// filter-client last: without it only the copies of refused mail wait.
+		kinds = append(kinds, string(FilterGate), filterClient)
 	}
 	for _, kind := range kinds {
 		if a.now().Before(a.askAgain[kind]) {
@@ -518,9 +529,9 @@ func (a *Agent) ensureCertificates(ctx context.Context) error {
 			if e != nil {
 				return ErrRecovery
 			}
-			// "server roles --remove filter" revokes the filter gate's certificate
-			// alone. When the role is back, the old one is of no use to any edge.
-			if !pki.NeedsRenewal(leaf, a.now()) && (kind != string(FilterGate) || !a.id.revoked(leaf)) {
+			// "server roles --remove filter" revokes the filter gate's certificates
+			// alone. When the role is back, the old ones are of no use.
+			if !pki.NeedsRenewal(leaf, a.now()) && (kind != string(FilterGate) && kind != filterClient || !a.id.revoked(leaf)) {
 				continue
 			}
 		}
@@ -542,13 +553,15 @@ func (a *Agent) ensureCertificates(ctx context.Context) error {
 			purpose = "edge"
 		case string(FilterGate):
 			purpose, role = "gate", roleFilter
+		case filterClient:
+			purpose, role = string(pki.PurposeFilter), roleFilter
 		}
 		raw, e := json.Marshal(agentprotocol.CertificateRequest{Version: 1, Purpose: purpose, Role: role, CSR: base64.StdEncoding.EncodeToString(k.CSR)})
 		if e != nil {
 			return ErrPublication
 		}
 		response, e := a.transport.small(ctx, false, [32]byte{}, nil, "POST", "/agent/v1/certificates", raw, agentprotocol.MaxSmallResponse)
-		if e != nil && (kind == agentprotocol.KindEdgeGate || kind == string(FilterGate)) {
+		if e != nil && (kind == agentprotocol.KindEdgeGate || kind == string(FilterGate) || kind == filterClient) {
 			a.laterCertificate(kind, e)
 			continue
 		}
