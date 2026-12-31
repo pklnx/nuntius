@@ -38,7 +38,8 @@ func TestForwardAlias(t *testing.T) {
 		if got := l.ForwardAlias(written); got != alias {
 			t.Errorf("%s: %+v", written, got)
 		}
-		for _, second := range want[:2] {
+		for i, second := range want[:2] {
+			alias.Target = []string{"b@outside.test", "name+word@outside.test"}[i]
 			for _, spelling := range []string{second, strings.ToUpper(second)} {
 				if got, second := l.ForwardTarget(spelling); !second || got != alias {
 					t.Errorf("%s: %+v %t", spelling, got, second)
@@ -212,6 +213,7 @@ func TestReturnAddress(t *testing.T) {
 		// The parts together are the same text.
 		"moved":    join("SRS0", part[1], part[2], part[3]+"=x", ""),
 		"moved =":  join("SRS0", part[1], part[2], "second", "test=x"),
+		"moved @":  join("SRS0", part[1], part[2], "second.te", "stx"),
 		"unquoted": `"SRS0=` + part[1] + `"@mail.example.test`,
 	} {
 		if back, form, status := l.ReturnAddress(wrong); !form || status != Absent {

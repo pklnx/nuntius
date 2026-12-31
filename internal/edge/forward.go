@@ -16,6 +16,10 @@ const (
 	forwardEdge = 2000 // of all aliases, in an hour
 	noticeHour  = 20   // to one first sender
 	noticeEdge  = 200  // to all, in an hour
+
+	// aliasNames is how often one mail can name an alias on port 25, in any spelling:
+	// a few with +word are normal. The other server sends the rest in a mail of its own.
+	aliasNames = 2
 )
 
 const (
@@ -97,24 +101,33 @@ func (s *service) forwardLookup(l *edgereplica.Loader, q policyQuestion, mail *p
 		return ""
 	case !f.Ready:
 		return policyNotNow
+	case mail.named[f.Alias] >= aliasNames:
+		return policyNotNow
 	default:
 		reached, warn := s.forwards.full(s.elapsed(), f.Alias, s.forwards.hour, s.forwards.day, s.forwards.all)
 		s.warnForward(f.Alias, reached, warn)
 		if reached != "" {
 			return policyNotNow
 		}
+		mail.name(f.Alias)
 		return policyGoOn
 	}
 }
 
 // secondPass counts one target, and marks the mail once with our mail name: the filter
-// refuses to forward such a mail again.
+// refuses to forward such a mail again. A target that the mail already has through another
+// spelling of the alias does not count: Postfix sends it there once.
 func (s *service) secondPass(f edgereplica.Forward, mail *policyMail) string {
+	target := f.Alias + "\x00" + f.Target
+	if mail.named[target] > 0 {
+		return policyGoOn
+	}
 	reached, warn := s.forwards.take(s.elapsed(), f.Alias, 1, s.forwards.hour, s.forwards.day, s.forwards.all)
 	s.warnForward(f.Alias, reached, warn)
 	if reached != "" {
 		return policyNotNow
 	}
+	mail.name(target)
 	if mail.marked {
 		return policyGoOn
 	}

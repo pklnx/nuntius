@@ -766,7 +766,8 @@ of base32 from HMAC-SHA256 over the day, the domain, the name and the mail name 
 21 days. Capitals do not matter in any part. It is not the usual form with its 4
 characters, which can be guessed; nobody else has to read it. An empty sender stays empty, and one whose
 return address would be longer than 254 characters becomes empty. The mail name comes from
-control, not from the edge's `.env`.
+control, not from the edge's `.env`. If it changes, forwarded mail that waits for another server at that
+moment is not recognized any more and stays until it is too old. Very rare.
 
 | What comes to a return address | Answer |
 |---|---|
@@ -783,7 +784,7 @@ these gets no notice.
 | Question | Answer |
 |---|---|
 | port 25: sending is off for the domain of the alias, or there is no key or mail name | `450 4.7.1 mail to this address cannot be forwarded now` |
-| port 25: nothing is free any more for the alias, or for all | the same |
+| port 25: nothing is free any more for the alias, or for all; or the mail names the alias a third time | the same |
 | port 25: a notice, and its first sender or the edge had too many | `450 4.7.1 too many failure notices, try again later` |
 | second pass: the alias does not lead to this address now | `550 5.1.1` |
 | second pass: sending is off, no key, or the limit is reached | `450`; the mail waits in the queue |
@@ -792,6 +793,15 @@ these gets no notice.
   They are counted in the second pass; port 25 only looks whether anything is free, so an alias
   with more targets than the limit still gets its mail, in parts. A refused `RCPT` on port 25
   uses up nothing, so nobody can block an alias without sending mail.
+- **One mail names an alias at most twice on port 25**, in any spelling (`aliasNames`). From the
+  third time on that recipient gets `450`, and the other server sends it again in a mail of its
+  own. The count belongs to the mail (`instance`) and ends with it; only recipients that were
+  taken are in it, so Postfix's limit for the recipients of a mail bounds it.
+- **In the second pass a target counts once for a mail**, however many spellings of the alias lead
+  there, because Postfix sends it there once. Postfix makes one mail of up to 50 waiting recipients.
+- **Mail that waits at a limit** takes the places that become free, together with new mail. So
+  one mail adds at most as many as the alias has targets, or twice that if its second spelling comes
+  in another part.
 - **Notices** count for the first sender and for the whole edge, and only if the return address is
   valid and the sender is empty.
 - **These counts are apart from those of the mailboxes.** A flood from outside stops no user.
@@ -802,7 +812,8 @@ these gets no notice.
 policy service, so even there only what an alias has now is taken. DSN is off on it as on every port:
 a report would show the internal form.
 
-**Notices show the alias only.** `cleanup-notice` takes out `Original-Recipient` and turns the internal
+**Notices show the alias, and the other server's own words**, without the addresses in them; these words
+can name that server or its domain. `cleanup-notice` takes out `Original-Recipient` and turns the internal
 form into the alias, also in a wrapped line.
 
 ## Compose service

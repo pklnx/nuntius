@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -204,6 +205,56 @@ func TestForwardLimits(t *testing.T) {
 	if got := f.s.policyAnswer(f.name(0), 1); got != "DUNNO" {
 		t.Errorf("a user while forwards are at their limit: %q", got)
 	}
+}
+
+// One mail names an alias at most twice on port 25, and in the second pass a target counts
+// once for a mail.
+func TestForwardNames(t *testing.T) {
+	f, _ := forwardFixture(t)
+	var mail policyMail
+	asks := func(instance, login, to, want string) {
+		t.Helper()
+		if got := f.s.answerPolicy(policyQuestion{state: "RCPT", login: login, sender: "one@example.test", recipient: to, instance: instance}, &mail); got != want {
+			t.Errorf("mail %s to %s: %q, want %q", instance, to, got, want)
+		}
+	}
+	for _, instance := range []string{"1", "2"} { // two mails of one session
+		asks(instance, "", "off@other.test", policyNotNow)
+		asks(instance, "", "away@example.test", "DUNNO")
+		asks(instance, "", "Away+1@alias.test", "DUNNO")
+		asks(instance, "", "away+2@example.test", policyNotNow)
+		asks(instance, "", "@second.test:away@example.test.", policyNotNow)
+		asks(instance, "", "both@example.test", "DUNNO") // another alias
+		for i := range 30 {
+			asks(instance, "", fmt.Sprintf("one+%d@example.test", i), "DUNNO")
+			asks(instance, "", fmt.Sprintf("list+%d@example.test", i), "DUNNO")
+		}
+		if want := map[string]int{"away@example.test": 2, "both@example.test": 1}; !maps.Equal(mail.named, want) {
+			t.Errorf("remembered of mail %s: %v, want %v", instance, mail.named, want)
+		}
+	}
+	for i := range 5 {
+		asks("user", f.name(0), fmt.Sprintf("away+%d@example.test", i), "DUNNO")
+	}
+	if len(mail.named) != 0 || mail.more != 5 {
+		t.Errorf("a user's mail: %v, %d more", mail.named, mail.more)
+	}
+
+	f.s.forwards = newLimited(3, 5, 7)
+	want := marked
+	for i := range 10 {
+		for _, target := range []string{"a", "b"} {
+			asks("second", "", fmt.Sprintf("%s#outside.test#away+%d@example.test.forward.invalid", target, i), want)
+			want = "DUNNO"
+		}
+	}
+	if n := f.s.forwards.edge.last(minutesOfHour, 0); n != 2 {
+		t.Errorf("%d counted for two targets, want 2", n)
+	}
+	asks("next", "", "a#outside.test#away@example.test.forward.invalid", marked)
+	asks("next", "", "b#outside.test#away@example.test.forward.invalid", policyNotNow)
+	asks("next", "", "b#outside.test#away+1@example.test.forward.invalid", policyNotNow)
+	asks("next", "", "a#outside.test#away+1@example.test.forward.invalid", "DUNNO")
 }
 
 func TestNoticeLimits(t *testing.T) {

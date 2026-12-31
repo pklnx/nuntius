@@ -43,10 +43,22 @@ type policyQuestion struct {
 
 // policyMail is the mail that Postfix asks about on one connection. more is what its
 // aliases add to the number of its recipients. marked: a forwarded mail has its header.
+// named: how often it names an alias that leads outside (port 25), or a target of one
+// (second pass). Only recipients that were taken are in it, and it ends with the mail: the
+// next one has another instance, and port 25 has a new connection for each session.
 type policyMail struct {
 	instance string
 	more     int
 	marked   bool
+	named    map[string]int
+}
+
+// name notes that the mail names this alias or target.
+func (m *policyMail) name(what string) {
+	if m.named == nil {
+		m.named = map[string]int{}
+	}
+	m.named[what]++
 }
 
 func (s *service) servePolicy(ctx context.Context, l net.Listener) error {

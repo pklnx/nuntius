@@ -663,10 +663,43 @@ func TestForwardLimits(t *testing.T) {
 				t.Errorf("no line in the log of nuntius-edge:\n%s", got)
 			}
 		},
+		"another alias in many spellings", func(t *testing.T) {
+			// The third time on port 25 gets 450, for that server to send it again.
+			commands := []string{"EHLO client.example.test", "MAIL FROM:<" + stranger + ">", "RCPT TO:<" + user + ">"}
+			for i := range 15 {
+				commands = append(commands, "RCPT TO:<both+"+strconv.Itoa(i)+"@example.test>")
+			}
+			before := addresses()
+			got := r.talk(r.client, r.net4+".3.10:25", append(commands, "DATA", "=100", "=."))[0]
+			for i, reply := range got[4:19] {
+				if want := map[bool]string{true: "250 ", false: notNow}[i < 2]; !strings.HasPrefix(reply, want) {
+					t.Errorf("spelling %d: %q, want %s", i, reply, want)
+				}
+			}
+			if !strings.HasPrefix(last(got), "250 ") {
+				t.Fatal(last(got))
+			}
+			out := func() bool { q := r.queue(); return !strings.Contains(q, "both") && !strings.Contains(q, "secret-") }
+			r.until("the mail is out", out)
+			if n := addresses() - before; n != 1 || len(r.arrivals(1)) != 1 {
+				t.Errorf("%d and %d mails at the two targets, want 1 and 1", n, len(r.arrivals(1)))
+			}
+			// The same for mail that waits already.
+			r.must("exec", r.post, "sh", "-c", `set --; for i in $(seq 300); do set -- "$@" "o'secret-2#outside.test#both+$i@example.test.forward.invalid" "secret-3#second.test#both+$i@example.test.forward.invalid"; done
+				echo text | sendmail -f x@second.test "$@"`)
+			r.until("they are out", func() bool { return len(r.arrivals(1)) > 1 && out() })
+			t.Logf("600 waiting recipients: %d and %d mails at the two targets", addresses()-before-1, len(r.arrivals(1))-1)
+			if a, b := addresses()-before-1, len(r.arrivals(1))-1; a < 1 || b < 1 || a+b > 24 {
+				t.Errorf("%d and %d mails for 12 parts of the queue file, want at most 24", a, b)
+			}
+			r.taken(stranger, "=100", "both@example.test")
+			r.until("the next mail is out", out)
+		},
 		"another alias, and a user", func(t *testing.T) {
+			before := addresses()
 			r.taken(stranger, "=100", "away@example.test")
 			r.takes(user, "many@example.test")
-			r.until("both go out", func() bool { return addresses() == 200+1+90 })
+			r.until("both go out", func() bool { return addresses() == before+1+90 })
 		},
 		"notices to one address", func(t *testing.T) {
 			var back string

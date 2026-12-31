@@ -44,6 +44,8 @@ type Forward struct {
 	Status Status
 	// Alias is the address of the alias itself, the same for all of its spellings.
 	Alias string
+	// Target is the address outside, only of a recipient of the second pass.
+	Target string
 	// Ready: the alias's domain may send, and there is a key and a mail name.
 	Ready    bool
 	MailName string
@@ -64,9 +66,14 @@ func (l *Loader) ForwardTarget(input string) (f Forward, second bool) {
 	}
 	name, rest, _ := strings.Cut(form, "#")
 	domain, alias, _ := strings.Cut(rest, "#")
-	return l.forward(alias, func(targets []ExternalTarget) bool {
-		return slices.ContainsFunc(targets, func(t ExternalTarget) bool { return t.Address == name+"@"+domain })
-	}), true
+	target := name + "@" + domain
+	f = l.forward(alias, func(targets []ExternalTarget) bool {
+		return slices.ContainsFunc(targets, func(t ExternalTarget) bool { return t.Address == target })
+	})
+	if f.Status == Found {
+		f.Target = target
+	}
+	return f, true
 }
 
 func (l *Loader) forward(input string, wanted func([]ExternalTarget) bool) Forward {
