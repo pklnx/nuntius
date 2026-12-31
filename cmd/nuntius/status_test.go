@@ -70,7 +70,10 @@ func TestMailWarnings(t *testing.T) {
 			s.Status.Checks.Written, s.Status.Checks.Refused = *ago(12 * time.Minute), []string{"surbl"}
 		}, []string{"filter-clamd last answered 11 min ago: see whether it runs there", "the numbers of filter-rspamd are 12 min old: see whether it runs there"}},
 		"signatures of more than 3 days": {func(s *store.ServerMailStatus) { s.Status.Signatures.Made = ago(3*day + time.Minute) },
-			[]string{`the virus signatures are 3 d 0 h old, so new viruses are not found: see "The virus signatures" in docs/operations/mail.md`}},
+			[]string{`the virus signatures are 3 d 0 h old, so newer viruses may not be found: see "The virus signatures" in docs/operations/mail.md`}},
+		"old signatures on the first day": {func(s *store.ServerMailStatus) {
+			s.Status.Signatures.Made, s.Status.Signatures.FirstDay = ago(32*day), true
+		}, nil},
 		"signatures without a date": {func(s *store.ServerMailStatus) { s.Status.Signatures.Number, s.Status.Signatures.Made = 0, nil },
 			[]string{"filter-clamd does not say how old its virus signatures are"}},
 		"the newest signatures do not load": {func(s *store.ServerMailStatus) { s.Status.Signatures.NewestFail = true },
@@ -111,7 +114,7 @@ func TestStatusCommand(t *testing.T) {
 	c.exec(t, `INSERT INTO mail_status (server_id, reported_at, filter_open, filter_since, here_mails, outside_mails, untried_mails, no_connection, unreached_servers)
 		SELECT id, $1::timestamptz, false, $1::timestamptz - interval '5 minutes', 0, 0, 0, 0, 0 FROM servers WHERE name = 'b-filter'`, now)
 	c.exec(t, `UPDATE mail_status SET checked_at = $1::timestamptz, learned_spam = 412, learned_normal = 380, lists = '{spamhaus,surbl}', lists_refused = '{surbl}', lists_silent = '{}',
-		signatures_at = $1::timestamptz, signatures_number = 28196, signatures_made = $1::timestamptz - interval '30 hours', signatures_fail = false
+		signatures_at = $1::timestamptz, signatures_number = 28196, signatures_made = $1::timestamptz - interval '30 hours', signatures_fail = false, signatures_first_day = false
 		WHERE server_id = (SELECT id FROM servers WHERE name = 'b-filter')`, now)
 	// A filter that is enrolled and has no certificate for the way of the copies.
 	c.exec(t, `INSERT INTO certificates (serial, anchor, server_id, purpose, spki_sha256, not_before, not_after, der)
@@ -150,6 +153,8 @@ c-new
 	for _, one := range [][2]string{
 		{"learned_normal = 199", "  learned mails:     412 spam, 199 normal: not in use before there are 200 of each\n"},
 		{"learned_normal = 200", "  learned mails:     412 spam, 200 normal: in use\n"},
+		{"learned_spam = 0, learned_normal = 0, valkey_down_since = now()", "  learned mails:     not known\n"},
+		{"valkey_down_since = NULL", "  learned mails:     0 spam, 0 normal: not in use before there are 200 of each\n"},
 		{"lists_refused = '{}', lists = '{}'", "  block lists:       none\n"},
 		{"checked_at = NULL, learned_spam = NULL, learned_normal = NULL, lists = NULL, lists_refused = NULL, lists_silent = NULL", "  learned mails:     not known\n  block lists:       not known\n"},
 	} {

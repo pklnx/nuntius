@@ -42,7 +42,7 @@ func (s *Service) mailStatus(w http.ResponseWriter, r *http.Request) {
 		status.Queue = &store.MailQueue{Counted: ago(q.Age), Here: group(q.Here), Outside: group(q.Outside), Untried: group(q.Untried), NoConnection: q.NoConnection, Servers: q.Servers}
 	}
 	if g := req.Signatures; g != nil {
-		status.Signatures = &store.Signatures{Asked: ago(g.Age), Number: g.Number, NewestFail: g.NewestFail}
+		status.Signatures = &store.Signatures{Asked: ago(g.Age), Number: g.Number, NewestFail: g.NewestFail, FirstDay: g.FirstDay}
 		if g.Number > 0 {
 			at := ago(g.Age + g.Made)
 			status.Signatures.Made = &at

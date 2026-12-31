@@ -121,6 +121,17 @@ status_has() {
 	done
 	echo "$got"
 }
+# status_goes_on <container>: whether it writes the file again, with a later time. It looks each second here.
+status_goes_on() {
+	local n first now
+	first=$(docker exec "$1" cat /run/nuntius-status/status.json | jq .time)
+	for n in $(seq 50); do
+		now=$(docker exec "$1" cat /run/nuntius-status/status.json | jq .time)
+		[ "$now" -le "$first" ] || { echo yes; return; }
+		sleep 0.2
+	done
+	echo no
+}
 kept="nuntius-clamd: kept a copy"
 loads_not="WARN the newest signatures do not load"
 fell_back="started with the last ones that did"
@@ -133,7 +144,8 @@ keep_bad() {
 	signature two | put "$tmp/bad" two.ndb
 	says "$c" "$kept" 2
 	check "a new signature counts without a restart" "$(finds "$c" two) $(docker inspect -f '{{.RestartCount}}' "$c")" "yes 0"
-	check "for nuntius status: the newest signatures load" "$(status_has "$c" '"newest_fail":false')" yes
+	check "for nuntius status: the newest signatures load" "$(status_has "$c" '"newest_fail":false,"first_day":false')" yes
+	check "for nuntius status it asks clamd again without new files" "$(status_goes_on "$c")" yes
 	mkdir "$tmp/bad-good"
 	cp -p "$tmp/bad"/* "$tmp/bad-good/"
 
@@ -158,16 +170,55 @@ keep_bad() {
 	says "$c" "$loads_not" 3
 	check "a signature that does not load changes nothing" "$(finds "$c" three) $(said "$c" "$kept")" "yes 3"
 }
+# Without a line of nuntius-clamd the checks for nuntius status notice it.
+keep_status_proof() {
+	local c=$p-status script=$tmp/changed-clamd
+	prepare status
+	changed_clamd '/^while hear "$look"; do$/{n;d;}'
+	clamd status $(kept_at status)
+	says "$c" "$kept"
+	check "counter-proof: without a report at each look the time stays" "$(status_goes_on "$c")" no
+	docker rm -fv "$c" >/dev/null
+	changed_clamd 's/ordinary || { newest_fail=true waits=false; report;/ordinary || {/'
+	clamd status $(kept_at status)
+	check "it runs" "$(status_has "$c" '"newest_fail":false')" yes
+	ln -s one.ndb "$tmp/status/six.ndb"
+	says "$c" "WARN not every signature file is an ordinary file"
+	check "counter-proof: without its line a file that is not ordinary does not show" "$(status_goes_on "$c") $(docker exec "$c" cat /run/nuntius-status/status.json | jq .newest_fail)" "yes false"
+	docker rm -fv "$c" >/dev/null
+	mkdir "$tmp/status-worst"
+	echo "this is no signature" | put "$tmp/status-worst" one.ndb
+	changed_clamd '/^\t\tnewest_fail=true$/d'
+	clamd status-worst $(kept_at status-worst)
+	says "$c-worst" "WARN neither the newest signatures nor a copy load"
+	check "counter-proof: without its line a start with those of the image does not show" "$(status_has "$c-worst" '"newest_fail":false')" yes
+}
+# changed_clamd <sed command>: $script with a change of one place.
+changed_clamd() {
+	sed "$1" "$PWD/deploy/filter/clamav/nuntius-clamd" >"$script"
+	[ "$(diff "$PWD/deploy/filter/clamav/nuntius-clamd" "$script" | grep -c '^[0-9]')" = 1 ] || fail "the counter-proof does not match one place of nuntius-clamd: $1"
+}
 keep_image() {
 	local c=$p-image
 	mkdir "$tmp/image"
 	clamd image $(kept_at image)
 	says "$c" "started with the signatures of the image: there are no others yet"
 	check "an empty volume is no reason for a WARN" "$(said "$c" WARN)" 0
+	check "for nuntius status: on the first day their age is no fault" "$(status_has "$c" '"first_day":true')" yes
+	docker exec "$c" touch -d "23 hours ago" /var/log/clamav/first
+	check "for nuntius status, after 23 hours: the same" "$(status_goes_on "$c") $(status_has "$c" '"first_day":true')" "yes yes"
+	docker exec "$c" touch -d "25 hours ago" /var/log/clamav/first
+	check "for nuntius status, after 25 hours: it is one" "$(status_has "$c" '"first_day":false')" yes
+	docker restart -t 5 "$c" >/dev/null
+	says "$c" "there are no others yet" 2
+	check "for nuntius status, after another start: still" "$(status_goes_on "$c") $(status_has "$c" '"first_day":false')" "yes yes"
+	docker exec "$c" touch /var/log/clamav/first
+	check "for nuntius status, with a new time: the first day again" "$(status_has "$c" '"first_day":true')" yes
 	cp "$tmp/bytecode.cvd" "$tmp/image/"
 	signature one | put "$tmp/image" one.ndb
 	says "$c" "$kept"
 	check "for nuntius status: signatures without a date have no number" "$(status_has "$c" '"number":0,"made":0')" yes
+	check "for nuntius status: with fetched ones the first day is over" "$(status_has "$c" '"first_day":false')" yes
 	check "without any fetched signatures it starts with those of the image, and changes over later" "$(finds "$c" one)" yes
 }
 keep_worst() {
@@ -177,6 +228,7 @@ keep_worst() {
 	clamd worst $(kept_at worst)
 	says "$c" "WARN neither the newest signatures nor a copy load"
 	check "neither the fetched ones nor a copy load: it runs with those of the image and says WARN" "$(finds "$c" one) $(said "$c" "$kept")" "no 0"
+	check "for nuntius status: the newest do not load, also on the first day" "$(status_has "$c" '"newest_fail":true,"first_day":false')" yes
 }
 # full <name> <what> <want>: the disk has room for one copy, not for two.
 full() {
@@ -318,6 +370,7 @@ keep_other() {
 	signature two | put "$tmp/other" two.ndb
 	says "$c" "WARN not every signature file is an ordinary file"
 	check "a file that is no ordinary one: the signatures from before stay in use" "$(finds "$c" one) $(finds "$c" two) $(said "$c" "$kept")" "yes no 1"
+	check "for nuntius status it is as one that does not load" "$(status_has "$c" '"newest_fail":true')" yes
 	docker restart -t 5 "$c" >/dev/null
 	says "$c" "$fell_back"
 	check "a start uses the copy then" "$(finds "$c" one) $(finds "$c" two)" "yes no"
@@ -413,7 +466,7 @@ part_keep() {
 	END
 	chmod 755 "$tmp"/tools-*/*
 	jq -r '.configs["filter-clamd"].content' <<<"$config" | sed 's/^TCPAddr .*/TCPAddr 127.0.0.1/' >"$tmp/clamd.conf"
-	for job in bad image worst full full_proof swapped swapped_proof left left_proof stuck stuck_proof other silent silent_proof steps_proof "step 2 old" "step 3 old" "step 4 old" "step 4_half old" \
+	for job in bad status_proof image worst full full_proof swapped swapped_proof left left_proof stuck stuck_proof other silent silent_proof steps_proof "step 2 old" "step 3 old" "step 4 old" "step 4_half old" \
 		"step 5 old" "step 6 old" "step 7 old" "step 8 new" "step 9 new"; do
 		n=${job//[ _]/-}
 		{ set -- $job "" ""; "keep_$1" "${2/_/ }" "$3"; } >"$tmp/log.$n" 2>&1 &

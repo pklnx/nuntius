@@ -446,6 +446,6 @@ return function(guard)
       end)()
     end,
   })
-  return { verdict = verdict, own = own, proved = proved, leaves = leaves, elsewhere = elsewhere, mail_name = mail_name, beside_us = beside_us,
+  return { verdict = verdict, own = own, proved = proved, leaves = leaves, elsewhere = elsewhere, mail_name = mail_name, beside_us = beside_us, trusted = trusted,
     split = split, from_domain = from_domain, most_from = MOST_FROM, most_head = MOST_HEAD }
 end

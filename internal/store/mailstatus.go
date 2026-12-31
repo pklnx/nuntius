@@ -33,6 +33,7 @@ type Signatures struct {
 	Number     int
 	Made       *time.Time
 	NewestFail bool // the newest ones do not load, and older ones are in use
+	FirstDay   bool // the filter is new, and the first ones are still to be fetched
 }
 
 // FilterChecks is what the filter's rspamd wrote at the time Written.
@@ -86,7 +87,7 @@ func (t *AgentTx) ReportMailStatus(ctx context.Context, serverID int64, m MailSt
 		p.NoConnection, p.UnreachedServers = int32(q.NoConnection), int32(q.Servers)           // #nosec G115 -- as above
 	}
 	if g := m.Signatures; g != nil {
-		p.SignaturesAt, p.SignaturesMade, p.SignaturesFail = tstz(g.Asked), timeOrNull(g.Made), &g.NewestFail
+		p.SignaturesAt, p.SignaturesMade, p.SignaturesFail, p.SignaturesFirstDay = tstz(g.Asked), timeOrNull(g.Made), &g.NewestFail, &g.FirstDay
 		p.SignaturesNumber = new(int32(g.Number)) // #nosec G115 -- as above
 	}
 	if c := m.Checks; c != nil {
@@ -115,7 +116,7 @@ func (s *Store) ListMailStatus(ctx context.Context) ([]ServerMailStatus, error) 
 			}
 		}
 		if r.SignaturesAt.Valid {
-			sv.Status.Signatures = &Signatures{Asked: r.SignaturesAt.Time, Number: int(*r.SignaturesNumber), Made: optionalTime(r.SignaturesMade), NewestFail: *r.SignaturesFail}
+			sv.Status.Signatures = &Signatures{Asked: r.SignaturesAt.Time, Number: int(*r.SignaturesNumber), Made: optionalTime(r.SignaturesMade), NewestFail: *r.SignaturesFail, FirstDay: *r.SignaturesFirstDay}
 		}
 		if r.CheckedAt.Valid {
 			sv.Status.Checks = &FilterChecks{Written: r.CheckedAt.Time, Spam: int(*r.LearnedSpam), Normal: int(*r.LearnedNormal), ValkeyDown: optionalTime(r.ValkeyDownSince),

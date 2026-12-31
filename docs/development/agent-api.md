@@ -137,9 +137,9 @@ new generation, no audit row.
 - `data_age_seconds` is the age of the signed data that the edge works with, null if not known.
 - `filter_open`: at an edge that a filter gate of its list answers its gate, at a filter that its own gate
   is open. A server with both roles says yes only if both are. Control notes since when it is so.
-- `signatures` is what the filter's clamd says, `{age_seconds,number,made_age_seconds,newest_fail}`:
-  the number of its signatures and their age, both 0 if it names none, and whether the newest ones do
-  not load. `checks` is what its rspamd says, `{age_seconds,spam,normal,valkey_down_seconds,lists}`:
+- `signatures` is what the filter's clamd says, `{age_seconds,number,made_age_seconds,newest_fail,first_day}`:
+  the number of its signatures and their age, both 0 if it names none, whether the newest ones do
+  not load, and whether the filter is less than a day old and has not fetched any yet. `checks` is what its rspamd says, `{age_seconds,spam,normal,valkey_down_seconds,lists}`:
   how many mails of each kind are learned, for how long `filter-valkey` has not answered (null if it does),
   and the block lists that are on, each `{name,state}` with the state `ok`, `refused` or `silent`.
   Both are null without the role filter, or if there is nothing yet (pklnx/nuntius#165).

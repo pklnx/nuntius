@@ -168,7 +168,10 @@ func printFilter(w io.Writer, m *store.MailStatus, now time.Time) {
 		if c.Spam < statusLearned || c.Normal < statusLearned {
 			use = fmt.Sprintf("not in use before there are %d of each", statusLearned)
 		}
-		learning = fmt.Sprintf("%d spam, %d normal: %s", c.Spam, c.Normal, use)
+		// After a start without filter-valkey rspamd has no numbers yet and says 0.
+		if c.ValkeyDown == nil || c.Spam+c.Normal > 0 {
+			learning = fmt.Sprintf("%d spam, %d normal: %s", c.Spam, c.Normal, use)
+		}
 		lists = "none"
 		if len(c.Lists) > 0 {
 			lists = strings.Join(c.Lists, ", ")
@@ -190,8 +193,8 @@ func filterWarnings(m *store.MailStatus, now time.Time, warn func(string, ...any
 		}
 		if g.Made == nil {
 			warn("filter-clamd does not say how old its virus signatures are: see \"The virus signatures\" in docs/operations/mail.md")
-		} else if age := now.Sub(*g.Made); age > statusSignaturesOld {
-			warn("the virus signatures are %s old, so new viruses are not found: see \"The virus signatures\" in docs/operations/mail.md", waited(age))
+		} else if age := now.Sub(*g.Made); age > statusSignaturesOld && !g.FirstDay {
+			warn("the virus signatures are %s old, so newer viruses may not be found: see \"The virus signatures\" in docs/operations/mail.md", waited(age))
 		}
 	}
 	c := m.Checks

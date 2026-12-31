@@ -228,31 +228,32 @@ type MailSetting struct {
 }
 
 type MailStatus struct {
-	ServerID         int64
-	ReportedAt       pgtype.Timestamptz
-	FilterOpen       bool
-	FilterSince      pgtype.Timestamptz
-	DataAt           pgtype.Timestamptz
-	CountedAt        pgtype.Timestamptz
-	HereMails        int32
-	HereOldest       pgtype.Timestamptz
-	OutsideMails     int32
-	OutsideOldest    pgtype.Timestamptz
-	UntriedMails     int32
-	UntriedOldest    pgtype.Timestamptz
-	NoConnection     int32
-	UnreachedServers int32
-	CheckedAt        pgtype.Timestamptz
-	LearnedSpam      *int32
-	LearnedNormal    *int32
-	ValkeyDownSince  pgtype.Timestamptz
-	Lists            []string
-	ListsRefused     []string
-	ListsSilent      []string
-	SignaturesAt     pgtype.Timestamptz
-	SignaturesNumber *int32
-	SignaturesMade   pgtype.Timestamptz
-	SignaturesFail   *bool
+	ServerID           int64
+	ReportedAt         pgtype.Timestamptz
+	FilterOpen         bool
+	FilterSince        pgtype.Timestamptz
+	DataAt             pgtype.Timestamptz
+	CountedAt          pgtype.Timestamptz
+	HereMails          int32
+	HereOldest         pgtype.Timestamptz
+	OutsideMails       int32
+	OutsideOldest      pgtype.Timestamptz
+	UntriedMails       int32
+	UntriedOldest      pgtype.Timestamptz
+	NoConnection       int32
+	UnreachedServers   int32
+	CheckedAt          pgtype.Timestamptz
+	LearnedSpam        *int32
+	LearnedNormal      *int32
+	ValkeyDownSince    pgtype.Timestamptz
+	Lists              []string
+	ListsRefused       []string
+	ListsSilent        []string
+	SignaturesAt       pgtype.Timestamptz
+	SignaturesNumber   *int32
+	SignaturesMade     pgtype.Timestamptz
+	SignaturesFail     *bool
+	SignaturesFirstDay *bool
 }
 
 type Mailbox struct {

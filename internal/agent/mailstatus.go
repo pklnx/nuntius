@@ -195,6 +195,7 @@ type clamdFile struct {
 	Number     int   `json:"number"`
 	Made       int64 `json:"made"`
 	NewestFail bool  `json:"newest_fail"`
+	FirstDay   bool  `json:"first_day"`
 }
 
 // readChecks is as readQueue, for the numbers of rspamd.
@@ -220,7 +221,7 @@ func readSignatures(dir string, now time.Time) (s *agentprotocol.Signatures, ok 
 		return nil, !found && ok
 	}
 	said := time.Unix(f.Time, 0)
-	s = &agentprotocol.Signatures{Age: secondsSince(said, now), Number: f.Number, NewestFail: f.NewestFail}
+	s = &agentprotocol.Signatures{Age: secondsSince(said, now), Number: f.Number, NewestFail: f.NewestFail, FirstDay: f.FirstDay}
 	if f.Number > 0 {
 		s.Made = secondsSince(time.Unix(f.Made, 0), said)
 	}

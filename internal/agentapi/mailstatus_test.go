@@ -32,7 +32,7 @@ func TestMailStatusReport(t *testing.T) {
 	age := int64(7200)
 	report := agentprotocol.MailStatusRequest{FilterOpen: true, DataAge: &age, Queue: &agentprotocol.MailQueue{Age: 30, Here: agentprotocol.MailGroup{Mails: 2, Oldest: 600}, Outside: agentprotocol.MailGroup{Mails: 1}, NoConnection: 1, Servers: 1}}
 	down := int64(400)
-	report.Signatures = &agentprotocol.Signatures{Age: 40, Number: 28196, Made: 90000, NewestFail: true}
+	report.Signatures = &agentprotocol.Signatures{Age: 40, Number: 28196, Made: 90000, NewestFail: true, FirstDay: true}
 	report.Checks = &agentprotocol.FilterChecks{Age: 50, Spam: 412, Normal: 380, ValkeyDown: &down, Lists: []agentprotocol.BlockList{{Name: "mailspike", State: agentprotocol.ListOK}, {Name: "spamhaus", State: agentprotocol.ListRefused}, {Name: "surbl", State: agentprotocol.ListSilent}}}
 	r, b := f.dial(t, true, f.leaf).request("POST", mailStatusPath, mailStatusBody(t, report), "")
 	status(t, r, 200, b)
@@ -68,7 +68,7 @@ func TestMailStatusReport(t *testing.T) {
 			t.Errorf("%s: %d s ago, want %d", name, d, one.want)
 		}
 	}
-	if g.Number != 28196 || !g.NewestFail || c.Spam != 412 || c.Normal != 380 || fmt.Sprint(c.Lists, c.Refused, c.Silent) != "[mailspike spamhaus surbl] [spamhaus] [surbl]" {
+	if g.Number != 28196 || !g.NewestFail || !g.FirstDay || c.Spam != 412 || c.Normal != 380 || fmt.Sprint(c.Lists, c.Refused, c.Silent) != "[mailspike spamhaus surbl] [spamhaus] [surbl]" {
 		t.Errorf("%+v %+v", g, c)
 	}
 	if after := f.counts(t); after != before {

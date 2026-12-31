@@ -57,7 +57,7 @@ away for long, most of its mail is there. A line `warning:` tells you when you m
 | `no mail gets out: there is no connection to … other servers` | No mail for other servers has found a connection for more than an hour. If the warning names several servers, the fault is most likely on your side: ask your provider to open port 25 for outgoing mail, and [load the firewall file](#load-the-firewall-file) of this version again. If it names one server, that one may just be away |
 | `the filter gate is closed since …`, `the way to the filter gate is closed since …` or `the filter gate or the way to it is closed since …` | [When mail waits for the filter](#when-mail-waits-for-the-filter). If another server has a filter too, mail can still go through that one |
 | `the waiting mail was last counted … ago` or `the waiting mail is not counted` | On that server: `docker compose ps edge-postfix`. It must be `healthy` |
-| `the virus signatures are … old`, `the newest virus signatures do not load` or `filter-clamd does not say how old its virus signatures are` | [The virus signatures](#the-virus-signatures). Mail still arrives and is checked, but new viruses can pass |
+| `the virus signatures are … old`, `the newest virus signatures do not load` or `filter-clamd does not say how old its virus signatures are` | [The virus signatures](#the-virus-signatures). Mail still arrives and is checked, but newer viruses may not be found. In the first day of a new filter there is no warning about the age: the signatures of the release are older, and the first new ones come within minutes |
 | `the virus signatures are not known`, `filter-clamd last answered … ago`, `there are no numbers of filter-rspamd` or `the numbers of filter-rspamd are … old` | On that server: `docker compose ps filter-clamd filter-rspamd`. Both must be `healthy` |
 | `filter-valkey does not answer since …` | On that server: `docker compose logs filter-valkey`. Until it answers, learned words do not count, and doubtful mail is not put off |
 | `the block list … refuses the questions of this server` or `the block list … has not answered for more than an hour` | [When a list does not count](#when-a-list-does-not-count) |
@@ -236,10 +236,15 @@ filter can ask three of them. **All are off**, because their providers learn som
 - **This holds for all mail from outside, not only for spam.** So a provider can see which mail servers write
   to you, roughly when and how often, and which websites the links in your mail lead to. It also sees the
   address of your server.
-- **It does not see** the addresses of the sender and the recipients, the subject, the text, or the rest of a link: of
-  `https://www.example.com/a/b?c=d` it gets `example.com`.
-- **Nobody is asked about** mail that your users send, your own domains, and private addresses. Of one mail
-  a list gets at most 20 domains.
+- **What a link is:** in the text of the mail, or of a text or mail attached to it, each address that begins with
+  `http://`, `https://` or `www.`; in HTML also the target of each link that begins so.
+- **Of a link it gets only the registered domain:** `example.com` for `https://www.example.com/a/b?c=d`. At
+  services where each customer has a name of their own, such as `name.github.io`, that is the whole
+  name, so it can be the name of a person.
+- **It does not see** the addresses of the sender and the recipients, the subject and the names in it, the
+  other text, words that only look like a domain (`readme.md`), an address inside another link, or pictures.
+- **Nobody is asked about** mail that your users send, your own domains, private addresses, and the address
+  of [a device that you trust](#devices-and-services-that-send-as-you). Of one mail a list gets at most 20 domains.
 - The questions are names in the DNS. They are not encrypted, so your internet provider can read them too.
 - Tell your users about it if you have to tell them who gets data about their mail.
 
@@ -262,7 +267,6 @@ control shows which lists are on.
 domain, is put off once like other doubtful mail. A listed server and a listed domain together put it into
 the folder Junk. With other signs of spam a hit can also refuse the mail (`554`); then there is
 [a copy](#refused-mail).
-For [a device that you trust](#devices-and-services-that-send-as-you) its address does not count.
 
 #### When a list does not count
 
@@ -280,6 +284,14 @@ docker compose logs --since 24h filter-rspamd | grep 'the block list'
   much. Look at the provider's website, or take the name out of `FILTER_BLOCKLISTS`.
 - **`no answer`:** most often the provider or your way to the internet has a fault. If only one list is
   silent and it stays so, take its name out.
+
+**A list can also suddenly list everything**, for example when its provider gives it up. Then much normal mail
+comes late or lands in the folder Junk, and `./nuntius status` shows nothing: take the name of the list out of
+`FILTER_BLOCKLISTS`. The log names the list at each hit:
+
+```sh
+docker compose logs --since 24h filter-rspamd | grep -E 'nuntius: (spamhaus|surbl|mailspike): '
+```
 
 ### The virus signatures
 

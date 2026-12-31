@@ -95,7 +95,7 @@ func rspamdJSON(at int64) string {
 }
 
 func clamdJSON(at int64) string {
-	return fmt.Sprintf(`{"version":1,"time":%d,"number":28196,"made":%d,"newest_fail":true}`+"\n", at, at-90000)
+	return fmt.Sprintf(`{"version":1,"time":%d,"number":28196,"made":%d,"newest_fail":true,"first_day":true}`+"\n", at, at-90000)
 }
 
 func TestReadFilterNumbers(t *testing.T) {
@@ -129,7 +129,7 @@ func TestReadFilterNumbers(t *testing.T) {
 		"rspamd, too long":               {true, rspamd + strings.Repeat(" ", maxFigures), true, false},
 		"clamd":                          {false, clamd, false, true},
 		"clamd, no file":                 {false, "none", true, true},
-		"clamd, no signatures":           {false, fmt.Sprintf(`{"version":1,"time":%d,"number":0,"made":0,"newest_fail":false}`, at), false, true},
+		"clamd, no signatures":           {false, fmt.Sprintf(`{"version":1,"time":%d,"number":0,"made":0,"newest_fail":false,"first_day":false}`, at), false, true},
 		"clamd, another version":         {false, strings.Replace(clamd, `"version":1`, `"version":2`, 1), true, false},
 		"clamd, cut":                     {false, clamd[:30], true, false},
 		"clamd, below 0":                 {false, strings.Replace(clamd, "28196", "-1", 1), true, false},
@@ -143,7 +143,7 @@ func TestReadFilterNumbers(t *testing.T) {
 		t.Errorf("rspamd: %+v", got)
 	}
 	s, _, _ := read(false, clamd)
-	if got := *s.(*agentprotocol.Signatures); got != (agentprotocol.Signatures{Age: 40, Number: 28196, Made: 90000, NewestFail: true}) {
+	if got := *s.(*agentprotocol.Signatures); got != (agentprotocol.Signatures{Age: 40, Number: 28196, Made: 90000, NewestFail: true, FirstDay: true}) {
 		t.Errorf("clamd: %+v", got)
 	}
 }
@@ -278,7 +278,7 @@ func TestMailStatusReachesControl(t *testing.T) {
 	way.say(true, gate.NoFilterAnswers)
 	f.clock.seconds.Add(60)
 	if n, m := pass(), control(); n != 1 || !m.FilterOpen || m.Queue != nil || m.Data != nil || m.Checks == nil || m.Checks.Spam != 412 || !slices.Equal(m.Checks.Refused, []string{"spamhaus"}) ||
-		m.Signatures == nil || m.Signatures.Number != 28196 || !m.Signatures.NewestFail {
+		m.Signatures == nil || m.Signatures.Number != 28196 || !m.Signatures.NewestFail || !m.Signatures.FirstDay {
 		t.Errorf("the role filter alone: %d requests, %+v", n, m)
 	}
 	f.a.cfg.Roles = roles

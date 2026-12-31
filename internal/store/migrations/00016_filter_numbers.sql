@@ -16,16 +16,18 @@ ALTER TABLE mail_status
 	ADD COLUMN lists_refused text[] NULL,
 	ADD COLUMN lists_silent text[] NULL,
 	-- When clamd was asked, and what it says about its signatures: their number and when they were
-	-- made, or 0 and nothing if it names none; and whether the newest ones do not load.
+	-- made, or 0 and nothing if it names none; whether the newest ones do not load; and whether the filter
+	-- is so new that none were fetched yet.
 	ADD COLUMN signatures_at timestamptz NULL,
 	ADD COLUMN signatures_number integer NULL,
 	ADD COLUMN signatures_made timestamptz NULL,
 	ADD COLUMN signatures_fail boolean NULL,
+	ADD COLUMN signatures_first_day boolean NULL,
 	ADD CONSTRAINT mail_status_checked CHECK (num_nulls(checked_at, learned_spam, learned_normal, lists, lists_refused, lists_silent) IN (0, 6)
 		AND (valkey_down_since IS NULL OR checked_at IS NOT NULL)),
 	ADD CONSTRAINT mail_status_learned CHECK (learned_spam >= 0 AND learned_normal >= 0),
 	ADD CONSTRAINT mail_status_lists CHECK (lists_refused <@ lists AND lists_silent <@ lists AND NOT lists_refused && lists_silent),
-	ADD CONSTRAINT mail_status_signatures CHECK (num_nulls(signatures_at, signatures_number, signatures_fail) IN (0, 3)
+	ADD CONSTRAINT mail_status_signatures CHECK (num_nulls(signatures_at, signatures_number, signatures_fail, signatures_first_day) IN (0, 4)
 		AND coalesce(signatures_number, 0) >= 0 AND (coalesce(signatures_number, 0) > 0) = (signatures_made IS NOT NULL));
 
 -- +goose Down
@@ -40,4 +42,5 @@ ALTER TABLE mail_status
 	DROP COLUMN signatures_at,
 	DROP COLUMN signatures_number,
 	DROP COLUMN signatures_made,
-	DROP COLUMN signatures_fail;
+	DROP COLUMN signatures_fail,
+	DROP COLUMN signatures_first_day;

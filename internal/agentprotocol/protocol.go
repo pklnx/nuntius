@@ -432,6 +432,8 @@ type Signatures struct {
 	Made   int64 `json:"made_age_seconds"` // at the answer
 	// NewestFail: the newest ones do not load, and older ones are in use.
 	NewestFail bool `json:"newest_fail"`
+	// FirstDay: the filter is new, and the first ones are still to be fetched.
+	FirstDay bool `json:"first_day"`
 }
 
 // What a block list says about our questions.

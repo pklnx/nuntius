@@ -2011,11 +2011,15 @@ Without a name there it registers no check, so nobody can be asked.
   this: the tests play them.
 - **Only what somebody can register** is asked about: `example.com` for a link to `www.example.com`. Not:
   our own domains and those beside the mail server's name, addresses in links, names without a public
-  ending, private client addresses, mail with a login, and the gate's proof.
+  ending, private client addresses, trusted senders' addresses, mail with a login, and the gate's proof.
+- **Only links that a reader can follow:** in the text what begins with `http://`, `https://` or `www.`,
+  and in HTML such targets of `a` and `area`. rspamd finds more, which says something about the text: words
+  that end like a domain (`readme.md`), names in the subject, and targets inside another link.
 - **A list that fails decides nothing about a mail.** An error in this file while a mail is
   checked costs the points and nothing else. Of each zone one name is asked first, and the others only after an
   answer. So a silent zone costs a mail one wait, 5 s, and all zones wait at the same time. After two
   questions in a row without an answer nobody asks the zone for 60 s, after a refusal for an hour.
+  A list counts as silent when an hour lies between the first and the last question without an answer.
 - **What counts as a refusal:** `127.255.255.x`, and for `surbl` the answer `127.0.0.1`. Any other
   address outside `127.0.x.y` counts as nothing: a resolver on the way can have made it up.
 - **`filter-unbound` lets these answers through.** They are addresses such as `127.0.0.2`, which

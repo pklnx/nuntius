@@ -945,7 +945,8 @@ or closes. It has five seconds, never fails the pass, and stores nothing on disk
 - **The numbers of the filter** (pklnx/nuntius#165) are in two files `status.json`. `filter-rspamd`
   writes how many mails are learned, since when `filter-valkey` does not answer, and how it goes with each
   block list (`deploy/filter/rspamd/status.lua`). `filter-clamd` writes the number and the date of the
-  signatures that clamd has loaded, and whether the newest ones do not load
+  signatures that clamd has loaded, whether the newest ones do not load, and whether the filter is on its
+  first day without fetched ones, in which their age is no fault
   (`deploy/filter/clamav/nuntius-clamd`). Both write once a minute, whole in one step, and rspamd's
   times are of the same clock as the agent's. They are read like `queue.json`.
 - **The age of the edge's data** comes from `store_deadline` in the status of nuntius-edge.

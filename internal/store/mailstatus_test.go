@@ -61,7 +61,7 @@ func TestMailStatusOfServers(t *testing.T) {
 	ago := func(minutes int) *time.Time { return new(b.now.Add(-time.Duration(minutes) * time.Minute)) }
 	first := store.MailStatus{Reported: b.now, FilterOpen: true, Data: ago(1), Queue: &store.MailQueue{Counted: *ago(2),
 		Here: store.MailGroup{Mails: 11, Oldest: ago(3)}, Outside: store.MailGroup{Mails: 12, Oldest: ago(4)}, Untried: store.MailGroup{Mails: 13, Oldest: ago(5)}, NoConnection: 9, Servers: 8},
-		Signatures: &store.Signatures{Asked: *ago(6), Number: 14, Made: ago(7), NewestFail: true},
+		Signatures: &store.Signatures{Asked: *ago(6), Number: 14, Made: ago(7), NewestFail: true, FirstDay: true},
 		Checks:     &store.FilterChecks{Written: *ago(8), Spam: 15, Normal: 16, ValkeyDown: ago(9), Lists: []string{"a", "b", "c"}, Refused: []string{"a"}, Silent: []string{"b"}}}
 	b.mailStatus(b.f.srv2, first)
 	first.FilterSince = b.now
@@ -126,13 +126,13 @@ func TestFilterNumbersConstraints(t *testing.T) {
 		VALUES (%d, now(), true, now(), 0, 0, 0, 0, 0)`, b.f.srv2)
 	set := func(what string) []string { return []string{insert, "UPDATE mail_status SET " + what} }
 	const checks = "checked_at = now(), learned_spam = 0, learned_normal = 0, lists = '{a,b}', lists_refused = '{}', lists_silent = '{}'"
-	const signatures = "signatures_at = now(), signatures_number = 1, signatures_made = now(), signatures_fail = false"
+	const signatures = "signatures_at = now(), signatures_number = 1, signatures_made = now(), signatures_fail = false, signatures_first_day = false"
 	runRuleCases(t, b.conn, []ruleCase{
 		{"none", []string{insert}, false, "", ""},
 		{"all", set(checks + ", valkey_down_since = now(), " + signatures), false, "", ""},
 		{"only rspamd", set(checks), false, "", ""},
 		{"only clamd", set(signatures), false, "", ""},
-		{"clamd names no signatures", set("signatures_at = now(), signatures_number = 0, signatures_fail = false"), false, "", ""},
+		{"clamd names no signatures", set("signatures_at = now(), signatures_number = 0, signatures_fail = false, signatures_first_day = true"), false, "", ""},
 		{"one list refuses, the other is silent", append(set(checks), "UPDATE mail_status SET lists_refused = '{a}', lists_silent = '{b}'"), false, "", ""},
 		{"numbers of no time", append(set(checks), "UPDATE mail_status SET checked_at = NULL"), false, "23514", "mail_status_checked"},
 		{"no word about the lists", append(set(checks), "UPDATE mail_status SET lists_silent = NULL"), false, "23514", "mail_status_checked"},
@@ -143,6 +143,7 @@ func TestFilterNumbersConstraints(t *testing.T) {
 		{"a list that is not on is silent", append(set(checks), "UPDATE mail_status SET lists_silent = '{c}'"), false, "23514", "mail_status_lists"},
 		{"a list refuses and is silent", append(set(checks), "UPDATE mail_status SET lists_refused = '{a}', lists_silent = '{a}'"), false, "23514", "mail_status_lists"},
 		{"signatures of no time", append(set(signatures), "UPDATE mail_status SET signatures_at = NULL"), false, "23514", "mail_status_signatures"},
+		{"no word about the first day", append(set(signatures), "UPDATE mail_status SET signatures_first_day = NULL"), false, "23514", "mail_status_signatures"},
 		{"a number without a date", append(set(signatures), "UPDATE mail_status SET signatures_made = NULL"), false, "23514", "mail_status_signatures"},
 		{"a date without a number", append(set(signatures), "UPDATE mail_status SET signatures_number = 0"), false, "23514", "mail_status_signatures"},
 		{"only a date", set("signatures_made = now()"), false, "23514", "mail_status_signatures"},

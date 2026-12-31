@@ -4,7 +4,7 @@
 #
 #   /signatures       what freshclam has fetched, read-only here
 #   /var/log/clamav   this container's own volume, with the copy: `last` is a link to
-#                     the folder a or b. A new volume belongs to clamd's user only at a
+#                     the folder a or b. `first` is of the time of the very first start. A new volume belongs to clamd's user only at a
 #                     place that belongs to that user in the image; this is the one
 #                     besides the next.
 #   /var/lib/clamav   the signatures of the image
@@ -84,17 +84,23 @@ hear() {
 tell() { printf 'z%s\0' "$1" | nc -U -q 1 -w 3 "$socket" 2>/dev/null | tr -d '\0'; }
 # report: writes for `nuntius status` (docs/development/agent.md, "Mail status") what clamd says about
 # the signatures that it has loaded: their number and when they were made, both 0 without a file
-# daily.cvd; and whether the newest ones do not load. No mail depends on it. The path of mv is
+# daily.cvd; whether the newest ones do not load; and whether it is the first day of this server's
+# filter and freshclam has not fetched any yet, so that those of the image are old for no fault. No mail depends on it. The path of mv is
 # written out because the tests count the steps of keep().
-newest_fail=false complained=
+newest_fail=false waits=false complained=
+[ -e "$kept/first" ] || : >"$kept/first"
 report() {
-	local text number=0 made=0
+	local text number=0 made=0 age first_day=false
 	text=$(tell VERSION)
 	[ -n "$text" ] || return 0
 	if [[ $text =~ ^ClamAV\ [^/]+/([0-9]+)/(.+)$ ]]; then
 		made=$(date -d "${BASH_REMATCH[2]}" +%s 2>/dev/null) && number=${BASH_REMATCH[1]} || made=0
 	fi
-	if { printf '{"version":1,"time":%d,"number":%d,"made":%d,"newest_fail":%s}\n' "$(date +%s)" "$number" "$made" "$newest_fail" >"$status/status.new" &&
+	if "$waits"; then
+		age=$(($(date +%s) - $(stat -c %Y "$kept/first" 2>/dev/null || echo 0)))
+		[ "$age" -lt 0 ] || [ "$age" -ge 86400 ] || first_day=true
+	fi
+	if { printf '{"version":1,"time":%d,"number":%d,"made":%d,"newest_fail":%s,"first_day":%s}\n' "$(date +%s)" "$number" "$made" "$newest_fail" "$first_day" >"$status/status.new" &&
 		/usr/bin/mv -T "$status/status.new" "$status/status.json"; } 2>/dev/null; then
 		complained=
 	elif [ -z "$complained" ]; then
@@ -139,6 +145,7 @@ elif [ -z "$stopped" ] && start "$image"; then # without a limit: nothing comes 
 		newest_fail=true
 		say "WARN neither the newest signatures nor a copy load: started with the signatures of the image, which can be old"
 	else
+		waits=true
 		say "started with the signatures of the image: there are no others yet"
 	fi
 else
@@ -152,7 +159,7 @@ while hear "$look"; do
 	now=$(stamp "$fetched")
 	[ -n "$now" ] && [ "$now" != "$seen" ] || continue
 	seen=$now answer=
-	ordinary || { newest_fail=true; report; continue; }
+	ordinary || { newest_fail=true waits=false; report; continue; }
 	ln -sfn "$fetched" "$used"
 	tell RELOAD >/dev/null
 	uptime
@@ -164,11 +171,11 @@ while hear "$look"; do
 	done
 	case $answer in
 	loaded)
-		newest_fail=false
+		newest_fail=false waits=false
 		say "new signatures are in use"
 		keep "$now" ;;
 	failed)
-		newest_fail=true
+		newest_fail=true waits=false
 		say "WARN the newest signatures do not load: the ones from before stay in use" ;;
 	*) say "WARN clamd did not say within $longest s whether it has loaded the newest signatures, so no copy of them is kept. The next ones are tried all the same" ;;
 	esac

@@ -3,9 +3,9 @@
 --
 -- None is on unless the operator names it in FILTER_BLOCKLISTS (.env). Then the filter asks, for
 -- mail from outside only:
---   * about the address that the mail comes from,
+--   * about the address that the mail comes from, unless it is one of a trusted sender,
 --   * about the domain of each link that is not one of ours, without the rest of the link, and of
---     each good DKIM signature.
+--     each good DKIM signature. What a link is stands at links_of().
 -- A question goes out as a name in the DNS below the list's own zone, through filter-unbound. No
 -- address of a sender or a recipient and no text is in it.
 --
@@ -70,8 +70,9 @@ for name in (cfg.blocklists or ''):gmatch('%S+') do
 end
 table.sort(on)
 
--- How it goes with each list, for `nuntius status`: ok, refused, or silent if for `list_silent` no
--- question had an answer.
+-- How it goes with each list, for `nuntius status`: ok, refused, or silent if no question had an
+-- answer and the last one was at least `list_silent` after the first. One lost answer and then no
+-- mail for hours says nothing about a list.
 local function states()
   local all = {}
   for i, name in ipairs(on) do
@@ -79,7 +80,7 @@ local function states()
     for _, zone in ipairs(KNOWN[name]) do
       if zone.refused then
         state = 'refused'
-      elseif zone.silent and util.get_time() - zone.silent >= cfg.list_silent and state == 'ok' then
+      elseif zone.silent and zone.lost - zone.silent >= cfg.list_silent and state == 'ok' then
         state = 'silent'
       end
     end
@@ -105,7 +106,7 @@ local function ask(task, zone, name, find, more)
     callback = safely(task, function(_, _, results, err)
       local now = util.get_time()
       if (type(results) ~= 'table' or #results == 0) and err and not NO_ANSWER[err] then
-        zone.silent, zone.fails = zone.silent or now, zone.fails + 1
+        zone.silent, zone.lost, zone.fails = zone.silent or now, now, zone.fails + 1
         if zone.fails >= 2 then
           if now >= zone.quiet then log.warnx(rspamd_config, 'nuntius: no answer from the block list %s (%s): its points are missing', zone.list, zone.zone) end
           zone.quiet = now + cfg.list_pause
@@ -137,6 +138,36 @@ end
 -- The name for an address: its parts from the last to the first.
 local function reversed(ip) return table.concat(ip:inversed_str_octets(), '.') end
 
+-- Calls use() with each link that a reader can follow: in the text those that begin with http://,
+-- https:// or www., and in HTML the target of each link by the same rule. use() returns true for "no
+-- more". rspamd finds more, and that says something about the text of a mail: names in the
+-- subject, targets inside another link (flag "query"), and each word with a dot that ends like a domain
+-- (flag "schemaless"), such as the name of a file. What HTML shows for a link has no flag "text".
+local function links_of(task, use)
+  local function is_link(link, flags)
+    local protocol = link:get_protocol()
+    return (protocol == 'http' or protocol == 'https') and not flags.numeric and not flags.no_tld
+      and (not flags.schemaless or (link:get_host() or ''):lower():sub(1, 4) == 'www.')
+  end
+  -- The targets on their own: rspamd keeps an address that is there twice once, with the flags of the
+  -- first place.
+  local enough = false
+  for _, part in ipairs(task:get_text_parts() or {}) do
+    local html = not enough and part:is_html() and part:get_html()
+    if html then
+      html:foreach_tag({ 'a', 'area' }, function(tag)
+        local link = tag:get_extra()
+        if type(link) == 'userdata' and link.get_flags and is_link(link, link:get_flags()) then enough = use(link) end
+        return enough
+      end)
+    end
+  end
+  for _, link in ipairs(not enough and task:get_urls() or {}) do
+    local flags = link:get_flags()
+    if flags.text and not flags.query and is_link(link, flags) and use(link) then return end
+  end
+end
+
 -- The domains to ask about: those that somebody has registered, without ours and without names
 -- that only a network of its own knows. in_dns gives a name as in the DNS. Two lists: of the links,
 -- and all, with those of the good signatures.
@@ -152,10 +183,10 @@ local function domains(task, sender, in_dns)
   for _, r in ipairs(task:get_dkim_results() or {}) do
     if r.result == 'allow' then add(util.get_tld(r.domain or '')) end
   end
-  for _, link in ipairs(task:get_urls() or {}) do
-    local flags = link:get_flags()
-    if not flags.numeric and not flags.no_tld then add(link:get_tld(), true) end
-  end
+  links_of(task, function(link)
+    add(link:get_tld(), true)
+    return #links >= cfg.most_domains
+  end)
   return links, all
 end
 
@@ -176,7 +207,7 @@ return function(sender, tools)
           local links, all = domains(task, sender, tools.in_dns)
           for _, zone in ipairs(zones) do
             local names = zone.signed and all or links
-            if zone.asks == 'address' then names = { tools.is_public(ip) and reversed(ip) or nil } end
+            if zone.asks == 'address' then names = { tools.is_public(ip) and not next(sender.trusted(ip)) and reversed(ip) or nil } end
             local function find(finding)
               if not found[finding] then log.infox(task, 'nuntius: %s: %s', zone.list, finding) end
               found[finding] = true

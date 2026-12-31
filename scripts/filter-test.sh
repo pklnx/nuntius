@@ -1372,14 +1372,32 @@ lists_on() {
 # Every mail says its points, and none waits or is refused for them.
 show_points() { sed 's/^  junk = 6,/  junk = 0,/; s/^  delay = 4,/  delay = 99,/; s/^  refuse = 15,/  refuse = 99,/' deploy/filter/rspamd/points.lua >"$tmp/points.lua"; }
 numbers() { docker exec "$(id filter-rspamd)" cat /run/nuntius-status/status.json; }
-# numbers_say <what> <jq filter>: waits until it is true for what rspamd writes for the agent.
+# numbers_say <what> <jq filter>: waits until it is true for what rspamd writes for the agent. With
+# $between: a command before each look.
 numbers_say() {
 	local n
 	for n in $(seq 300); do
+		[ -z "${between:-}" ] || $between >/dev/null
 		! numbers 2>/dev/null | jq -e "$2" >/dev/null 2>&1 || { pass "the numbers for nuntius status: $1"; return; }
 		sleep 0.2
 	done
 	fail "the numbers for nuntius status: $1: $(numbers 2>&1)"
+}
+# lost <state>: one question to each list has no answer, and later no mail comes.
+lost() {
+	local now
+	from_lists lost
+	now=$(numbers | jq .time)
+	# list_silent is 1 s here.
+	numbers_say "one question without an answer and then no mail: $1" ".time >= $now + 3 and all(.lists[]; .state == \"$1\")"
+}
+# valkey_away <same|later>: whether the time since when it is away stays, or moves with each look.
+valkey_away() {
+	local first
+	numbers_say "filter-valkey is away" '.valkey_down > 1700000000 and .valkey_down <= .time'
+	first=$(numbers | jq .valkey_down)
+	numbers_say "2 s later the time since when is $([ "$1" = same ] && echo "still the first" || echo "another (counter-proof)")" \
+		".time >= $first + 2 and .valkey_down $([ "$1" = same ] && echo == || echo '>') $first"
 }
 
 part_lists() {
@@ -1394,7 +1412,7 @@ part_lists() {
 	from_lists asks
 	numbers_say "no list" '.version == 1 and .lists == []'
 	echo "---- the agent reads the numbers of rspamd and clamd, and cannot change them"
-	for n in "rspamd version,time,spam,normal,valkey_down,lists" "clamd version,time,number,made,newest_fail"; do
+	for n in "rspamd version,time,spam,normal,valkey_down,lists" "clamd version,time,number,made,newest_fail,first_day"; do
 		one=$(docker run --rm --pull never --network none --cap-drop ALL --user 65532:65532 -v "${project}_filter-${n% *}-status:/s" --entrypoint sh "$NUNTIUS_POSTFIX_IMAGE" \
 			-c 'cat /s/status.json; ! touch /s/x 2>/dev/null || echo written')
 		# The agent takes exactly these members (internal/agent/mailstatus.go).
@@ -1407,6 +1425,11 @@ part_lists() {
 		{ lists_on $one; from_lists asks $one; from_lists points $one; }
 	done
 	from_lists set '{}'
+	echo "---- the command nuntius-teach asks nobody"
+	docker exec "$client" python3 /test/lists.py letter >"$tmp/letter.eml"
+	is "nuntius-teach" "learned as spam" "$(teach spam <"$tmp/letter.eml")"
+	from_lists nobody "a mail with links that is taught"
+	look flushall >/dev/null
 	spam
 	echo "---- a name that is no list"
 	FILTER_BLOCKLISTS="surbl spamhouse" start filter-rspamd || true
@@ -1444,23 +1467,27 @@ part_lists() {
 		log_mark
 		from_lists silent "$one" 4
 		is "lines in the log about it" 4 "$(log_since | grep -c 'nuntius: no answer from the block list' || true)"
-		numbers_say "none answers" 'all(.lists[]; .state == "silent")'
 	done
 	ask postfix text=250 eicar=554 docx=250
 	places ordinary-places
 	settings 's/^  status_every = .*/  status_every = 0.2s;/; s/^  list_silent = .*/  list_silent = 1s;/; s/^  list_pause = .*/  list_pause = 0.5s;/'
 	rspamd
 	from_lists silent broken 2
-	numbers_say "none answers" 'all(.lists[]; .state == "silent")'
+	between="from_lists one" numbers_say "none answers for a while" 'all(.lists[]; .state == "silent")'
 	from_lists back
 	numbers_say "all in order again" 'all(.lists[]; .state == "ok")'
+	echo "---- one lost answer, and then no mail"
+	rspamd
+	lost ok
+	from_lists apart
 	echo "---- learned mails, and filter-valkey away"
 	look flushall >/dev/null
 	teach_many spam spam 0 3
 	teach_many normal normal 0 2
 	numbers_say "3 spam, 2 normal" '.spam == 3 and .normal == 2 and .valkey_down == 0'
 	docker stop -t 2 "$(id filter-valkey)" >/dev/null
-	numbers_say "filter-valkey is away, the numbers stay" '.spam == 3 and .normal == 2 and .valkey_down > 1700000000 and .valkey_down <= .time'
+	valkey_away same
+	numbers_say "filter-valkey is away, the numbers stay" '.spam == 3 and .normal == 2'
 	docker start "$(id filter-valkey)" >/dev/null
 	healthy filter-valkey
 	numbers_say "filter-valkey answers again" '.valkey_down == 0'
@@ -1468,6 +1495,55 @@ part_lists() {
 	settings
 
 	echo "---- counter-proofs"
+	settings 's/^  status_every = .*/  status_every = 0.2s;/; s/^  list_silent = .*/  list_silent = 1s;/'
+	broken 's/^        zone.silent, zone.lost, zone.fails = .*/        zone.silent, zone.lost, zone.fails = zone.silent or now, now + 9, zone.fails + 1/' lists
+	rspamd
+	lost silent
+	lists
+	broken 's/^      zone.silent, zone.fails = nil, 0$/      zone.silent = nil/' lists
+	rspamd
+	from_lists_fail "without a new count after an answer" "then 0 zones are asked" apart
+	lists
+	broken 's/if known.down == 0 then known.down = /if true then known.down = /' status
+	rspamd
+	docker stop -t 2 "$(id filter-valkey)" >/dev/null
+	valkey_away later
+	docker start "$(id filter-valkey)" >/dev/null
+	healthy filter-valkey
+	lists
+	settings
+	broken 's/ and (not flags.schemaless or .*$//' lists
+	rspamd
+	# shellcheck disable=SC2086
+	{
+		from_lists_fail "with the words that look like a domain" "gehalt-anna.zip.multi.surbl.org meier.consulting.dbl.spamhaus.org meier.consulting.multi.surbl.org readme.md.dbl.spamhaus.org" asks $all
+		lists
+		broken 's/ and not flags.query and / and /' lists
+		rspamd
+		from_lists_fail "with links in links" "query-example.org.multi.surbl.org" asks $all
+		lists
+		broken 's/    if flags.text and not/    if not/' lists
+		rspamd
+		from_lists_fail "with the subject" "subject2-example.org.multi.surbl.org" asks $all
+		lists
+		broken "s/{ 'a', 'area' }/{ 'none' }/" lists
+		rspamd
+		from_lists_fail "without the targets in HTML" "a word that is a link in HTML" asks $all
+		lists
+		broken 's/ and not next(sender.trusted(ip))//' lists
+		rspamd
+		from_lists_fail "without the rule for trusted devices" "from a trusted device: 250, asked about 7.100.51.198" asks $all
+		show_points
+		rspamd
+		from_lists_fail "without the rule for trusted devices" "a trusted device: " points $all
+		spam
+		lists
+		broken "s/if trusted and (kind == 'sender' or kind == 'form')/if trusted and kind ~= 'content'/" spam
+		show_points
+		rspamd
+		from_lists_fail "with nothing for a listed domain" "a trusted device: " points $all
+		spam
+	}
 	broken "s/^            if names\[1\] and util.get_time() >= zone.quiet then\$/            if names[1] then/" lists
 	rspamd
 	from_lists_fail "without the pause" "broken, mail 3: inbox" silent broken 3

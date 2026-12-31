@@ -430,8 +430,6 @@ local function judge(task, sender, scan, state, s)
     find(s, 'own_address')
     trusted = false
   end
-  -- Nor does it matter from which address it comes.
-  if trusted then s.found.listed_address, s.found.listed_dial_up = nil, nil end
   local broken, good
   for _, r in ipairs(task:get_dkim_results() or {}) do
     broken, good = broken or r.result == 'reject', good or r.result == 'allow'
