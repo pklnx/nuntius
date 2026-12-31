@@ -7,7 +7,7 @@
 --   * about the domain of each link that is not one of ours, without the rest of the link, and of
 --     each good DKIM signature.
 -- A question goes out as a name in the DNS below the list's own zone, through filter-unbound. No
--- recipient, no sender and no text is in it.
+-- address of a sender or a recipient and no text is in it.
 --
 -- A list is a help and never a condition. Without an answer its points are missing, and the mail
 -- goes on. So nothing here delays or refuses a mail by itself, not even an error in this file while

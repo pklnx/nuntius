@@ -229,14 +229,14 @@ filter can ask three of them. **All are off**, because their providers learn som
 
 | Name | What it knows | What its provider learns from each mail from outside |
 |---|---|---|
-| `spamhaus` | Servers that send spam, private connections that should not send mail themselves, and domains in spam | The address of the server that the mail comes from, the domain of each link, and the domain of each valid signature (DKIM) |
+| `spamhaus` | Servers that send spam, private connections that should not send mail themselves, and domains in spam | The address of the server that the mail comes from, the domain of each link, and the domain of each valid signature (DKIM), which is often that of the sender |
 | `surbl` | Domains in spam | The domain of each link |
 | `mailspike` | Servers that send spam | The address of the server that the mail comes from |
 
 - **This holds for all mail from outside, not only for spam.** So a provider can see which mail servers write
   to you, roughly when and how often, and which websites the links in your mail lead to. It also sees the
   address of your server.
-- **It does not see** who gets the mail or who wrote it, the subject, the text, or the rest of a link: of
+- **It does not see** the addresses of the sender and the recipients, the subject, the text, or the rest of a link: of
   `https://www.example.com/a/b?c=d` it gets `example.com`.
 - **Nobody is asked about** mail that your users send, your own domains, and private addresses. Of one mail
   a list gets at most 20 domains.
