@@ -35,6 +35,7 @@ const (
 	policyNotNow      = "450 4.7.1 mail to this address cannot be forwarded now"
 	policyOnlyNotices = "550 5.7.1 this address takes only failure notices"
 	policyNoticesFull = "450 4.7.1 too many failure notices, try again later"
+	policyAlone       = "450 4.7.1 send the mail to a return address on its own"
 )
 
 // limited is a counter with its limits.
@@ -45,6 +46,44 @@ type limited struct {
 
 func newLimited(hour, day, all int) limited {
 	return limited{sending{mailboxes: map[string]*sender{}}, hour, day, all}
+}
+
+// receivedAnswer is Postfix's action for a recipient on port 25. A mail to a return address
+// has this one recipient, as every real notice: any other one, before or after it, waits
+// and comes again in a mail of its own.
+func (s *service) receivedAnswer(q policyQuestion, mail *policyMail) string {
+	l := s.loader.Load()
+	if l == nil || !storeReady(l) {
+		return policyUnavailable
+	}
+	_, form, status := l.ReturnAddress(q.recipient)
+	form = form && status == edgereplica.Found && q.sender == ""
+	if mail.alone || form && mail.taken > 0 {
+		return policyAlone
+	}
+	answer := s.forwardAnswer(q, mail)
+	if answer != "" && answer != policyGoOn {
+		return answer
+	}
+	// Postfix refuses every other one after this (reject_unlisted_recipient).
+	known := form || l.Resolve(q.recipient).Status == edgereplica.Found || l.ForwardAliases(q.recipient).Status == edgereplica.Found
+	if !storeReady(l) { // as for the maps
+		return policyUnavailable
+	}
+	if known {
+		mail.taken++
+		mail.alone = form
+	}
+	return policyGoOn
+}
+
+// receivedData is the same question before the text. A mail with more recipients goes on only
+// if this connection knows them all: it can be newer than the mail.
+func receivedData(q policyQuestion, mail *policyMail) string {
+	if q.recipients == 1 || q.instance == mail.instance && q.recipients == mail.taken {
+		return policyGoOn
+	}
+	return policyAlone
 }
 
 // forwardAnswer is Postfix's action for a recipient of forwarded mail, in its first or

@@ -47,7 +47,10 @@ type policyQuestion struct {
 // named: how often it names an alias that leads outside (port 25), or a target of one
 // (second pass). Only recipients that were taken are in it, and it ends with the mail: the
 // next one has another instance, and port 25 has a new connection for each session.
+// taken: how many recipients port 25 has taken. alone: one of them is a return address.
 type policyMail struct {
+	taken    int
+	alone    bool
 	instance string
 	more     int
 	mailName string
@@ -139,7 +142,7 @@ func (s *service) answerPolicy(q policyQuestion, mail *policyMail) string {
 			return s.secondPassData(q, mail)
 		}
 		if q.login == "" {
-			return policyGoOn // the last restriction refuses it (master.cf)
+			return receivedData(q, mail)
 		}
 		if q.instance != mail.instance {
 			return policyUnavailable
@@ -150,6 +153,9 @@ func (s *service) answerPolicy(q policyQuestion, mail *policyMail) string {
 		*mail = policyMail{instance: q.instance}
 	}
 	q.recipient = plainRecipient(q.recipient)
+	if q.login == "" && q.port != secondPassPort {
+		return s.receivedAnswer(q, mail)
+	}
 	if answer := s.forwardAnswer(q, mail); answer != "" {
 		return answer
 	}

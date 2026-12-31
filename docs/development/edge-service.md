@@ -776,6 +776,7 @@ moment is not recognized any more and stays until it is too old. Very rare.
 | valid, with an empty sender, on port 25 | goes to the first sender, as a notice |
 | the form, with any other sender | `550 5.7.1 this address takes only failure notices` |
 | wrong check, too old, or another address at the mail name | `550 5.1.1` |
+| valid, and the mail has another recipient | `450 4.7.1 send the mail to a return address on its own` for the later one |
 | on 465 and 587 | `550` |
 
 **It counts only in the form that we write.** A name that needs quotes, or has `%`, `!` or a `=` at its
@@ -790,6 +791,7 @@ form it is `550 5.1.1`, also with a right check.
 | port 25: nothing is free any more for the alias, or for all; or the mail names the alias a third time | the same |
 | port 25: a notice, and its first sender or the edge had too many | `450 4.7.1 too many failure notices, try again later` |
 | second pass: the alias does not lead to this address now | `550 5.1.1` |
+| port 25, before the text: a mail with more recipients of which this connection does not know all | `450 4.7.1 send the mail to a return address on its own` |
 | second pass: sending is off, no key, or the limit is reached | `450`; the mail waits in the queue |
 
 - **The limits** are for the alias itself, not its spelling, and each address outside counts one.
@@ -805,6 +807,9 @@ form it is `550 5.1.1`, also with a right check.
 - **Mail that waits at a limit** takes the places that become free, together with new mail. So
   one mail adds at most as many as the alias has targets, or twice that if its second spelling comes
   in another part.
+- **A mail to a return address has this one recipient.** A real notice never has more. Whatever is
+  put off comes again in a mail of its own. The policy service keeps this for each mail and compares
+  the number of recipients before the text, because its connection can be newer than the mail.
 - **Notices** count for the first sender and for the whole edge, and only if the return address is
   valid and the sender is empty.
 - **These counts are apart from those of the mailboxes.** A flood from outside stops no user.

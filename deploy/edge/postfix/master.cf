@@ -33,12 +33,15 @@
 # policy.sock: nuntius-edge puts off (450) mail to an alias with a target at another
 # server while it cannot be forwarded, and takes only failure notices for a return
 # address. It is asked first: the map of the aliases would only say 451 for the same.
+# A mail to a return address has this one recipient. It is asked again before the text,
+# with the number of recipients. The other two words there are those of main.cf.
 smtp       inet        n       -       n      -      40      smtpd
   -o max_use=1
   -o smtpd_min_data_rate=5000
   -o smtpd_client_connection_rate_limit=60
   -o smtpd_discard_ehlo_keywords=dsn,etrn
   -o smtpd_recipient_restrictions=check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,reject_unlisted_recipient
+  -o smtpd_data_restrictions=check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,reject_unauth_destination,reject_unlisted_recipient
 
 # The second pass of mail from outside to an alias with a target at another server
 # (pklnx/nuntius#166; docs/development/edge-service.md, "Forwarding"). In the first

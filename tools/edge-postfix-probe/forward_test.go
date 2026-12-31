@@ -290,6 +290,44 @@ func TestForward(t *testing.T) {
 				}
 			}
 		},
+		"a return address is the only recipient", func(t *testing.T) {
+			n := len(r.arrivals(0))
+			r.taken("kim.b@second.test", "=100", "away@example.test")
+			address := r.arrive(n + 1)[n].from
+			const alone = "450 4.7.1 "
+			check := func(what string, text []string, to ...string) {
+				t.Helper()
+				commands := []string{"EHLO client.example.test", "MAIL FROM:<>"}
+				for _, a := range to {
+					commands = append(commands, "RCPT TO:<"+a+">")
+				}
+				got := r.talk(r.client, port25, append(commands, text...))[0]
+				if !strings.HasPrefix(got[3], "250 ") || !strings.HasPrefix(got[4], alone) || !strings.HasPrefix(last(got), "250 ") {
+					t.Errorf("%s: %q", what, got[3:])
+				}
+			}
+			for _, to := range []string{address, `"` + strings.Replace(address, "@", `"@`, 1)} {
+				for _, text := range [][]string{{"DATA", "=100", "=."}, {"+BDAT 3 LAST\r\nx\r\n", "<"}} {
+					for _, other := range []string{user, "away@example.test", address} {
+						before, here := len(r.arrivals(1)), len(r.mails())
+						check(to+" and then "+other, text, to, other)
+						r.empty()
+						if a, b := len(r.arrivals(1))-before, len(r.mails())-here; a != 1 || b != 0 {
+							t.Errorf("to %s and then %s: %d mails to the first sender and %d here", to, other, a, b)
+						}
+					}
+					before, here := len(r.arrivals(1)), len(r.mails())
+					check(to+" after another", text, user, to)
+					r.delivered(here + 1)
+					if a := len(r.arrivals(1)) - before; a != 0 {
+						t.Errorf("to %s after another: %d mails to the first sender", to, a)
+					}
+				}
+			}
+			// Other mail can have more recipients.
+			r.taken("", "=100", user, "one+word@example.test", "other@other.test", "away@example.test")
+			r.empty()
+		},
 		"one mail to several aliases", func(t *testing.T) {
 			n := len(r.arrivals(0))
 			r.taken(stranger, "=100", "away@example.test", "away+b@alias.test", "both@example.test")

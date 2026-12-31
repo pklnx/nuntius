@@ -310,6 +310,69 @@ func TestForwardNames(t *testing.T) {
 	asks("next", "", "a#outside.test#away+1@example.test.forward.invalid", policyYes)
 }
 
+// A mail to a return address has this one recipient, on port 25.
+func TestReturnAddressAlone(t *testing.T) {
+	f, _ := forwardFixture(t)
+	good, _ := f.l.ForwardSender("x@second.test")
+	const box, alias, nobody = "one@example.test", "away@example.test", "nobody@other.test"
+	var mail policyMail
+	instance := 0
+	rcpt := func(to, want string) {
+		t.Helper()
+		if got := f.s.answerPolicy(policyQuestion{state: "RCPT", port: "25", recipient: to, instance: fmt.Sprint(instance)}, &mail); got != want {
+			t.Errorf("mail %d to %s: %q, want %q", instance, to, got, want)
+		}
+	}
+	data := func(recipients int, want string) {
+		t.Helper()
+		if got := f.s.answerPolicy(policyQuestion{state: "DATA", port: "25", instance: fmt.Sprint(instance), recipients: recipients}, &mail); got != want {
+			t.Errorf("the text of mail %d to %d: %q, want %q", instance, recipients, got, want)
+		}
+	}
+	// Two sessions, and more mails in each.
+	for range 2 {
+		mail = policyMail{}
+		instance++
+		rcpt(good, "DUNNO")
+		for _, to := range []string{box, alias, good, nobody} {
+			rcpt(to, policyAlone)
+		}
+		data(1, "DUNNO")
+		data(2, policyAlone)
+		instance++
+		for _, to := range []string{box, "one+word@alias.test", alias, "both@example.test", "list@example.test"} {
+			rcpt(to, "DUNNO")
+		}
+		rcpt(good, policyAlone)
+		rcpt(nobody, "DUNNO") // Postfix refuses it, so it does not count
+		data(5, "DUNNO")
+		data(6, policyAlone)
+		data(4, policyAlone)
+		instance++
+		rcpt(nobody, "DUNNO")
+		rcpt(strings.Replace(good, "=x@", "=y@", 1), "DUNNO")
+		rcpt(good, "DUNNO")
+		data(1, "DUNNO")
+	}
+	if n := f.s.notices.edge.last(minutesOfHour, 0); n != 4 {
+		t.Errorf("%d notices counted, want 4: one that waits counts too", n)
+	}
+	// The connection is new in the middle of a mail.
+	instance++
+	rcpt(good, "DUNNO")
+	mail = policyMail{}
+	rcpt(box, "DUNNO")
+	data(2, policyAlone)
+	mail = policyMail{}
+	data(2, policyAlone)
+	data(1, "DUNNO")
+	// What it knows of the mail before does not count.
+	rcpt(box, "DUNNO")
+	rcpt(alias, "DUNNO")
+	instance++
+	data(2, policyAlone)
+}
+
 func TestNoticeLimits(t *testing.T) {
 	f, log := forwardFixture(t)
 	f.s.notices = newLimited(2, 100, 5)
