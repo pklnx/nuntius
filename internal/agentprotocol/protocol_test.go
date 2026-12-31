@@ -3,6 +3,7 @@ package agentprotocol
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -170,7 +171,8 @@ func TestStatusComponents(t *testing.T) {
 
 func TestMailStatusNumbers(t *testing.T) {
 	good := func() MailStatusRequest {
-		return MailStatusRequest{Version: 1, DataAge: new(int64(5)), FilterOpen: true, Queue: &MailQueue{Age: 1, Here: MailGroup{1, 9}, Outside: MailGroup{2, 0}, Untried: MailGroup{}, NoConnection: 2, Servers: 1}}
+		return MailStatusRequest{Version: 1, DataAge: new(int64(5)), FilterOpen: true, Queue: &MailQueue{Age: 1, Here: MailGroup{1, 9}, Outside: MailGroup{2, 0}, Untried: MailGroup{}, NoConnection: 2, Servers: 1},
+			Signatures: &Signatures{Age: 1, Number: 28196, Made: 9}, Checks: &FilterChecks{Age: 1, Spam: 3, ValkeyDown: new(int64(4)), Lists: []BlockList{{"spamhaus", ListOK}, {"surbl", ListRefused}, {"mailspike", ListSilent}}}}
 	}
 	for name, c := range map[string]struct {
 		change func(*MailStatusRequest)
@@ -189,6 +191,26 @@ func TestMailStatusNumbers(t *testing.T) {
 		"more than there are":       {func(r *MailStatusRequest) { r.Queue.NoConnection = 3 }, false},
 		"no connection to nobody":   {func(r *MailStatusRequest) { r.Queue.Servers = 0 }, false},
 		"a server beside one other": {func(r *MailStatusRequest) { r.Queue.NoConnection = 0 }, true},
+		"no figures of the filter":  {func(r *MailStatusRequest) { r.Signatures, r.Checks = nil, nil }, true},
+		"no block list":             {func(r *MailStatusRequest) { r.Checks.Lists = []BlockList{} }, true},
+		"signatures without a name": {func(r *MailStatusRequest) { r.Signatures.Number, r.Signatures.Made = 0, 0 }, true},
+		"an age without signatures": {func(r *MailStatusRequest) { r.Signatures.Number = 0 }, false},
+		"signatures below 0":        {func(r *MailStatusRequest) { r.Signatures.Number = -1 }, false},
+		"signatures of the future":  {func(r *MailStatusRequest) { r.Signatures.Made = -1 }, false},
+		"an answer of the future":   {func(r *MailStatusRequest) { r.Signatures.Age = -1 }, false},
+		"checks of the future":      {func(r *MailStatusRequest) { r.Checks.Age = -1 }, false},
+		"learned below 0":           {func(r *MailStatusRequest) { r.Checks.Spam = -1 }, false},
+		"too many learned":          {func(r *MailStatusRequest) { r.Checks.Normal = maxMails + 1 }, false},
+		"Valkey of the future":      {func(r *MailStatusRequest) { *r.Checks.ValkeyDown = -1 }, false},
+		"no word about lists":       {func(r *MailStatusRequest) { r.Checks.Lists = nil }, false},
+		"a list twice":              {func(r *MailStatusRequest) { r.Checks.Lists[1].Name = "spamhaus" }, false},
+		"another state":             {func(r *MailStatusRequest) { r.Checks.Lists[1].State = "x" }, false},
+		"an address as a list":      {func(r *MailStatusRequest) { r.Checks.Lists[1].Name = "ann@example.test" }, false},
+		"too many lists": {func(r *MailStatusRequest) {
+			for i := range maxLists {
+				r.Checks.Lists = append(r.Checks.Lists, BlockList{fmt.Sprintf("x%d", i), ListOK})
+			}
+		}, false},
 	} {
 		r := good()
 		c.change(&r)

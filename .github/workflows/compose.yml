@@ -669,7 +669,7 @@ jobs:
         run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-postfix-${{ inputs.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
       - id: olefy
         run: BAKE_METADATA=$(cat "$RUNNER_TEMP/images/image-olefy-${{ inputs.arch }}/metadata.json") GOENV=off GOFLAGS=-mod=readonly GOWORK=off go run ./tools/check-image-pins -verify-built
-      - name: The filter learns, delays doubtful mail, and copies refused mail
+      - name: The filter learns, delays doubtful mail, copies refused mail, and asks block lists
         env:
           NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
           NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
@@ -677,7 +677,7 @@ jobs:
           GOENV: "off"
           GOFLAGS: -mod=readonly
           GOWORK: "off"
-        run: bash scripts/filter-test.sh learn quarantine
+        run: bash scripts/filter-test.sh learn quarantine lists
       # Fresh virus signatures (pklnx/nuntius#165), with ClamAV's server played by a test
       # server: nothing here asks the real one.
       - name: Virus signatures are fetched, loaded and kept

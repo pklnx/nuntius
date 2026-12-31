@@ -13,29 +13,42 @@ import (
 
 const listMailStatus = `-- name: ListMailStatus :many
 SELECT s.name, s.roles, (m.server_id IS NOT NULL)::boolean AS reported, m.reported_at, m.filter_open, m.filter_since, m.data_at, m.counted_at,
-	m.here_mails, m.here_oldest, m.outside_mails, m.outside_oldest, m.untried_mails, m.untried_oldest, m.no_connection, m.unreached_servers
+	m.here_mails, m.here_oldest, m.outside_mails, m.outside_oldest, m.untried_mails, m.untried_oldest, m.no_connection, m.unreached_servers,
+	m.checked_at, m.learned_spam, m.learned_normal, m.valkey_down_since, m.lists, m.lists_refused, m.lists_silent, m.signatures_at, m.signatures_number, m.signatures_made, m.signatures_fail, m.signatures_first_day
 FROM servers s LEFT JOIN mail_status m ON m.server_id = s.id
 WHERE s.joined_at IS NOT NULL AND s.removed_at IS NULL AND s.roles && '{edge,filter}'::text[]
 ORDER BY s.name COLLATE "C"
 `
 
 type ListMailStatusRow struct {
-	Name             string
-	Roles            []string
-	Reported         bool
-	ReportedAt       pgtype.Timestamptz
-	FilterOpen       *bool
-	FilterSince      pgtype.Timestamptz
-	DataAt           pgtype.Timestamptz
-	CountedAt        pgtype.Timestamptz
-	HereMails        *int32
-	HereOldest       pgtype.Timestamptz
-	OutsideMails     *int32
-	OutsideOldest    pgtype.Timestamptz
-	UntriedMails     *int32
-	UntriedOldest    pgtype.Timestamptz
-	NoConnection     *int32
-	UnreachedServers *int32
+	Name               string
+	Roles              []string
+	Reported           bool
+	ReportedAt         pgtype.Timestamptz
+	FilterOpen         *bool
+	FilterSince        pgtype.Timestamptz
+	DataAt             pgtype.Timestamptz
+	CountedAt          pgtype.Timestamptz
+	HereMails          *int32
+	HereOldest         pgtype.Timestamptz
+	OutsideMails       *int32
+	OutsideOldest      pgtype.Timestamptz
+	UntriedMails       *int32
+	UntriedOldest      pgtype.Timestamptz
+	NoConnection       *int32
+	UnreachedServers   *int32
+	CheckedAt          pgtype.Timestamptz
+	LearnedSpam        *int32
+	LearnedNormal      *int32
+	ValkeyDownSince    pgtype.Timestamptz
+	Lists              []string
+	ListsRefused       []string
+	ListsSilent        []string
+	SignaturesAt       pgtype.Timestamptz
+	SignaturesNumber   *int32
+	SignaturesMade     pgtype.Timestamptz
+	SignaturesFail     *bool
+	SignaturesFirstDay *bool
 }
 
 // Every server that takes part in mail, also one that has not reported yet.
@@ -65,6 +78,18 @@ func (q *Queries) ListMailStatus(ctx context.Context) ([]ListMailStatusRow, erro
 			&i.UntriedOldest,
 			&i.NoConnection,
 			&i.UnreachedServers,
+			&i.CheckedAt,
+			&i.LearnedSpam,
+			&i.LearnedNormal,
+			&i.ValkeyDownSince,
+			&i.Lists,
+			&i.ListsRefused,
+			&i.ListsSilent,
+			&i.SignaturesAt,
+			&i.SignaturesNumber,
+			&i.SignaturesMade,
+			&i.SignaturesFail,
+			&i.SignaturesFirstDay,
 		); err != nil {
 			return nil, err
 		}
@@ -79,9 +104,11 @@ func (q *Queries) ListMailStatus(ctx context.Context) ([]ListMailStatusRow, erro
 const upsertMailStatus = `-- name: UpsertMailStatus :exec
 
 INSERT INTO mail_status AS m (server_id, reported_at, filter_open, filter_since, data_at, counted_at,
-	here_mails, here_oldest, outside_mails, outside_oldest, untried_mails, untried_oldest, no_connection, unreached_servers)
+	here_mails, here_oldest, outside_mails, outside_oldest, untried_mails, untried_oldest, no_connection, unreached_servers,
+	checked_at, learned_spam, learned_normal, valkey_down_since, lists, lists_refused, lists_silent, signatures_at, signatures_number, signatures_made, signatures_fail, signatures_first_day)
 VALUES ($1, $2, $3, $2, $4, $5,
-	$6, $7, $8, $9, $10, $11, $12, $13)
+	$6, $7, $8, $9, $10, $11, $12, $13,
+	$14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
 ON CONFLICT ON CONSTRAINT mail_status_pkey DO UPDATE SET
 	reported_at = EXCLUDED.reported_at,
 	filter_open = EXCLUDED.filter_open,
@@ -91,23 +118,39 @@ ON CONFLICT ON CONSTRAINT mail_status_pkey DO UPDATE SET
 	here_mails = EXCLUDED.here_mails, here_oldest = EXCLUDED.here_oldest,
 	outside_mails = EXCLUDED.outside_mails, outside_oldest = EXCLUDED.outside_oldest,
 	untried_mails = EXCLUDED.untried_mails, untried_oldest = EXCLUDED.untried_oldest,
-	no_connection = EXCLUDED.no_connection, unreached_servers = EXCLUDED.unreached_servers
+	no_connection = EXCLUDED.no_connection, unreached_servers = EXCLUDED.unreached_servers,
+	checked_at = EXCLUDED.checked_at, learned_spam = EXCLUDED.learned_spam, learned_normal = EXCLUDED.learned_normal, valkey_down_since = EXCLUDED.valkey_down_since,
+	lists = EXCLUDED.lists, lists_refused = EXCLUDED.lists_refused, lists_silent = EXCLUDED.lists_silent,
+	signatures_at = EXCLUDED.signatures_at, signatures_number = EXCLUDED.signatures_number, signatures_made = EXCLUDED.signatures_made, signatures_fail = EXCLUDED.signatures_fail,
+	signatures_first_day = EXCLUDED.signatures_first_day
 `
 
 type UpsertMailStatusParams struct {
-	ServerID         int64
-	ReportedAt       pgtype.Timestamptz
-	FilterOpen       bool
-	DataAt           pgtype.Timestamptz
-	CountedAt        pgtype.Timestamptz
-	HereMails        int32
-	HereOldest       pgtype.Timestamptz
-	OutsideMails     int32
-	OutsideOldest    pgtype.Timestamptz
-	UntriedMails     int32
-	UntriedOldest    pgtype.Timestamptz
-	NoConnection     int32
-	UnreachedServers int32
+	ServerID           int64
+	ReportedAt         pgtype.Timestamptz
+	FilterOpen         bool
+	DataAt             pgtype.Timestamptz
+	CountedAt          pgtype.Timestamptz
+	HereMails          int32
+	HereOldest         pgtype.Timestamptz
+	OutsideMails       int32
+	OutsideOldest      pgtype.Timestamptz
+	UntriedMails       int32
+	UntriedOldest      pgtype.Timestamptz
+	NoConnection       int32
+	UnreachedServers   int32
+	CheckedAt          pgtype.Timestamptz
+	LearnedSpam        *int32
+	LearnedNormal      *int32
+	ValkeyDownSince    pgtype.Timestamptz
+	Lists              []string
+	ListsRefused       []string
+	ListsSilent        []string
+	SignaturesAt       pgtype.Timestamptz
+	SignaturesNumber   *int32
+	SignaturesMade     pgtype.Timestamptz
+	SignaturesFail     *bool
+	SignaturesFirstDay *bool
 }
 
 // What the servers say about their mail (`nuntius status`). The time is the caller's.
@@ -127,6 +170,18 @@ func (q *Queries) UpsertMailStatus(ctx context.Context, arg UpsertMailStatusPara
 		arg.UntriedOldest,
 		arg.NoConnection,
 		arg.UnreachedServers,
+		arg.CheckedAt,
+		arg.LearnedSpam,
+		arg.LearnedNormal,
+		arg.ValkeyDownSince,
+		arg.Lists,
+		arg.ListsRefused,
+		arg.ListsSilent,
+		arg.SignaturesAt,
+		arg.SignaturesNumber,
+		arg.SignaturesMade,
+		arg.SignaturesFail,
+		arg.SignaturesFirstDay,
 	)
 	return err
 }

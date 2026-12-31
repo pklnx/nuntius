@@ -21,6 +21,9 @@
 #            full and started again
 #   quarantine  the copy of each refused mail for control: which mail leaves one, control
 #            that is away or comes back, too many at once, a broken quarantine.lua
+#   lists    block lists of others, played by the test's name server: who is asked about what, what the
+#            answers count, a list that refuses us, is silent or comes back; and the numbers
+#            for `nuntius status`
 #   size     the largest mail, one byte more, and rspamd's memory
 #   load     ten costly mails and a small one beside them, with the real signatures
 #   gates    the same through the edge gate and the filter gate: a virus, the rule
@@ -52,7 +55,7 @@ for image in "${NUNTIUS_IMAGE:?set the verified image ID}" "${NUNTIUS_POSTFIX_IM
 	[[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "expected a verified image ID (sha256:<64 hex>), got $image" >&2; exit 1; }
 done
 
-all="rule clamd olefy mails other sender spam forward learn quarantine size load gates names"
+all="rule clamd olefy mails other sender spam forward learn quarantine lists size load gates names"
 parts=${*:-$all}
 for part in $parts; do
 	case " $all " in *" $part "*) ;; *) echo "no part $part; there are: $all" >&2; exit 2 ;; esac
@@ -115,12 +118,13 @@ sender() { cat "${1:-deploy/filter/rspamd/sender.lua}" >"$tmp/sender.lua"; }
 spam() { cat deploy/filter/rspamd/spam.lua >"$tmp/spam.lua" && cat deploy/filter/rspamd/points.lua >"$tmp/points.lua"; }
 learn() { cat deploy/filter/rspamd/learn.lua >"$tmp/learn.lua"; }
 quarantine() { cat "${1:-deploy/filter/rspamd/quarantine.lua}" >"$tmp/quarantine.lua"; }
+lists() { cat deploy/filter/rspamd/lists.lua >"$tmp/lists.lua" && cat deploy/filter/rspamd/status.lua >"$tmp/status.lua"; }
 # rspamd's configuration with a change: a sed command.
 settings() {
 	sed "${1:-}" deploy/filter/rspamd/rspamd.conf >"$tmp/rspamd.conf"
 }
 # The rule with a change (a sed command), which must match exactly one place.
-broken() { # <sed command> [scan|sender|spam|points|quarantine]
+broken() { # <sed command> [scan|sender|spam|points|lists|status|quarantine]
 	local file=${2:-scan}.lua
 	sed "$1" "deploy/filter/rspamd/$file" >"$tmp/changed.lua"
 	[ "$(diff "deploy/filter/rspamd/$file" "$tmp/changed.lua" | grep -c '^>')" = 1 ] ||
@@ -148,7 +152,7 @@ healthy() { # <service>
 
 # ---- the parts --------------------------------------------------------------------
 
-start_without() { # <rule|sender|spam|points>: it does not stay up
+start_without() { # <rule|sender|spam|points|lists|status>: it does not stay up
 	docker compose --env-file /dev/null --project-directory . -p "$project" -f docker-compose.yml -f "$data/compose.yml" -f "$data/compose-no-$1.yml" \
 		up -d --no-build --pull never --no-deps filter-rspamd >"$tmp/up.log" 2>&1 || cat "$tmp/up.log"
 }
@@ -209,14 +213,15 @@ part_rule() {
 		ask postfix text=451
 	done
 	sender
-	echo "---- the same for spam.lua and points.lua"
+	echo "---- the same for spam.lua and the files that it loads"
 	local file
-	for file in spam points; do
+	for file in spam points lists status; do
 		: >"$tmp/$file.lua"
 		rspamd_refuses "$file.lua is empty"
 		echo 'this is ( not Lua' >"$tmp/$file.lua"
 		rspamd_refuses "a syntax error in $file.lua"
 		spam
+		lists
 		start_without "$file"
 		rspamd_refuses "$file.lua is not mounted"
 		start filter-rspamd
@@ -574,12 +579,13 @@ changed_spam() { # <spam|points> <sed command> <what> <text> <arguments of spam.
 }
 # sums <points.lua>: whether all kinds together stay below the limit for 554.
 sums() {
-	awk '/^  refuse = / { refuse = $3 + 0 } /^    most = / { sum += $3; kinds++ } END { print sum " of " refuse; exit !(kinds == 3 && sum < refuse) }' "$1"
+	awk '/^  refuse = / { refuse = $3 + 0 } /^  [a-z]+ = \{$/ { kind = $1 } /^    most = / { kinds++; if (kind != "lists") sum += $3 }
+		END { print sum " of " refuse; exit !(kinds == 4 && sum < refuse) }' "$1"
 }
 
 part_spam() {
 	local got junk0='s/^  junk = 6,/  junk = 0,/'
-	got=$(sums deploy/filter/rspamd/points.lua) && pass "all kinds together: $got points" || fail "all kinds together: $got points"
+	got=$(sums deploy/filter/rspamd/points.lua) && pass "all kinds without lists and learned words: $got points" || fail "all kinds without lists and learned words: $got points"
 	sed 's/^    most = 6,/    most = 7,/' deploy/filter/rspamd/points.lua >"$tmp/changed.lua"
 	got=$(sums "$tmp/changed.lua") && fail "counter-proof: one kind with one point more: $got" || pass "counter-proof: one kind with one point more: $got"
 
@@ -1379,7 +1385,247 @@ part_learn() {
 	rspamd
 }
 
+from_lists() { docker exec "$client" python3 /test/lists.py "$@" || failed=$((failed + 1)); }
+from_lists_fail() { fails_in lists "$@"; } # <what> <text> <arguments of lists.py...>
+# lists_on <list>...: as the operator switches them on, and nothing else.
+lists_on() {
+	FILTER_BLOCKLISTS="$*" start filter-rspamd
+	docker exec "$client" python3 /test/ask.py ready "$net.10"
+}
+# Every mail says its points, and none waits or is refused for them.
+show_points() { sed 's/^  junk = 6,/  junk = 0,/; s/^  delay = 4,/  delay = 99,/; s/^  refuse = 15,/  refuse = 99,/' deploy/filter/rspamd/points.lua >"$tmp/points.lua"; }
+numbers() { docker exec "$(id filter-rspamd)" cat /run/nuntius-status/status.json; }
+# numbers_say <what> <jq filter>: waits until it is true for what rspamd writes for the agent. With
+# $between: a command before each look.
+numbers_say() {
+	local n
+	for n in $(seq 300); do
+		[ -z "${between:-}" ] || $between >/dev/null
+		! numbers 2>/dev/null | jq -e "$2" >/dev/null 2>&1 || { pass "the numbers for nuntius status: $1"; return; }
+		sleep 0.2
+	done
+	fail "the numbers for nuntius status: $1: $(numbers 2>&1)"
+}
+# lost <state>: one question to each list has no answer, and later no mail comes.
+lost() {
+	local now
+	from_lists lost
+	now=$(numbers | jq .time)
+	# list_silent is 1 s here.
+	numbers_say "one question without an answer and then no mail: $1" ".time >= $now + 3 and all(.lists[]; .state == \"$1\")"
+}
+# valkey_away <same|later>: whether the time since when it is away stays, or moves with each look.
+valkey_away() {
+	local first
+	numbers_say "filter-valkey is away" '.valkey_down > 1700000000 and .valkey_down <= .time'
+	first=$(numbers | jq .valkey_down)
+	numbers_say "2 s later the time since when is $([ "$1" = same ] && echo "still the first" || echo "another (counter-proof)")" \
+		".time >= $first + 2 and .valkey_down $([ "$1" = same ] && echo == || echo '>') $first"
+}
+
+part_lists() {
+	local all="spamhaus surbl mailspike" one n
+	# A signature of a domain that is not ours.
+	"$tmp/dkim-probe" keys one example.net >"$tmp/keys/forward.json"
+	cp "$tmp/keys/records.json" "$tmp/records.json"
+	jq -s '.[0] + ([.[1][] | {("one._domainkey." + .domain): .record}] | add)' "$tmp/records.json" "$tmp/keys/forward.json" >"$tmp/keys/records.json"
+	chmod a+r "$tmp"/keys/*
+	echo "---- none is on: nobody is asked"
+	lists_on
+	from_lists asks
+	numbers_say "no list" '.version == 1 and .lists == []'
+	echo "---- the agent reads the numbers of rspamd and clamd, and cannot change them"
+	for n in "rspamd version,time,spam,normal,valkey_down,lists" "clamd version,time,number,made,newest_fail,first_day"; do
+		one=$(docker run --rm --pull never --network none --cap-drop ALL --user 65532:65532 -v "${project}_filter-${n% *}-status:/s" --entrypoint sh "$NUNTIUS_POSTFIX_IMAGE" \
+			-c 'cat /s/status.json; ! touch /s/x 2>/dev/null || echo written')
+		# The agent takes exactly these members (internal/agent/mailstatus.go).
+		is "status.json of filter-${n% *}" "${n#* }" "$(jq -r 'keys_unsorted | join(",")' <<<"$one" 2>&1)"
+	done
+	echo "---- each alone, and all: who is asked about what, and what the answers count"
+	show_points
+	for one in $all "$all"; do
+		# shellcheck disable=SC2086 # words
+		{ lists_on $one; from_lists asks $one; from_lists points $one; }
+	done
+	from_lists set '{}'
+	echo "---- the command nuntius-teach asks nobody"
+	docker exec "$client" python3 /test/lists.py letter >"$tmp/letter.eml"
+	is "nuntius-teach" "learned as spam" "$(teach spam <"$tmp/letter.eml")"
+	from_lists nobody "a mail with links that is taught"
+	look flushall >/dev/null
+	spam
+	echo "---- a name that is no list"
+	FILTER_BLOCKLISTS="surbl spamhouse" start filter-rspamd || true
+	rspamd_refuses "an unknown list"
+	log_has 'there is no block list "spamhouse". There are: spamhaus, surbl, mailspike' && pass "the log says why" || fail "the log does not say why"
+	# shellcheck disable=SC2086
+	{
+		lists_on $all
+		from_lists place
+		from_lists set '{}'
+		echo "---- all on, no mail is listed: ordinary mails, and those of the other parts"
+		places ordinary-places
+		places rules
+	}
+	echo "---- a list that refuses us"
+	settings 's/^  status_every = .*/  status_every = 0.2s;/'
+	rspamd
+	log_mark
+	from_lists refused 3
+	for n in "spamhaus (zen.spamhaus.org)" "spamhaus (dbl.spamhaus.org)" "surbl (multi.surbl.org)"; do says 1 "nuntius: the block list $n refuses our questions"; done
+	is "lines in the log about it" 3 "$(log_since | grep -c 'refuses our questions' || true)"
+	numbers_say "both refuse, the third is in order" '.lists == [{name:"mailspike",state:"ok"},{name:"spamhaus",state:"refused"},{name:"surbl",state:"refused"}]'
+	echo "---- after the pause they are asked again"
+	settings 's/^  status_every = .*/  status_every = 0.2s;/; s/^  list_refused = .*/  list_refused = 0.1s;/'
+	rspamd
+	from_lists set '{"*.zen.spamhaus.org": ["127.255.255.254"], "*.multi.surbl.org": ["127.0.0.1"]}'
+	from_lists one
+	numbers_say "two refuse" '[.lists[].state] == ["ok", "refused", "refused"]'
+	from_lists back
+	numbers_say "all in order" 'all(.lists[]; .state == "ok")'
+	echo "---- lists that do not answer, or with an error"
+	for one in silent broken; do
+		settings 's/^  status_every = .*/  status_every = 0.2s;/; s/^  list_silent = .*/  list_silent = 1s;/'
+		rspamd
+		log_mark
+		from_lists silent "$one" 4
+		is "lines in the log about it" 4 "$(log_since | grep -c 'nuntius: no answer from the block list' || true)"
+	done
+	ask postfix text=250 eicar=554 docx=250
+	places ordinary-places
+	settings 's/^  status_every = .*/  status_every = 0.2s;/; s/^  list_silent = .*/  list_silent = 1s;/; s/^  list_pause = .*/  list_pause = 0.5s;/'
+	rspamd
+	from_lists silent broken 2
+	between="from_lists one" numbers_say "none answers for a while" 'all(.lists[]; .state == "silent")'
+	from_lists back
+	numbers_say "all in order again" 'all(.lists[]; .state == "ok")'
+	echo "---- one lost answer, and then no mail"
+	rspamd
+	lost ok
+	from_lists apart
+	echo "---- learned mails, and filter-valkey away"
+	look flushall >/dev/null
+	teach_many spam spam 0 3
+	teach_many normal normal 0 2
+	numbers_say "3 spam, 2 normal" '.spam == 3 and .normal == 2 and .valkey_down == 0'
+	docker stop -t 2 "$(id filter-valkey)" >/dev/null
+	valkey_away same
+	numbers_say "filter-valkey is away, the numbers stay" '.spam == 3 and .normal == 2'
+	docker start "$(id filter-valkey)" >/dev/null
+	healthy filter-valkey
+	numbers_say "filter-valkey answers again" '.valkey_down == 0'
+	look flushall >/dev/null
+	settings
+
+	echo "---- counter-proofs"
+	show_points
+	broken 's/return (has(8) or/return (has(4) or has(8) or has(32) or/' lists
+	rspamd
+	from_lists_fail "with surbl's lists of disposable mail" "'example.com.multi.surbl.org': ['127.0.0.4']}: 5 points" points surbl mailspike spamhaus
+	from_lists_fail "with surbl's list of click trackers" "'example.com.multi.surbl.org': ['127.0.0.32']}: 5 points" points surbl mailspike spamhaus
+	spam
+	lists
+	settings 's/^  status_every = .*/  status_every = 0.2s;/; s/^  list_silent = .*/  list_silent = 1s;/'
+	broken 's/^        zone.silent, zone.lost, zone.fails = .*/        zone.silent, zone.lost, zone.fails = zone.silent or now, now + 9, zone.fails + 1/' lists
+	rspamd
+	lost silent
+	lists
+	broken 's/^      zone.silent, zone.fails = nil, 0$/      zone.silent = nil/' lists
+	rspamd
+	from_lists_fail "without a new count after an answer" "then 0 zones are asked" apart
+	lists
+	broken 's/if known.down == 0 then known.down = /if true then known.down = /' status
+	rspamd
+	docker stop -t 2 "$(id filter-valkey)" >/dev/null
+	valkey_away later
+	docker start "$(id filter-valkey)" >/dev/null
+	healthy filter-valkey
+	lists
+	settings
+	broken 's/ and (not flags.schemaless or .*$//' lists
+	rspamd
+	# shellcheck disable=SC2086
+	{
+		from_lists_fail "with the words that look like a domain" "gehalt-anna.zip.multi.surbl.org meier.consulting.dbl.spamhaus.org meier.consulting.multi.surbl.org readme.md.dbl.spamhaus.org" asks $all
+		lists
+		broken 's/ and not flags.query and / and /' lists
+		rspamd
+		from_lists_fail "with links in links" "query-example.org.multi.surbl.org" asks $all
+		lists
+		broken 's/    if flags.text and not/    if not/' lists
+		rspamd
+		from_lists_fail "with the subject" "subject2-example.org.multi.surbl.org" asks $all
+		lists
+		broken "s/{ 'a', 'area' }/{ 'none' }/" lists
+		rspamd
+		from_lists_fail "without the targets in HTML" "a word that is a link in HTML" asks $all
+		lists
+		broken 's/ not allowed(name) or//' lists
+		rspamd
+		from_lists_fail "without the rule for names that DNS does not allow" "20 names that DNS does not allow, and a link" asks $all
+		# The first name is the first that goes out: here the rule is missing too.
+		sed 's/^                end) then break end$/                end) or true then break end/' "$tmp/lists.lua" >"$tmp/changed.lua"
+		is "places changed" 1 "$(diff "$tmp/lists.lua" "$tmp/changed.lua" | grep -c '^>')"
+		cat "$tmp/changed.lua" >"$tmp/lists.lua"
+		rspamd
+		from_lists_fail "with a first name that cannot go out" "names that DNS does not allow, and one of 63 letters: 250, asked about 11.2.0.192.rep.mailspike.net 11.2.0.192.zen.spamhaus.org; want" asks $all
+		lists
+		broken 's/ and not next(sender.trusted(ip))//' lists
+		rspamd
+		from_lists_fail "without the rule for trusted devices" "from a trusted device: 250, asked about 7.100.51.198" asks $all
+		show_points
+		rspamd
+		from_lists_fail "without the rule for trusted devices" "a trusted device: " points $all
+		spam
+		lists
+		broken "s/if trusted and (kind == 'sender' or kind == 'form')/if trusted and kind ~= 'content'/" spam
+		show_points
+		rspamd
+		from_lists_fail "with nothing for a listed domain" "a trusted device: " points $all
+		spam
+	}
+	broken "s/^            if names\[1\] and util.get_time() >= zone.quiet then\$/            if names[1] then/" lists
+	rspamd
+	from_lists_fail "without the pause" "broken, mail 3: inbox" silent broken 3
+	from_lists_fail "without the pause a list that refuses is asked again" "refuses us: inbox, asked 1 name, then 1" refused 1
+	lists
+	broken 's/^                if ask(task, zone, names\[first\], find, function()$/                ask(task, zone, names[2] or names[1], find) if ask(task, zone, names[first], find, function()/' lists
+	rspamd
+	from_lists_fail "with two questions at once" "broken, mail 1" silent broken 1
+	lists
+	broken 's/^          if task:get_user() or not ip or not ip:is_valid() then return end$/          if not ip then return end/' lists
+	rspamd
+	# shellcheck disable=SC2086
+	from_lists_fail "without the look at the login" "with a login: 250, asked about 11.2.0.192" asks $all
+	lists
+	broken "s/ or sender.own(name) or sender.beside_us(name) then return end\$/ then return end/" lists
+	rspamd
+	# shellcheck disable=SC2086
+	from_lists_fail "without the rule for our own names" "example.org.multi.surbl.org" asks $all
+	lists
+	broken "s/^            if names\[1\] and .*\$/            error('fault in the lists') if false then/" lists
+	rspamd
+	log_mark
+	ask postfix text=250 eicar=554
+	says 1 "nuntius: error in lists.lua, so points are missing: "
+	lists
+	from_lists set null
+	lists_on
+}
+
+# all_lists <on|off>: every block list for a part about memory. None knows a name.
+all_lists() {
+	if [ "$1" = on ]; then
+		from_lists set '{}'
+		settings 's/{= env.BLOCKLISTS =}/spamhaus surbl mailspike/'
+	else
+		from_lists set null
+		settings
+	fi
+}
+
 part_size() {
+	all_lists on
 	echo "---- the largest mail"
 	ask postfix largest=250 above-largest=552
 	rspamd
@@ -1392,6 +1638,8 @@ part_size() {
 	else
 		fail "rspamd needed $((peak >> 20)) MiB of $((limit >> 20)), or was ended"
 	fi
+	all_lists off
+	rspamd
 }
 
 part_load() {
@@ -1462,6 +1710,8 @@ part_gates() {
 	ask milter eicar=250 | sed 's/^ok  /&counter-proof: past the gate /'
 	[ "${PIPESTATUS[0]}" = 0 ] || failed=$((failed + 1))
 	rule
+	echo "---- from here on with all block lists"
+	all_lists on
 	gate_mark
 	rspamd
 	took=$(gate_says 'msg=listening listener=milter') && pass "with the rule the port opened after $took s" || fail "the port stays closed"
@@ -1507,6 +1757,8 @@ part_gates() {
 	for s in filter-gate edge-gate; do
 		! docker logs "$(id "$s")" 2>&1 | grep -c "PRIVATE KEY" >/dev/null || fail "$s wrote a key into its log"
 	done
+	[ "$(docker exec "$(id filter-rspamd)" cat /run/nuntius-status/status.json | jq -r '[.lists[].state] | join(" ")')" = "ok ok ok" ] && pass "all block lists were on" || fail "not all block lists were on: $(numbers)"
+	all_lists off
 }
 
 # The names that somebody asked for. The whole log is read before it is searched: with
@@ -1522,7 +1774,7 @@ part_names() {
 	asked=$(questions)
 	# The domain of a sender with its records, the address of a client, and the question
 	# about our own resolver. Some senders of the tests are at 192.0.2.1, in example.org or below co.uk.
-	other=$(tr ' ' '\n' <<<"$asked" | grep -vE '^$|^arpa$|^([a-z0-9._-]+\.)?example\.(test|org)$|^[0-9a-f.]+\.(in-addr|ip6)\.arpa$|^192\.0\.2\.1$|^_dmarc\.org$|^([a-z0-9._-]+\.)?(example|other)\.co\.uk$|^(_dmarc\.)?myexample\.org$|^one\._domainkey\.test$' || true)
+	other=$(tr ' ' '\n' <<<"$asked" | grep -vE '^$|^arpa$|^([a-z0-9._-]+\.)?example\.(test|org|net)$|^[0-9a-f.]+\.(in-addr|ip6)\.arpa$|^192\.0\.2\.1$|^_dmarc\.org$|^([a-z0-9._-]+\.)?(example|other)\.co\.uk$|^(_dmarc\.)?myexample\.org$|^one\._domainkey\.test$' || true)
 	mails=$(tr ' ' '\n' <<<"$asked" | grep -E '^(link|other|mail)\.example\.test$' || true)
 	[[ $asked != *internal* ]] && pass "no name under internal was asked about" || fail "a name under internal was asked about: $(tr ' ' '\n' <<<"$asked" | grep internal | xargs)"
 	[ -z "$other$mails" ] && pass "only the domains of senders and the addresses of clients were asked about: ${asked:0:200}" || fail "somebody asked for ${other:0:300} ${mails:0:300}"
@@ -1544,6 +1796,7 @@ sender
 spam
 learn
 quarantine
+lists
 settings
 # A second user, for the test only: it looks into Valkey, and may do what rspamd's user may not.
 { cat deploy/filter/valkey.acl; echo "user look on nopass ~* &* +@all"; } >"$tmp/valkey.acl"

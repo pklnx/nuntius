@@ -832,6 +832,7 @@ The agent of an edge or a filter tells control once a minute how mail goes, for 
 |---|---|
 | WARN ``mail status: control does not take the report, so `nuntius status` shows old figures`` | Normal while control is down. If it stays, look at control's log, and see whether control and this server have the same release |
 | WARN `mail status: the figures of Postfix cannot be right: it needs the release of this agent` | `edge-postfix` has another release than the agent, or `queue.json` in the volume `edge-queue` was changed. Run `docker compose up -d --no-build` on this server |
+| WARN `mail status: the figures of filter-rspamd or filter-clamd cannot be right: they need the release of this agent` | The same for these two services, and `status.json` in the volumes `filter-rspamd-status` and `filter-clamd-status` |
 | INFO `mail status: control has the figures again` | Nothing |
 
 ## Revocation messages

@@ -56,7 +56,7 @@ codes and never quote a decoder error, CSR, token, database URL or supplied text
 | 8081 | GET `/agent/v1/tls` | Edges only. The envelope of [public TLS](public-tls.md) with one of its four states, at most 128 KiB. ETag is `"<tls_sequence>-<content_id>"`; it never bypasses authorization. State that does not verify gives 503, never `none`. |
 | 8081 | POST `/agent/v1/tls-status` | Edges only. `{version,tls_sequence,content_id,state,conflict,challenge,challenge_epoch,challenge_id,postfix_version,dovecot_version}`; observation only. Response `{version}`. |
 | 8081 | POST `/agent/v1/bans` | Edges only. `{version,reports}` with 0 to 100 bans of this edge. Response `{version,taken,bans}` with the bans of all edges ([Bans](#bans)). |
-| 8081 | POST `/agent/v1/mail-status` | Edges and filters only. `{version,queue,data_age_seconds,filter_open}`, numbers only. Response `{version}` ([Mail status](#mail-status)). |
+| 8081 | POST `/agent/v1/mail-status` | Edges and filters only. `{version,queue,data_age_seconds,filter_open,signatures,checks}`, numbers only. Response `{version}` ([Mail status](#mail-status)). |
 | 8081 | POST `/agent/v1/refused/claim` | Edges only. `{version}`. Response `{version,try}`: a refused mail to deliver, or null ([Released mail](#released-mail)). |
 | 8081 | GET `/agent/v1/refused/piece?claim=C&n=N` | Only the edge that has the try C now. Piece N, from 0, as `application/octet-stream`, at most 1 MiB. Every other question gets 403. |
 | 8081 | POST `/agent/v1/refused/report` | Edges only. `{version,claim,results}`. Response `{version}`, also when it comes too late. |
@@ -137,9 +137,16 @@ new generation, no audit row.
 - `data_age_seconds` is the age of the signed data that the edge works with, null if not known.
 - `filter_open`: at an edge that a filter gate of its list answers its gate, at a filter that its own gate
   is open. A server with both roles says yes only if both are. Control notes since when it is so.
+- `signatures` is what the filter's clamd says, `{age_seconds,number,made_age_seconds,newest_fail,first_day}`:
+  the number of its signatures and their age, both 0 if it names none, whether the newest ones do
+  not load, and whether the filter is less than a day old and has not fetched any yet. `checks` is what its rspamd says, `{age_seconds,spam,normal,valkey_down_seconds,lists}`:
+  how many mails of each kind are learned, for how long `filter-valkey` has not answered (null if it does),
+  and the block lists that are on, each `{name,state}` with the state `ok`, `refused` or `silent`.
+  Both are null without the role filter, or if there is nothing yet (pklnx/nuntius#165).
 - All times are ages, so a wrong clock of a server does no harm. There is no field for an
-  address, and an unknown field refuses the request (400). A server with neither role gets 403,
-  and so does one without the role edge that sends `queue` or `data_age_seconds`.
+  address. An unknown or a missing field refuses the request (400). A server with neither role gets
+  403, and so does one without the role edge that sends `queue` or `data_age_seconds`, and one without
+  the role filter that sends `signatures` or `checks`.
 
 ## Bans
 

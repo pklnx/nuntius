@@ -80,7 +80,7 @@ var oldIDAllowed = map[string]struct {
 	"internal/agent/dovecot_native_test.go":       {1, "the exact text of an old file"},
 	"internal/agent/oldvolume_test.go":            {0, "tests a volume that belongs to it"},
 	"internal/vmail/vmail_test.go":                {0, "this test"},
-	"docker-compose.yml":                          {2, "filter-clamd and filter-freshclam, see lowUsers"},
+	"docker-compose.yml":                          {3, "filter-clamd and filter-freshclam, see lowUsers, and the status volume of the first"},
 	"images/dovecot/nuntius-dovecot-start":        {1, "names a volume that belongs to it"},
 	"scripts/image-test.sh":                       {0, "tests a volume that belongs to it"},
 	"scripts/signatures-test.sh":                  {0, "the ClamAV image's user"},

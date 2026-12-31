@@ -1003,7 +1003,7 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   `edge-replica`, `edge-gate-pki`, `edge-dovecot`, `postfix-config`,
   `store-gate-pki`, `filter-gate-pki` and `filter-data` (all read-only in that service). `edge-status`,
   `edge-gate-status`, `store-gate-status` and `edge-acme-status` hold status
-  sockets, `edge-queue` Postfix's numbers of waiting mail (read-only in the agent), `edge-auth-http` and `edge-socketmaps` those of `nuntius-edge`, and
+  sockets, `edge-queue` Postfix's numbers of waiting mail, `filter-rspamd-status` and `filter-clamd-status` those of the filter (all three read-only in the agent), `edge-auth-http` and `edge-socketmaps` those of `nuntius-edge`, and
   `edge-acme` the challenge. A new volume gets its owner from the first
   container created with it, so the services whose own image does not have the
   mount point (both Dovecots, Postfix and rspamd) depend on `agent` with
@@ -1116,8 +1116,8 @@ ruleset requires `docker`, `compose` and `compose (arm64)`.
     mail through the control gate (`scripts/quarantine-test.sh`, about 3 minutes).
   - `filter`: the filter's rule with the real programs behind Postfix, and the same through
     the edge gate and the filter gate (`scripts/filter-test.sh`; about 20 minutes).
-  - `filter-memory`: two more parts of it, what the filter remembers and the copies of refused
-    mail, and the virus signatures with a test server in place of ClamAV's
+  - `filter-memory`: three more parts of it, what the filter remembers, the copies of refused
+    mail and the block lists, and the virus signatures with a test server in place of ClamAV's
     (`scripts/signatures-test.sh`).
 
   A new test goes into the shortest job, unless it needs the state of
