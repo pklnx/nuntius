@@ -39,6 +39,9 @@ def letter(kind, number, **more):
 
 ANN = "ann@on.example.test"
 KIM_ADDRESS = "kim@partner.example.test"
+# An alias of ours that leads to another server, and the return address of a mail that went on.
+ALIAS = "away@off.example.test"
+BACK = "SRS0=abcdefghijkl=kr=partner.example.test=kim@mail.example.org"
 
 
 def user(address=ANN, to=KIM_ADDRESS):
@@ -149,6 +152,13 @@ def cases():
         "sent, with many entries in Valkey": (user(), mail(ANN, "Nachricht", words("many", 1) + "\n", ident="many", to=KIM_ADDRESS)),
         "sent to somebody here": (user(to=ANNA), sent(2)),
         "sent to somebody here, other words": (user(to=ANNA), sent(6)),
+        # Mail that goes on to another server, and what comes back.
+        "sent to an alias outside": (user(to=ALIAS), sent(10)),
+        "sent to a return address": (user(to=BACK), sent(11)),
+        "from outside to an alias outside": (PARTNER | {"to": [ALIAS]}, letter("normal", 1002)),
+        "from outside to a return address": (PARTNER | {"to": [BACK]}, letter("normal", 1003)),
+        "a notice to a return address": (PARTNER | {"sender": "", "to": [BACK]}, letter("normal", 1004)),
+        "doubtful, to an alias outside": (TWO | {"to": [ALIAS]}, DOUBTFUL),
         "sent with a macro": (user(), user_file("macro", *DOUBTFUL_FILE)),
         "sent with a virus": (user(), user_file("virus", "e.com", mails.EICAR, "application/octet-stream")),
         "sent with a file that has a password": (user(), user_file("password", "a.zip", mails.encrypted(mails.pack(("a.txt", b"x"))), "application/zip")),

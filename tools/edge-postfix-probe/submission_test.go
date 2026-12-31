@@ -324,8 +324,8 @@ func (r *receiving) outage(addresses []string) {
 const deliveries = `n=0; for p in /proc/[0-9]*; do case "$(cat $p/comm 2>/dev/null)" in smtp|lmtp) n=$((n + 1)) ;; esac; done; echo $n`
 
 // allConnections: Postfix has the memory for every connection of master.cf, all
-// with TLS, and all deliveries here and outside beside them. A full login port waits
-// instead of refusing.
+// with TLS, and all deliveries here, outside and to the second pass of forwarded mail
+// beside them. A full login port waits instead of refusing.
 func (r *receiving) allConnections(addresses []string) {
 	r.outsideServers(nil)
 	r.publish("2", "-sending", "other.test")
@@ -345,6 +345,12 @@ func (r *receiving) allConnections(addresses []string) {
 		for to in x@outside.test x@second.test one@example.test; do head -c 200000 /dev/zero | tr '\0' x | fold | sendmail -f other@other.test "$to" || exit 1; done; done`)
 	// 5 to each server: Postfix opens more only after a success.
 	r.until("15 deliveries at once", func() bool { return peaks()-before >= 10 && r.must("exec", r.post, "sh", "-c", deliveries) == "15" })
+	// The second pass: its port and the 3 deliveries to it, which wait because no more
+	// than 3 can be there.
+	_, second := r.holder(r.post, "127.0.0.1:10025", 3)
+	defer second()
+	r.must("exec", r.post, "sh", "-c", `for i in 1 2 3; do echo text | sendmail -f other@other.test "x$i#outside.test#a$i@example.test.forward.invalid" || exit 1; done`)
+	r.until("18 deliveries at once", func() bool { return r.must("exec", r.post, "sh", "-c", deliveries) == "18" })
 	outside := r.net4 + ".3.10:25"
 	open := 0
 	for _, h := range []struct {
@@ -381,8 +387,8 @@ func (r *receiving) allConnections(addresses []string) {
 			r.t.Fatal(err)
 		}
 	}
-	r.t.Logf("70 connections with TLS and 15 deliveries hold %d of %d MiB", held>>20, limit>>20)
+	r.t.Logf("73 connections and 18 deliveries hold %d of %d MiB", held>>20, limit>>20)
 	if held > limit*3/4 {
-		r.t.Errorf("70 connections hold %d of %d bytes, want at most three quarters", held, limit)
+		r.t.Errorf("73 connections hold %d of %d bytes, want at most three quarters", held, limit)
 	}
 }

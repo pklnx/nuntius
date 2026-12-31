@@ -159,8 +159,10 @@ reads them. All are mandatory.
   change elsewhere cannot make the file invalid and stop it for every edge.
 - **Not in the state of a user** ("Revocations" in [agent](agent.md)): a changed limit or
   the update to version 2 ends no session.
-- **Until #166 an alias with an outside target answers `temporary`,** also for its local
-  targets: a half delivery would be worse.
+- **An alias with an outside target** has three answers. `Aliases`, for mail from outside, gives
+  the form of the second pass ([edge service](edge-service.md#forwarding)); `UserAliases` gives
+  the targets themselves. Both are `temporary` for the whole alias, also for its local targets, if
+  something is missing: a half delivery would be worse. `Resolve`, for the store, stays `temporary`.
 - **Bans have no place here.** Each change of this file makes a new generation, with four
   signed lists and every file written again. They have a path of their own
   ([edge service](edge-service.md#bans-of-every-edge)).
@@ -168,6 +170,7 @@ reads them. All are mandatory.
 `Loader.SendingLimits(address)` and `Loader.Sending(domain)` are the lookups for the
 sending limits and the switch. `testdata/recipient-spellings.json` lists spellings of
 recipients and what they mean; the filter's own code (#165, #166) must run the same file.
+`ForwardAlias`, `ForwardTarget`, `ForwardSender` and `ReturnAddress` are the lookups for forwarded mail.
 
 ### Version 1
 

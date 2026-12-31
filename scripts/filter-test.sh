@@ -1033,7 +1033,7 @@ stored() {
 shared() { stored "$1" >"$tmp/one"; stored "$2" >"$tmp/two"; comm -12 "$tmp/one" "$tmp/two" | grep -c . || true; }
 
 part_learn() {
-	local got n quiet cases
+	local got n quiet cases onward
 	echo "---- what is stored: groups of words of the subject and the text, and nothing else"
 	n=$(stored "around one text" | grep -c .)
 	[ "$n" -ge 30 ] && [ "$n" -le 45 ] && pass "a mail with 44 words teaches $n groups" || fail "a mail with 44 words teaches $n groups"
@@ -1086,6 +1086,9 @@ part_learn() {
 	quiet=("sent to somebody here=inbox" "sent with a macro=inbox" "sent with a file that has a password=inbox" "sent with a broken name in From=inbox")
 	teaches "a virus" 0 "sent with a virus=554"
 	teaches "mail of users that is no example" 0 "${quiet[@]}"
+	teaches "mail of users to an alias outside, and to a return address" 0 "sent to an alias outside=inbox" "sent to a return address=inbox"
+	onward=("from outside to an alias outside" "from outside to a return address" "a notice to a return address")
+	teaches "mail from outside that goes on, and a notice" 0 "${onward[@]/%/=inbox}"
 	teaches "mail without a login, and one without an address" 0 "from outside=inbox" "the proof of the gate=junk"
 	settings "s|{= env.CLAMD =}|$net.99:3310|; s/clamd_timeout = 60s/clamd_timeout = 1s/"
 	rspamd
@@ -1171,6 +1174,9 @@ part_learn() {
 	back 301
 	letters ask doubtful=inbox "doubtful, from another server of the sender=inbox" "doubtful, to somebody else=wait" \
 		"doubtful, not confirmed, from a neighbour=inbox" "doubtful, not confirmed, from another network=wait" doubtful=inbox
+	letters ask "doubtful, to an alias outside=wait"
+	back 301
+	letters ask "doubtful, to an alias outside=inbox"
 	letters ask "doubtful, over IPv6=wait"
 	back 301
 	letters ask "doubtful, over IPv6, from a neighbour=inbox" "doubtful, over IPv6, from another network=wait"
@@ -1305,6 +1311,11 @@ part_learn() {
 	letters_fail "without the question to Valkey" "doubtful: inbox" ask doubtful=wait
 	changed_learn "s/^  if task:has_symbol('BAYES_SPAM') or not sender.elsewhere(state.recipients) then return false end$//" spam
 	teaches "counter-proof: mail that stays here" 1 "sent to somebody here, other words=inbox"
+	teaches "counter-proof: mail of users that goes on" 2 "sent to an alias outside=inbox" "sent to a return address=inbox"
+	# Each mail as if it had a login.
+	changed_learn "s/^        if state.login then$/        if (function() state.login = true; task:set_user('x@on.example.test') return true end)() then/" spam
+	broken "s/^  if state.refuse or state.why or .*$/  do return true end/" spam
+	teaches "counter-proof: mail from outside that goes on" 3 "${onward[@]/%/=inbox}"
 	changed_learn "s/found and task:cache_get('nuntius_teach') or kind) end)/kind) end)/" learn
 	got=$(look hget RS learns_spam)
 	teach_case spam "sent, and the operator taught it" >/dev/null
@@ -1546,6 +1557,7 @@ mv "$tmp/data/records.json" "$tmp/keys/records.json"
 CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$tmp/keys/dkim-probe" ./tools/dkim-probe
 # At the start of a file, as ClamAV's own signature: not anywhere in a mail.
 printf 'Test.Eicar-1:0:0:%s\n' "$(printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EIC' 'AR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' | od -An -tx1 | tr -d ' \n')" >"$tmp/signatures/test.ndb"
+bash "$data/master.sh"
 postfix_main() { sed "s/@NET@/$NUNTIUS_SUBNET4/; s/@MILTER@/$1/" "$data/main.cf"; }
 postfix_main "$net.10:11332" >"$tmp/main.cf"
 postfix_main "$NUNTIUS_SUBNET4.2.20:7332" >"$tmp/main-gates.cf"
