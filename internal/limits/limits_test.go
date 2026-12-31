@@ -199,6 +199,8 @@ var sources = map[string]struct{ file, expr string }{
 	"Filter: seconds of that delay":                                           {filterConf, seconds("delay")},
 	"Filter: learned mails of each kind before words count":                   {filterConf, constant("min_learns")},
 	"Filter: mails of one mailbox that teach in a day":                        {filterConf, constant("mailbox_a_day")},
+	"Filter: groups of words that one mail teaches":                           {filterConf, constant("groups_a_mail")},
+	"Filter: entries in Valkey up to which mail of users teaches":             {filterConf, constant("most_entries")},
 	"Filter: days until learned words end":                                    {filterConf, constant("keep_days")},
 	"Filter: size of a mail for `nuntius-teach`":                              {"deploy/filter/rspamd/nuntius-teach", `(?m)^most=\$\(\((\d+) \* 1024 \* 1024\)\)`},
 	"Filter: length of a `From` line that is read":                            {"deploy/filter/rspamd/sender.lua", `(?m)^local MOST_FROM = (\d+)$`},

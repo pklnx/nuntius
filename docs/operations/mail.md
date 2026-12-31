@@ -101,7 +101,7 @@ their mail.
 | One of your users sends with a `From` line of another domain | The mail is refused: `554 5.7.1 the From line must hold one address of the domain of the sender` ([below](#mail-from-your-own-users)) |
 | One of your users sends a mail that has the line `To`, `Cc`, `Subject` or `Message-ID` twice | The mail is refused: `554 5.7.1 the mail must not have the same header line twice: To`, with the name of the line ([below](#mail-from-your-own-users)) |
 | It could be spam, or a sender uses one of your addresses without proof | The mail arrives in [the folder Junk](#the-folder-junk). The line `X-Nuntius-Reason` in its header says why |
-| It has a few signs of spam, too few for the folder Junk | The first try is put off: `451 4.7.1 please try again in 5 minutes`. Other servers try again by themselves, and then the mail arrives |
+| It has a few signs of spam, too few for the folder Junk | The first try is put off: `451 4.7.1 please try again in 5 minutes`. Other servers try again by themselves, and then the mail arrives. On another day the same can happen again. A device or a program that does not try again loses the mail: let it [send with a login](#devices-and-services-that-send-as-you) |
 | The mail goes to an alias with a target outside, and it could be spam, holds a program file, uses one of your addresses without proof, or nothing confirms its sender | The mail is refused: `554 5.7.1 not forwarded to another server:` and the reason. Usually there is [a copy](#refused-mail) |
 | It cannot check the mail now | The mail waits at the sender: `451`, for example `451 4.7.1 this mail could not be checked, try again later` |
 | It cannot look into all of the mail | The mail arrives, with a line in its header (below) |
@@ -165,6 +165,7 @@ done
 - **Outlook for Windows often saves `.msg`. That does not work**, and the command says so. Save the
   mail in another program, for example in Thunderbird.
 - A mail may have at most 5 MiB, and it needs some words: one that is only a picture teaches nothing.
+  Neither does one with far more text than ordinary mail. Of a long mail about the first 1,000 words count.
 - **Teach again from time to time.** What the filter has learned ends 100 days after the first time, also
   if you teach the same mail again before.
 - Teach normal mail too if it lands in Junk by mistake.
@@ -178,16 +179,22 @@ done
 of what you say about their data.
 
 - **What is stored:** numbers for groups of words, and how often each group was in spam and in normal
-  mail. Also a number for each learned mail, so that it does not count twice. No text, no
-  subject and no address. Somebody who has these data cannot read a mail in them, but can test
-  whether certain words were learned.
-- **For how long:** at most 100 days after a group of words was learned for the first time. If the
-  filter is switched off, what it learned in the day before can stay longer by the time it is off.
+  mail. The words are the words of the subject and the text. A name or an address that somebody
+  writes there counts as words too. Not used are the lines with the sender and the recipients,
+  attached files and their names, links, and the time. Also stored is a number for each learned
+  mail, so that it does not count twice. Somebody who has these data cannot read a mail in them,
+  but can test whether certain words were learned.
+- **For how long:** at most 100 days after a group of words was learned for the first time. While the
+  filter is off, nothing is deleted; that happens when it starts again. If you switch it off for good,
+  delete the data with the commands below.
 - **For whom:** all mailboxes share what was learned.
 - **Which mail:** only mail to somebody at another server that was checked as a whole and in which
-  nothing was found. At most 10 mails of one mailbox in a day, so that one stolen password
-  cannot shape the filter. And no more normal mail once there is twice as much of it as spam and
-  200 more.
+  nothing was found. At most 10 mails of one mailbox in a day, and of each mail about 1,000 words,
+  so that one stolen password cannot shape the filter. And no more normal mail once there is twice
+  as much of it as spam and 200 more, or once the memory for it is more than half full. So what
+  you taught always has room.
+- **What is counted:** how many mails of each mailbox were used for this, up to 10. The count is
+  deleted after a day.
 - **Where:** in the volume `filter-valkey-data` on the server with the role filter. The backup of the
   database does not have it. If it is lost, the filter begins to learn again.
 

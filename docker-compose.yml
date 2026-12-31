@@ -800,7 +800,7 @@ services:
     user: "999:11333"
     read_only: true
     network_mode: none
-    # 1.5 million groups of words need 144 MiB, and 206 MiB while it saves and learns. Above
+    # 1.5 million groups of words need 144 MiB, and up to 220 MiB while it saves and learns. Above
     # maxmemory those go first that end first: the doubtful mails, then the oldest words.
     mem_limit: 256m
     pids_limit: 64

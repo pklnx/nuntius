@@ -44,6 +44,7 @@ case $answer in
 *'success = true'*) echo "learned as $1" ;;
 *'already learned'*) echo "this mail was learned as $1 before: nothing changes" ;;
 *'less tokens than'*) fail "nothing was learned: the mail has too few words" ;;
+*'too much text'*) fail "nothing was learned: the mail has too much text" ;;
 *redis* | *'connecting the server'*) fail "nothing was learned: filter-valkey does not answer" ;;
 *) fail "nothing was learned: ${answer##*$'\n'}" ;;
 esac

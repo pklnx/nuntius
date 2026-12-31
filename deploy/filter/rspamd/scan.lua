@@ -9,8 +9,8 @@
 --   NUNTIUS_SPAM, NUNTIUS_POINTS  in spam.lua: points for mail without a login, and mail in our
 --                    name. What it must remember is in learn.lua
 --   NUNTIUS_VERDICT  last: 554 for a virus, a wrong From line or spam, 451 without an answer and
---                    for a doubtful mail at its first try, or delivery, with the changes that all three files want. After a 554
---                    quarantine.lua sends a copy to control
+--                    for a doubtful mail at its first try, or delivery, with the changes that
+--                    all three files want. After a 554 quarantine.lua sends a copy to control
 --
 -- A check that ended without having seen everything (an encrypted file, a limit, a
 -- damaged file) lets the mail pass with the header X-Nuntius-Scan. Its text is one of

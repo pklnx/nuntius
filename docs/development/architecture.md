@@ -1804,21 +1804,30 @@ second counter-proof in every run.
 ### What the filter remembers
 
 `deploy/filter/rspamd/learn.lua` and rspamd's Bayes (pklnx/nuntius#165) keep this in `filter-valkey`.
-There is no address, subject or text in it.
+There is no text in it that can be read.
 
 | Entry | What | End |
 |---|---|---|
 | `RS_<number>` | A group of words: how often in spam, how often in normal mail | at most 100 days after it was learned first |
 | `learned_ids*` | Hash of each learned mail, so that none counts twice | the same, for all at once |
 | `RS`, `nuntius_learned_*` | How many mails were learned, in all and on each day | what is 99 days old is taken away |
-| `nuntius_sent_<hash>` | How many mails of a mailbox have taught | a day |
+| `nuntius_sent_<hash>` | How many mails of a mailbox were used for learning, up to 10. The key of the hash is new at each start of rspamd and is not stored | a day |
 | `nuntius_delay_<hash>` | A doubtful mail: sender, recipients, and `/24` or `/64` of the client; for a confirmed sender the word `confirmed` in its place, because a large provider has many servers | a day |
 
 - **The 100 days** count from the first time, and learning again does not move them. rspamd sets no end
   by itself. Its module `bayes_expiry` sets none for the words that say the most and for those that
-  are in both kinds. So a small script of ours goes through all words, 2,000 a minute, in the worker
-  that `nuntius-teach` talks to. It gives each word without an end 99 days; a round takes less than one.
-  While the filter is off no word gets an end, so those of its last day can stay longer by that time.
+  are in both kinds. So `learn.lua` gives each word 99 days right after it was learned, and never moves
+  an end to later. Should that fail, a round through all words does it, 2,000 a minute, in the worker
+  that `nuntius-teach` talks to; it takes less than a day. While the filter is off, nothing is deleted.
+- **Only words of the subject and the text.** rspamd would also learn the shown name of the sender,
+  names of files and pictures, some headers, domains of links, the time, and the text of attached
+  files. `learn.lua` keeps only the numbers that come from the text or the subject. So what an update
+  of rspamd adds stays out too. The test compares what two mails leave in Valkey.
+- **How much one mail teaches:** 1,000 groups of words, which is about 1,000 words. With more than
+  about 10,000 a mail teaches nothing.
+- **What the operator taught has room.** The mail of users teaches nothing while there are 1,000,000
+  entries, and at least 1,500,000 fit. 50 mailboxes with 10 of the largest mails each are 500,000
+  groups in a day, so also this ends there, and nothing goes to make room.
 - **Who teaches.** `nuntius-teach` in the container, for the operator, over a socket that only rspamd's
   user may open. And mail with a login, as normal: checked as a whole, nothing found, to another
   server, and with a clear `From` line. At most 10 a day for each mailbox, and
@@ -2385,7 +2394,7 @@ cached yet).
 | filter | rspamd | measured: about 900 MiB for one mail of 100 MiB, HTML with very many links; not all of it is given back, and a series of such mails reached 1024 MiB (pklnx/nuntius#160). A series with other large mails beside it: 1313 to 1414 MiB in CI. With two copies of 24.9 MiB always waiting for control 1401 to 1500 MiB in five runs on arm64, without them 1295 and 1323 MiB there (pklnx/nuntius#167). With Bayes 1455 (400 mails learned) to 1490 MiB in three runs on arm64 (pklnx/nuntius#165) | 1664 MiB |
 | filter | clamd + freshclam | measured 956 MiB for clamd with its signatures loaded (#26); upstream: 1.2 GiB for the engine, about 2.4 GiB during the daily concurrent reload; 3 GiB minimum, 4 GiB preferred | 3 GiB (clamd 2944 MiB, freshclam 128 MiB) |
 | filter | olefy | measured: one 20 MB attachment is OOM-killed at 128 MiB and handled at 256 MiB (#44); idle 13.5 MiB (#26) | 256 MiB |
-| filter | valkey | measured: 1.5 million groups of words are 144 MiB of data, and 206 MiB in all while it saves and learns. It takes at most 160 MiB of data (pklnx/nuntius#165) | 256 MiB |
+| filter | valkey | measured: 1.5 million groups of words are 144 MiB of data, and 206 to 220 MiB in all while it saves and learns. It takes at most 160 MiB of data (pklnx/nuntius#165) | 256 MiB |
 | groupware | sogo | measured idle 24 MiB without a database (#26) | 512 MiB |
 | groupware | memcached | measured idle 2.1 MiB (#26) | 64 MiB |
 | groupware | groupware-web | predicted | 64 MiB |
@@ -2752,6 +2761,8 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Filter: seconds of that delay | 300 | `delay`, `deploy/filter/rspamd/rspamd.conf` | From then on the mail is accepted, for a day |
 | Filter: learned mails of each kind before words count | 200 | `min_learns`, same file | Fewer: 0 points |
 | Filter: mails of one mailbox that teach in a day | 10 | `mailbox_a_day`, same file | More teach nothing |
+| Filter: groups of words that one mail teaches | 1000 | `groups_a_mail`, same file | The rest is left out; ten times as much teaches nothing |
+| Filter: entries in Valkey up to which mail of users teaches | 1000000 | `most_entries`, same file | Only the operator teaches |
 | Filter: days until learned words end | 100 | `keep_days`, same file | The words are deleted |
 | Filter: size of a mail for `nuntius-teach` | 5 MiB | `most`, `deploy/filter/rspamd/nuntius-teach` | Refused with a text |
 | Filter: length of all header lines that are read | 1048576 | `MOST_HEAD`, `deploy/filter/rspamd/sender.lua` | Bytes, for the `From` line. More: as in the next row |

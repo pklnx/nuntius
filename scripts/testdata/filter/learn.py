@@ -10,8 +10,10 @@
 Spam, normal mail and the words of strangers have no word in common, so that what the filter
 says about them does not depend on chance."""
 import base64
+import io
 import random
 import sys
+import zipfile
 
 import mails
 import ordinary
@@ -56,6 +58,42 @@ def user_file(number, *file):
     return attached(file, sender=ANN).replace("anbei wie besprochen.".encode(), words("user", number).encode())
 
 
+def around(number, subject=None):
+    """A mail of a user with words of its own. All other things are always the same: the shown name,
+    a header, the time, links, and the names and the text of attached files."""
+    extra = words("file", 1, 20)
+    office = io.BytesIO()
+    with zipfile.ZipFile(office, "w") as z:
+        z.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" '
+                   'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        z.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r" Target="word/document.xml" '
+                   'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"/></Relationships>')
+        z.writestr("word/document.xml", f'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{extra}</w:t></w:r></w:p></w:body></w:document>')
+    own = words(f"text {number}", 1, 40)
+    files = "".join(f'--aa\nContent-Type: {kind}; name="{name}"\nContent-Disposition: attachment; filename="{name}"\nContent-Transfer-Encoding: base64\n\n{base64.encodebytes(data).decode()}\n'
+                    for name, kind, data in (("Vertrag Hof Nord.txt", "text/plain", extra.encode()),
+                                             ("Bericht Haus West.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", office.getvalue()),
+                                             ("Garten im Mai.png", "image/png", PICTURE)))
+    return ordinary.raw(f"Message-ID: <around{number}@on.example.test>\nDate: {ordinary.DATE}\nFrom: Kunigunde Abendroth Zwiebel <{ANN}>\nTo: {KIM_ADDRESS}\n"
+                        f"Subject: {subject or words(f'subject {number}', 1, 4)}\nUser-Agent: Mozilla Thunderbird\nOrganization: Kegelclub Nord West\n"
+                        'MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary="aa"\n\n'
+                        f"--aa\nContent-Type: text/plain; charset=UTF-8\n\n{own}\nhttps://shop.example.com/a https://club.example.org/b\n\n"
+                        f'--aa\nContent-Type: text/html; charset=UTF-8\n\n<html><body>{own} <a href="https://shop.example.com/a">{own}</a></body></html>\n\n{files}'
+                        f"--aa\nContent-Type: message/rfc822\nContent-Disposition: attachment; filename=a.eml\n\nFrom: {ANNA}\nSubject: Sommerfest im Garten\n\n{extra}\n\n--aa--\n")
+
+
+PICTURE = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+
+def long(parts, address=ANN):
+    """A mail with 1000 other words in each part."""
+    own = random.Random(f"{parts} {address}")
+    text = lambda: " ".join("".join(own.choice(SOUNDS) for _ in range(4)) for _ in range(1000))
+    body = "".join(f"--aa\nContent-Type: text/plain; charset=UTF-8\n\n{text()}\n\n" for _ in range(parts))
+    return ordinary.raw(f"Message-ID: <long{parts}@on.example.test>\nDate: {ordinary.DATE}\nFrom: {address}\nTo: {KIM_ADDRESS}\nSubject: Bericht\n"
+                        f'MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary="aa"\n\n{body}--aa--\n')
+
+
 TWO = PARTNER | {"sender": "kim@two.example.test"}
 DOUBTFUL = attached(DOUBTFUL_FILE, sender="kim@two.example.test")
 # Points for the form only, 3.
@@ -81,10 +119,15 @@ def cases():
         "doubtful, not confirmed": (unsafe(), OPEN),
         "doubtful, not confirmed, from a neighbour": (unsafe(client="192.0.2.99"), OPEN),
         "doubtful, not confirmed, from another network": (unsafe(client="198.51.100.99"), OPEN),
+        "doubtful, over IPv6": (unsafe(client="2001:db8:1:1::5"), OPEN),
+        "doubtful, over IPv6, from a neighbour": (unsafe(client="2001:db8:1:1:9::7"), OPEN),
+        "doubtful, over IPv6, from another network": (unsafe(client="2001:db8:1:2::5"), OPEN),
         "not doubtful": FORM,
         # With a login: what teaches, and what does not.
         "sent": (user(), sent(1)),
         "sent again": (user(), sent(1)),
+        # Words that no other mail has: what was learned before says nothing about it.
+        "sent, other words": (user(), mail(ANN, "Nachricht", words("fresh", 1) + "\n", ident="fresh", to=KIM_ADDRESS)),
         "sent to somebody here": (user(to=ANNA), sent(2)),
         "sent to somebody here, other words": (user(to=ANNA), sent(6)),
         "sent with a macro": (user(), user_file("macro", *DOUBTFUL_FILE)),
@@ -92,6 +135,16 @@ def cases():
         "sent with a file that has a password": (user(), user_file("password", "a.zip", mails.encrypted(mails.pack(("a.txt", b"x"))), "application/zip")),
         "sent with a broken name in From": (user(), sent(3, line=f"Ann =?utf-8?Q?M=C3=BC ller?= <{ANN}>")),
         "sent, and the operator taught it": (user(), sent(5)),
+        "around one text": (user(), around(1)),
+        "around another text": (user(), around(2)),
+        "one subject": (user(), around(3, "Kegelabend Turnhalle Dienstag Vereinsheim")),
+        "the same subject": (user(), around(4, "Kegelabend Turnhalle Dienstag Vereinsheim")),
+        "sent with the words of spam": (user(), mail(ANN, "Nachricht", words("spam", 1000) + "\n", ident="sent-spam", to=KIM_ADDRESS)),
+        # test-clamd answers what this header says.
+        "sent, ClamAV guesses at a virus": (user(), sent(7, head="X-Fake: guess\n")),
+        "sent, ClamAV guesses at phishing": (user(), sent(8, head="X-Fake: phishing\n")),
+        "sent with 5 long parts": (user(), long(5)),
+        "sent with 50 long parts": (user(), long(50)),
         "from outside": (PARTNER, letter("normal", 1001)),
         "the proof of the gate": ({"client": ""}, sent(4)),
     }
