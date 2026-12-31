@@ -377,12 +377,27 @@ func (r *receiving) answers(addresses []string) {
 		for _, line := range []string{
 			"RCPT TO:<one@example.test>", "rcpt to:<one@example.test>", "RCPT TO: <one@example.test>", "RCPT  TO:<one@example.test>", "RCPT TO:<one@example.test> ",
 			"RCPT TO:<one@example.test >", "RCPT TO:< one@example.test>", "RCPT TO:one@example.test", "RCPT TO: one@example.test", "RCPT TO:one@example.test ",
-			"RCPT TO:<@sender.test:one@example.test>", "RCPT TO:<@sender.test,@relay.test:one@example.test>", `RCPT TO:<"one"@example.test>`, `RCPT TO:<"o\ne"@example.test>`,
+			"RCPT TO:<one+#$&'*/=?^_`{|}~-.a@example.test>", "RCPT TO:<one+a@EXAMPLE.test.>", `RCPT TO:<"one"@example.test>`, `RCPT TO:<"o\ne"@example.test>`,
 		} {
 			// Parameters are only for MAIL: RCPT has none without DSN ("no delivery reports").
 			got := last(r.talk(r.client, address, []string{"EHLO client.example.test", "MAIL FROM:<outside@sender.test> SIZE=1000 BODY=8BITMIME", line})[0])
 			if !strings.HasPrefix(got, "250 2.1.5 ") {
 				r.t.Errorf("%q over %s: %q, want 250", line, address, got)
+			}
+		}
+	}
+	// Only a plain name or one quoted string gets through, and no source route.
+	for _, address := range addresses {
+		for _, to := range []string{
+			"<@sender.test:one@example.test>", "<@sender.test,@relay.test:one@example.test>", "<@sender.test,:one@example.test>", "<@.:one@example.test>", "<@a..test:one@example.test>", "<@%:one@example.test>",
+			`<"one+a"."b"@example.test>`, `<one+a."b"@example.test>`, `<"one".b@example.test>`, `<"one""a"@example.test>`, `<one"a"@example.test>`, `<"one"+a@example.test>`,
+			"<one+\u00e4@example.test>", "<one+\xe4@example.test>", "<one@ex\xe4mple.test>", "<one+\x01@example.test>", "<one+\x7f@example.test>",
+			"<\"one+\t\"@example.test>", "<\"one+\\\t\"@example.test>", "<\"one+\xe4\"@example.test>", "<\"one+\x01\"@example.test>",
+		} {
+			for _, from := range []string{"outside@sender.test", ""} {
+				if got := last(r.talk(r.client, address, envelope(from, to))[0]); !strings.HasPrefix(got, "501 5.1.3 ") {
+					r.t.Errorf("RCPT TO:%q over %s: %q, want 501", to, address, got)
+				}
 			}
 		}
 	}

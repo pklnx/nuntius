@@ -176,9 +176,9 @@ func TestNoOpenRelay(t *testing.T) {
 		odd = append(odd, "secret#outside.test#"+b+"@example.test.forward.invalid", b+"#outside.test#away@example.test.forward.invalid",
 			"secret#outside.test#away@"+b+".forward.invalid", "secret#outside.test#away"+b+"@example.test.FORWARD.invalid.", b+"@forward.invalid")
 	}
-	// Postfix itself takes no such byte in the domain.
+	// No address, for smtpd_command_filter (main.cf).
 	noAddress := func(to, got string) bool {
-		return slices.Contains(odd, to) && strings.HasSuffix(to, ".forward.invalid") && !strings.Contains(to, "example.test.") && strings.HasPrefix(got, "501 5.1.3 ")
+		return (slices.Contains(odd, to) || to[0] == '@') && strings.HasPrefix(got, "501 5.1.3 ")
 	}
 	refused := func(client, address string) {
 		t.Helper()

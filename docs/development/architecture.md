@@ -571,9 +571,8 @@ the settings.
     better than a `250` for a mail that nobody reads, and `discard` for this address
     would throw away the mail of a real `postmaster@<mail name>`.
   - Postfix finds `postmaster` also in quotes, comments and other odd spellings. So the
-    filter does not name spellings. It lets through only what Postfix cannot read in two
-    ways: a source route or none, plain characters or complete quoted strings, `@domain`.
-    The rest gets `501`.
+    filter does not name spellings. It lets through only what cannot be read in two ways: a
+    plain name or one quoted string, `@domain`, no source route, only ASCII. The rest gets `501`.
   - Behind the filter, `smtpd_data_restrictions` asks about the recipient again at
     `DATA`, on port 25 too. Postfix does that only for a mail with one recipient.
   - An empty `address_verify_sender` ends the special case for `double-bounce`. Postfix's

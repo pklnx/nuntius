@@ -197,7 +197,7 @@ func TestForward(t *testing.T) {
 			}
 		},
 		"a notice comes back", func(t *testing.T) {
-			for _, to := range []string{back, strings.ToLower(back), strings.ToUpper(back), back + ".", `"` + strings.Replace(back, "@", `"@`, 1), "@outside.test:" + back} {
+			for _, to := range []string{back, strings.ToLower(back), strings.ToUpper(back), back + ".", `"` + strings.Replace(back, "@", `"@`, 1)} {
 				n := len(r.arrivals(1))
 				r.taken("", "=100", to)
 				r.until("it is at the first sender", func() bool { return len(r.arrivals(1)) == n+1 })
@@ -221,7 +221,8 @@ func TestForward(t *testing.T) {
 				{"with a dot", stranger, back + ".", only},
 				{"in quotes", stranger, `"` + strings.Replace(back, "@", `"@`, 1), only},
 				{"in capitals", stranger, strings.ToUpper(back), only},
-				{"with a route", stranger, "@second.test:" + back, only},
+				{"with a route", "", "@second.test:" + back, "501 5.1.3 "},
+				{"a name in two parts", "", `"SRS0"` + back[4:], "501 5.1.3 "},
 				{"another check", "", back[:at] + other + back[at+1:], unknown},
 				{"another domain", "", strings.Replace(back, "second.test", "outside.test", 1), unknown},
 				{"another name", "", strings.Replace(back, "=x@", "=y@", 1), unknown},
@@ -238,7 +239,7 @@ func TestForward(t *testing.T) {
 				}
 				for _, address := range logins {
 					for _, from := range []string{user, ""} {
-						if got := last(r.talk(r.client, address, login(address, "PLAIN", user, "short", "MAIL FROM:<"+from+">", "RCPT TO:<"+c.to+">"))[0]); !strings.HasPrefix(got, "550 ") {
+						if got := last(r.talk(r.client, address, login(address, "PLAIN", user, "short", "MAIL FROM:<"+from+">", "RCPT TO:<"+c.to+">"))[0]); !strings.HasPrefix(got, "550 ") && (c.want[:3] != "501" || !strings.HasPrefix(got, c.want)) {
 							t.Errorf("%s over %s from <%s>: %q, want 550", c.what, address, from, got)
 						}
 					}
