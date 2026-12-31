@@ -58,7 +58,25 @@ def user_file(number, *file):
     return attached(file, sender=ANN).replace("anbei wie besprochen.".encode(), words("user", number).encode())
 
 
-def around(number, subject=None):
+def nested(text):
+    """Parts that hold somebody else's mail or a file, with no name and no line that says so."""
+    lines = f"From: {ANNA}\nSubject: Sommerfest im Garten\nMIME-Version: 1.0\n"
+    plain = f"{lines}Content-Type: text/plain; charset=UTF-8\n\n{text}\n"
+    both = f'{lines}Content-Type: multipart/alternative; boundary="ii"\n\n--ii\nContent-Type: text/plain\n\n{text}\n\n--ii\nContent-Type: text/html\n\n<p>{text}</p>\n\n--ii--\n'
+    parts = [
+        f"Content-Type: message/rfc822\n\n{plain}",
+        f"Content-Type: message/rfc822\nContent-Disposition: inline\n\n{both}",
+        f"Content-Type: message/global\n\n{both}",
+        f"Content-Type: message/rfc822\n\n{lines}Content-Type: message/rfc822\n\n{both}",
+        f'Content-Type: multipart/mixed; boundary="mm"\n\n--mm\nContent-Type: message/rfc822\n\n{plain}\n--mm--\n',
+        f'Content-Type: multipart/digest; boundary="dd"\n\n--dd\n\n{plain}\n--dd--\n',
+        f"Content-Type: text/rfc822-headers\n\nSubject: {text}\n",
+        f"Content-Type: text/csv\n\n{text}\n",
+    ]
+    return "".join(f"--aa\n{part}\n" for part in parts)
+
+
+def around(number, subject=None, more=lambda own: ""):
     """A mail of a user with words of its own. All other things are always the same: the shown name,
     a header, the time, links, and the names and the text of attached files."""
     extra = words("file", 1, 20)
@@ -79,7 +97,7 @@ def around(number, subject=None):
                         'MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary="aa"\n\n'
                         f"--aa\nContent-Type: text/plain; charset=UTF-8\n\n{own}\nhttps://shop.example.com/a https://club.example.org/b\n\n"
                         f'--aa\nContent-Type: text/html; charset=UTF-8\n\n<html><body>{own} <a href="https://shop.example.com/a">{own}</a></body></html>\n\n{files}'
-                        f"--aa\nContent-Type: message/rfc822\nContent-Disposition: attachment; filename=a.eml\n\nFrom: {ANNA}\nSubject: Sommerfest im Garten\n\n{extra}\n\n--aa--\n")
+                        f"--aa\nContent-Type: message/rfc822\nContent-Disposition: attachment; filename=a.eml\n\nFrom: {ANNA}\nSubject: Sommerfest im Garten\n\n{extra}\n\n{more(own)}--aa--\n")
 
 
 PICTURE = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
@@ -128,6 +146,7 @@ def cases():
         "sent again": (user(), sent(1)),
         # Words that no other mail has: what was learned before says nothing about it.
         "sent, other words": (user(), mail(ANN, "Nachricht", words("fresh", 1) + "\n", ident="fresh", to=KIM_ADDRESS)),
+        "sent, with many entries in Valkey": (user(), mail(ANN, "Nachricht", words("many", 1) + "\n", ident="many", to=KIM_ADDRESS)),
         "sent to somebody here": (user(to=ANNA), sent(2)),
         "sent to somebody here, other words": (user(to=ANNA), sent(6)),
         "sent with a macro": (user(), user_file("macro", *DOUBTFUL_FILE)),
@@ -137,6 +156,13 @@ def cases():
         "sent, and the operator taught it": (user(), sent(5)),
         "around one text": (user(), around(1)),
         "around another text": (user(), around(2)),
+        "around one text, with nested mails": (user(), around(1, more=lambda _: nested(words("file", 1, 20)))),
+        "around another text, with nested mails": (user(), around(2, more=lambda _: nested(words("file", 1, 20)))),
+        "around one text, nested mails with its words turned round": (user(), around(1, more=lambda own: nested(" ".join(reversed(own.split()))))),
+        "pictures and no text": (user(), ordinary.raw(f"Message-ID: <pictures@on.example.test>\nDate: {ordinary.DATE}\nFrom: Kunigunde Abendroth Zwiebel <{ANN}>\nTo: {KIM_ADDRESS}\nSubject: Hi\n"
+                                                     'User-Agent: Mozilla Thunderbird\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary="aa"\n\n'
+                                                     + "".join(f'--aa\nContent-Type: image/png; name="Bild {i}.png"\nContent-Disposition: attachment; filename="Bild {i}.png"\nContent-Transfer-Encoding: base64\n\n'
+                                                               f"{base64.encodebytes(PICTURE).decode()}\n" for i in range(6)) + "--aa--\n")),
         "one subject": (user(), around(3, "Kegelabend Turnhalle Dienstag Vereinsheim")),
         "the same subject": (user(), around(4, "Kegelabend Turnhalle Dienstag Vereinsheim")),
         "sent with the words of spam": (user(), mail(ANN, "Nachricht", words("spam", 1000) + "\n", ident="sent-spam", to=KIM_ADDRESS)),

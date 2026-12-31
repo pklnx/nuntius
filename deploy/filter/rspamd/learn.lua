@@ -43,36 +43,51 @@ end
 -- Only groups of words of the subject and of the text are kept. rspamd would also learn the name
 -- of the sender, names of files, domains of links, some headers, the time and the text of attached
 -- files. get_stat_tokens says for each number where it comes from, in the order of the numbers.
+--
+-- Text of the mail itself is plain or HTML, has no file name, and has nothing but multiparts around
+-- it. What hangs below any other part belongs to an attached mail or file. The parts of a
+-- multipart/digest are mails, whatever they say.
 local function is_text(part)
-  local mime, inside = part:get_mimepart()
+  local mime = part:get_mimepart()
+  local kind, name = mime:get_type()
+  if kind ~= 'text' or name ~= 'plain' and name ~= 'html' then return false end
   while mime do
-    -- The text of a PDF or an Office file hangs below that file, that of an attached mail too.
-    if mime:is_attachment() or mime:get_filename() or inside and not mime:is_multipart() and not mime:is_message() then return false end
-    mime, inside = mime:get_parent(), true
+    if mime:is_attachment() or mime:get_filename() then return false end
+    mime = mime:get_parent()
+    if mime and (not mime:is_multipart() or select(2, mime:get_type()) == 'digest') then return false end
   end
   return true
+end
+
+-- Notes which of the first `last` words follow each other; rspamd leaves out words such as "and".
+-- So no group comes in from elsewhere only because the mail itself has both words too.
+local function follow(found, words, last)
+  local before
+  for i = 1, math.min(#words, last or #words) do
+    local left_out = false
+    for _, flag in ipairs(words[i][4]) do left_out = left_out or flag == 'stop_word' or flag == 'skipped' end
+    if not left_out then
+      local word = tostring(words[i][1])
+      if before then found[word .. '\0' .. before] = true end
+      before = word
+    end
+  end
 end
 
 local function kept(task, numbers)
   local text, subject = {}, {}
   for _, part in ipairs(task:get_text_parts() or {}) do
-    if is_text(part) then
-      for _, word in ipairs(part:get_words('stem') or {}) do text[word] = true end
-    end
+    if is_text(part) then follow(text, part:get_words('full') or {}) end
   end
   -- rspamd puts the name of the sender behind the subject.
-  local own = {}
-  for _, word in ipairs(util.tokenize_text(task:get_subject() or '') or {}) do own[tostring(word)] = true end
-  for _, word in ipairs(task:get_meta_words('full') or {}) do
-    if own[tostring(word[3])] then subject[tostring(word[1])] = true end
-  end
+  follow(subject, task:get_meta_words('full') or {}, #(util.tokenize_text(task:get_subject() or '') or {}))
   local list, seen = {}, {}
   for i, token in ipairs(task:get_stat_tokens() or {}) do
     local flags, from = token.flags or {}, text
     if flags.header then from = subject end
     local number = numbers[i]
-    if flags.text and not flags.lua and not flags.meta and not flags.exception and from[token.t1] and from[token.t2]
-      and number == 'RS_' .. token.data and not seen[number] then
+    if flags.text and not flags.lua and not flags.meta and not flags.exception
+      and from[tostring(token.t1) .. '\0' .. tostring(token.t2)] and number == 'RS_' .. token.data and not seen[number] then
       seen[number], list[#list + 1] = true, number
       -- So that one mail cannot fill the memory of the filter.
       if #list == cfg.groups_a_mail then break end
@@ -93,7 +108,10 @@ bayes.lua_bayes_init_statfile = function(...)
     local parser = ucl.parser()
     local ok, err = parser:parse_text(numbers, 'msgpack')
     if not ok then return done(task, false, err) end
-    local list = ucl.to_format(kept(task, parser:get_object()), 'msgpack')
+    local list = kept(task, parser:get_object())
+    -- rspamd says the same, but it counts what was left out here too.
+    if #list == 0 then return done(task, false, 'less tokens than needed') end
+    list = ucl.to_format(list, 'msgpack')
     learn(task, key, id, class, symbol, forget, list, function(t, learned, why)
       if not learned then return done(t, learned, why) end
       lua_redis.exec_redis_script(AT_ONCE, { task = task, is_write = true, key = key }, function(failed)
@@ -104,9 +122,13 @@ bayes.lua_bayes_init_statfile = function(...)
   end
 end
 
--- A name for something that must not be readable in Valkey.
+-- A name for something that must not be readable in Valkey. The key is new at each start and is
+-- stored nowhere, so nobody who has the data can look up an address. A restart so forgets which
+-- mail waited (it waits once more), and starts the count of each mailbox again.
+local KEY = util.random_hex(32)
 local function hidden(prefix, ...)
   local h = hash.create()
+  h:update(KEY)
   for _, text in ipairs({ ... }) do h:update(#text .. ':' .. text) end
   return prefix .. h:hex():sub(1, 32)
 end
@@ -134,8 +156,6 @@ end
 -- Whether one more mail of a mailbox may teach "normal". Both limits are there so that nobody
 -- with a stolen password can shape the filter. Above `most_entries` only the operator teaches: so
 -- what was taught by hand always has room, and nothing of it has to go for the mail of users.
--- The key of the hash is new at each start, so that nobody who has the data can look up an address.
-local KEY = util.random_hex(32)
 local TEACH = lua_redis.add_redis_script([[
   local normal, spam = tonumber(redis.call('HGET', 'RS', 'learns_ham') or 0), tonumber(redis.call('HGET', 'RS', 'learns_spam') or 0)
   if normal >= 2 * spam + tonumber(ARGV[2]) then return 'enough' end
@@ -146,7 +166,7 @@ local TEACH = lua_redis.add_redis_script([[
 ]], redis)
 
 local function teach(task, mailbox, done)
-  local key = hidden('nuntius_sent_', KEY, mailbox:lower())
+  local key = hidden('nuntius_sent_', mailbox:lower())
   lua_redis.exec_redis_script(TEACH, { task = task, is_write = true, key = key }, function(err, answer)
     if err then log.errx(task, 'nuntius: no answer of Valkey, so the mail teaches nothing: %s', err) end
     done(not err and answer == 'yes')

@@ -1811,8 +1811,12 @@ There is no text in it that can be read.
 | `RS_<number>` | A group of words: how often in spam, how often in normal mail | at most 100 days after it was learned first |
 | `learned_ids*` | Hash of each learned mail, so that none counts twice | the same, for all at once |
 | `RS`, `nuntius_learned_*` | How many mails were learned, in all and on each day | what is 99 days old is taken away |
-| `nuntius_sent_<hash>` | How many mails of a mailbox were used for learning, up to 10. The key of the hash is new at each start of rspamd and is not stored | a day |
+| `nuntius_sent_<hash>` | How many mails of a mailbox were used for learning, up to 10 | a day |
 | `nuntius_delay_<hash>` | A doubtful mail: sender, recipients, and `/24` or `/64` of the client; for a confirmed sender the word `confirmed` in its place, because a large provider has many servers | a day |
+
+The two last hashes have a key that rspamd makes at each start and stores nowhere. So nobody who has the
+data can test whether somebody wrote to somebody. After a restart a mail that waited waits once more, and
+the count of a mailbox starts again.
 
 - **The 100 days** count from the first time, and learning again does not move them. rspamd sets no end
   by itself. Its module `bayes_expiry` sets none for the words that say the most and for those that
@@ -1821,8 +1825,10 @@ There is no text in it that can be read.
   that `nuntius-teach` talks to; it takes less than a day. While the filter is off, nothing is deleted.
 - **Only words of the subject and the text.** rspamd would also learn the shown name of the sender,
   names of files and pictures, some headers, domains of links, the time, and the text of attached
-  files. `learn.lua` keeps only the numbers that come from the text or the subject. So what an update
-  of rspamd adds stays out too. The test compares what two mails leave in Valkey.
+  files. `learn.lua` keeps only the groups whose words follow each other in the subject or in the text
+  of the mail itself. That is plain text or HTML without a file name and with only multiparts around it, so
+  nothing of an attached mail counts, in whatever form it comes. What an update of rspamd adds stays out
+  too. The test compares what two mails leave in Valkey.
 - **How much one mail teaches:** 1,000 groups of words, which is about 1,000 words. With more than
   about 10,000 a mail teaches nothing.
 - **What the operator taught has room.** The mail of users teaches nothing while there are 1,000,000

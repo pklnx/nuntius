@@ -1038,6 +1038,8 @@ part_learn() {
 	n=$(stored "around one text" | grep -c .)
 	[ "$n" -ge 30 ] && [ "$n" -le 45 ] && pass "a mail with 44 words teaches $n groups" || fail "a mail with 44 words teaches $n groups"
 	is "two mails with other words, and the same name, header, time, links and files, share" 0 "$(shared "around one text" "around another text")"
+	is "the same two with attached mails in all forms, without a name, share" 0 "$(shared "around one text, with nested mails" "around another text, with nested mails")"
+	is "attached mails with the words of the text in another order add" 0 "$(($(stored "around one text, nested mails with its words turned round" | grep -c .) - n))"
 	is "two mails with the same subject share" 2 "$(shared "one subject" "the same subject")"
 	is "entries without an end right after a mail" "1 BAYES_keys 1 RS 1 learned_ids" "$(endless | sed 's/2 BAYES_keys/1 BAYES_keys/')"
 	echo "---- how much one mail teaches"
@@ -1053,6 +1055,9 @@ part_learn() {
 	is "no word" "nuntius-teach: say what the mail is: nuntius-teach spam < mail.eml, or nuntius-teach normal < mail.eml" "$(teach </dev/null)"
 	is "more than one file" "nuntius-teach: one mail at a time, from the standard input: nuntius-teach spam < mail.eml" "$(teach spam a.eml b.eml </dev/null)"
 	is "a mail that is too large" "nuntius-teach: the mail is larger than 5 MiB" "$({ printf 'Subject: x\n\n'; head -c 5242880 /dev/zero; } | teach spam)"
+	got=$(learned)
+	is "a mail with six pictures and no text" "nuntius-teach: nothing was learned: the mail has too few words" "$(teach_case spam "pictures and no text")"
+	is "it does not count" "$got" "$(learned)"
 	is "a mail with three words" "nuntius-teach: nothing was learned: the mail has too few words" "$(printf 'Subject: x\n\na short text\n' | teach spam)"
 	teach_many spam spam 0 199
 	teach_many normal normal 0 200
@@ -1097,10 +1102,16 @@ part_learn() {
 	teaches "a guess at a virus, and one at phishing" 0 "sent, ClamAV guesses at a virus=inbox" "sent, ClamAV guesses at phishing=inbox"
 	settings "s/most_entries = 1000000/most_entries = 100/"
 	rspamd
-	teaches "a user, with many entries in Valkey" 0 "sent=inbox"
+	teaches "a user, with many entries in Valkey" 0 "sent, with many entries in Valkey=inbox"
 	is "the operator then" "learned as spam" "$(teach_case spam "doubtful, with a login")"
 	teach_case normal "doubtful, with a login" >/dev/null
 	settings
+	changed_learn "s/^  if redis.call('DBSIZE') >= .*$//" learn
+	settings "s/most_entries = 1000000/most_entries = 100/"
+	rspamd
+	teaches "counter-proof: without that limit" 1 "sent, with many entries in Valkey=inbox"
+	settings
+	learn
 	rspamd
 	got=$(look hget RS learns_ham)
 	letters sent 12 bob@on.example.test
@@ -1164,6 +1175,10 @@ part_learn() {
 	back 301
 	letters ask "doubtful, over IPv6, from a neighbour=inbox" "doubtful, over IPv6, from another network=wait"
 	back 0
+	rspamd
+	letters ask "doubtful, over IPv6=wait"
+	back 301
+	letters ask "doubtful, over IPv6=inbox"
 	is "delays without an end in a day" 0 "$(look eval "local n = 0 for _, k in ipairs(redis.call('KEYS', 'nuntius_delay_*')) do local t = redis.call('TTL', k) if t < 0 or t > 86400 then n = n + 1 end end return n" 0)"
 	is "addresses in Valkey" 0 "$(look eval "local n = 0 for _, k in ipairs(redis.call('KEYS', '*')) do local v = redis.call('TYPE', k).ok local s = v == 'string' and redis.call('GET', k) or v == 'hash' and table.concat(redis.call('HGETALL', k), ' ') or v == 'set' and table.concat(redis.call('SMEMBERS', k), ' ') or '' if (k .. s):find('example') then n = n + 1 end end return n" 0)"
 
@@ -1304,7 +1319,15 @@ part_learn() {
 	back 301
 	pass "counter-proof: with each address for itself the neighbour waits too:"
 	letters ask "doubtful, over IPv6, from a neighbour=wait"
-	changed_learn "s/^    local list = ucl.to_format(kept(.*$/    local list = numbers/" learn
+	changed_learn "s/^    if mime and (not mime:is_multipart() or .*$//" learn
+	n=$(shared "around one text, with nested mails" "around another text, with nested mails")
+	[ "$n" -ge 10 ] && pass "counter-proof: without the look at what is around a text two mails share $n" || fail "counter-proof: two mails share $n"
+	changed_learn "s/^  if kind ~= 'text' or .*$//" learn
+	n=$(shared "around one text, with nested mails" "around another text, with nested mails")
+	[ "$n" -ge 10 ] && pass "counter-proof: with every kind of text they share $n" || fail "counter-proof: two mails share $n"
+	changed_learn "s/^    if #list == 0 then .*$//" learn
+	is "counter-proof: without words" "learned as spam" "$(teach_case spam "pictures and no text")"
+	changed_learn "s/^    local list = kept(.*$/    local list = parser:get_object()/" learn
 	n=$(shared "around one text" "around another text")
 	[ "$n" -ge 10 ] && pass "counter-proof: without the choice of numbers two mails share $n" || fail "counter-proof: two mails share $n"
 	changed_learn "s/^      if #list == cfg.groups_a_mail then .*$//" learn
