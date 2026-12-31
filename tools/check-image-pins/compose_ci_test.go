@@ -154,7 +154,7 @@ func TestComposeJobs(t *testing.T) {
 // The two halves of the filter's test, each in a job of its own.
 var filterParts = []string{
 	"bash scripts/filter-test.sh rule clamd olefy mails other sender spam forward size load gates names",
-	"bash scripts/filter-test.sh learn quarantine",
+	"bash scripts/filter-test.sh learn quarantine lists",
 }
 
 // TestFilterParts: every part of filter-test.sh runs in one of the two jobs.
