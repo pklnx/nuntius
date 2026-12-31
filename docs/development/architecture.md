@@ -1554,7 +1554,7 @@ names. Control also binds 7400 and 7401 on control-private.
 | edge | edge-private | P / P+1 / P+2 | keyless passthrough to store mesh:7143 / :7110 / :7024 |
 | filter | mesh | 7332 | verified edge mTLS to rspamd:11332, only with [the proof](#the-proof-of-the-filter) |
 | filter | filter-private | 7400 / 7401 | as store and edge |
-| filter | filter-private | 7402 | rspamd's copies of [refused mail](#the-way-in-for-refused-mail), plain, over mTLS to control mesh:7402; only with a certificate `filter` |
+| filter | filter-private | 7402 | rspamd's copies of [refused mail](#the-way-in-for-refused-mail), plain, only from rspamd's address, over mTLS to control mesh:7402; only with a certificate `filter`; at most 90 s |
 | edge | edge-private | 7332 | mTLS to filter mesh:7332 ([the way](#the-way-to-the-filter)) |
 
 Store and edge Dovecot answer POP3 since pklnx/nuntius#5.
@@ -1840,7 +1840,8 @@ them: without the rule they do not run.
   certificate, and no way to the stores, to control's data or to the edge's keys. Like
   everything on filter-private it reaches control's agent and join port through
   `filter-gate` (7400, 7401), and those want a certificate or a join token. Over 7402 it can
-  hand in copies of refused mail, also false ones, but it can read none.
+  hand in copies of refused mail, also false ones, but it can read none. The other
+  containers there cannot: the gate takes copies only from rspamd's address.
 - **Its log has names from mails**: the message ID, sender, recipients, login name, the
   sender's IP address and the name of a virus.
 
