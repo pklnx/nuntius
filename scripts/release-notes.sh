@@ -192,12 +192,12 @@ What changes for you:
 
 The most important steps for **one server**, in this order. Do you have several? Then follow [their order]($docs/agent.md#update-of-several-servers) instead.
 
-1. **Check that networks 10 and 11 and the name \`nuntius-filter\` are free on this server** ([how]($docs/mail.md#check-the-networks-first)). If not, stop: \`docker compose up\` could cut off another network of the server, perhaps your own access to it.
+1. **Check that networks 10 and 11 and the name \`nuntius-filter\` are free on this server** ([how]($docs/mail.md#check-the-networks-first)). If not, stop: the start of the new release could cut off another network of the server, perhaps your own access to it.
 2. **Before you extract the new release,** run \`diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft\` in your \`nuntius/\` directory. It shows your own changes to the firewall file. You put them into the new file later.
 3. **Back up the database and check the backup.** Without it there is no way back to $last. Then extract \`nuntius-$version.tar.gz\` in the directory above \`nuntius/\` (it keeps \`.env\` and the volumes), and run \`chmod 600 .env\` and \`docker compose pull\`.
 4. **Load the new firewall files,** the one of the edge and the one of the filter. With the old one no mail gets out.
 5. **Look at the mail that waits:** \`docker compose exec edge-postfix postqueue -p\`. **Is some older than 7 days? The update deletes it, unless you act now:** remove the reason that stands under it (make room in the full mailbox, or bring the store back), run \`docker compose exec edge-postfix postqueue -f\`, wait a minute and look again. Then run \`./nuntius migrate\`.
-6. **Before \`docker compose up\`,** check that \`COMPOSE_PROFILES\` in \`.env\` names \`filter\`: without it no filter starts. The role needs about 5 GiB of memory. Then give the server the role and the address of its gate, and allow the network of your office:
+6. **Before you start the new release,** check that \`COMPOSE_PROFILES\` in \`.env\` names \`filter\`: without it no filter starts. The role needs about 5 GiB of memory. Then give the server the role and the address of its gate, and allow the network of your office:
    \`./nuntius server roles <name> --add filter\`,
    \`./nuntius server configure <name> --filter-gate-ipv4 <address>\`,
    \`./nuntius ban allow <network>\`.
