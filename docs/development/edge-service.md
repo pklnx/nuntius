@@ -761,9 +761,9 @@ The mail in the queue between the passes is on disk like any other: nothing is l
 killed. The line `Received` of the inner connection is left out.
 
 **The return address** is `SRS0=<check>=<day>=<domain>=<name>@<mail name>`. The check is 12 characters
-of base32 from HMAC-SHA256 over the day, the domain and the name with the first of
+of base32 from HMAC-SHA256 over the day, the domain, the name and the mail name with the first of
 `role.srs_keys`; every key there is accepted. The day has two characters, and an address counts for
-21 days. Capitals do not matter in the check and the domain. It is not the usual form with its 4
+21 days. Capitals do not matter in any part. It is not the usual form with its 4
 characters, which can be guessed; nobody else has to read it. An empty sender stays empty, and one whose
 return address would be longer than 254 characters becomes empty. The mail name comes from
 control, not from the edge's `.env`.
