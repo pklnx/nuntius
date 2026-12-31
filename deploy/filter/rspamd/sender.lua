@@ -171,8 +171,8 @@ end
 local function goes_on(text) return outside_alias(text) or text:lower():find('^srs0=') ~= nil end
 
 -- The same for one of these recipients. rspamd leaves an address out that it cannot read, such
--- as one with two dots in its name. Of those the edge takes only return addresses, so a mail
--- that has no readable recipient goes on.
+-- as one with two dots in its name. It can be a return address, so a mail without any readable
+-- recipient counts as one that goes on.
 local function leaves(recipients)
   for _, r in ipairs(recipients) do
     if goes_on(r) then return true end

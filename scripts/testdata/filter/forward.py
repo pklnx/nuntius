@@ -14,6 +14,8 @@ passed on. The name of the mail server is mail.example.org.
   forward.py copies                the reason that the copy of a refused mail has
   forward.py login                 mail with a login has nothing of this
   forward.py arrives               the header through Postfix
+  forward.py commands [<name>...]  forms of a return address in the RCPT command, through Postfix
+  forward.py beside <mail name>    names beside the mail server's, with this name in filter.json
 
 With names, only these. Every mail has a header X-Nuntius-Stay from outside, which must be gone."""
 import base64
@@ -21,6 +23,7 @@ import hashlib
 import json
 import pathlib
 import re
+import smtplib
 import sys
 import time
 
@@ -106,6 +109,8 @@ def cases():
         "a name below the mail server": (PARTNER, mail("a@x.mail.example.org", "Protokoll"), OWN, False, "inbox"),
         "a name beside the mail server, signed by it": (PARTNER, signed(mail(shop, "Protokoll"), "shop.example.org"), None, False, "inbox"),
         "a name beside the mail server, its key gets an error": (PARTNER, signed(mail(shop, "Protokoll"), "shop.example.org", "broken"), OWN, True, "inbox"),
+        "a name beside the mail server, signed by the domain above": (PARTNER, signed(mail(shop, "Protokoll"), "example.org"), OWN, False, "inbox"),
+        "a name beside the mail server, its name server has an error": (of("a@broken.example.org"), mail("a@broken.example.org", "Protokoll"), OWN, True, "inbox"),
         "a name beside the mail server, SPF confirms it": (of("info@web.example.org"), mail("info@web.example.org", "Protokoll"), None, False, "inbox"),
         "a name beside the mail server, only another one signed": (PARTNER, signed(mail("info@web.example.org", "Protokoll"), "shop.example.org"), OWN, False, "inbox"),
         # Who confirms the sender.
@@ -122,12 +127,14 @@ def cases():
         "signed by a domain beside the sender's": (of("www@web2.brand.example.test"), signed(mail(brand, "Protokoll"), "web1.brand.example.test"), NOBODY, False, "inbox"),
         "signed by a domain that ends the sender's name": (of("www@mybrand.example.test"), signed(mail(brand, "Protokoll"), "brand.example.test"), NOBODY, False, "inbox"),
         "signed by another domain": (of("b-1@mailer.example.test"), signed(mail(brand, "Protokoll"), "brand.example.test"), NOBODY, False, "inbox"),
+        "signed by us, our key gets an error, the sender is another": (of("b-1@mailer.example.test"), signed(mail(brand, "Protokoll"), "brand.example.test", "broken").replace(b"d=brand.", b"d=on."), NOBODY, False, "inbox"),
         # Mail that comes back.
         "the mark of our mail server": (PARTNER, says("X-Nuntius-Forwarded: mail.example.org"), ONCE, False, "inbox"),
         "the mark in capitals, behind another": (PARTNER, says("X-Nuntius-Forwarded: mail.partner.example.test\nX-NUNTIUS-FORWARDED:Mail.Example.ORG "), ONCE, False, "inbox"),
         "the mark in two lines": (PARTNER, says("X-Nuntius-Forwarded:\n mail.example.org"), ONCE, False, "inbox"),
         "the mark, an empty sender": (of(""), says("X-Nuntius-Forwarded: mail.example.org"), ONCE, False, "inbox"),
         "the mark, from our return address": (of(BACK), says("X-Nuntius-Forwarded: mail.example.org"), ONCE, False, JUNK_OWN),
+        "the mark of a server with a longer name": (PARTNER, says("X-Nuntius-Forwarded: mail.example.org.example.test"), None, False, "inbox"),
         "the mark of another server": (PARTNER, says("X-Nuntius-Forwarded: mail.partner.example.test"), None, False, "inbox"),
     }
 
@@ -201,6 +208,47 @@ def check_addresses(only):
         "a mailbox at the name of the mail server": (["postmaster@mail.example.org"], here), "a name with SRS0 inside": (["x-SRS0=a@on.example.test"], here),
     }
     sender.side_by_side(lambda what, to, want: check(f"to {what}", PARTNER | {"to": to}, forged, want), recipients, only)
+
+
+# In the RCPT command. rspamd leaves out most of them, and each is the only recipient of its mail.
+COMMANDS = {
+    "a return address": b"<" + BACK.encode() + b">",
+    "a return address, no brackets": BACK.encode(),
+    "a return address, a route of one server": b"<@a.example.test:" + BACK.encode() + b">",
+    "a return address, a route of two servers": b"<@a.example.test,@b.example.test:" + BACK.encode() + b">",
+    "a return address, two dots": b"<SRS0=abcdefghijkl=kr=partner.example.test=kim..b@mail.example.org>",
+    "a return address, a dot at the end of the name": b"<SRS0=abcdefghijkl=kr=partner.example.test=kim.@mail.example.org>",
+    "a return address, a byte that is not ASCII": b"<SRS0=abcdefghijkl=kr=partner.example.test=k\xe4@mail.example.org>",
+    "a return address, a tab in quotes": b'<"SRS0=abcdefghijkl=kr=partner.example.test=kim\tb"@mail.example.org>',
+    "a return address, one part in quotes": b'<"SRS0=abcdefghijkl=kr=partner.example.test=kim".b@mail.example.org>',
+}
+
+
+def check_commands(only):
+    def one(what, recipient):
+        with smtplib.SMTP(sender.NET + ".40", 25, timeout=60) as smtp:
+            smtp.ehlo("client.example.test")
+            taken = smtp.docmd("MAIL FROM:<a@network.example.test>")[0]
+            smtp.send(b"RCPT TO:" + recipient + b"\r\n")
+            assert (taken, smtp.getreply()[0]) == (250, 250), "Postfix does not take it"
+            code, text = smtp.data(mail(ANNA, "Protokoll"))
+        got, want = f"{code} {text.decode()}", REFUSED + OWN
+        sender.report(got == want, f"through Postfix, to {what}: {got}" + ("" if got == want else f"; want {want}"))
+
+    sender.side_by_side(one, {what: (recipient,) for what, recipient in COMMANDS.items()}, only)
+
+
+# The name of the mail server: names beside it, and whether they are in the domain that somebody registered.
+BESIDE = {
+    "mail.eu.example.org": {"a@example.org": OWN, "a@shop.example.org": OWN, "a@myexample.org": None},
+    "mail.example.co.uk": {"a@shop.example.co.uk": OWN, "a@other.co.uk": None},
+}
+
+
+def check_beside(name):
+    for address, why in BESIDE[name].items():
+        for to, want in ((ALIAS, (REFUSED + why if why else "inbox", None)), (ANNA, ("inbox", why))):
+            check(f"the mail server is {name}, From: {address}, to {to}", PARTNER | {"to": [to]}, mail(address, "Protokoll"), want)
 
 
 SPELLINGS = "/keys/recipient-spellings.json"
@@ -296,6 +344,10 @@ def main():
             check(f"a guess of ClamAV, to {to.partition('=')[0]}", PARTNER | {"to": [to]}, whole, want)
     elif mode == "addresses":
         check_addresses(only)
+    elif mode == "commands":
+        check_commands(only)
+    elif mode == "beside":
+        check_beside(*only)
     elif mode == "spellings":
         spellings()
     elif mode == "ordinary":

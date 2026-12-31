@@ -235,10 +235,11 @@ A scanner, a shop or a newsletter service often sends with one of your addresses
 outside that has one of your addresses as its sender or in its `From` line needs a proof.
 Without one it goes into the folder Junk**, and to an alias with a target outside it is refused.
 Your addresses are those of your domains and alias domains, of the mail server's name, and of the
-domain above that name. For mail to an alias with a target outside, every other name under that domain
-counts too: with `mail.example.org` also `shop.example.org`. Such a name needs a proof of its own.
+domain above that name. For mail to an alias with a target outside, every other name in your
+registered domain counts too: with `mail.example.org` also `shop.example.org`. For such a name only
+SPF or DKIM of exactly that name is a proof.
 
-One of these is enough, the first is the best:
+For your addresses one of these is enough, the first is the best:
 
 1. **The device logs in** with a mailbox, on port 465 or 587, as a mail program does.
 2. **DKIM of your domain:** the service signs its mail for your domain and tells you what to enter
@@ -1087,8 +1088,8 @@ edge, usually within seconds:
 
 - One user of the installation can write the name of another person of the same domain into the
   `From` line. Only the domain is checked. The lines `Sender` and `Resent-From` are not checked.
-- **Mail from outside that uses one of your own addresses without a proof is not refused.** It
-  arrives [in the folder Junk](#devices-and-services-that-send-as-you). The name of a colleague
+- **Mail from outside to a mailbox here that uses one of your own addresses without a proof is not
+  refused.** It arrives [in the folder Junk](#devices-and-services-that-send-as-you). The name of a colleague
   beside a foreign address is no reason for that. Tell your users not to trust the name alone.
 - A broken program that sends its login without waiting for the answer to `EHLO` is
   refused with `554`, and the log of `edge-postfix` then holds the start of what it sent,
