@@ -30,6 +30,8 @@ RECORDS = {
     "big.example.test": "v=spf1 ip4:192.0.2.12 -all", "_dmarc.big.example.test": "v=DMARC1; p=reject",
     "news.example.test": "v=spf1 ip4:192.0.2.14 ~all", "_dmarc.news.example.test": "v=DMARC1; p=quarantine",
     "list.uni.example.test": "v=spf1 a -all",
+    # Of learn.py: a sender with two servers.
+    "two.example.test": "v=spf1 ip4:192.0.2.11 ip4:192.0.2.12 -all",
     # Beside the mail server's name (forward.py).
     "web.example.org": "v=spf1 ip4:192.0.2.11 -all",
     # Ours: for a signed mail that another server passes on.

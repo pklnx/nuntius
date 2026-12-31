@@ -31,6 +31,8 @@ services:
       RSPAMD_QUARANTINE: ${NUNTIUS_SUBNET4:-172.29}.5.48:7402
     volumes:
       - ${FILTER_TEST_DIR:-.}/data:/var/lib/nuntius/filter-data:ro
+  filter-valkey:
+    restart: "no"
   filter-clamd:
     cpus: 2
     restart: "no"
@@ -155,6 +157,10 @@ configs:
     file: ${FILTER_TEST_DIR:-.}/spam.lua
   filter-rspamd-points:
     file: ${FILTER_TEST_DIR:-.}/points.lua
+  filter-rspamd-learn:
+    file: ${FILTER_TEST_DIR:-.}/learn.lua
+  filter-valkey-acl:
+    file: ${FILTER_TEST_DIR:-.}/valkey.acl
   filter-rspamd-quarantine:
     file: ${FILTER_TEST_DIR:-.}/quarantine.lua
   test-postfix-main:

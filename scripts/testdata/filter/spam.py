@@ -35,6 +35,7 @@ SPAM = "554 5.7.1 this mail looks like spam"
 UNPROVED = "554 5.7.1 not forwarded to another server: own address not confirmed"
 QUARANTINE = "news@news.example.test"
 OWN = "junk, own address not confirmed"
+DELAYED = "451 4.7.1 please try again in 5 minutes"
 
 
 def where(envelope, whole):
@@ -248,7 +249,7 @@ def olefy_cases():
     office = lambda name, of: attached(("a.doc", b"X-Fake: " + name.encode() + b"\r\n", "application/msword"), sender=of)
     # 4 points, and 3 for DMARC.
     return {f"olevba says {what}, from {of}": (PARTNER, office(what, of), want) for what, of, want in (
-        ("macro-starts", QUARANTINE, "inbox"), ("macro-runs", QUARANTINE, "inbox"), ("macro-active", QUARANTINE, "junk, looks like spam"), ("macro-active", KIM, "inbox"))}
+        ("macro-starts", QUARANTINE, "inbox"), ("macro-runs", QUARANTINE, "inbox"), ("macro-active", QUARANTINE, "junk, looks like spam"), ("macro-active", KIM, DELAYED))}
 
 
 def slow(only, few):
