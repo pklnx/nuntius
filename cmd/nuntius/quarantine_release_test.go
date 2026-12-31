@@ -63,11 +63,21 @@ func (r *releaseCLI) to(addresses ...string) func(*quarantine.Mail) {
 // without, the command waits only a moment.
 func (r *releaseCLI) release(results []store.ReleaseResult, args ...string) (code int, out, msg string) {
 	r.t.Helper()
+	if results == nil {
+		return r.meanwhile(nil, args...)
+	}
+	return r.meanwhile(func() error { return r.deliver(results) }, args...)
+}
+
+// meanwhile runs the command and do beside it, which must end the wait of the command.
+// Without do the command waits only a moment.
+func (r *releaseCLI) meanwhile(do func() error, args ...string) (code int, out, msg string) {
+	r.t.Helper()
 	wait := time.Millisecond
 	reported := make(chan error, 1)
-	if results != nil {
+	if do != nil {
 		wait = testwait.Limit(r.t)
-		go func() { reported <- r.deliver(results) }()
+		go func() { reported <- do() }()
 	}
 	var b bytes.Buffer
 	root := newRootCmd(options{releaseWait: wait})
@@ -76,12 +86,12 @@ func (r *releaseCLI) release(results []store.ReleaseResult, args ...string) (cod
 	root.SetErr(io.Discard)
 	begin := time.Now()
 	code, msg = exitStatus(root.ExecuteContext(context.Background()))
-	if results != nil {
+	if do != nil {
 		if err := <-reported; err != nil {
 			r.t.Fatal(err)
 		}
 		if time.Since(begin) >= wait {
-			r.t.Fatal("the command waited although every mailbox had its result")
+			r.t.Fatal("the command waited although nothing was open any more")
 		}
 	}
 	return code, b.String(), msg
@@ -90,6 +100,16 @@ func (r *releaseCLI) release(results []store.ReleaseResult, args ...string) (cod
 // deliver is what an edge does as soon as there is something.
 func (r *releaseCLI) deliver(results []store.ReleaseResult) error {
 	claim := [16]byte{1, byte(len(results))}
+	if err := r.takes(claim); err != nil {
+		return err
+	}
+	return r.st.AgentTransaction(context.Background(), func(ctx context.Context, tx *store.AgentTx) error {
+		return tx.ReportRelease(ctx, claim, results, time.Now())
+	})
+}
+
+// takes waits for an order and gives it to the edge.
+func (r *releaseCLI) takes(claim [16]byte) error {
 	for until := time.Now().Add(testwait.Limit(r.t)); ; time.Sleep(5 * time.Millisecond) {
 		got := 0
 		err := r.st.AgentTransaction(context.Background(), func(ctx context.Context, tx *store.AgentTx) error {
@@ -101,15 +121,12 @@ func (r *releaseCLI) deliver(results []store.ReleaseResult) error {
 			return err
 		}
 		if got > 0 {
-			break
+			return nil
 		}
 		if time.Now().After(until) {
 			return fmt.Errorf("nothing was ordered")
 		}
 	}
-	return r.st.AgentTransaction(context.Background(), func(ctx context.Context, tx *store.AgentTx) error {
-		return tx.ReportRelease(ctx, claim, results, time.Now())
-	})
 }
 
 // says wants the exit code and exactly this output and message.
@@ -211,6 +228,22 @@ func TestQuarantineReleaseRefuses(t *testing.T) {
 	r.says(0, fmt.Sprintf("mail %d has arrived: bob@example.org\n", virus), "", []store.ReleaseResult{r.result("bob", store.ReleaseDone, "")}, "--with-virus", fmt.Sprint(virus))
 	if n := r.count(`SELECT count(*) FROM audit_log WHERE action = 'quarantine.release' AND object = '1' AND details = '{"again": false, "virus": true, "mailboxes": ["bob@example.org"]}'`); n != 1 {
 		t.Errorf("%d audit rows of the mail with a virus", n)
+	}
+}
+
+// The mail is deleted while the command waits: it says so and fails.
+func TestQuarantineReleaseOfAMailThatIsDeletedMeanwhile(t *testing.T) {
+	r := newReleaseCLI(t)
+	id := r.keep("spam", refusedBody, r.to("alice@example.org", "bob@example.org"))
+	code, out, msg := r.meanwhile(func() error {
+		if err := r.takes([16]byte{1}); err != nil {
+			return err
+		}
+		return r.st.DeleteRefusedMailsByID(context.Background(), []int64{id})
+	}, fmt.Sprint(id))
+	want := fmt.Sprintf("mail %d was deleted while it was being released. Whoever does not have it by now does not get it", id)
+	if code != 1 || out != "" || msg != want {
+		t.Errorf("exit %d, message %q\n%s\nwant exit 1, message %q", code, msg, out, want)
 	}
 }
 

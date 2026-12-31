@@ -147,6 +147,9 @@ func awaitRelease(ctx context.Context, out io.Writer, st *store.Store, id int64,
 			return err
 		}
 		all = slices.DeleteFunc(all, func(v store.Release) bool { return !slices.Contains(boxes, v.MailboxID) })
+		if len(all) < len(boxes) { // they go only with the mail
+			return fmt.Errorf("mail %d was deleted while it was being released. Whoever does not have it by now does not get it", id)
+		}
 		tried := !slices.ContainsFunc(all, func(v store.Release) bool {
 			return v.Open() && (v.State == store.ReleaseSending || v.Cause == "" && v.Unknown == 0)
 		})
