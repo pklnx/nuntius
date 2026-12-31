@@ -143,7 +143,8 @@ local function proved(s, id)
 end
 
 -- The domain and the name of an address of the SMTP commands. nil: not readable in one way. One
--- dot at the end of the domain goes, as in Postfix and at the edge.
+-- dot at the end of the domain goes, as in Postfix and at the edge. rspamd has already done that;
+-- here it is the second lock.
 local function split(text)
   local name, domain = (text or ''):match('^([^%s%c"()<>,;:@\\%[%]]+)@([%w.-]+)$')
   if name then return domain:lower():gsub('%.$', ''), name:lower() end

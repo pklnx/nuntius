@@ -126,6 +126,7 @@ def cases():
         "signed by a domain below the sender's": (of("info@brand.example.test"), signed(mail(brand, "Protokoll"), "web1.brand.example.test"), NOBODY, False, "inbox"),
         "signed by a domain beside the sender's": (of("www@web2.brand.example.test"), signed(mail(brand, "Protokoll"), "web1.brand.example.test"), NOBODY, False, "inbox"),
         "signed by a domain that ends the sender's name": (of("www@mybrand.example.test"), signed(mail(brand, "Protokoll"), "brand.example.test"), NOBODY, False, "inbox"),
+        "signed by a name without a dot": (web, signed(mail(brand, "Protokoll"), "test"), NOBODY, False, "inbox"),
         "signed by another domain": (of("b-1@mailer.example.test"), signed(mail(brand, "Protokoll"), "brand.example.test"), NOBODY, False, "inbox"),
         "signed by us, our key gets an error, the sender is another": (of("b-1@mailer.example.test"), signed(mail(brand, "Protokoll"), "brand.example.test", "broken").replace(b"d=brand.", b"d=on."), NOBODY, False, "inbox"),
         # Mail that comes back.

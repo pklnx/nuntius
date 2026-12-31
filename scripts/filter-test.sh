@@ -679,7 +679,7 @@ changed_forward() { # <sender|spam> <sed command> <what> <text> <arguments of fo
 part_forward() {
 	local name beside="a name beside the mail server" web="signed by the domain above the sender's"
 	# Keys of domains that are not ours, with their records.
-	"$tmp/dkim-probe" keys one {,shop.}example.org {,web1.}brand.example.test >"$tmp/keys/forward.json"
+	"$tmp/dkim-probe" keys one {,shop.}example.org {,web1.}brand.example.test test >"$tmp/keys/forward.json"
 	cp "$tmp/keys/records.json" "$tmp/records.json"
 	jq -s '.[0] + ([.[1][] | {("one._domainkey." + .domain): .record}] | add)' "$tmp/records.json" "$tmp/keys/forward.json" >"$tmp/keys/records.json"
 	cp internal/edgereplica/testdata/recipient-spellings.json "$tmp/keys/"
@@ -746,6 +746,7 @@ part_forward() {
 	changed_forward spam 's/ipairs({ JUNK, REASON, STAY })/ipairs({ JUNK, REASON })/' "without removing the header from outside" "with the header from outside" cases "SPF confirms the sender"
 	changed_forward spam "s/, stay == SPAM and 'spam' or 'rule', /, 'rule', /" "one reason for all copies" "many points: a copy with [('rule'" copies
 	changed_forward sender "s/ or domain:find('.', 1, true) ~= nil and within(s.domain, domain))$/)/" "without signatures of a domain above" "$web, to away@off.example.test: 554" cases "$web"
+	changed_forward sender "s/ domain:find('.', 1, true) ~= nil and within(/ within(/" "signatures of a name without a dot" "signed by a name without a dot, to away@off.example.test: inbox" cases "signed by a name without a dot"
 	changed_forward sender "s/^  return s.domain ~= nil and (domain == s.domain or .*$/  return s.domain ~= nil and (domain == s.domain or within(domain, s.domain))/" "signatures of a domain below" "signed by a domain below the sender's, to away@off.example.test: inbox" cases "signed by a domain below the sender's"
 	changed_forward sender "s/^local function within(name, domain) return .*$/local function within(name, domain) return name:sub(-#domain) == domain end/" "without the dot between two names" "signed by a domain that ends the sender's name, to away@off.example.test: inbox" cases "signed by a domain that ends the sender's name"
 	for name in "mail.eu.example.org|parent or file.mail_name|only the direct parent of the mail server's name|From: a@example.org, to away@off.example.test: inbox" \
@@ -1104,7 +1105,7 @@ part_names() {
 	asked=$(questions)
 	# The domain of a sender with its records, the address of a client, and the question
 	# about our own resolver. Some senders of the tests are at 192.0.2.1, in example.org or below co.uk.
-	other=$(tr ' ' '\n' <<<"$asked" | grep -vE '^$|^arpa$|^([a-z0-9._-]+\.)?example\.(test|org)$|^[0-9a-f.]+\.(in-addr|ip6)\.arpa$|^192\.0\.2\.1$|^_dmarc\.org$|^([a-z0-9._-]+\.)?(example|other)\.co\.uk$|^(_dmarc\.)?myexample\.org$' || true)
+	other=$(tr ' ' '\n' <<<"$asked" | grep -vE '^$|^arpa$|^([a-z0-9._-]+\.)?example\.(test|org)$|^[0-9a-f.]+\.(in-addr|ip6)\.arpa$|^192\.0\.2\.1$|^_dmarc\.org$|^([a-z0-9._-]+\.)?(example|other)\.co\.uk$|^(_dmarc\.)?myexample\.org$|^one\._domainkey\.test$' || true)
 	mails=$(tr ' ' '\n' <<<"$asked" | grep -E '^(link|other|mail)\.example\.test$' || true)
 	[[ $asked != *internal* ]] && pass "no name under internal was asked about" || fail "a name under internal was asked about: $(tr ' ' '\n' <<<"$asked" | grep internal | xargs)"
 	[ -z "$other$mails" ] && pass "only the domains of senders and the addresses of clients were asked about: ${asked:0:200}" || fail "somebody asked for ${other:0:300} ${mails:0:300}"
