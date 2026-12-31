@@ -1490,7 +1490,19 @@ part_lists() {
 	lists_on
 }
 
+# all_lists <on|off>: every block list for a part about memory. None knows a name.
+all_lists() {
+	if [ "$1" = on ]; then
+		from_lists set '{}'
+		settings 's/{= env.BLOCKLISTS =}/spamhaus surbl mailspike/'
+	else
+		from_lists set null
+		settings
+	fi
+}
+
 part_size() {
+	all_lists on
 	echo "---- the largest mail"
 	ask postfix largest=250 above-largest=552
 	rspamd
@@ -1503,6 +1515,8 @@ part_size() {
 	else
 		fail "rspamd needed $((peak >> 20)) MiB of $((limit >> 20)), or was ended"
 	fi
+	all_lists off
+	rspamd
 }
 
 part_load() {
@@ -1573,6 +1587,8 @@ part_gates() {
 	ask milter eicar=250 | sed 's/^ok  /&counter-proof: past the gate /'
 	[ "${PIPESTATUS[0]}" = 0 ] || failed=$((failed + 1))
 	rule
+	echo "---- from here on with all block lists"
+	all_lists on
 	gate_mark
 	rspamd
 	took=$(gate_says 'msg=listening listener=milter') && pass "with the rule the port opened after $took s" || fail "the port stays closed"
@@ -1618,6 +1634,8 @@ part_gates() {
 	for s in filter-gate edge-gate; do
 		! docker logs "$(id "$s")" 2>&1 | grep -c "PRIVATE KEY" >/dev/null || fail "$s wrote a key into its log"
 	done
+	[ "$(docker exec "$(id filter-rspamd)" cat /run/nuntius-status/status.json | jq -r '[.lists[].state] | join(" ")')" = "ok ok ok" ] && pass "all block lists were on" || fail "not all block lists were on: $(numbers)"
+	all_lists off
 }
 
 # The names that somebody asked for. The whole log is read before it is searched: with

@@ -1841,7 +1841,7 @@ the count of a mailbox starts again.
   also when a user sends it.
 - **Rejected: mail with many points teaches spam.** Its sender chooses the words, and after 250 such
   mails normal mail with the same words was in Junk (review of the plan). With a block list as a
-  witness it can come back.
+  witness it can come back; block lists do not teach yet.
 - **Commands.** The only user may run what rspamd needs (`deploy/filter/valkey.acl`), not `CONFIG`,
   `EVAL`, `KEYS` or `FLUSHALL`. rspamd loads its scripts with `SCRIPT LOAD` and calls them by hash.
 - **Full** is 160 MiB, about 1.7 million groups of words. Then those go first that end first.
@@ -1850,7 +1850,8 @@ the count of a mailbox starts again.
 
 `deploy/filter/rspamd/scan.lua` decides about a mail (pklnx/nuntius#160). rspamd reads
 only our `rspamd.conf`, not the image's, and loads nothing else. So it asks no map
-server, no fuzzy storage and no block list; over DNS it asks only for the domains of senders
+server and no fuzzy storage, and [block lists](#block-lists) only if the operator has switched them on.
+Without them it asks over DNS only for the domains of senders
 and of DKIM signatures ([who sends a mail](#who-sends-a-mail)), the mail servers of the sender's
 domain, the name of the client's address, and for an empty sender the name in `HELO`
 ([points](#points)). It asks nothing about mail with a login, nor about the gate's proof, which has
@@ -1954,7 +1955,10 @@ answer with all changes. Mail with a login gets no points.
 
 - **Each kind has a most:** the sender 6, the form 3, the content 5. Signs of one kind often come
   together, and an ordinary small server has several of them. Together they are 14, so without
-  learned words no mail is refused by its points alone. Block lists come later and add their own.
+  learned words or a block list no mail is refused by its points alone.
+- **Block lists** give at most 8 points: 5 for a listed address, 5 for a listed domain, 2 for a
+  dial-up address and 2 for the misused domain of somebody else. So a listed address or domain
+  alone puts a mail off, both together put it into Junk, and a refusal needs other signs too ([block lists](#block-lists)).
 - **Learned words** give from -3 to 7 points, as sure as Bayes is, once 200 mails of each kind were
   learned. The points for the sender always stay: everybody can write normal words
   ([what the filter remembers](#what-the-filter-remembers)).
@@ -1990,6 +1994,35 @@ answer with all changes. Mail with a login gets no points.
   and some of them ask servers of others.
 - **Ordinary mails as a test:** `scripts/testdata/filter/ordinary.py` has mails of programs, devices, shops
   and lists with the points that each gets. None may reach Junk. Who changes a number sees there what it does.
+
+### Block lists
+
+`deploy/filter/rspamd/lists.lua` (pklnx/nuntius#165) asks the lists that stand in `FILTER_BLOCKLISTS`.
+Without a name there it registers no check, so nobody can be asked.
+
+| List | Zones | Asked about |
+|---|---|---|
+| `spamhaus` | `zen.spamhaus.org` | the client's address |
+| | `dbl.spamhaus.org` | the domains of links and of good DKIM signatures |
+| `surbl` | `multi.surbl.org` | the domains of links |
+| `mailspike` | `rep.mailspike.net` | the client's address |
+
+- **Zones and answers** are those of the configuration that rspamd 4.3.3 brings. No list was asked for
+  this: the tests play them.
+- **Only what somebody can register** is asked about: `example.com` for a link to `www.example.com`. Not:
+  our own domains and those beside the mail server's name, addresses in links, names without a public
+  ending, private client addresses, mail with a login, and the gate's proof.
+- **A list that fails decides nothing about a mail.** An error in this file while a mail is
+  checked costs the points and nothing else. Of each zone one name is asked first, and the others only after an
+  answer. So a silent zone costs a mail one wait, 5 s, and all zones wait at the same time. After two
+  mails in a row without an answer nobody asks the zone for 60 s, after a refusal for an hour.
+- **What counts as a refusal:** `127.255.255.x`, and for `surbl` the answer `127.0.0.1`. Any other
+  address outside `127.0.x.y` counts as nothing: a resolver on the way can have made it up.
+- **`filter-unbound` lets these answers through.** They are addresses such as `127.0.0.2`, which
+  `private-address` takes out of every other answer. The four zones stand in its configuration as
+  `private-domain` whether a list is on or not; `scripts/resolver-test.sh` compares them with `lists.lua`.
+- **Rejected: rspamd's module `rbl`.** It has no pause for a list that is away, says nothing that
+  `nuntius status` could show, and asks more names than ours.
 
 ### Mail that goes on to other servers
 
@@ -2981,7 +3014,9 @@ the maintainer's OK):
   DNS, 12 times a day. The server sees the server's address, ClamAV's version, the kind of
   system and freshclam's random number. CI asks a test server;
 - rspamd map updates;
-- DNS blocklist providers;
+- DNS blocklist providers: off by default, each switched on by its name (pklnx/nuntius#8, #165).
+  `filter-unbound` asks the name servers of the list; these see the server's address and the names
+  in [block lists](#block-lists). CI asks a test server;
 - GHCR and the upstream image registries (#5).
 
 1.0 enforces receivers' MTA-STS policies outbound (M3, 6816994463),

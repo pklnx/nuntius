@@ -215,6 +215,7 @@ no secret: the socket's directory is the boundary, and only the agent mounts it.
 | Gate status | Gate-owned socket0600 in separate0700 volume; agent RO |
 | Edge status | `nuntius-edge`'s `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-edge-status` (`--edge-replica-status-dir`); agent RO |
 | Edge queue | `queue.json`0644 of root, numbers without addresses, at `/run/nuntius-queue` (`--edge-queue-dir`); Postfix RW, only agent RO |
+| Filter status | `status.json`0644 of rspamd (11333) and of clamd (1000), numbers without addresses, each in a tmpfs volume of its own at `/run/nuntius-rspamd-status` and `/run/nuntius-clamd-status` (`--filter-rspamd-status-dir`, `--filter-clamd-status-dir`); the service RW, only agent RO |
 
 The replica identity file is exactly `{deployment_id,edge_server_id}`. This is the
 explicit #129/#137 file handoff; #129's actual file consumer is still unmerged and
@@ -941,6 +942,12 @@ or closes. It has five seconds, never fails the pass, and stores nothing on disk
 - **The numbers of waiting mail** are in `queue.json` in the volume `edge-queue`, written by the
   health check of `edge-postfix` ([Architecture](architecture.md), "How much mail waits"). Without
   the file the report has no numbers. A file that cannot be right counts as none and is logged.
+- **The numbers of the filter** (pklnx/nuntius#165) are in two files `status.json`. `filter-rspamd`
+  writes how many mails are learned, since when `filter-valkey` does not answer, and how it goes with each
+  block list (`deploy/filter/rspamd/status.lua`). `filter-clamd` writes the number and the date of the
+  signatures that clamd has loaded, and whether the newest ones do not load
+  (`deploy/filter/clamav/nuntius-clamd`). Both write once a minute, whole in one step, and rspamd's
+  times are of the same clock as the agent's. They are read like `queue.json`.
 - **The age of the edge's data** comes from `store_deadline` in the status of nuntius-edge.
 - **The filter** is open if the gate of each role here answers, is ready and says `ready` in `mail`.
   The edge gate says so only while a filter gate of its list answers its own tries
