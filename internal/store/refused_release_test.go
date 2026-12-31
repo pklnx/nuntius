@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -424,6 +425,72 @@ func TestReleaseOrdersTakeTurns(t *testing.T) {
 	must(t, result(t, "the second", second))
 	if o.New != 0 || len(o.Mailboxes) != 1 {
 		t.Errorf("the second order: %+v", o)
+	}
+}
+
+// A piece that an edge asks for while its try ends does not leave control.
+func TestPieceWaitsForAReport(t *testing.T) {
+	r := newReleaseFixture(t)
+	r.orders(1, false, aliceBox)
+	claim := r.takes(r.f.srv2, aliceBox)
+	reported, resume, first, second := make(chan struct{}), make(chan struct{}), make(chan error, 1), make(chan error, 1)
+	end := sync.OnceFunc(func() { close(resume) })
+	t.Cleanup(end)
+	go func() {
+		first <- r.agent(func(ctx context.Context, tx *store.AgentTx) error {
+			err := tx.ReportRelease(ctx, claim, []store.ReleaseResult{r.full(r.f.alice)}, r.now)
+			close(reported)
+			<-resume
+			return err
+		})
+	}()
+	<-reported
+	go func() { second <- r.piece(r.f.srv2, claim, 0) }()
+	storetest.WaitFor(t, r.conn, second, "the piece waits", storetest.LockWaitQuery)
+	end()
+	must(t, result(t, "the report", first))
+	if err := result(t, "the piece", second); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a piece of a try that is over: %v", err)
+	}
+}
+
+// The mailbox is switched off after a try without an answer: it may have the mail.
+func TestReleaseToAMailboxThatIsClosedLater(t *testing.T) {
+	for want, report := range map[string]func(*releaseFixture) store.ReleaseResult{
+		"unclear off": func(r *releaseFixture) store.ReleaseResult { return r.silent(r.f.alice) },
+		"failed off":  func(r *releaseFixture) store.ReleaseResult { return r.full(r.f.alice) },
+	} {
+		r := newReleaseFixture(t)
+		r.orders(1, false, aliceBox)
+		r.report(r.takes(r.f.srv2, aliceBox), report(r))
+		exec(t, r.conn, "UPDATE mailboxes SET state = 'disabled' WHERE id = $1", r.f.alice)
+		r.now = r.now.Add(time.Minute)
+		r.takes(r.f.srv2)
+		r.states(aliceBox + " " + want)
+	}
+}
+
+// The copy turns out damaged after the mail went out, or may have: nobody says that it did
+// not arrive.
+func TestReleaseOfAMailThatIsDamagedLater(t *testing.T) {
+	for name, c := range map[string]struct {
+		before func(r *releaseFixture)
+		want   string
+	}{
+		"after a try without an answer": {func(r *releaseFixture) {
+			r.report(r.takes(r.f.srv2, aliceBox), r.silent(r.f.alice))
+			r.now = r.now.Add(time.Minute)
+			r.takes(r.f.srv2, aliceBox)
+		}, "unclear copy"},
+		"after the last piece":  {func(r *releaseFixture) { must(r.t, r.piece(r.f.srv2, r.takes(r.f.srv2, aliceBox), 2)) }, "unclear copy"},
+		"after the first piece": {func(r *releaseFixture) { must(r.t, r.piece(r.f.srv2, r.takes(r.f.srv2, aliceBox), 0)) }, "failed copy"},
+	} {
+		r := newReleaseFixture(t)
+		r.orders(1, false, aliceBox)
+		c.before(r)
+		must(t, r.agent(func(ctx context.Context, tx *store.AgentTx) error { return tx.FailReleases(ctx, r.mail, r.now) }))
+		t.Log(name)
+		r.states(aliceBox + " " + c.want)
 	}
 }
 
