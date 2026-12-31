@@ -97,6 +97,7 @@ func TestAgentFetchBoundsRedirectsAndCancellation(t *testing.T) {
 }
 
 func TestAgentRecoveryReconnectBoundsTLS(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	before, _ := json.Marshal(f.a.journal.State().Trust)

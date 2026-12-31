@@ -58,6 +58,7 @@ func TestAgentUsersStreaming(t *testing.T) {
 }
 
 func TestAgentValidatedStorePayload(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	pub, e := f.p.Current(f.ctx)

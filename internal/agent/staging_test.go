@@ -44,6 +44,7 @@ func restartAgent(t *testing.T, f *producerFixture) {
 }
 
 func TestAgentStagingLifetime(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	requireEmptyStaging(t, f)
@@ -120,6 +121,7 @@ func TestAgentStagingLifetime(t *testing.T) {
 }
 
 func TestAgentStagingSafety(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"unknown", "symlink", "fifo", "directory", "mode", "hardlink"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newProducerFixture(t)
@@ -167,6 +169,7 @@ func TestAgentStagingSafety(t *testing.T) {
 }
 
 func TestAgentStagingRemovalFailureRecovery(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"fresh", "after-copy"} {
 		t.Run(phase, func(t *testing.T) {
 			f := newProducerFixture(t)
@@ -229,6 +232,7 @@ func TestAgentStagingRemovalFailureRecovery(t *testing.T) {
 }
 
 func TestAgentRetiresInputBeforeDecode(t *testing.T) {
+	t.Parallel()
 	f := newProducerFixture(t)
 	f.provision()
 	old, state := snapshotOutputs(t, f.cfg), f.a.journal.State()
