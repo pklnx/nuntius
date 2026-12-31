@@ -91,7 +91,7 @@ once. Above 32 requests at once `nuntius-edge` refuses the rest.
 The limits are in `docker-compose.yml`:
 
 - **`filter-rspamd`** (1792 MiB): one mail of 100 MiB can need up to 930 MiB, and a series of such
-  mails with many smaller ones beside it up to 1507 MiB. When the limit is reached, no mail is lost,
+  mails with many smaller ones beside it up to 1530 MiB. When the limit is reached, no mail is lost,
   but all mail waits until rspamd runs again.
 - **`filter-clamd`** (2944 MiB): about 1 GiB for the signatures, and more than twice as much for a
   moment when it loads new ones. Do not lower it.
