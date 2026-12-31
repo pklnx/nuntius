@@ -259,6 +259,7 @@ type releaseWorld struct {
 	logs    *logBuffer
 	mail    int64
 	text    string
+	away    bool // control does not answer, so no report gets there
 }
 
 const (
@@ -314,14 +315,16 @@ func (w *releaseWorld) states(want ...string) {
 	}
 }
 
-// ends runs the pass until the release that it began is over.
+// ends runs the pass until the release that it began is over. Control can still be busy
+// with the last piece when the report comes, and then a later pass repeats it.
 func (w *releaseWorld) ends() {
 	w.t.Helper()
 	w.a.refusedPass(w.ctx)
-	for i := 0; w.a.refused.answers != nil; i++ {
+	for i := 0; w.a.refused.answers != nil || w.a.refused.report != nil && !w.away; i++ {
 		if i > 100 {
 			w.t.Fatal("the release does not end")
 		}
+		time.Sleep(time.Millisecond)
 		w.a.refusedPass(w.ctx)
 	}
 }
@@ -338,6 +341,7 @@ func TestReleasedMailArrives(t *testing.T) {
 		t.Fatal("the pass has no error")
 	}
 	w.dovecot.copies(map[string]int{alice: 1})
+	w.ends()
 	w.states("done")
 	want := fmt.Sprintf("X-Nuntius-Released: %s\r\nX-Nuntius-Sender: sender@example.com\r\n", w.clock.Now().UTC().Format("Mon, 02 Jan 2006 15:04"))
 	got := w.dovecot.got[alice][0]
@@ -490,6 +494,13 @@ func TestAgentEndsBeforeTheEndOfTheMail(t *testing.T) {
 	})
 	w.dovecot.copies(map[string]int{})
 	w.a.refused, w.a.hook = refusedMemory{}, nil // a new process knows nothing
+	for until := time.Now().Add(testwait.Limit(t)); ; time.Sleep(time.Millisecond) {
+		if _, err := w.a.claimRefused(w.ctx); err == nil {
+			break // control is no longer busy with the last piece
+		} else if time.Now().After(until) {
+			t.Fatal(err)
+		}
+	}
 	w.ends()
 	w.states("sending")
 	w.clock.seconds.Add(int64(store.ReleaseLease / time.Second))
@@ -521,7 +532,7 @@ func TestReleasedMailOfAnotherSize(t *testing.T) {
 			return w.dovecot.cut == 1
 		})
 		w.dovecot.copies(map[string]int{})
-		w.a.reportRefused(w.ctx)
+		w.ends()
 		w.states("waiting edge")
 	}
 }
@@ -741,6 +752,7 @@ func TestLostReportIsNoSecondDelivery(t *testing.T) {
 	w.a.lmtpTimes.last = testwait.Limit(t)
 	w.a.refusedPass(w.ctx)
 	w.a.transport.dial = func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("control is away") }
+	w.away = true
 	close(w.dovecot.gate)
 	w.ends()
 	w.ends()
@@ -750,6 +762,7 @@ func TestLostReportIsNoSecondDelivery(t *testing.T) {
 	w.clock.seconds.Add(int64(store.ReleaseLease/time.Second) + 60)
 	w.states("waiting")
 	w.a.transport.dial = dial
+	w.away = false
 	w.ends()
 	w.states("done")
 	w.ends()
