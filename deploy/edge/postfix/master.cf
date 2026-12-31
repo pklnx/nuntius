@@ -29,11 +29,65 @@
 # No ETRN: nobody outside needs to start a delivery.
 #
 # No login here: this port is for other servers.
+#
+# policy.sock: nuntius-edge puts off (450) mail to an alias with a target at another
+# server while it cannot be forwarded, and takes only failure notices for a return
+# address. It is asked first: the map of the aliases would only say 451 for the same.
+# A mail to a return address has this one recipient. It is asked again before the text,
+# with the number of recipients. The other two words there are those of main.cf.
 smtp       inet        n       -       n      -      40      smtpd
   -o max_use=1
   -o smtpd_min_data_rate=5000
   -o smtpd_client_connection_rate_limit=60
   -o smtpd_discard_ehlo_keywords=dsn,etrn
+  -o smtpd_recipient_restrictions=check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,reject_unlisted_recipient
+  -o smtpd_data_restrictions=check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,reject_unauth_destination,reject_unlisted_recipient
+
+# The second pass of mail from outside to an alias with a target at another server
+# (pklnx/nuntius#166; docs/development/edge-service.md, "Forwarding"). In the first
+# pass `aliases_forward` gives such a target as name#domain#alias....forward.invalid, and
+# transport_maps (main.cf) sends it here. `forward` hands the mail to the port below,
+# in this container. There cleanup-forward writes the real recipient and a return
+# address as the sender, and the mail leaves through the service smtp like any other.
+#
+# The port is on loopback, so no other container reaches it. It takes only recipients
+# of that form, and nuntius-edge checks each: the alias must have this target now, its
+# domain may send, and there must be room for it. Only its "OK" lets a recipient in: after
+# any other answer `reject` stands. Before the text its answer adds the header
+# X-Nuntius-Forwarded. No filter: it has seen the mail on port 25. No limit for the
+# size and no queue_minfree of its own: the mail has grown, and is here already. Many
+# refused recipients are no attack here: when an alias has used up its limit, the session
+# must go on to those that are taken, without a pause.
+#
+# The reasons as for lmtp below; nuntius-queue (images/postfix) knows the first one.
+forward    unix        -       -       n      -      3       smtp
+  -o inet_interfaces=all
+  -o inet_protocols=ipv4
+  -o smtp_host_lookup=native
+  -o smtp_tls_security_level=none
+  -o smtp_connection_cache_on_demand=no
+  -o { smtp_delivery_status_filter = regexp:{
+    {/^(4[^ ]*) / $$1 this mail waits to be forwarded}
+    {/^(5[^ ]*) .* said: 550 5\.7\.1 (not forwarded: [a-z ]+)/ $$1 $$2}
+    {/^(5[^ ]*) / $$1 this mail could not be forwarded} } }
+127.0.0.1:10025 inet   n       -       n      -      3       smtpd
+  -o syslog_name=postfix/forward
+  -o smtpd_discard_ehlo_keywords=dsn,etrn,starttls
+  -o smtpd_tls_security_level=none
+  -o smtpd_milters=
+  -o cleanup_service_name=cleanup-forward
+  -o virtual_alias_maps=$forward_alias_maps
+  -o local_header_rewrite_clients=
+  -o message_size_limit=0
+  -o queue_minfree=0
+  -o smtpd_client_connection_count_limit=0
+  -o smtpd_error_sleep_time=0
+  -o smtpd_soft_error_limit=1000
+  -o smtpd_hard_error_limit=1000
+  -o smtpd_client_restrictions=
+  -o { smtpd_relay_restrictions = check_recipient_access regexp:{{/^[^#@]+#[^#@]+#.+@.+\.forward\.invalid$$/ OK}}, reject }
+  -o smtpd_recipient_restrictions=check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,reject
+  -o smtpd_data_restrictions=check_policy_service,unix:/run/nuntius-edge-maps/policy.sock
 
 # Ports 465 and 587, for the mail programs of our users: nothing without TLS and
 # a login. nuntius-edge checks the password (main.cf, smtpd_sasl_path), and the
@@ -60,9 +114,12 @@ smtp       inet        n       -       n      -      40      smtpd
 # the whole edge. Above a limit the mail gets 450, and 550 if it alone has more
 # recipients than the mailbox may ever send to at once. Without an answer it is 451.
 #
+# forward.invalid is the domain of the second pass above. Nobody writes to it, whatever
+# stands before the domain. Port 25 refuses it as a domain that is not here.
+#
 # user_alias_maps: an alias also leads to its addresses at other servers, for the
-# check of a recipient here and for the delivery in cleanup-user. Port 25 answers 451
-# for such an alias.
+# check of a recipient here and for the delivery in cleanup-user. This mail needs no
+# second pass: the user's domain may send, and the filter has signed it.
 #
 # smtpd_hide_client_session: the first line that other servers see names neither the
 # address of the user nor the login.
@@ -84,7 +141,7 @@ submissions inet       n       -       n      -      15      smtpd
   -o smtpd_hide_client_session=yes
   -o cleanup_service_name=cleanup-user
   -o virtual_alias_maps=$user_alias_maps
-  -o smtpd_recipient_restrictions=reject_unlisted_recipient,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock
+  -o { smtpd_recipient_restrictions = check_recipient_access regexp:{{/[.@]forward\.invalid\.?$$/ 550 5.1.1 no such address}}, reject_unlisted_recipient, check_policy_service,unix:/run/nuntius-edge-maps/policy.sock }
   -o smtpd_sender_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,reject_sender_login_mismatch
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
   -o smtpd_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,permit_sasl_authenticated,reject
@@ -100,7 +157,7 @@ submission inet        n       -       n      -      15      smtpd
   -o smtpd_hide_client_session=yes
   -o cleanup_service_name=cleanup-user
   -o virtual_alias_maps=$user_alias_maps
-  -o smtpd_recipient_restrictions=reject_unlisted_recipient,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock
+  -o { smtpd_recipient_restrictions = check_recipient_access regexp:{{/[.@]forward\.invalid\.?$$/ 550 5.1.1 no such address}}, reject_unlisted_recipient, check_policy_service,unix:/run/nuntius-edge-maps/policy.sock }
   -o smtpd_sender_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,reject_sender_login_mismatch
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
   -o smtpd_data_restrictions=check_sasl_access,socketmap:unix:/run/nuntius-edge-maps/maps.sock:smtp_session,check_policy_service,unix:/run/nuntius-edge-maps/policy.sock,permit_sasl_authenticated,reject
@@ -161,7 +218,8 @@ pickup     unix        n       -       n      60     1       pickup
 # (deploy/store/dovecot) comes only from our filter, so every line of that name
 # that a sender wrote goes away, on all three ports. What the filter adds is not
 # touched. Without the two empty settings Postfix would change attached mails too.
-# Every cleanup needs these three lines.
+# Every cleanup needs these three lines. Only cleanup-forward has another rule: its
+# mail went through `cleanup` before.
 cleanup    unix        n       -       n      -      0       cleanup
   -o { header_checks = regexp:{{/^X-Nuntius-Junk[[:space:]]*:/ IGNORE}} }
   -o nested_header_checks=
@@ -172,14 +230,32 @@ cleanup-user unix      n       -       n      -      0       cleanup
   -o { header_checks = regexp:{{/^X-Nuntius-Junk[[:space:]]*:/ IGNORE}} }
   -o nested_header_checks=
   -o mime_header_checks=
+# For the second pass of forwarded mail. The filter puts X-Nuntius-Stay into a mail that
+# may not leave this installation; if it knew that the mail goes to an alias with a target
+# outside, it refuses it already on port 25. The log has this line and the sender. The
+# line of the pass over loopback goes away: it says nothing to others.
+cleanup-forward unix   n       -       n      -      0       cleanup
+  -o virtual_alias_maps=$forward_alias_maps
+  -o sender_canonical_maps=$forward_sender_maps
+  -o sender_canonical_classes=envelope_sender
+  -o message_size_limit=0
+  -o { header_checks = regexp:{
+    {/^X-Nuntius-Stay[[:space:]]*:/ REJECT not forwarded: the filter has a doubt}
+    {/^Received: from [^ ]+ \(unknown \[127\.0\.0\.1\]\)[[:space:]]+by $myhostname \(Postfix\)/ IGNORE} } }
+  -o nested_header_checks=
+  -o mime_header_checks=
 # For Postfix's own failure notices. With `aliases` the notice to an alias that leads
 # to other servers could never be written. body_checks: a notice says which address the
 # sender wrote to, not where that alias leads. Postfix breaks long lines, always with
 # four spaces before the next one. The rules look at the header of the returned mail
-# too, which has no such lines.
+# too, which has no such lines. The first rules are for forwarded mail: of
+# name#domain#alias....forward.invalid only the alias stays.
 cleanup-notice unix    n       -       n      -      0       cleanup
   -o virtual_alias_maps=$user_alias_maps
   -o { body_checks = regexp:{
+    {/^Original-Recipient:/ IGNORE}
+    {/^<[^>]*> \(expanded from <[^#>]+#[^#>]+#([^>]+)\.forward\.invalid>\):(.*)$$/ REPLACE <$$1>:$$2}
+    {/^    (\(expanded )?(from )?<[^#>]+#[^#>]+#([^>]+)\.forward\.invalid>\):(.*)$$/ REPLACE <$$3>:$$4}
     {/^<[^>]*> \(expanded from <([^>]*)>\):(.*)$$/ REPLACE <$$1>:$$2}
     {/^    (\(expanded )?(from )?<([^>]*)>\):(.*)$$/ REPLACE <$$3>:$$4}
     {/^<[^>]*>( \(expanded( from)?)?$$/ IGNORE}

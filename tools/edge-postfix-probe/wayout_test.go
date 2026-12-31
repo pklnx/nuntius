@@ -156,12 +156,29 @@ func TestNoOpenRelay(t *testing.T) {
 	r := newReceiving(t, connectionRate, loginRate)
 	r.outsideServers(nil)
 	r.certificate(1)
-	r.publish("1", "-outside", "-sending", "example.test,alias.test,other.test")
+	r.forwarding(1, newKey(), "mail.example.org", "-sending", "example.test,alias.test,other.test")
 	port25 := []string{r.net4 + ".3.10:25", "[" + r.net6 + ":3::10]:25"}
 	logins := []string{r.net4 + ".3.10:465", r.net4 + ".3.10:587", "[" + r.net6 + ":3::10]:465", "[" + r.net6 + ":3::10]:587"}
 	forms := []string{
 		outside, "someone%outside.test@example.test", "someone%outside.test@other.test", "@example.test:someone@outside.test", "outside.test!someone@other.test", `"someone@outside.test"@other.test`,
-		"SRS0=ab12=XY=outside.test=someone@other.test", "SRS1=ab12=outside.test==ab12=XY=outside.test=someone@other.test", "someone@[" + r.net4 + ".3.50]", "someone@outside.test@example.test",
+		"SRS0=ab12=XY=outside.test=someone@other.test", "SRS0=ab12=XY=outside.test=someone@mail.example.org", "SRS1=ab12=outside.test==ab12=XY=outside.test=someone@mail.example.org", "SRS1=ab12=outside.test==ab12=XY=outside.test=someone@other.test", "someone@[" + r.net4 + ".3.50]", "someone@outside.test@example.test",
+	}
+	// The form of the second pass (master.cf, `forward`), for a target that is there and
+	// for one that is made up.
+	inner := []string{
+		"secret#outside.test#away@example.test.forward.invalid", "someone#outside.test#nobody@nowhere.test.forward.invalid", "someone@example.test.forward.invalid",
+		"SECRET#Outside.test#away@example.test.FORWARD.Invalid", "secret#outside.test#away@example.test.forward.invalid.", `"secret#outside.test#away"@example.test.forward.invalid`,
+		"@example.test:secret#outside.test#away@example.test.forward.invalid", "secret#outside.test#away%example.test.forward.invalid@example.test.forward.invalid", "someone@forward.invalid",
+	}
+	// The same with bytes that no address here has.
+	var odd []string
+	for _, b := range []string{"\u00fc", "\xfc", "\xff\xfe", "\x01"} {
+		odd = append(odd, "secret#outside.test#"+b+"@example.test.forward.invalid", b+"#outside.test#away@example.test.forward.invalid",
+			"secret#outside.test#away@"+b+".forward.invalid", "secret#outside.test#away"+b+"@example.test.FORWARD.invalid.", b+"@forward.invalid")
+	}
+	// No address, for smtpd_command_filter (main.cf).
+	noAddress := func(to, got string) bool {
+		return (slices.Contains(odd, to) || to[0] == '@') && strings.HasPrefix(got, "501 5.1.3 ")
 	}
 	refused := func(client, address string) {
 		t.Helper()
@@ -191,11 +208,44 @@ func TestNoOpenRelay(t *testing.T) {
 			if out, code := docker(t, "exec", r.post, "/probe", "-mode", "talk", "-addr", "127.0.0.1:25", `[["QUIT"]]`); code == 0 {
 				t.Errorf("Postfix answers on loopback: %s", out)
 			}
-			// An alias that leads outside is no way out either: that mail waits at its sender.
-			for _, to := range []string{"away@example.test", "both@example.test", "away+word@alias.test"} {
-				if got := last(r.talk(r.client, port25[0], envelope("outside@sender.test", "<"+to+">"))[0]); !strings.HasPrefix(got, "451 4.3.") {
-					t.Errorf("from outside to %s: %q, want 451", to, got)
+			for _, address := range port25 {
+				for _, from := range []string{"outside@sender.test", ""} {
+					for _, to := range append(slices.Clone(inner), odd...) {
+						if got := last(r.talk(r.client, address, envelope(from, "<"+to+">"))[0]); !strings.HasPrefix(got, "554 5.7.1 ") && !noAddress(to, got) {
+							t.Errorf("from <%s> to %s over %s: %q, want 554", from, to, address, got)
+						}
+					}
 				}
+			}
+		},
+		"the port of the second pass", func(t *testing.T) {
+			for _, c := range []struct{ client, address string }{
+				{r.client, r.net4 + ".3.10:10025"}, {r.client, "[" + r.net6 + ":3::10]:10025"}, {r.dove, r.net4 + ".2.10:10025"}, {r.post, r.net4 + ".2.10:10025"},
+			} {
+				if out, code := docker(t, "exec", c.client, "/probe", "-mode", "talk", "-addr", c.address, `[["QUIT"]]`); code == 0 {
+					t.Errorf("%s answers: %s", c.address, out)
+				}
+			}
+			// From inside the container, too, only what an alias has now.
+			const loopback = "127.0.0.1:10025"
+			for _, from := range []string{"outside@sender.test", user, ""} {
+				for _, to := range append([]string{user, "away@example.test", "someone@forward.invalid", "a#b@forward.invalid"}, append(slices.Clone(forms), odd...)...) {
+					if got := last(r.talk(r.post, loopback, envelope(from, "<"+to+">"))[0]); !strings.HasPrefix(got, "5") {
+						t.Errorf("from <%s> to %s on loopback: %q, want 5xx", from, to, got)
+					}
+				}
+				for to, want := range map[string]string{
+					"secret#outside.test#away@example.test.forward.invalid": "250 ", "someone#outside.test#away@example.test.forward.invalid": "550 5.1.1 ",
+					"someone#outside.test#nobody@nowhere.test.forward.invalid": "550 5.1.1 ", "one#example.test#both@example.test.forward.invalid": "550 5.1.1 ",
+				} {
+					if got := last(r.talk(r.post, loopback, envelope(from, "<"+to+">"))[0]); !strings.HasPrefix(got, want) {
+						t.Errorf("from <%s> to %s on loopback: %q, want %s", from, to, got, want)
+					}
+				}
+			}
+			got := r.talk(r.post, loopback, []string{"EHLO a.test", "MAIL FROM:<x@second.test> RET=HDRS", "ETRN example.test"})[0]
+			if strings.Contains(got[1], "DSN") || strings.Contains(got[1], "ETRN") || strings.Contains(got[1], "STARTTLS") || got[2][0] != '5' || got[3][0] == '2' {
+				t.Errorf("on loopback: %q", got)
 			}
 		},
 		"the login ports without a login", func(t *testing.T) {
@@ -203,7 +253,7 @@ func TestNoOpenRelay(t *testing.T) {
 			for _, address := range logins {
 				hello := slices.DeleteFunc(login(address, "PLAIN", "", ""), func(s string) bool { return strings.HasPrefix(s, "AUTH") })
 				for _, from := range []string{user, ""} {
-					for _, to := range forms {
+					for _, to := range slices.Concat(forms, inner, odd) {
 						if got := last(r.talk(r.client, address, slices.Concat(hello, []string{"MAIL FROM:<" + from + ">", "RCPT TO:<" + to + ">"}))[0]); !strings.HasPrefix(got, "5") {
 							t.Errorf("from <%s> to %s over %s: %q, want 5xx", from, to, address, got)
 						}
@@ -225,6 +275,15 @@ func TestNoOpenRelay(t *testing.T) {
 		"with a login", func(t *testing.T) {
 			if q := r.queue(); q != "" || len(r.arrivals(0))+len(r.arrivals(1)) != 0 {
 				t.Fatalf("something went out before: %v, queue %s", r.arrivals(0), q)
+			}
+			for _, address := range logins {
+				for _, from := range []string{user, ""} {
+					for _, to := range append(slices.Clone(inner), odd...) {
+						if got := last(r.talk(r.client, address, login(address, "PLAIN", user, "short", "MAIL FROM:<"+from+">", "RCPT TO:<"+to+">"))[0]); !strings.HasPrefix(got, "550 ") && !noAddress(to, got) {
+							t.Errorf("from <%s> to %q over %s: %q, want 550", from, to, address, got)
+						}
+					}
+				}
 			}
 			r.takes(user, outside)
 			if got := r.arrive(1); len(got) != 1 || got[0].from != user || !slices.Equal(got[0].to, []string{outside}) {
