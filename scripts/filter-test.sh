@@ -448,6 +448,16 @@ new_data() { # <file>
 	fail "rspamd does not read the new filter.json"
 }
 
+# Kills the worker that checks the mails. rspamd starts another one; until then a mail has no answer.
+new_worker() {
+	docker exec "$(id filter-rspamd)" bash -c '
+		for p in /proc/[0-9]*; do
+			[[ $(tr "\0" " " <"$p/cmdline") != "rspamd: rspamd_proxy"* ]] || { kill -KILL "${p#/proc/}"; exit; }
+		done
+		exit 1' || fail "no worker was killed"
+	docker exec "$client" python3 /test/ask.py ready "$net.10"
+}
+
 log_has() { local log; log=$(docker logs "$(id filter-rspamd)" 2>&1); grep -qF -- "$1" <<<"$log"; }
 # The middle of any line of a key that rspamd had.
 key_in_log() {
@@ -543,6 +553,22 @@ part_sender() {
 	jq -c '.dkim_keys |= map(select(.domain != "early.example.test"))' "$tmp/filter.json" >"$tmp/less.json"
 	new_data "$tmp/less.json"
 	who_fails "the key is gone" "a key: early: 451" login "a key: early"
+	echo "---- a new worker in place of one that was killed: rspamd itself was started with the old filter.json"
+	new_worker
+	who_fails "the key is gone, with a new worker" "a key: early: 451" login "a key: early"
+	new_data "$tmp/damaged.json"
+	new_worker
+	ask milter text=451 eicar=554
+	broken "s/^  if worker:get_name() ~= 'rspamd_proxy' then return end\$/  if true then return end/" sender
+	cp "$tmp/filter.json" "$tmp/data/filter.json"
+	rspamd
+	new_data "$tmp/less.json"
+	new_worker
+	docker exec "$client" python3 /test/sender.py login "a key: early" >/dev/null && pass "counter-proof: a new worker that does not read filter.json itself uses the key that is gone" ||
+		fail "counter-proof: a new worker that does not read filter.json itself does not use the key that is gone"
+	sender
+	cp "$tmp/less.json" "$tmp/data/filter.json"
+	rspamd
 	new_data "$tmp/filter.json"
 	echo "---- counter-proofs"
 	changed_sender 's/^    local ok = rspamd_plugins.dkim.sign(.*$/    local ok = true/' "without the signature" "a key: on: unsigned" login "a key: on"

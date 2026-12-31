@@ -1937,7 +1937,9 @@ never wrote it.
   mail waits. After some time of work the answer comes from Unbound's cache, which is fine: the
   question finds a resolver that is off or never had a way out.
 - **`filter.json`** has the private keys. rspamd reads it again by itself within some seconds. A
-  file that cannot be used changes nothing. The agent removes it when `COMPOSE_PROFILES` of the
+  file that cannot be used changes nothing. If the worker that checks the mails dies, rspamd starts
+  another one, which would have the file from the start of rspamd. So each worker reads the file
+  itself before its first mail; if it cannot use it, all mail but a virus waits. The agent removes it when `COMPOSE_PROFILES` of the
   server has no filter any more.
 - **For later rules** `sender.lua` keeps what it found in the task (`nuntius_sender`): the
   login, whether the sender is confirmed and whether a DNS error is the cause if not, every domain that
