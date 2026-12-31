@@ -514,6 +514,13 @@ func TestAgentFilterAgainBeforeTheFirstWrite(t *testing.T) {
 	if s := w.pass("the new certificate"); !s.Volumes[FilterGate].Applied {
 		t.Errorf("the filter gate has %+v\n%s", s.Volumes[FilterGate], logs.text())
 	}
+	// Only now the agent sees that its client certificate went with the role, and asks again.
+	must(t, w.a.ensureCertificates(w.ctx))
+	w.publish()
+	w.pass("the new client certificate")
+	if w.quarantine() == nil {
+		t.Error("there is no new certificate for the quarantine")
+	}
 }
 
 // The limit of new certificates is reached: the log and the report's line name it.
