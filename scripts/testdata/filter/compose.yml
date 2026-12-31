@@ -159,6 +159,10 @@ configs:
     file: ${FILTER_TEST_DIR:-.}/points.lua
   filter-rspamd-learn:
     file: ${FILTER_TEST_DIR:-.}/learn.lua
+  filter-rspamd-lists:
+    file: ${FILTER_TEST_DIR:-.}/lists.lua
+  filter-rspamd-status:
+    file: ${FILTER_TEST_DIR:-.}/status.lua
   filter-valkey-acl:
     file: ${FILTER_TEST_DIR:-.}/valkey.acl
   filter-rspamd-quarantine:

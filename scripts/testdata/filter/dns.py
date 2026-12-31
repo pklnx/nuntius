@@ -1,12 +1,20 @@
 """The name server of scripts/filter-test.sh. It knows the names of the senders in sender.py,
 ordinary.py, spam.py and forward.py and no other, and writes down every question. The DKIM records are in /keys/records.json: name
 to text. A name with the label "broken" gets an error, one with "silent" no answer. With the
-file /keys/no-arpa the question for "arpa" gets an error, as from a resolver without a way out."""
+file /keys/no-arpa the question for "arpa" gets an error, as from a resolver without a way out.
+
+It also plays the block lists. On port 5300 lists.py says what they answer from now on, as JSON: a
+name, or "*." and a zone, to addresses, "silent" or "broken"; every other name is on no list. The answer
+is the names that were asked for since the last time. From then on until null comes, these questions are not
+in the log."""
 import json
 import pathlib
 import socket
 import struct
 import threading
+
+ZONES = ("zen.spamhaus.org", "dbl.spamhaus.org", "multi.surbl.org", "rep.mailspike.net")
+lists, asked, lock = None, [], threading.Lock()
 
 A, NS, PTR, MX, TXT = 1, 2, 12, 15, 16
 RECORDS = {
@@ -65,12 +73,37 @@ def records():
     return {name: text.replace("@KEY@", some) for name, text in known.items()}
 
 
+def listed(question, i, found):
+    if found == "silent":
+        return None
+    code, found = (2, []) if found == "broken" else (0 if found else 3, found)
+    reply = question[:2] + bytes([0x81, 0x80 | code]) + question[4:6] + struct.pack("!HHH", len(found), 0, 0) + question[12:i + 5]
+    return reply + b"".join(b"\xc0\x0c" + struct.pack("!HHIH", A, 1, 1, 4) + socket.inet_aton(address) for address in found)
+
+
+def orders():
+    global lists
+    with socket.create_server(("0.0.0.0", 5300)) as server:
+        while True:
+            with server.accept()[0] as connection:
+                new = json.loads(connection.makefile("rb").readline())
+                with lock:
+                    lists, names = new, asked[:]
+                    asked.clear()
+                connection.sendall(json.dumps(names).encode() + b"\n")
+
+
 def answer(question):
     labels, i = [], 12
     while question[i]:
         labels.append(question[i + 1:i + 1 + question[i]].decode("ascii", "replace").lower())
         i += 1 + question[i]
     name, kind = ".".join(labels), struct.unpack("!H", question[i + 1:i + 3])[0]
+    zone = next((z for z in ZONES if name.endswith("." + z)), None)
+    with lock:
+        if zone and lists is not None:
+            asked.append(name)
+            return listed(question, i, lists.get(name, lists.get("*." + zone, [])))
     print("question", name or "(root)", kind, flush=True)
     if "silent" in labels:
         return None
@@ -115,6 +148,7 @@ def serve_tcp():
 
 
 threading.Thread(target=serve_tcp, daemon=True).start()
+threading.Thread(target=orders, daemon=True).start()
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
     udp.bind(("0.0.0.0", 53))
     print("ready", flush=True)

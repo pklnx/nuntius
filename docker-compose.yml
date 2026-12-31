@@ -302,6 +302,9 @@ services:
       - edge-queue:/run/nuntius-queue:ro
       - store-gate-status:/var/lib/nuntius/store-gate-status:ro
       - filter-gate-status:/var/lib/nuntius/filter-gate-status:ro
+      # The filter's numbers, for `nuntius status`.
+      - filter-rspamd-status:/run/nuntius-rspamd-status:ro
+      - filter-clamd-status:/run/nuntius-clamd-status:ro
       - edge-dovecot-api:/run/nuntius/edge-dovecot-api
       - store-dovecot-api:/run/nuntius/store-dovecot-api
     healthcheck:
@@ -741,6 +744,8 @@ services:
       RSPAMD_DNS: ${NUNTIUS_SUBNET4:-172.29}.5.53
       # The filter gate, which brings the copies of refused mail to control.
       RSPAMD_QUARANTINE: ${NUNTIUS_SUBNET4:-172.29}.5.20:7402
+      # The block lists of others that are on (docs/operations/mail.md, "Block lists").
+      RSPAMD_BLOCKLISTS: ${FILTER_BLOCKLISTS:-}
     configs:
       - source: filter-rspamd
         target: /etc/nuntius/rspamd.conf
@@ -754,6 +759,10 @@ services:
         target: /etc/nuntius/points.lua
       - source: filter-rspamd-learn
         target: /etc/nuntius/learn.lua
+      - source: filter-rspamd-lists
+        target: /etc/nuntius/lists.lua
+      - source: filter-rspamd-status
+        target: /etc/nuntius/status.lua
       - source: filter-rspamd-quarantine
         target: /etc/nuntius/quarantine.lua
       # The operator's command (docs/operations/mail.md, "Teach the filter").
@@ -770,6 +779,8 @@ services:
       - filter-data:/var/lib/nuntius/filter-data:ro
       # Not in depends_on: without Valkey mail goes on.
       - filter-valkey-socket:/run/valkey
+      # Numbers for `nuntius status`, for the agent.
+      - filter-rspamd-status:/run/nuntius-status
     healthcheck:
       <<: *health
       # Replaces the image's check, which asks a worker that does not run. The milter
@@ -851,6 +862,8 @@ services:
       - clamav-signatures:/signatures:ro
       # The last ones that loaded. nuntius-clamd says why at this place.
       - clamav-kept:/var/log/clamav
+      # Which ones it uses, for the agent and `nuntius status`.
+      - filter-clamd-status:/run/nuntius-status
     healthcheck:
       <<: *health
       # The raw zPING must get PONG; clamdscan --ping printed PONG while
@@ -1290,6 +1303,17 @@ volumes:
       device: tmpfs
       o: uid=999,gid=11333,mode=0750,size=1m,nosuid,nodev,noexec
   filter-valkey-data:
+  # The filter's numbers for the agent, in memory too: one writer each.
+  filter-rspamd-status:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=11333,gid=11333,mode=0755,size=1m,nosuid,nodev,noexec
+  filter-clamd-status:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=1000,gid=1000,mode=0755,size=1m,nosuid,nodev,noexec
   clamav-signatures:
   clamav-kept:
   sogo-spool:
@@ -1328,10 +1352,17 @@ configs:
         # IPv4 only, as in edge-unbound.
         interface: ${NUNTIUS_SUBNET4:-172.29}.5.53
         interface: ${NUNTIUS_SUBNET4:-172.29}.11.53
-        # rspamd, which asks only for the domains of senders
-        # (deploy/filter/rspamd/sender.lua), and freshclam.
+        # rspamd, which asks for the domains of senders (deploy/filter/rspamd/sender.lua) and
+        # the block lists that are on, and freshclam.
         access-control: ${NUNTIUS_SUBNET4:-172.29}.5.10/32 allow
         access-control: ${NUNTIUS_SUBNET4:-172.29}.11.12/32 allow
+        # The answers of these zones are addresses such as 127.0.0.2, which resolver.conf
+        # takes out everywhere else. Nobody asks them while no block list is on
+        # (deploy/filter/rspamd/lists.lua).
+        private-domain: "zen.spamhaus.org"
+        private-domain: "dbl.spamhaus.org"
+        private-domain: "multi.surbl.org"
+        private-domain: "rep.mailspike.net"
 
   # Postfix reads no environment and has no include, so main.cf is here
   # whole. It replaces the image's, whose inet_interfaces is loopback-only
@@ -1539,6 +1570,10 @@ configs:
     file: ./deploy/filter/rspamd/points.lua
   filter-rspamd-learn:
     file: ./deploy/filter/rspamd/learn.lua
+  filter-rspamd-lists:
+    file: ./deploy/filter/rspamd/lists.lua
+  filter-rspamd-status:
+    file: ./deploy/filter/rspamd/status.lua
   filter-rspamd-quarantine:
     file: ./deploy/filter/rspamd/quarantine.lua
   filter-rspamd-teach:

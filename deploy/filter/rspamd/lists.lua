@@ -1,0 +1,197 @@
+-- Nuntius, filter role: block lists of others (pklnx/nuntius#165). spam.lua loads this file and
+-- adds what it finds to the points.
+--
+-- None is on unless the operator names it in FILTER_BLOCKLISTS (.env). Then the filter asks, for
+-- mail from outside only:
+--   * about the address that the mail comes from,
+--   * about the domain of each link that is not one of ours, without the rest of the link, and of
+--     each good DKIM signature.
+-- A question goes out as a name in the DNS below the list's own zone, through filter-unbound. No
+-- recipient, no sender and no text is in it.
+--
+-- A list is a help and never a condition. Without an answer its points are missing, and the mail
+-- goes on. So nothing here delays or refuses a mail by itself, not even an error in this file while
+-- a mail is checked:
+--   * Of each zone one name is asked first, the others only after an answer. So a zone that is
+--     silent costs a mail one wait, at most the time of one question (dns, rspamd.conf).
+--   * After two mails in a row without an answer nobody asks this zone for `list_pause`.
+--   * A list that says that we may not ask is left alone for `list_refused`.
+-- Nobody asks a list only to see whether it works: what is known about it comes from real mails.
+--
+-- What the numbers in the answers mean is from the configuration that rspamd 4.3.3 brings.
+local log = require 'rspamd_logger'
+local util = require 'rspamd_util'
+
+local cfg = rspamd_config:get_all_opt('nuntius')
+
+-- By the last two numbers of an answer 127.0.x.y: the name of a finding in points.lua.
+local function each(finding, ...)
+  local all = {}
+  for _, number in ipairs({ ... }) do all[number] = finding end
+  return function(number) return all[number] end
+end
+local function either(a, b) return function(number) return a(number) or b(number) end end
+
+local KNOWN = {
+  spamhaus = {
+    { zone = 'zen.spamhaus.org', asks = 'address',
+      finds = either(each('listed_address', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.9'), each('listed_dial_up', '0.10', '0.11')) },
+    -- The second group are domains of others in which somebody has put something bad.
+    { zone = 'dbl.spamhaus.org', asks = 'domains', signed = true,
+      finds = either(each('listed_domain', '1.2', '1.4', '1.5', '1.6'), each('abused_domain', '1.102', '1.103', '1.104', '1.105', '1.106')) },
+  },
+  surbl = {
+    -- A sum: 4, 8, 16, 32 and 64 are lists of bad domains, 128 is one of domains of others.
+    { zone = 'multi.surbl.org', asks = 'domains', refuses = '0.1',
+      finds = function(number)
+        local sum = tonumber(number:match('^0%.(%d+)$') or 0)
+        return sum % 128 >= 4 and 'listed_domain' or sum >= 128 and 'abused_domain' or nil
+      end },
+  },
+  mailspike = {
+    { zone = 'rep.mailspike.net', asks = 'address', finds = each('listed_address', '0.10', '0.11', '0.12') },
+  },
+}
+
+local on, zones = {}, {}
+for name in (cfg.blocklists or ''):gmatch('%S+') do
+  if not KNOWN[name] then
+    error('FILTER_BLOCKLISTS in .env: there is no block list "' .. name .. '". There are: spamhaus, surbl, mailspike', 0)
+  end
+  if not on[name] then
+    on[name] = true
+    table.insert(on, name)
+    for _, zone in ipairs(KNOWN[name]) do
+      zone.list, zone.fails, zone.quiet = name, 0, 0
+      table.insert(zones, zone)
+    end
+  end
+end
+table.sort(on)
+
+-- How it goes with each list, for `nuntius status`: ok, refused, or silent if for `list_silent` no
+-- question had an answer.
+local function states()
+  local all = {}
+  for i, name in ipairs(on) do
+    local state = 'ok'
+    for _, zone in ipairs(KNOWN[name]) do
+      if zone.refused then
+        state = 'refused'
+      elseif zone.silent and util.get_time() - zone.silent >= cfg.list_silent and state == 'ok' then
+        state = 'silent'
+      end
+    end
+    all[i] = { name = name, state = state }
+  end
+  return all
+end
+
+-- An error here must not hold up a mail: it only takes the points away.
+local function safely(task, fn)
+  return function(...)
+    local ok, err = pcall(fn, ...)
+    if not ok then log.errx(task, 'nuntius: error in lists.lua, so points are missing: %s', err) end
+  end
+end
+
+local NO_ANSWER = { ['requested record is not found'] = true, ['no records with this name'] = true }
+
+-- Asks a zone about one name. Calls more() if it has answered and may be asked again.
+local function ask(task, zone, name, find, more)
+  task:get_resolver():resolve_a({
+    task = task, name = name .. '.' .. zone.zone, forced = true,
+    callback = safely(task, function(_, _, results, err)
+      local now = util.get_time()
+      if (type(results) ~= 'table' or #results == 0) and err and not NO_ANSWER[err] then
+        zone.silent, zone.fails = zone.silent or now, zone.fails + 1
+        if zone.fails >= 2 then
+          if now >= zone.quiet then log.warnx(rspamd_config, 'nuntius: no answer from the block list %s (%s): its points are missing', zone.list, zone.zone) end
+          zone.quiet = now + cfg.list_pause
+        end
+        return
+      end
+      local refused = false
+      for _, address in ipairs(type(results) == 'table' and results or {}) do
+        local net, number = tostring(address):match('^127%.(%d+)%.(%d+%.%d+)$')
+        if net == '255' or net == '0' and number == zone.refuses then
+          refused = true
+        elseif net == '0' then
+          local finding = zone.finds(number)
+          if finding then find(finding) end
+        end
+      end
+      zone.silent, zone.fails = nil, 0
+      if refused then
+        if now >= zone.quiet then log.warnx(rspamd_config, 'nuntius: the block list %s (%s) refuses our questions: its points are missing', zone.list, zone.zone) end
+        zone.refused, zone.quiet = true, now + cfg.list_refused
+        return
+      end
+      zone.refused = nil
+      if more then more() end
+    end),
+  })
+end
+
+-- The name for an address: its parts from the last to the first.
+local function reversed(ip) return table.concat(ip:inversed_str_octets(), '.') end
+
+-- The domains to ask about: those that somebody has registered, without ours and without names
+-- that only a network of its own knows. in_dns gives a name as in the DNS. Two lists: of the links,
+-- and all, with those of the good signatures.
+local function domains(task, sender, in_dns)
+  local links, all, seen = {}, {}, {}
+  local function add(name, linked)
+    name = name and in_dns(task, name)
+    if not name or #name > 190 or not name:find('.', 1, true) or sender.own(name) or sender.beside_us(name) then return end
+    if not seen[name] and #all < cfg.most_domains then table.insert(all, name) end
+    if linked and seen[name] ~= 'link' and #links < cfg.most_domains then table.insert(links, name) end
+    seen[name] = linked and 'link' or seen[name] or 'signature'
+  end
+  for _, r in ipairs(task:get_dkim_results() or {}) do
+    if r.result == 'allow' then add(util.get_tld(r.domain or '')) end
+  end
+  for _, link in ipairs(task:get_urls() or {}) do
+    local flags = link:get_flags()
+    if not flags.numeric and not flags.no_tld then add(link:get_tld(), true) end
+  end
+  return links, all
+end
+
+-- tools: in_dns and is_public of spam.lua. Returns what was found so far (a set) for a mail, and
+-- the states of all lists. Without a list there is no symbol, and nobody is asked.
+return function(sender, tools)
+  local FOUND = 'nuntius_lists'
+  if #zones > 0 then
+    rspamd_config:register_symbol({
+      name = 'NUNTIUS_LISTS', type = 'normal', score = 0.0, flags = 'empty,nostat,ignore_passthrough',
+      callback = function(task)
+        local found = {}
+        task:cache_set(FOUND, found)
+        safely(task, function()
+          local ip = task:get_from_ip()
+          -- As everywhere: nobody is asked about mail with a login or the gate's proof.
+          if task:get_user() or not ip or not ip:is_valid() then return end
+          local links, all = domains(task, sender, tools.in_dns)
+          for _, zone in ipairs(zones) do
+            local names = zone.signed and all or links
+            if zone.asks == 'address' then names = { tools.is_public(ip) and reversed(ip) or nil } end
+            local function find(finding)
+              if not found[finding] then log.infox(task, 'nuntius: %s: %s', zone.list, finding) end
+              found[finding] = true
+            end
+            if names[1] and util.get_time() >= zone.quiet then
+              ask(task, zone, names[1], find, function()
+                for i = 2, #names do ask(task, zone, names[i], find) end
+              end)
+            end
+          end
+        end)()
+      end,
+    })
+    -- Only then it is known which signatures are good.
+    rspamd_config:register_dependency('NUNTIUS_LISTS', 'DKIM_CHECK')
+    log.infox(rspamd_config, 'nuntius: block lists: %s', table.concat(on, ', '))
+  end
+  return { found = function(task) return task:cache_get(FOUND) or {} end, states = states }
+end

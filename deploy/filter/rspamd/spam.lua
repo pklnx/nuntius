@@ -19,6 +19,8 @@
 --
 -- Lines of these three names from outside are removed.
 --
+-- What block lists say, if the operator has switched one on, comes from lists.lua.
+--
 -- NUNTIUS_SPAM looks at the mail and asks the DNS for the name of the client and the mail
 -- server of the sender's domain. An error in it delays the mail, as everywhere in the rule.
 -- Without an answer of the DNS there are no points for it. The gate's proof has no client
@@ -33,11 +35,12 @@ local regexp = require 'rspamd_regexp'
 local addresses = require 'rspamd_ip'
 
 local learn = dofile('/etc/nuntius/learn.lua')
+local lists -- lists.lua, which needs functions of this file
 
 local STATE, SCAN, TEACH = 'nuntius_spam', 'nuntius_scan', 'nuntius_teach'
 local JUNK, REASON, STAY, FORWARDED = 'X-Nuntius-Junk', 'X-Nuntius-Reason', 'X-Nuntius-Stay', 'X-Nuntius-Forwarded'
 local OWN, SPAM = 'own address not confirmed', 'looks like spam'
-local KINDS = { 'sender', 'form', 'content' }
+local KINDS = { 'sender', 'form', 'content', 'lists' }
 -- Of all texts of a mail together, bytes.
 local MOST_TEXT = 1048576
 
@@ -381,7 +384,7 @@ local function sum(task, s, trusted)
     end
     number = math.min(number, points[kind].most)
     -- A device that we trust sends as it can.
-    if trusted and kind ~= 'content' then number = 0 end
+    if trusted and (kind == 'sender' or kind == 'form') then number = 0 end
     total = total + number
     if kind == 'sender' then sent = number end
   end
@@ -418,6 +421,7 @@ end
 local function judge(task, sender, scan, state, s)
   if scan.phishing then find(s, 'phishing_guess') end
   if scan.macro then find(s, 'macro') end
+  for name in pairs(lists.found(task)) do find(s, name) end
   -- The highest weight of all links: 0.5 if the names have nothing in common.
   local link = (task:get_symbol('PHISHING') or {})[1]
   if link then find(s, (link.score or 0) > 0.5 and 'similar_link' or 'other_link') end
@@ -426,6 +430,8 @@ local function judge(task, sender, scan, state, s)
     find(s, 'own_address')
     trusted = false
   end
+  -- Nor does it matter from which address it comes.
+  if trusted then s.found.listed_address, s.found.listed_dial_up = nil, nil end
   local broken, good
   for _, r in ipairs(task:get_dkim_results() or {}) do
     broken, good = broken or r.result == 'reject', good or r.result == 'allow'
@@ -492,6 +498,8 @@ local function verdict(task, sender, reply)
 end
 
 return function(guard, sender)
+  lists = dofile('/etc/nuntius/lists.lua')(sender, { in_dns = in_dns, is_public = is_public })
+  dofile('/etc/nuntius/status.lua')(lists.states)
   rspamd_config:register_symbol({
     name = 'NUNTIUS_SPAM', type = 'normal', score = 0.0, flags = 'empty,nostat,ignore_passthrough',
     callback = function(task)
