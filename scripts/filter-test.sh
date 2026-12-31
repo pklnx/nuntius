@@ -1227,25 +1227,35 @@ part_learn() {
 	look eval "for _, k in ipairs(redis.call('KEYS', 'fill*')) do redis.call('DEL', k) end" 0 >/dev/null
 	echo "---- rspamd starts while it is full"
 	got=$(look eval "for i = 1, 100000 do redis.call('SET', 'fill' .. i, ('x'):rep(2000), 'EX', 60000) end return 'full'" 0)
+	is "it is filled again" full "$got"
 	look script flush >/dev/null
 	rspamd
 	look hset RS learns_ham 300 >/dev/null
-	teaches "$got, a mail of a user" 1 "sent, other words=inbox"
+	teaches "a mail of a user" 1 "sent, other words=inbox"
 	is "groups of words without an end" "no" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
 	echo "---- it is full, nothing has an end, and rspamd starts"
 	docker stop -t 2 "$(id filter-rspamd)" >/dev/null
-	look flushall >/dev/null
+	# Without SYNC a thread gives the memory back afterwards: then it looks full at once, and is not.
+	look flushall sync >/dev/null
 	look script flush >/dev/null
 	look config set maxmemory 5mb >/dev/null
 	for n in $(seq 1000); do
-		[[ $(look eval "for i = 1, 500 do redis.call('HINCRBY', 'RS_' .. ($n * 500 + i) * 7919, 'H', 1) end return 'ok'" 0 2>&1) == ok ]] || break
+		got=$(look eval "for i = 1, 500 do redis.call('HINCRBY', 'RS_' .. ($n * 500 + i) * 7919, 'H', 1) end return 'ok'" 0 2>&1)
+		[ "$got" = ok ] || break
 	done
+	n=$(look dbsize)
+	[[ $got == "OOM command not allowed"* ]] && [ "$n" -gt 20000 ] && pass "it is full with $n groups of words" || fail "with $n groups of words it says: $got"
+	# Well below what is in use, so that a buffer that is given back makes no room.
+	look config set maxmemory 4900kb >/dev/null
+	is "groups of words without an end" "yes" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
 	is "one more entry" "OOM command not allowed when used memory > 'maxmemory'." "$(look set x 1 2>&1 | head -1)"
 	settings 's/^  age_every = 60s;/  age_every = 0.1s;/'
 	rspamd
 	for n in $(seq 300); do [[ $(endless) == *words* ]] || break; sleep 0.2; done
 	is "groups of words without an end" "no" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
 	is "one more entry" "OK" "$(look set x 1 EX 5 2>&1 | head -1)"
+	n=$(look dbsize)
+	[ "$n" -gt 1000 ] && pass "$n groups of words are left" || fail "only $n groups of words are left"
 	look flushall >/dev/null
 	look config set maxmemory 160mb >/dev/null
 	settings
@@ -1344,11 +1354,13 @@ part_learn() {
 	teach_many spam spam 300 5
 	is "counter-proof: without the end right away there are words without one" "yes" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
 	broken "s/^  for _, key in ipairs(found\[2\]) do .*$//" learn
+	settings 's/^  age_every = 60s;/  age_every = 0.2s;/'
 	rspamd
-	teach_many spam spam 305 5
 	sleep 2
 	is "counter-proof: and without the round they stay" "yes" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
 	learn
+	age
+	is "with the round they get it" "no" "$([[ $(endless) == *words* ]] && echo yes || echo no)"
 	# The plan's first rule: mail with many points teaches spam.
 	settings "s/^  min_learns = 200;/  min_learns = 20;/; s/^  autolearn = .*/  autolearn = \"return function(task) local s = task:cache_get('nuntius_spam') return s and s.total and s.total >= 10 and 'spam' end\";/"
 	changed_learn "s/^  if not s or not s.checked or not s.judged then .*$//" spam
