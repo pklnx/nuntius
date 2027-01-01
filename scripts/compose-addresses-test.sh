@@ -14,6 +14,9 @@
 #     Postfix from a name server that answers nobody but the address in
 #     deploy/edge/egress.nft, as that file lets only this one out. (The file itself is
 #     never loaded on this host; scripts/egress-firewall-test.sh shows what it does.)
+#     Before that, without a start: a change of only one of the two addresses changes the
+#     settings (Compose's hash) of every service on edge-public, because `up` makes only
+#     such a container again together with the network.
 
 # addresses_healthy: waits until the services on edge-public are healthy.
 addresses_healthy() {
@@ -50,6 +53,19 @@ address_checks() {
 	on_public=$(jq -r '.services | to_entries[] | select(.value.networks | objects | has("edge-public")) | .key' <<<"$config")
 	got=$(ip -6 -o addr show scope global)
 	[ -z "$got" ] && pass "test 32: this host has no IPv6 address" || fail "test 32: this host has IPv6 addresses, so this shows nothing: $got"
+
+	# One address alone: both must be in the settings of each service.
+	got=$(docker compose --profile '*' config --hash '*')
+	for a in "EDGE_IPV4=$v4" "EDGE_IPV6=$v6"; do
+		out=$(env "$a" docker compose --profile '*' config --hash '*')
+		for s in $on_public; do
+			want=$(grep "^$s " <<<"$got") || want=
+			[ -n "$want" ] && grep -q "^$s " <<<"$out" && ! grep -qxF "$want" <<<"$out" || bad+=("$s with $a")
+		done
+	done
+	[ -n "$on_public" ] && [ "${#bad[@]}" = 0 ] && pass "test 32: each of the two addresses alone changes the settings of" $on_public ||
+		fail "test 32: edge-public is made again, but these services on it keep their settings: [$(paste -sd ';' - < <(printf '%s\n' "${bad[@]}"))]"
+	bad=()
 
 	# A start that fetches nothing from ClamAV.
 	EDGE_IPV6='' sh scripts/no-signature-update.sh || fail "test 32: the check for new signatures is not put off"
