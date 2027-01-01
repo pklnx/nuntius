@@ -7,7 +7,10 @@ control, edge, store, filter and groupware. Nuntius places mailboxes on mail
 stores and routes all traffic to them, so servers can be added without
 changing how mail reaches a mailbox.
 
-**Status: In development, not ready for production use.**
+**Status: In development, for trying out.** Nuntius can do the daily mail of a small
+company. What a server that you depend on also needs is still missing: a complete way to
+restore a backup, webmail, and a web page for administration.
+
 Nuntius receives mail, checks it for viruses and spam, stores it encrypted and serves it
 over IMAP and POP3, and sends mail to other servers. The spam filter has to learn first, and
 it asks block lists only if you switch them on. SOGo cannot be used yet (0.5.0). The Compose
@@ -29,8 +32,14 @@ Moving the reference installation from mailcow to Nuntius:
 [docs/operations/mailcow-migration.md](docs/operations/mailcow-migration.md)
 (a skeleton that grows with the milestones).
 
-Receiving mail, mail that waits, and what is encrypted, quotas and limits of
-stored mail:
+Joining a server to control, and updating several servers:
+[docs/operations/agent.md](docs/operations/agent.md).
+
+The certificate for mail programs:
+[docs/operations/tls.md](docs/operations/tls.md).
+
+The first mailbox, receiving and sending mail, the filter, bans, the update from
+0.2.0, what is encrypted, quotas and limits:
 [docs/operations/mail.md](docs/operations/mail.md).
 
 What to raise for more than about 50 active mailboxes:

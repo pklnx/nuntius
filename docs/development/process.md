@@ -231,7 +231,9 @@ below still requires all milestone issues closed and a green dry run on
 the exact commit proposed for release.
 
 1. **Preconditions.** Every issue of the milestone is closed and CI on
-   `main` is green.
+   `main` is green. The workflow "Update test" (`.github/workflows/update.yml`)
+   is green on the same commit: the coordinator starts it with the number of
+   that commit's CI run, within a day.
    `scripts/release-notes.sh` (`about`) says what this minor release does and
    does not do, checked against `docs/operations`. The script refuses a 0.x
    version without a text of its own, so the dry run fails without it. The

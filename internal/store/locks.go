@@ -58,9 +58,11 @@ import (
 //     the head row, which an exchange never touches; the foreign key of a new ban asks for the servers row that
 //     the exchange already holds.
 //   - LockClassRefusedMail is the only advisory lock of its transaction, which
-//     reserves the place of one refused mail. After it come only a new row of
-//     refused_mails and, for its foreign key, a KEY SHARE on the servers row.
-//     So nobody who holds a servers row may ask for this lock.
+//     reserves the place of one refused mail. After it come the rows of
+//     refused_mails whose copies make room, if nobody holds them (SKIP LOCKED),
+//     a new row there and, for its foreign key, a KEY SHARE on the servers row.
+//     So nobody who holds a servers row may ask for this lock. An edge's request,
+//     which does, waits only for a mail with a release, and those copies stay.
 //   - LockClassRelease is the only advisory lock of its transaction, the order of a
 //     release. Then the refused_mails row, then rows of refused_mail_releases, then the
 //     audit row. An edge's claim, piece or report holds its servers row and then takes

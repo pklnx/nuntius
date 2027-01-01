@@ -38,8 +38,8 @@ requests, each referencing the migration issue. Part 5 checks that every section
 | [2.3 Hashes and app passwords](#23-hashes-and-app-passwords) | facts only | 0.2.0, 0.4.0, part 3 |
 | [2.4 Folder names and indexes](#24-folder-names-and-indexes) | pending MQ1 | parts 3 and 5 |
 | [3.1 Sieve](#31-sieve) | facts only | 0.4.0, part 4 |
-| [3.2 DKIM](#32-dkim) | facts only | 0.3.0, part 4 |
-| [3.3 Bayes](#33-bayes) | facts only | 0.3.0, part 4 |
+| [3.2 DKIM](#32-dkim) | facts only | part 4 |
+| [3.3 Bayes](#33-bayes) | facts only | part 4 |
 | [3.4 MTA-STS](#34-mta-sts) | facts only | 0.4.0, part 4 |
 | [3.5 Outbound TLS policies](#35-outbound-tls-policies) | facts only | 0.4.0, part 4 |
 | [3.6 BCC and journaling](#36-bcc-and-journaling) | facts only | 0.6.0, part 4 |
@@ -198,7 +198,7 @@ The dry run lists the affected folders locally; only "none" or
 
 ## 3. Filters and security
 
-**Status:** Facts only. Filled by 0.3.0, 0.4.0, 0.6.0 and part 4, per
+**Status:** Facts only. Filled by 0.4.0, 0.6.0 and part 4, per
 subsection.
 
 ### 3.1 Sieve
@@ -212,14 +212,14 @@ in the home of a mailbox has no effect (pklnx/nuntius#162).
 
 ### 3.2 DKIM
 
-**Status:** Facts only. Filled by 0.3.0 and part 4.
+**Status:** Facts only. Filled by part 4. 0.3.0 cannot take over a key.
 
 Facts: F15. The same key and selector move over, so no new DNS records are
 needed.
 
 ### 3.3 Bayes
 
-**Status:** Facts only. Filled by 0.3.0 and part 4.
+**Status:** Facts only. Filled by part 4. 0.3.0 cannot take over what mailcow has learned.
 
 Facts: F16. Copied logically from Redis to Valkey, with TTLs kept.
 

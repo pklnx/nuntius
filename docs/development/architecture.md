@@ -2779,7 +2779,8 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Control: refused mails that come in at once | 4 | `Uploads`, `internal/quarantine/intake.go` | Further ones wait |
 | Control: seconds for one refused mail | 30 | `uploadTime`, same file | The connection ends, and only the data about the mail are kept |
 | Control: size of a copy of a refused mail | 25 MiB | `Limits`, `internal/quarantine/copy.go` | Only the data about the mail are kept |
-| Control: all copies of refused mail | 2 GiB | As above | As above, until old ones go. Deleted ones count until the next `VACUUM` |
+| Control: all copies of refused mail | 2 GiB | As above | The oldest copies with a virus go for a mail without one. If they are not enough, or the new mail has a virus, as above |
+| Control: deleted copies that are not free again yet | 512 MiB | As above | On top of the 2 GiB, but not for a copy with a virus. Above it as in the row before the last, until the next `VACUUM` |
 | Control: refused mails in the list | 50000 | As above | Nothing about a new one is kept, WARN once a minute |
 | Control: mailboxes of one released mail | 100 | `MaxReleaseMailboxes`, `internal/store/refused_release.go` | The command says so and orders nothing |
 | Control: deliveries of released mail that are open | 1000 | `MaxOpenReleases`, same file | As above |
