@@ -67,6 +67,15 @@ import (
 //     release. Then the refused_mails row, then rows of refused_mail_releases, then the
 //     audit row. An edge's claim, piece or report holds its servers row and then takes
 //     one refused_mails row before those of its releases; it never asks for this lock.
+//   - The administrators and the pages have no advisory lock (pklnx/nuntius#219). The
+//     order is the row of web_names, then rows of admins, then their passkeys, links and
+//     sessions, then the audit row. Who makes a link or a passkey holds web_names FOR
+//     SHARE, so the name does not change meanwhile. A login reads the password hash
+//     without a lock, because Argon2id takes long. So the transaction that adds its
+//     session takes the admins row FOR SHARE first and compares the hash again: an admin
+//     reset that came between has removed it. A user's login does the same with the rows
+//     of its mailbox and then its domain, and also checks that both are active; a change there
+//     deletes the sessions through a trigger, and so after the mailboxes or domains row.
 const (
 	// LockClassDesiredState serializes source writers and publication.
 	LockClassDesiredState int32 = 9801
