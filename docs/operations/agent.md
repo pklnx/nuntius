@@ -484,7 +484,7 @@ first:
    Now also allow the network of your office: `./nuntius ban allow <network>`. Otherwise devices with
    old passwords can [get it banned](mail.md#when-an-address-is-banned) after step 5.
 4. **Update the server with the filter** ([Update from 0.2.0](mail.md#update-from-020)), and wait
-   until its `filter-gate` says `mail may pass`.
+   until the log of its `filter-gate` has `listening listener=milter`.
 5. **Update the edges, then the rest,** one after the other. So the mail of an edge waits only for
    a moment. If the filter is on an edge, its mail waits some minutes. On each edge also follow
    [Update from 0.2.0](mail.md#update-from-020): the firewall file, and the mail that waits.
@@ -571,7 +571,8 @@ again with the same address, on the same store, and its mail is there again.
 
    Then unpack the bundle of 0.2.0 over this one, as for an update. In `.env` nothing changes.
    Start it: `docker compose up -d --no-build`.
-5. [Rejoin](#rejoin-a-server) every server at once, the edges first.
+5. [Rejoin](#rejoin-a-server) every server at once, the edges first. `filter` is then only in
+   `COMPOSE_PROFILES`, not in `./nuntius server list`. That is right: 0.2.0 does not know this role.
 
 ## Store addresses
 

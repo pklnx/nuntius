@@ -282,9 +282,13 @@ else
 	pass "of the old containers only valkey is gone"
 	documented update 'docker volume rm nuntius_valkey-data' >/dev/null
 	pass "its volume was still there, and can be deleted"
-	may_pass() { [ -n "$(documented update "docker compose logs filter-gate | grep 'mail may pass'" 2>/dev/null)" ]; }
+	may_pass() { # the filter's gate and the edge's both say so
+		local got
+		got=$(documented update "docker compose logs filter-gate edge-gate | grep -E 'listening listener=(milter|filter)'" 2>/dev/null)
+		[[ $got == *"listener=milter"* && $got == *"listener=filter"* ]]
+	}
 	until_ok 300 "the filter lets mail pass" may_pass
-	until_ok 180 "a mail passes" takes text after
+	until_ok 30 "a mail passes" takes text after
 	settled up
 	until_ok 240 "every role is healthy" healthy_roles 5
 	documented update 'docker compose exec edge-postfix postqueue -f'

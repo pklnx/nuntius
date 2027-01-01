@@ -147,6 +147,7 @@ case $first in
 *"tls.md "*"/v99.0.0/docs/operations/mail.md#the-first-domain-and-mailbox "*"./nuntius ban allow <network>"*"/v99.0.0/docs/operations/mail.md#before-you-send "*) pass ;;
 *) fail "README" "the first start does not end with the first mailbox, the allowed network and sending: $first" ;;
 esac
+grep -q '^  # https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/mail.md#without-ipv6$' "$b/README.txt" && pass || fail "README" "no step for a server without IPv6"
 # .env holds the database password: only its owner can read it.
 grep -q '^  install -m 600 \.env\.example \.env ' "$b/README.txt" && grep -q '^  chmod 600 \.env ' "$b/README.txt" && pass || fail "README" ".env is not made readable for its owner only"
 # An update that renames a network needs it.
@@ -158,7 +159,7 @@ grep -q '^  docker compose down ' "$b/README.txt" && pass || fail "README" "no d
 # that is never banned. After it: the filter is ready, and one try of all waiting mail.
 upgrade=$(sed -n '/^Upgrade: /,$p' "$b/README.txt" | tr '\n' ' ')
 case $upgrade in
-*"networks 10 and 11"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"on an edge, look"*"postqueue -p"*"first remove the reason that stands under it"*"postqueue -f"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"server roles mail-one --add filter"*"server configure mail-one --filter-gate-ipv4"*"./nuntius ban allow <network>"*"docker compose up -d --no-build"*"grep 'mail may pass'"*"on an edge: about a minute after"*"healthy"*"postqueue -f"*) pass ;;
+*"networks 10 and 11"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"on an edge, look"*"postqueue -p"*"first remove the reason that stands under it"*"postqueue -f"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"server roles mail-one --add filter"*"server configure mail-one --filter-gate-ipv4"*"./nuntius ban allow <network>"*"docker compose up -d --no-build"*"logs filter-gate edge-gate | grep -E 'listening listener=(milter|filter)'"*"on an edge: about a minute after"*"healthy"*"postqueue -f"*) pass ;;
 *) fail "README" "the upgrade does not name the networks, both firewall files, the role filter, the allowed network and the waiting mail in order: $upgrade" ;;
 esac
 grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/mail.md#update-from-020$' "$b/README.txt" && pass || fail "README" "no link to the update of the firewall files"
@@ -345,7 +346,7 @@ if out=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" 0.3.0 0.2.0 "$digests" 
 	done
 	# The update in the order of the guide: what changes, then the steps.
 	case $(printf '%s\n' "$out" | tr '\n' ' ') in
-	*"back up first, and follow"*"Every mail now goes through a filter"*"is now banned"*"waits 7 days, not 30"*"networks 10 and 11"*"\`nuntius-filter\`"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"Back up the database and check the backup"*"Then extract"*"Load the new firewall files"*"postqueue -p"*"older than 7 days?"*"remove the reason that stands under it"*"postqueue -f"*"look again"*"./nuntius migrate"*"\`COMPOSE_PROFILES\` in \`.env\` names \`filter\`"*"server roles <name> --add filter"*"--filter-gate-ipv4 <address>"*"./nuntius ban allow <network>"*"\`<address>\` is \`172.29.8.50\`"*"docker compose up -d --no-build --remove-orphans"*"nuntius_valkey-data"*"mail may pass"*"postqueue -f"*"back to 0.2.0"*) pass ;;
+	*"back up first, and follow"*"Every mail now goes through a filter"*"is now banned"*"waits 7 days, not 30"*"networks 10 and 11"*"\`nuntius-filter\`"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"Back up the database and check the backup"*"Then extract"*"Load the new firewall files"*"postqueue -p"*"older than 7 days?"*"remove the reason that stands under it"*"postqueue -f"*"look again"*"./nuntius migrate"*"\`COMPOSE_PROFILES\` in \`.env\` names \`filter\`"*"server roles <name> --add filter"*"--filter-gate-ipv4 <address>"*"./nuntius ban allow <network>"*"\`<address>\` is \`172.29.8.50\`"*"docker compose up -d --no-build --remove-orphans"*"nuntius_valkey-data"*"logs filter-gate edge-gate | grep -E 'listening listener=(milter|filter)'"*"postqueue -f"*"back to 0.2.0"*) pass ;;
 	*) fail "notes 0.3.0" "the steps of the update are not all there in order" ;;
 	esac
 	# Every link into the docs leads to a page and a heading of this tree.
