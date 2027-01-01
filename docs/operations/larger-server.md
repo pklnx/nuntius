@@ -6,6 +6,11 @@ stay as they are until you raise them. This page says which ones belong together
 them, with the file that sets each: [architecture, "Every
 limit"](../development/architecture.md#every-limit).
 
+On a server of this size (2 vCPU, AMD EPYC, 11.7 GiB) we tested them on 1 January 2027 with
+mails made for the test: 50 mailboxes, 200 IMAP connections, about 1,150 mails in 20 minutes. No
+mail was lost, no limit was reached, and more than 7.5 GiB of memory stayed available. Mails up to
+1 MB needed at most 4 seconds, large ones up to 80 seconds.
+
 **Nothing above these limits has been measured.** There is no formula here for the
 number of mailboxes. Raise in small steps, and look after each step ("Is a limit
 reached?" below).
@@ -18,7 +23,9 @@ Raise a limit only when you see that it is reached. Look on the server with the 
 |---|---|
 | IMAP or POP3 connections, deliveries on the store | Log of `store-dovecot`: `service(imap): process_limit (200) reached` (or `pop3`, `lmtp`) |
 | Auth workers on the edge | Log of `edge-dovecot`: `service(auth-worker): process_limit (16) reached` |
-| Connections of a gate | Log of `store-gate`, `edge-gate` or `control-gate`: `connection refused: the connection cap is reached` |
+| Connections of a gate | Log of `store-gate`, `edge-gate`, `control-gate` or `filter-gate`: `connection refused: the connection cap is reached` |
+| Large mails at the filter | Log of `filter-gate`: `connection closed: no place for a large mail in time`. A mail from another server waits there and comes again. A mail program shows an error and keeps the mail: the user may have to send it again |
+| Memory of rspamd | Log of `filter-rspamd`: `respawn process rspamd_proxy`. See "More mail through the filter" |
 | Connections on the ports 25, 465 and 587 | Log of `edge-postfix`: `Connection concurrency limit exceeded` for one client; `has reached its process limit "40"` when all 40 of port 25 are in use, `"15"` for 465 or 587; `Connection rate limit exceeded` for more than 60 new ones of one client in a minute |
 | Recipients of a mailbox, or of all together | Log of `nuntius-edge`: `sending limit reached` ([How much one mailbox can send](mail.md#how-much-one-mailbox-can-send)) |
 | Mail that waits, free disk | `docker compose exec edge-postfix postqueue -p`, and in the log of `edge-postfix`: `Insufficient system storage` ([Mail that waits](mail.md#mail-that-waits)) |
@@ -29,7 +36,9 @@ Raise a limit only when you see that it is reached. Look on the server with the 
 
 ```sh
 docker compose logs --since 24h store-dovecot edge-dovecot | grep process_limit
-docker compose logs --since 24h store-gate edge-gate control-gate | grep 'cap is reached'
+docker compose logs --since 24h store-gate edge-gate control-gate filter-gate | grep 'cap is reached'
+docker compose logs --since 24h filter-gate | grep 'no place'
+docker compose logs --since 24h filter-rspamd | grep respawn
 ./nuntius server list
 docker stats --no-stream
 docker inspect -f '{{.Name}} {{.State.OOMKilled}} {{.RestartCount}}' $(docker compose ps -q)
@@ -82,6 +91,22 @@ connections of the edge ([agent](agent.md#revocation-messages)).
 Leave the 16 auth workers of `edge-dovecot` too, also when the log says that they are
 full. More of them do not make logins faster, because only two passwords are checked at
 once. Above 32 requests at once `nuntius-edge` refuses the rest.
+
+## More mail through the filter
+
+**The memory of the filter follows from the size of the mails, not from the number of mailboxes.**
+The limits are in `docker-compose.yml`:
+
+- **`filter-rspamd`** (1792 MiB): one mail of 100 MiB can need about 1 GiB, and a series of such
+  mails with many smaller ones beside it about 1.55 GiB. When the limit is reached, the log has
+  `respawn process rspamd_proxy`, and rspamd goes on by itself. Of the mails that it was checking,
+  those from other servers wait there and come again. A mail program of your users shows an error
+  and keeps the mail: they may have to send it again.
+- **`filter-clamd`** (2944 MiB): about 1 GiB for the signatures, and 2.1 GiB for a
+  moment when it loads new ones. Do not lower it.
+- **`filter-gate`** (96 MiB, 128 connections): each edge uses at most 72 of them. It lets one mail
+  above 8 MiB through at a time, and two between 1 and 8 MiB. These numbers are part of the program,
+  not a setting.
 
 ## Make the change
 
@@ -175,6 +200,6 @@ Keep such servers near each other, with a round trip of a few milliseconds at mo
 - More than 512 connections through an edge.
 - What a mail program sees when the login processes of the edge are full.
 - How many connections a real person has. The limits count with four.
-- How much a larger server needs for PostgreSQL, Valkey, ClamAV, rspamd and SOGo. Their
-  limits do not follow from the number of connections. Look at `docker stats`, and raise the
-  `mem_limit` of a container that comes near it.
+- How much a larger server needs for PostgreSQL, Valkey and SOGo, and for the filter with more
+  mail than 50 people get. Their limits do not follow from the number of connections. Look at
+  `docker stats`, and raise the `mem_limit` of a container that comes near it.

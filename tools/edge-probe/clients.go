@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -19,8 +20,9 @@ import (
 // (pklnx/nuntius#7, memory per session): they log in as <-user prefix><n>@<domain>
 // over TLS on -addr, open the inbox and wait in IDLE. The first line of stdin is the
 // password of all of them. Each further line takes one step: "fetch" makes every
-// session leave IDLE, read the first mail and go back into IDLE, all at once; "end"
-// logs out. After each step it prints one line. A session that is lost is an error.
+// session leave IDLE, read the first mail and go back into IDLE, all at once; "fetch
+// <n>" the same for one session of each of the next n users; "end" logs out. After each
+// step it prints one line. A session that is lost is an error.
 func mailClients(s settings) error {
 	in := bufio.NewScanner(os.Stdin)
 	if !in.Scan() {
@@ -42,7 +44,9 @@ func mailClients(s settings) error {
 	conf := &tls.Config{RootCAs: roots, ServerName: s.serverName, MinVersion: tls.VersionTLS12}
 
 	sessions := make([]*mailSession, s.count*s.sessions)
+	took := make([]time.Duration, len(sessions)) // each login with its further tries
 	var again atomic.Int64
+	next := 0 // the user whose turn it is to read
 	began := time.Now()
 	// nuntius-edge checks two passwords at once and lets eight wait. Four at a time
 	// stay inside that, as the mail programs of 50 people do.
@@ -51,10 +55,11 @@ func mailClients(s settings) error {
 		free <- struct{}{}
 		defer func() { <-free }()
 		user := fmt.Sprintf("%s%d@%s", prefix, i%s.count, domain)
+		first := time.Now()
 		for ; ; again.Add(1) {
 			c, err := openSession(s.addr, conf, user, pw)
 			if err == nil {
-				sessions[i] = c
+				sessions[i], took[i] = c, time.Since(first)
 				return nil
 			}
 			if !errors.Is(err, errForNow) || time.Since(began) > 2*time.Minute {
@@ -65,19 +70,34 @@ func mailClients(s settings) error {
 	}); err != nil {
 		return err
 	}
-	fmt.Printf("idle sessions=%d users=%d logins_again=%d seconds=%.0f\n", len(sessions), s.count, again.Load(), time.Since(began).Seconds())
+	slices.Sort(took)
+	fmt.Printf("idle sessions=%d users=%d logins_again=%d seconds=%.0f median=%.1f longest=%.1f\n", len(sessions), s.count, again.Load(),
+		time.Since(began).Seconds(), took[len(took)/2].Seconds(), took[len(took)-1].Seconds())
 	for in.Scan() {
-		switch in.Text() {
+		step, users, some := strings.Cut(in.Text(), " ")
+		switch step {
 		case "fetch":
+			readers := sessions
+			if some {
+				n, err := strconv.Atoi(users)
+				if err != nil || n < 1 || n > s.count {
+					return errors.New("fetch needs a number of users")
+				}
+				readers = make([]*mailSession, n)
+				for i := range readers {
+					readers[i] = sessions[(next+i)%s.count]
+				}
+				next += n
+			}
 			var size atomic.Int64
-			if err = each(sessions, func(i int) error {
-				n, err := sessions[i].fetch()
+			if err = each(readers, func(i int) error {
+				n, err := readers[i].fetch()
 				size.Add(n)
 				return err
 			}); err != nil {
 				return err
 			}
-			fmt.Printf("fetched sessions=%d bytes=%d\n", len(sessions), size.Load())
+			fmt.Printf("fetched sessions=%d bytes=%d\n", len(readers), size.Load())
 		case "end":
 			if err = each(sessions, func(i int) error { return sessions[i].end() }); err != nil {
 				return err
