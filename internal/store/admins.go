@@ -94,11 +94,12 @@ func (s *Store) ResetAdmin(ctx context.Context, name string) (AdminLink, error) 
 		if err := q.ClearAdminPassword(ctx, a.ID); err != nil {
 			return audit{}, err
 		}
-		passkeys, err := q.DeletePasskeysOfAdmin(ctx, a.ID)
+		// The sessions first: with a passkey go its sessions, and then they are not counted.
+		sessions, err := q.DeleteSessionsOfAdmin(ctx, a.ID)
 		if err != nil {
 			return audit{}, err
 		}
-		sessions, err := q.DeleteSessionsOfAdmin(ctx, a.ID)
+		passkeys, err := q.DeletePasskeysOfAdmin(ctx, a.ID)
 		if err != nil {
 			return audit{}, err
 		}
@@ -260,15 +261,16 @@ func endAdminLogins(ctx context.Context, q *db.Queries, old, name string, confir
 			reset = append(reset, a.Name)
 		}
 	}
+	// The sessions first, as in ResetAdmin.
+	sessions, err := q.DeleteAdminSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
 	passkeys, err := q.DeleteAdminPasskeys(ctx)
 	if err != nil {
 		return nil, err
 	}
 	links, err := q.DeleteAdminLinks(ctx)
-	if err != nil {
-		return nil, err
-	}
-	sessions, err := q.DeleteAdminSessions(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -71,6 +71,7 @@ type AdminPasskey struct {
 type AdminSession struct {
 	TokenHash []byte
 	AdminID   int64
+	PasskeyID *int64
 	CreatedAt pgtype.Timestamptz
 	UsedAt    pgtype.Timestamptz
 	LoginAt   pgtype.Timestamptz

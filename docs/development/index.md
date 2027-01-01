@@ -613,6 +613,8 @@ write), and the hash never appears in an audit row, an output or an error.
     If there are administrators, the command first says so and needs `--yes`.
   - A user's sessions end through a trigger when the password changes or the mailbox or its
     domain is locked.
+  - An administrator's session from a passkey names it, and ends with it. `locks.go` says what
+    a login checks again in the transaction that adds its session.
 - **Refused mail** (pklnx/nuntius#164, `internal/quarantine`). A mail is stored in pieces of
   1 MiB, each sealed for its place in this mail. A look saves its audit row before the first
   output, without it there is none. `export` checks all pieces, then reads and checks each again

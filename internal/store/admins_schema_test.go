@@ -102,6 +102,8 @@ func TestAdminSchema(t *testing.T) {
 		{name: "session used before it began", stmts: session(900, zeros(32), "now() - interval '1 second'", "now()"), code: check, constraint: "admin_sessions_times"},
 		{name: "login before it began", stmts: session(900, zeros(32), "now()", "now() - interval '1 second'"), code: check, constraint: "admin_sessions_times"},
 		{name: "same session", stmts: two(session(900, zeros(32), "now()", "now()"), session(900, zeros(32), "now()", "now()")), code: unique, constraint: "admin_sessions_pkey"},
+		{name: "session from a passkey", stmts: two(one("INSERT INTO admin_passkeys (id, admin_id, credential_id, rp_id, credential, label) OVERRIDING SYSTEM VALUE VALUES (901, 900, 'x', 'admin.example.test', '{}', 'Key')"), one("INSERT INTO admin_sessions (token_hash, admin_id, passkey_id) VALUES (%s, 900, 901)", zeros(32)))},
+		{name: "session from no passkey", stmts: one("INSERT INTO admin_sessions (token_hash, admin_id, passkey_id) VALUES (%s, 900, 901)", zeros(32)), code: foreign, constraint: "admin_sessions_passkey_id_fkey"},
 		{name: "session of nobody", stmts: session(1, zeros(32), "now()", "now()"), code: foreign, constraint: "admin_sessions_admin_id_fkey"},
 
 		{name: "user's session", stmts: user(f.alice, zeros(32), "now()")},

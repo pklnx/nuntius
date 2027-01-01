@@ -2916,7 +2916,7 @@ mailbox of an inactive domain (R-DISABLED-AS-UNKNOWN).
 | `public_tls_profile`, `public_tls_edge`, `public_tls_certificate`, `public_tls_status`, `acme_account`, `acme_order` | Single local public-mail-TLS profile, assigned edges, immutable public certificate/selected sealed-key references, stored drops, one bounded report per edge and local account/order state. Independent T/epoch; no ACME worker yet. |
 | `web_names` | One row: the name of the page for administrators and of the one for users. |
 | `admins`, `admin_passkeys`, `admin_links` | Operator admins (no domain admins in 1.0): password hash and sealed TOTP secret, only together; WebAuthn credentials; the open one-time link, only its SHA-256. |
-| `admin_sessions`, `user_sessions` | Session of a page, a table for each: the SHA-256 of its token, when it began and was last used. |
+| `admin_sessions`, `user_sessions` | Session of a page, a table for each: the SHA-256 of its token, when it began and was last used. An administrator's session also names the passkey of its login, and ends with it. |
 | `mail_status` | One row for each server with the role edge or filter: how much mail waits and since when, in three groups, whether the filter takes mail and since when, the age of the edge's data. No address. |
 | `refused_mails`, `refused_mail_pieces` | A mail that the filter refused: time, size, kind of reason, server and the state of its copy; sender, recipients, subject, client and finding sealed. The copy in sealed pieces of 1 MiB. Deleted after `mail_settings.refused_mail_days`. |
 | `audit_log` | As in pklnx/archivum, kept at most 30 days. |

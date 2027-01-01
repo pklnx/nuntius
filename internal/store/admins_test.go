@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/pklnx/nuntius/internal/store"
 )
@@ -53,7 +54,8 @@ func linkOf(t *testing.T, conn *pgx.Conn, secret []byte) (name string) {
 	return name
 }
 
-// equip gives the administrator a password with TOTP, n passkeys and n sessions.
+// equip gives the administrator a password with TOTP, n passkeys and n sessions:
+// with a password the first one is from it, all others are from a passkey each.
 func equip(t *testing.T, conn *pgx.Conn, name string, password bool, n int) {
 	t.Helper()
 	if password {
@@ -61,8 +63,9 @@ func equip(t *testing.T, conn *pgx.Conn, name string, password bool, n int) {
 	}
 	exec(t, conn, `INSERT INTO admin_passkeys (admin_id, credential_id, rp_id, credential, label)
 		SELECT a.id, sha256(gen_random_uuid()::text::bytea), 'admin.example.test', '{}', 'Key' FROM admins a, generate_series(1, $2::integer) WHERE a.name = $1`, name, n)
-	exec(t, conn, `INSERT INTO admin_sessions (token_hash, admin_id)
-		SELECT sha256(gen_random_uuid()::text::bytea), a.id FROM admins a, generate_series(1, $2::integer) WHERE a.name = $1`, name, n)
+	exec(t, conn, `INSERT INTO admin_sessions (token_hash, admin_id, passkey_id)
+		SELECT sha256(gen_random_uuid()::text::bytea), p.admin_id, CASE WHEN $2 AND row_number() OVER (ORDER BY p.id) = 1 THEN NULL ELSE p.id END
+		FROM admin_passkeys p JOIN admins a ON a.id = p.admin_id WHERE a.name = $1`, name, password)
 }
 
 // databaseText is every row of every table as text.
@@ -472,33 +475,129 @@ func TestListAdmins(t *testing.T) {
 	}
 }
 
-// A login that began first and adds its session while a reset or a change of the
-// name waits for it: the session ends too.
-func TestNoSessionSurvivesAReset(t *testing.T) {
+// errOutdated is a login or a set-up that rests on something that is gone.
+var errOutdated = errors.New("outdated")
+
+// adminWrite is the last transaction of a login or a set-up, by the rule in
+// locks.go: page and hash are what it began with.
+func adminWrite(ctx context.Context, tx pgx.Tx, page, hash, kind string) error {
+	var nowPage string
+	if err := tx.QueryRow(ctx, "SELECT admin_name FROM web_names FOR SHARE").Scan(&nowPage); err != nil {
+		return err
+	}
+	if nowPage != page {
+		return errOutdated
+	}
+	var id int64
+	var nowHash string
+	lock := " FOR SHARE"
+	if strings.HasPrefix(kind, "set-up") {
+		lock = " FOR UPDATE"
+	}
+	if err := tx.QueryRow(ctx, "SELECT id, coalesce(password_hash, '') FROM admins WHERE name = 'anna'"+lock).Scan(&id, &nowHash); err != nil {
+		return err
+	}
+	const newPasskey = "INSERT INTO admin_passkeys (admin_id, credential_id, rp_id, credential, label) VALUES ($1, 'new', $2, '{}', 'New')"
+	switch kind {
+	case "password":
+		if nowHash != hash {
+			return errOutdated
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO admin_sessions (token_hash, admin_id) VALUES (sha256('new'), $1)", id)
+		return err
+	case "passkey":
+		_, err := tx.Exec(ctx, "INSERT INTO admin_sessions (token_hash, admin_id, passkey_id) VALUES (sha256('new'), $1, 900)", id)
+		return err
+	case "set-up in a session":
+		var there bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM admin_sessions WHERE token_hash = sha256('old'))").Scan(&there); err != nil {
+			return err
+		}
+		if !there {
+			return errOutdated
+		}
+		_, err := tx.Exec(ctx, newPasskey, id, page)
+		return err
+	case "set-up with the link":
+		tag, err := tx.Exec(ctx, "DELETE FROM admin_links WHERE secret_hash = sha256('link')")
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return errOutdated
+		}
+		_, err = tx.Exec(ctx, newPasskey, id, page)
+		return err
+	}
+	return errors.New("no such kind")
+}
+
+// A login or a set-up that began before a reset or a new name leaves no session
+// and no passkey behind, whichever of the two commits first.
+func TestNoLoginSurvivesAReset(t *testing.T) {
 	d := newAdminDB(t)
 	ctx := context.Background()
-	_, err := d.st.AddAdmin(ctx, "anna")
-	must(t, err)
-	for name, change := range map[string]func() error{
+	const hash = "{ARGON2ID}x"
+	for change, run := range map[string]func() error{
 		"reset": func() error { _, err := d.st.ResetAdmin(ctx, "anna"); return err },
-		"name": func() error {
+		"new name": func() error {
 			_, _, err := d.st.SetWebNames(ctx, store.WebNames{Admin: "new.example.test"}, true)
 			return err
 		},
 	} {
-		login, err := connect(t, d.url).Begin(ctx)
-		must(t, err)
-		_, err = login.Exec(ctx, "SELECT 1 FROM admins WHERE name = 'anna' FOR SHARE")
-		must(t, err)
-		done := make(chan error, 1)
-		go func() { done <- change() }()
-		waitForLockWait(t, d.conn, done, name)
-		_, err = login.Exec(ctx, "INSERT INTO admin_sessions (token_hash, admin_id) SELECT sha256('a login'), id FROM admins")
-		must(t, err)
-		must(t, login.Commit(ctx))
-		must(t, <-done)
-		if n := count(t, d.conn, "SELECT count(*) FROM admin_sessions"); n != 0 {
-			t.Errorf("%s: %d sessions survive", name, n)
+		for _, kind := range []string{"password", "passkey", "set-up in a session", "set-up with the link"} {
+			for _, changeFirst := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/%s/change first %t", change, kind, changeFirst), func(t *testing.T) {
+					exec(t, d.conn, "DELETE FROM admins")
+					exec(t, d.conn, "UPDATE web_names SET admin_name = $1", adminPage)
+					_, err := d.st.AddAdmin(ctx, "anna")
+					must(t, err)
+					equip(t, d.conn, "anna", true, 0)
+					exec(t, d.conn, "UPDATE admin_links SET secret_hash = sha256('link')")
+					exec(t, d.conn, `INSERT INTO admin_passkeys (id, admin_id, credential_id, rp_id, credential, label) OVERRIDING SYSTEM VALUE
+						SELECT 900, id, 'old', $1, '{}', 'Key' FROM admins`, adminPage)
+					exec(t, d.conn, "INSERT INTO admin_sessions (token_hash, admin_id) SELECT sha256('old'), id FROM admins")
+
+					if changeFirst {
+						must(t, run())
+					}
+					tx, err := connect(t, d.url).Begin(ctx)
+					must(t, err)
+					defer tx.Rollback(ctx) //nolint:errcheck // after the commit there is nothing to undo
+					err = adminWrite(ctx, tx, adminPage, hash, kind)
+					if changeFirst {
+						var refused *pgconn.PgError
+						if !errors.Is(err, errOutdated) && (!errors.As(err, &refused) || refused.ConstraintName != "admin_sessions_passkey_id_fkey") {
+							t.Errorf("after the change: %v, want a refusal", err)
+						}
+						if err == nil {
+							must(t, tx.Commit(ctx))
+						}
+					} else {
+						must(t, err)
+						done := make(chan error, 1)
+						go func() { done <- run() }()
+						waitForLockWait(t, d.conn, done, change)
+						must(t, tx.Commit(ctx))
+						must(t, <-done)
+					}
+					if n := count(t, d.conn, "SELECT (SELECT count(*) FROM admin_sessions) + (SELECT count(*) FROM admin_passkeys)"); n != 0 {
+						t.Errorf("%d sessions and passkeys survive", n)
+					}
+				})
+			}
 		}
+	}
+}
+
+// Removing one passkey ends the sessions from it, and no others.
+func TestPasskeySessionsEnd(t *testing.T) {
+	d := newAdminDB(t)
+	_, err := d.st.AddAdmin(context.Background(), "anna")
+	must(t, err)
+	equip(t, d.conn, "anna", true, 3)
+	exec(t, d.conn, "DELETE FROM admin_passkeys WHERE id = (SELECT max(passkey_id) FROM admin_sessions)")
+	if n := count(t, d.conn, "SELECT count(*) FROM admin_sessions"); n != 2 {
+		t.Errorf("%d sessions, want the one from the password and the one of the other passkey", n)
 	}
 }

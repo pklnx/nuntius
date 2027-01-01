@@ -91,6 +91,10 @@ CREATE TABLE admin_sessions (
 		CONSTRAINT admin_sessions_token_hash_length CHECK (octet_length(token_hash) = 32),
 	admin_id bigint NOT NULL
 		CONSTRAINT admin_sessions_admin_id_fkey REFERENCES admins ON DELETE CASCADE,
+	-- The passkey of the login; NULL after one with password and TOTP. So no login can use a passkey
+	-- that is gone, and the sessions of a passkey end with it.
+	passkey_id bigint NULL
+		CONSTRAINT admin_sessions_passkey_id_fkey REFERENCES admin_passkeys ON DELETE CASCADE,
 	created_at timestamptz NOT NULL DEFAULT now(),
 	used_at timestamptz NOT NULL DEFAULT now(),
 	-- The last full login in this session: some changes need one that is not older than 5 minutes.
@@ -98,6 +102,7 @@ CREATE TABLE admin_sessions (
 	CONSTRAINT admin_sessions_times CHECK (used_at >= created_at AND login_at >= created_at)
 );
 CREATE INDEX admin_sessions_admin_id ON admin_sessions (admin_id);
+CREATE INDEX admin_sessions_passkey_id ON admin_sessions (passkey_id);
 
 CREATE TABLE user_sessions (
 	token_hash bytea NOT NULL
