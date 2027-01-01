@@ -16,8 +16,6 @@ import (
 // example in a new write, must stand here with its reason.
 func TestNoFixedAuditActor(t *testing.T) {
 	want := []string{
-		// Only the command tls renew calls it.
-		`RenewTLS: "cli"`,
 		// The ACME worker of serve: no person.
 		`Select: "acme-worker"`,
 		// Its callers are in this list, if they do not give the actor of the store.

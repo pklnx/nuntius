@@ -180,6 +180,16 @@ func TestTLSWritesHaveTheActorOfTheStore(t *testing.T) {
 	if want := "admin:anna tls.configure, admin:anna tls.import"; got != want {
 		t.Errorf("audit rows %q, want %q", got, want)
 	}
+
+	// tls renew needs a certificate from ACME.
+	x := newTLSWorld(t)
+	anna, err = x.st.WithActor(store.AdminActor("anna"))
+	tlsMust(t, err)
+	tlsMust(t, RenewTLS(ctx, anna, x.c, false))
+	tlsMust(t, x.db.QueryRow(ctx, `SELECT actor FROM audit_log WHERE action='tls.renew'`).Scan(&got))
+	if got != "admin:anna" {
+		t.Errorf("tls.renew by %q", got)
+	}
 }
 
 func TestRetryTLSConflict(t *testing.T) {
