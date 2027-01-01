@@ -30,11 +30,13 @@ const kekFileMax = 128
 
 // HKDF labels of the KEK's uses (CD2, CD3). Every use gets its own. The key
 // of nuntius/v1/quarantine is never stored, so a change of the KEK must encrypt
-// the kept refused mails again, or delete them (pklnx/nuntius#164).
+// the kept refused mails again, or delete them (pklnx/nuntius#164). The same goes for
+// nuntius/v1/totp and the administrators' TOTP secrets (pklnx/nuntius#219).
 const (
 	labelKEKID      = "nuntius/v1/kek-id"
 	labelSecrets    = "nuntius/v1/secrets" //nolint:gosec // G101: an HKDF label, not a credential
 	labelQuarantine = "nuntius/v1/quarantine"
+	labelTOTP       = "nuntius/v1/totp"
 )
 
 // KEKID identifies a KEK without revealing it: 16 bytes of HKDF-SHA256 of

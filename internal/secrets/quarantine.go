@@ -94,13 +94,18 @@ func (q *QuarantineKey) OpenPiece(uid [16]byte, kekID []byte, n int, last bool, 
 	return q.open(kekID, sealed, q.pieceAAD(uid, n, last))
 }
 
-// open gives ErrWrongKEK for a value of another KEK, before it tries to open
-// it, and ErrTampered for one that does not open.
 func (q *QuarantineKey) open(kekID, sealed, aad []byte) ([]byte, error) {
-	if !bytes.Equal(kekID, q.id[:]) {
-		return nil, fmt.Errorf("%w: sealed under the KEK %x, the KEK file is %s", ErrWrongKEK, kekID, q.id)
+	return openUnder(q.id, q.aead, kekID, sealed, aad)
+}
+
+// openUnder opens a value with a key of the KEK id. It gives ErrWrongKEK for a
+// value of another KEK, before it tries to open it, and ErrTampered for one that
+// does not open.
+func openUnder(id KEKID, aead cipher.AEAD, kekID, sealed, aad []byte) ([]byte, error) {
+	if !bytes.Equal(kekID, id[:]) {
+		return nil, fmt.Errorf("%w: sealed under the KEK %x, the KEK file is %s", ErrWrongKEK, kekID, id)
 	}
-	pt, err := q.aead.Open(nil, nil, sealed, aad)
+	pt, err := aead.Open(nil, nil, sealed, aad)
 	if err != nil {
 		return nil, ErrTampered
 	}
