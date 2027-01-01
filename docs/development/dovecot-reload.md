@@ -217,6 +217,20 @@ edge 162.5–168.2 MB, 33 pids (window max 37).
   On the runners most post-reload lookup failures were `auth-client`
   connect errors while the new auth process was starting, not worker drops.
   Both are temporary failures for #40.
+- **A lookup during a reload can stay without an answer** (found 2027-01-01,
+  CI run 53123556252). During the reload the `auth-worker` socket is missing
+  for some milliseconds. If the old generation's auth process has no worker
+  then, because it has answered no lookup since its own start, it cannot
+  connect to one (`Unable to connect worker`), queues the lookup, and nothing
+  takes the queue up again: this auth process answers no lookup any more.
+  - It hits real logins, not only `doveadm auth test`: an IMAP login on a
+    connection opened before the reload and sent 25 ms after the signal got
+    no answer and was closed after 180 s (1 of 11 trials, two reloads with no
+    login between them). New connections reach the new generation and work.
+  - With one login answered before the reload, 77 of 77 such logins passed:
+    the auth process keeps its last worker.
+  - `doveadm auth test` has no limit of its own and waits for ever. The burst
+    here gives each lookup 20 s and records it as "no answer".
 - **A warm-up lookup does not close the window.** Locally a warm-up (one
   lookup answered first, then the same 32) passed 32 of 32 in 5 of 5 and 3
   of 3 trials, and a one-second pause 3 of 3. #48's second review repeated

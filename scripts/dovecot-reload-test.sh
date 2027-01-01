@@ -642,31 +642,43 @@ burst_proof() {
 # auth_burst <cold|warm>: a reload, then 32 passdb lookups at once on the
 # edge's auth-client socket (doveadm auth test, inside the container); with
 # warm, one lookup is answered first. Prints "<ok> <worker drops>
-# <connect errors> <process_limit warnings>".
+# <connect errors> <process_limit warnings> <no answer>".
+# An old generation's auth process without a worker can lose a lookup during
+# the reload (dovecot-reload.md, M1), and doveadm waits for the answer
+# without a limit. So every doveadm here ends after burst_limit seconds; a
+# lookup, or the whole warm-up, without an answer by then counts as "no
+# answer". A lookup on a dropped worker fails after 10 to 13 s.
+# "Connect errors" also holds the clients that abort: each writes its
+# configuration to /tmp, and 32 at once fill its 16 MiB.
+# auth_client is the client's command, for the counter-proof.
+burst_limit=20
+auth_client=doveadm
 auth_burst() {
 	local since out
 	since=$(date +%s)
 	last_gen[edge]=$(sctl edge '{"cmd":"mark"}' | jq -r .generation)
 	out=$(docker exec -e KP="$password" "$p-edge" sh -c '
-		doveadm reload
+		client=$2 limit=$3
+		# lookup <user>: 124 or 137 without an answer in time.
+		lookup() { timeout -k 2 "$limit" $client auth test -x service=imap -a /run/dovecot/auth-client "$1" "$KP" 2>&1; }
+		timeout -k 2 "$limit" doveadm reload || echo "auth burst: doveadm reload failed: $?" >&2
 		if [ "$1" = warm ]; then
-			i=0
-			until doveadm auth test -x service=imap -a /run/dovecot/auth-client k099@example.org "$KP" >/dev/null 2>&1; do
-				i=$((i + 1))
-				[ "$i" -lt 200 ] || break
+			end=$(($(date +%s) + limit))
+			until lookup k099@example.org >/dev/null; do
+				[ "$(date +%s)" -lt "$end" ] || { echo lost; break; }
 			done
 		fi
 		n=0
 		while [ "$n" -lt 32 ]; do
 			u=$(printf "k%03d@example.org" $((100 + n)))
 			(
-				if o=$(doveadm auth test -x service=imap -a /run/dovecot/auth-client "$u" "$KP" 2>&1); then echo ok
-				else case $o in *"internal auth failure"*) echo worker ;; *) echo connect ;; esac; fi
+				if o=$(lookup "$u"); then echo ok
+				else case $?:$o in 124:* | 137:*) echo lost ;; *"internal auth failure"*) echo worker ;; *) echo connect ;; esac; fi
 			) &
 			n=$((n + 1))
 		done
-		wait' _ "$1")
-	echo "$(grep -c '^ok' <<<"$out") $(grep -c '^worker' <<<"$out") $(grep -c '^connect' <<<"$out") $(docker logs --since "$since" "$p-edge" 2>&1 | grep -c 'auth-worker): process_limit')"
+		wait' _ "$1" "$auth_client" "$burst_limit")
+	echo "$(grep -c '^ok' <<<"$out") $(grep -c '^worker' <<<"$out") $(grep -c '^connect' <<<"$out") $(docker logs --since "$since" "$p-edge" 2>&1 | grep -c 'auth-worker): process_limit') $(grep -c '^lost' <<<"$out")"
 }
 # M1 extension: Dovecot 2.4.5's auth process learns the auth-worker
 # process_limit from its first worker; a burst of lookups before that opens
@@ -679,10 +691,16 @@ auth_burst() {
 # and it lost lookups in a minimal setup; #48's second review), and the
 # window's width depends on the runner, so neither is asserted.
 auth_burst_check() {
-	local i cold=() warm=()
+	local i cold=() warm=() lost
 	for i in 1 2 3; do cold+=("$(auth_burst cold)"); done
 	for i in 1 2 3; do warm+=("$(auth_burst warm)"); done
-	result "M1 auth-client burst of 32 right after a reload (ok, worker drops, connect errors, process_limit warnings per trial): no warm-up ${cold[*]// /\/}; one answered lookup first ${warm[*]// /\/}"
+	result "M1 auth-client burst of 32 right after a reload (ok, worker drops, connect errors, process_limit warnings, no answer per trial): no warm-up ${cold[*]// /\/}; one answered lookup first ${warm[*]// /\/}"
+	# Counter-proof: a client that never answers, in every place.
+	lost=$(burst_limit=2 auth_client='tail -f /dev/null --' && auth_burst warm)
+	case $lost in
+	"0 0 0 "*" 33") proof "auth-client burst with a client that never answers → 33 without an answer, the run goes on" ;;
+	*) fail "counter-proof auth-client burst with a client that never answers: $lost, want 0 0 0 <any> 33" ;;
+	esac
 	reload_to edge || fail "auth burst: edge marker"
 }
 
