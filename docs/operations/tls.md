@@ -240,7 +240,8 @@ After `FAILED` come the messages of openssl:
 - **No connection**: a firewall, or the name leads elsewhere. Many home and
   office networks block port 25 on the way out: if only 25 fails, try from a server
   elsewhere. A computer without IPv6 fails all five with `-6`, and a name without an AAAA
-  record too: then the way over IPv6 is not checked, and you need a computer that has it.
+  record too: then the way over IPv6 is not checked, and you need a computer that has it. Is your server
+  [without IPv6](mail.md#without-ipv6)? Then that is right, and only the five with `-4` count.
 - **`unable to get local issuer certificate`** (or `unable to verify the first
   certificate`): an imported certificate without its
   intermediate certificates ([import](#import-a-certificate)).

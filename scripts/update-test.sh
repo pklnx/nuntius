@@ -292,8 +292,8 @@ else
 	settled up
 	until_ok 240 "every role is healthy" healthy_roles 5
 	documented update 'docker compose exec edge-postfix postqueue -f'
-	got=$(documented mail.md "docker compose logs filter-gate | grep -E 'mail may pass|stopped listening' | tail -n 1")
-	[[ $got == *"mail may pass"* ]] || die "the filter gate's last line is [$got]"
+	got=$(documented mail.md 'docker compose logs filter-gate | grep -E '\''listening"? listener=milter'\'' | tail -n 1')
+	[[ $got == *"msg=listening listener=milter"* ]] || die "the filter gate's last line is [$got]"
 	until_ok 60 "the mail that waited is there" has waits
 	[ "$(grep -cx waits "$tmp/ids")" = 1 ] && ! in_queue || die "the mail that waited is there $(grep -cx waits "$tmp/ids") times"
 	./nuntius quarantine list >"$tmp/list" && ! grep -q ' virus ' "$tmp/list" || die "before the virus: $(<"$tmp/list")"

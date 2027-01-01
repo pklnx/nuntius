@@ -461,7 +461,7 @@ them for some days. A mail program keeps the mail that it could not send.
 
    ```sh
    docker compose ps filter-gate filter-rspamd filter-clamd filter-olefy
-   docker compose logs filter-gate | grep -E 'mail may pass|stopped listening' | tail -n 1
+   docker compose logs filter-gate | grep -E 'listening"? listener=milter' | tail -n 1
    ```
 
    All four must be `healthy`. If the table is empty, `COMPOSE_PROFILES` in `.env` does not name
@@ -469,16 +469,18 @@ them for some days. A mail program keeps the mail that it could not send.
    --no-build`.
 
    `filter-gate` sends a test virus through the filter every 30 seconds and lets mail in only while
-   that is refused. It writes a line only when this changes, so the last one counts, also an old
-   one: `the filter refused the test virus: mail may pass` is good. No line, or `stopped
-   listening`: no mail passes. If `filter-gate` is not healthy and the other three are, read the
-   log of `filter-rspamd`. After a start ClamAV first loads its signatures, which can take a
-   minute. If `filter-clamd` starts again and again, go
+   that is refused. It also needs a certificate. It writes this line only when its port for mail opens
+   or closes, so the last one counts, also an old one: `msg=listening listener=milter` is good. No
+   line, or `msg="stopped listening" listener=milter`: no mail passes. Is there no line, but the log
+   has `mail may pass`? Then the gate waits for its certificate: look at `docker compose logs agent`.
+
+   If `filter-gate` is not healthy and the other three are, read the log of `filter-rspamd`. After a
+   start ClamAV first loads its signatures, which can take a minute. If `filter-clamd` starts again and again, go
    [back to the signatures of the release](#the-virus-signatures). If only `filter-olefy` is
    away, only mails with Office files wait.
 3. On the edge: `docker compose logs --since 10m edge-gate`. A line `mail waits: …` names the reason
    on this side, for example an expired certificate.
-4. **If all containers are healthy and the gate says `mail may pass`**, the filter itself has a
+4. **If all containers are healthy and the last line is the good one**, the filter itself has a
    reason. This shows it for each mail:
 
    ```sh
@@ -817,7 +819,7 @@ and a second control.
     that is being delivered in just this moment can arrive twice. Mail that the server had already
     accepted is delivered without the filter.
 11. **Wait until this prints two lines**, one with `listener=milter` and one with `listener=filter`.
-    One can come a minute after the other:
+    One can come some minutes after the other:
 
     ```sh
     docker compose logs filter-gate edge-gate | grep -E 'listening listener=(milter|filter)'
@@ -1045,9 +1047,13 @@ echo 'net.ipv6.ip_nonlocal_bind=1' | sudo tee /etc/sysctl.d/91-nuntius.conf
 sudo sysctl -p /etc/sysctl.d/91-nuntius.conf
 ```
 
-They let programs listen on an IPv6 address that the server does not have. It stays after a restart of
-the server. Does Nuntius run already? Then run `docker compose down` and
+This setting lets programs listen on an IPv6 address that the server does not have. It stays after a
+restart of the server. Does Nuntius run already? Then run `docker compose down` and
 `docker compose up -d --no-build`.
+
+Does the server get an IPv6 address later? Then delete the file and run
+`sudo sysctl -w net.ipv6.ip_nonlocal_bind=0` before you change `EDGE_IPV6`. Otherwise nothing stops a
+wrong address.
 
 ### Before you send
 

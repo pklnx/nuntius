@@ -287,7 +287,7 @@ so that it replaces these files and keeps .env and the volumes:
   docker compose up -d --no-build --remove-orphans   # also removes the
                                   # container "valkey" of 0.2.0
   # From 0.2.0: mail waits at the other servers for some minutes, until this
-  # prints two lines, one up to a minute after the other:
+  # prints two lines; one can come some minutes after the other:
   docker compose logs filter-gate edge-gate | grep -E 'listening listener=(milter|filter)'
   # From 0.2.0, on an edge: about a minute after "docker compose ps" shows
   # everything as healthy, and before you switch on sending, try all waiting
