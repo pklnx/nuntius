@@ -15,8 +15,8 @@
 #     deploy/edge/egress.nft, as that file lets only this one out. (The file itself is
 #     never loaded on this host; scripts/egress-firewall-test.sh shows what it does.)
 
-# edge_healthy: waits until the services on edge-public are healthy.
-edge_healthy() {
+# addresses_healthy: waits until the services on edge-public are healthy.
+addresses_healthy() {
 	local s c st end=$((SECONDS + 120))
 	for s in $on_public; do
 		c=$(container "$s")
@@ -31,8 +31,8 @@ edge_healthy() {
 	done
 }
 
-# published <address>...: the ports of the template are on these addresses and no other.
-published() {
+# addresses_published <address>...: the ports of the template are on these addresses and no other.
+addresses_published() {
 	local s got want
 	want=$(for s in "${!want_published[@]}"; do
 		for port in ${want_published[$s]}; do printf "$s %s $port\n" "$@"; done
@@ -58,13 +58,13 @@ address_checks() {
 	else
 		fail "test 32: without IPv6: $(tr '\n' ' ' <<<"$out" | tail -c 600)"
 	fi
-	edge_healthy "without IPv6" || true
+	addresses_healthy "without IPv6" || true
 	for s in "${expected_services[@]}"; do
 		got=$(docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$(container "$s")" 2>&1 || true)
 		[ "$got" = "running 0" ] || bad+=("$s: $got")
 	done
 	[ "${#bad[@]}" = 0 ] && pass "test 32: all ${#expected_services[@]} services run, without a restart" || fail "test 32: without IPv6: ${bad[*]}"
-	published "$EDGE_IPV4"
+	addresses_published "$EDGE_IPV4"
 	got="$(docker exec "$(container edge-postfix)" postconf -hx way_out_protocols 2>&1) $(docker exec "$(container edge-unbound)" unbound-control get_option do-ip6 2>&1)" || true
 	[ "$got" = "ipv4 no" ] && pass "test 32: Postfix and edge-unbound go out over IPv4 alone" || fail "test 32: the way out and do-ip6 are [$got], want [ipv4 no]"
 
@@ -75,8 +75,8 @@ address_checks() {
 	else
 		fail "test 32: up with other addresses: $(tr '\n' ' ' <<<"$out" | tail -c 600)"
 	fi
-	edge_healthy "with other addresses" || true
-	published "$v4" "$v6"
+	addresses_healthy "with other addresses" || true
+	addresses_published "$v4" "$v6"
 	for s in $on_public; do
 		want=$(jq -r --arg s "$s" '.services[$s].networks["edge-public"] | "\(.ipv4_address) \(.ipv6_address) \(.mac_address // "any")"' <<<"$config")
 		got=$(docker inspect "$(container "$s")" | jq -r --arg n "${project}_edge-public" --arg want "$want" '.[0].NetworkSettings.Networks[$n]
