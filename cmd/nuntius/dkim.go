@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/base64"
 	"fmt"
 	"io"
 	"strings"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/pklnx/nuntius/internal/operate"
 	"github.com/pklnx/nuntius/internal/secrets"
 	"github.com/pklnx/nuntius/internal/store"
 )
@@ -199,11 +199,11 @@ func newDKIMRetireCmd(o options) *cobra.Command {
 	return cmd
 }
 
-func dkimRecordName(domain, selector string) string { return selector + "._domainkey." + domain }
+func dkimRecordName(domain, selector string) string { return operate.DKIMRecordName(domain, selector) }
 
 // dkimRecord is the zone-file line of the key: its public part only.
 func dkimRecord(domain string, k store.DKIMKey) string {
-	return txtRecord(dkimRecordName(domain, k.Selector), "v=DKIM1; k=rsa; p="+base64.StdEncoding.EncodeToString(k.Public))
+	return operate.DKIMRecord(domain, k).ZoneLine()
 }
 
 func printDKIMRecords(w io.Writer, d store.SendingDomain) error {
@@ -213,20 +213,4 @@ func printDKIMRecords(w io.Writer, d store.SendingDomain) error {
 		}
 	}
 	return nil
-}
-
-// maxTXTString is the longest single string of a TXT record.
-const maxTXTString = 255
-
-// txtRecord is a TXT record as a line of a zone file. A long value is split
-// into strings, which receivers join without a space. The value has no quote
-// and no backslash.
-func txtRecord(name, value string) string {
-	var parts []string
-	for len(value) > maxTXTString {
-		parts = append(parts, `"`+value[:maxTXTString]+`"`)
-		value = value[maxTXTString:]
-	}
-	parts = append(parts, `"`+value+`"`)
-	return name + ". IN TXT " + strings.Join(parts, " ")
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/pklnx/nuntius/internal/operate"
 	"github.com/pklnx/nuntius/internal/store"
 )
 
@@ -33,10 +34,11 @@ func newDomainAddCmd(o options) *cobra.Command {
 				return err
 			}
 			return withStore(cmd, o, func(st *store.Store) error {
-				if _, err := st.CreateDomain(cmd.Context(), name, g); err != nil {
+				d, err := operate.AddDomain(cmd.Context(), st, name, g)
+				if err != nil {
 					return err
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "domain %s added to group %s\n", name, g)
+				fmt.Fprintf(cmd.OutOrStdout(), "domain %s added to group %s\n", d.Name, d.Group)
 				return nil
 			})
 		},
@@ -57,7 +59,7 @@ func newDomainListCmd(o options) *cobra.Command {
 				return err
 			}
 			return withStore(cmd, o, func(st *store.Store) error {
-				domains, err := st.ListDomains(cmd.Context(), g)
+				domains, err := operate.ListDomains(cmd.Context(), st, g)
 				if err != nil {
 					return err
 				}
@@ -88,7 +90,7 @@ func newDomainSetCmd(o options) *cobra.Command {
 				return err
 			}
 			return withStore(cmd, o, func(st *store.Store) error {
-				if err := st.SetDomainActive(cmd.Context(), name, active); err != nil {
+				if err := operate.SetDomainActive(cmd.Context(), st, name, active); err != nil {
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "domain %s updated\n", name)
