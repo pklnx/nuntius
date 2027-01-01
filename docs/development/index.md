@@ -591,9 +591,15 @@ write), and the hash never appears in an audit row, an output or an error.
 - **Refused mail** (pklnx/nuntius#164, `internal/quarantine`). A mail is stored in pieces of
   1 MiB, each sealed for its place in this mail. A look saves its audit row before the first
   output, without it there is none. `export` checks all pieces, then reads and checks each again
-  while it writes, so a reader that stands still holds no transaction. What is dead in the table
-  counts in the 2 GiB until a `VACUUM`; the clean-up in `serve` runs one every hour, and
-  earlier above 256 MiB. It needs no key, so it runs while the secrets are locked.
+  while it writes, so a reader that stands still holds no transaction. All copies
+  together have 2 GiB. If a mail without a virus finds no room, the oldest copies with a virus
+  go in the same transaction, as many as it needs, but none of a mail that was ordered for
+  release. The copy then has the state `full`, the data stay, and there is an audit row
+  `quarantine.delete room`. A new mail with a virus pushes nothing out: a wave of them would
+  only write and delete, and use up the space for the others. What is dead in the table stays on
+  the disk until a `VACUUM`, so it counts too: for a copy with a virus in the 2 GiB, for the
+  others up to 512 MiB on top. The clean-up in `serve` runs one every hour, and earlier above
+  256 MiB. It needs no key, so it runs while the secrets are locked.
   The mails come in through [a port of the control gate](architecture.md#the-way-in-for-refused-mail).
   `release` finds the mailboxes with the same code as an edge
   (`internal/edgereplica/recipient.go`), at the time of the order. An edge
@@ -1286,7 +1292,9 @@ the released 0.2.0 with stored mail and runs the commands of
 [Update from 0.2.0](../operations/mail.md#update-from-020) and then those of
 [Back to 0.2.0](../operations/agent.md#back-to-020), which must stand there word for word. All the
 time another server brings a mail every 2 s and keeps what is not taken; at the end each has
-arrived once. With `half` the way back starts from an update that stopped after control. It is a
+arrived once. A mail program logs in before the update, after it and after the way back, and gets
+the same certificate; a mail that waited, a second domain, an alias, an alias domain and a send-as
+right of 0.2.0 still work (pklnx/nuntius#168). With `half` the way back starts from an update that stopped after control. It is a
 workflow of its own, "Update test" (`.github/workflows/update.yml`), started by hand with the number of a green CI run of the same commit, because 0.2.0 does not
 change. Run it before a release and after a change of these steps.
 

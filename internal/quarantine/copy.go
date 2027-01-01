@@ -26,8 +26,9 @@ import (
 const PieceSize = 1 << 20
 
 // Limits are the limits for the size of one installation, about 50 active
-// mailboxes. Tests take smaller ones.
-var Limits = store.RefusedLimits{Copy: 25 << 20, Total: 2 << 30, Mails: 50_000}
+// mailboxes. Tests take smaller ones. Dead is twice wakeAt, so the clean-up is awake long
+// before it is used up.
+var Limits = store.RefusedLimits{Copy: 25 << 20, Total: 2 << 30, Dead: 512 << 20, Mails: 50_000}
 
 // The limits of the data about one mail. The parts together are below maxDetails
 // without recipients, so leaving recipients out always helps.

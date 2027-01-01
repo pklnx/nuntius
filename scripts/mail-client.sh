@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by agent-enrol-test.sh and two-stores-test.sh: a synthetic certificate for
+# Sourced by agent-enrol-test.sh, two-stores-test.sh and update-test.sh: a synthetic certificate for
 # the mail name mail.example.org, and a mail program that comes from outside to the
 # published ports 465, 587, 993 and 995, with TLS and the certificate checked. Needs
 # $tmp (a folder), EDGE_IPV4 and die.

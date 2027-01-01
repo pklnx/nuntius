@@ -180,10 +180,12 @@ func (s *Store) OrderRelease(ctx context.Context, o ReleaseOrder, now time.Time)
 		if err := q.AdvisoryXactLock(ctx, db.AdvisoryXactLockParams{Class: LockClassRelease, Key: 0}); err != nil {
 			return audit{}, err
 		}
-		if _, err := q.LockRefusedMail(ctx, o.Mail); errors.Is(err, pgx.ErrNoRows) {
+		if state, err := q.LockRefusedMail(ctx, o.Mail); errors.Is(err, pgx.ErrNoRows) {
 			return audit{}, noRefusedMail(o.Mail)
 		} else if err != nil {
 			return audit{}, err
+		} else if state != CopyKept { // it can have made room just now
+			return audit{}, refusef("there is no copy of mail %d, so it cannot be released", o.Mail)
 		}
 		boxes, outside, err := mailboxesOf(ctx, q, o)
 		if err != nil {

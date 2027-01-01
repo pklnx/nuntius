@@ -133,6 +133,7 @@ var sources = map[string]struct{ file, expr string }{
 	"Control: seconds for one refused mail":                {intake, `(?m)^\s*uploadTime = (\d+) \* time\.Second$`},
 	"Control: size of a copy of a refused mail":            {copies, `Copy: (\d+) << 20,`},
 	"Control: all copies of refused mail":                  {copies, `Total: (\d+) << 30,`},
+	"Control: deleted copies that are not free again yet":  {copies, `Dead: (\d+) << 20,`},
 	"Control: refused mails in the list":                   {copies, `Mails: (\d+_\d+)\}`},
 	"Control: mailboxes of one released mail":              {releases, constant("MaxReleaseMailboxes")},
 	"Control: deliveries of released mail that are open":   {releases, constant("MaxOpenReleases")},
@@ -244,6 +245,7 @@ func TestTableOfLimits(t *testing.T) {
 	want["Filter: size of a mail for `nuntius-teach`"] += " MiB"
 	want["Control: size of a copy of a refused mail"] += " MiB"
 	want["Control: all copies of refused mail"] += " GiB"
+	want["Control: deleted copies that are not free again yet"] += " MiB"
 	want["Filter gate: size of a medium mail"] += " MiB"
 	want["Filter gate: size of a large mail"] += " MiB"
 

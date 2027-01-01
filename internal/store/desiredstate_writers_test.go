@@ -115,7 +115,7 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
         InsertExternalTarget DeleteExternalTarget
         RecordAgentRelease UpsertMailStatus
         InsertBanAllowed DeleteBanAllowed InsertBan PurgeBans LiftBansOf LiftBansInside
-        InsertRefusedMail InsertRefusedMailPiece FinishRefusedMail FailUnfinishedRefusedMails SetRefusedMailDays DeleteRefusedMails DeleteRefusedMail
+        InsertRefusedMail InsertRefusedMailPiece FinishRefusedMail FailUnfinishedRefusedMails SetRefusedMailDays DeleteRefusedMails DeleteRefusedMail DropCopies
         OrderRelease EndReleasesOfClosedMailboxes ClaimReleases MarkLastPiece EndTry FailReleasesOfMail
         DeleteAgentStatus DeleteAgentRoleStatus`) // reports, no source data: part of the source write of a rejoin or a role that goes
 	var queryGot []string
