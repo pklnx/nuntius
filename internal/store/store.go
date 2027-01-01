@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -43,8 +44,10 @@ type Store struct {
 	// lockTimeout and hashLockTimeout are the lock_timeout of a write and
 	// of WithHashLock (WithLockTimeout).
 	lockTimeout, hashLockTimeout time.Duration
-	// actor is the audit_log actor of every write (WithAuditActor).
+	// actor is the audit_log actor of every write (WithAuditActor, WithActor).
 	actor string
+	// borrowed says that the pool belongs to another Store (WithActor).
+	borrowed bool
 	// afterChoose is a test seam of AddMailbox (WithAfterChoose); nil
 	// outside tests.
 	afterChoose func(gateName string)
@@ -265,8 +268,33 @@ func strayAt(s string) bool {
 	}
 }
 
-// Close releases all connections.
-func (s *Store) Close() { s.pool.Close() }
+// maxActor is the most characters of an audit_log actor.
+const maxActor = 64
+
+// actorFormat is the rule audit_log_actor_format of the schema.
+var actorFormat = regexp.MustCompile(`^[a-z][a-z0-9:._-]{0,` + strconv.Itoa(maxActor-1) + `}$`)
+
+// WithActor is this store with another audit_log actor: the same connections and
+// time limits, and every write through it records actor. serve has one store for
+// all administrators and takes one of these for each request. s does not change,
+// and several can write at the same time. Close on the result does nothing: the
+// connections belong to s.
+func (s *Store) WithActor(actor string) (*Store, error) {
+	if !actorFormat.MatchString(actor) {
+		return nil, fmt.Errorf("invalid audit actor %q", actor)
+	}
+	c := *s
+	c.actor, c.borrowed = actor, true
+	return &c, nil
+}
+
+// Close releases all connections, unless they belong to another store
+// (WithActor).
+func (s *Store) Close() {
+	if !s.borrowed {
+		s.pool.Close()
+	}
+}
 
 // Ping checks that the database answers a query.
 func (s *Store) Ping(ctx context.Context) error {

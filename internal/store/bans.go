@@ -36,7 +36,8 @@ type ActiveBan struct {
 	Ends    time.Time
 }
 
-// Ban is a ban as `ban list` shows it.
+// Ban is a ban as `ban list` shows it. Edge is the server that made it, or
+// control for one from the pages (protocol web).
 type Ban struct {
 	Network        netip.Prefix
 	Started, Ends  time.Time

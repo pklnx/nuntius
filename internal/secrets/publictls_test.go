@@ -167,6 +167,31 @@ func TestTLSConfigurationAndImportLifecycle(t *testing.T) {
 	}
 }
 
+// The TLS commands through a store with another actor write that one.
+func TestTLSWritesHaveTheActorOfTheStore(t *testing.T) {
+	st, c, db := tlsFixture(t)
+	ctx := t.Context()
+	anna, err := st.WithActor(store.AdminActor("anna"))
+	tlsMust(t, err)
+	tlsMust(t, ConfigureTLS(ctx, anna, c, importedConfig()))
+	tlsMust(t, ImportTLS(ctx, anna, c, publictlsfixture.BundleAt(t, publictlsfixture.Key(t), importedConfig().Names, 0, c.now())))
+	var got string
+	tlsMust(t, db.QueryRow(ctx, `SELECT string_agg(actor||' '||action,', ' ORDER BY id) FROM audit_log WHERE action LIKE 'tls.%'`).Scan(&got))
+	if want := "admin:anna tls.configure, admin:anna tls.import"; got != want {
+		t.Errorf("audit rows %q, want %q", got, want)
+	}
+
+	// tls renew needs a certificate from ACME.
+	x := newTLSWorld(t)
+	anna, err = x.st.WithActor(store.AdminActor("anna"))
+	tlsMust(t, err)
+	tlsMust(t, RenewTLS(ctx, anna, x.c, false))
+	tlsMust(t, x.db.QueryRow(ctx, `SELECT actor FROM audit_log WHERE action='tls.renew'`).Scan(&got))
+	if got != "admin:anna" {
+		t.Errorf("tls.renew by %q", got)
+	}
+}
+
 func TestRetryTLSConflict(t *testing.T) {
 	other := errors.New("other")
 	for _, c := range []struct {
