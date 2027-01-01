@@ -659,12 +659,13 @@ auth_burst() {
 	last_gen[edge]=$(sctl edge '{"cmd":"mark"}' | jq -r .generation)
 	out=$(docker exec -e KP="$password" "$p-edge" sh -c '
 		client=$2 limit=$3
-		# lookup <user>: 124 or 137 without an answer in time.
-		lookup() { timeout -k 2 "$limit" $client auth test -x service=imap -a /run/dovecot/auth-client "$1" "$KP" 2>&1; }
+		# lookup <user>: 124 or 137 without an answer in time. It replaces
+		# its subshell: the edge has 200 processes at most.
+		lookup() { exec timeout -k 2 "$limit" $client auth test -x service=imap -a /run/dovecot/auth-client "$1" "$KP" 2>&1; }
 		timeout -k 2 "$limit" doveadm reload || echo "auth burst: doveadm reload failed: $?" >&2
 		if [ "$1" = warm ]; then
 			end=$(($(date +%s) + limit))
-			until lookup k099@example.org >/dev/null; do
+			until (lookup k099@example.org) >/dev/null; do
 				[ "$(date +%s)" -lt "$end" ] || { echo lost; break; }
 			done
 		fi
