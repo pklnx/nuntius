@@ -13,6 +13,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/pklnx/nuntius/internal/config"
+	"github.com/pklnx/nuntius/internal/operate"
 	"github.com/pklnx/nuntius/internal/password"
 	"github.com/pklnx/nuntius/internal/store"
 )
@@ -177,115 +178,17 @@ func addPasswordFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool(flagPasswordHashStdin, false, "read a stored password hash to import from stdin ({ARGON2ID}, {BLF-CRYPT}, {SHA512-CRYPT}, {SHA256-CRYPT}, {SSHA}, {SSHA256}, {SSHA512})")
 }
 
-// lowerASCII lowercases A-Z only. strings.ToLower would also map
-// non-ASCII letters, some of them to ASCII (U+212A KELVIN SIGN to 'k'),
-// so that a name the check below refuses could turn into one it accepts.
-func lowerASCII(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if 'A' <= c && c <= 'Z' {
-			b[i] = c + 'a' - 'A'
-		}
-	}
-	return string(b)
-}
-
-// The name patterns of the schema (00004_data_model.sql), in Go, so that
-// a value is refused with exit 64 before the database is contacted.
-
-// isLabel: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$.
-func isLabel(s string) bool {
-	if len(s) < 1 || len(s) > 63 || s[0] == '-' || s[len(s)-1] == '-' {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
-			return false
-		}
-	}
-	return true
-}
-
-// isHost: one or more labels joined by dots, at most 253 characters, not
-// only digits and dots.
-func isHost(s string) bool {
-	if len(s) > 253 || strings.Trim(s, "0123456789.") == "" {
-		return false
-	}
-	for l := range strings.SplitSeq(s, ".") {
-		if !isLabel(l) {
-			return false
-		}
-	}
-	return true
-}
-
-// isDomain: a host of two or more labels.
-func isDomain(s string) bool { return strings.Contains(s, ".") && isHost(s) }
-
-// isLocalPart: ^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$ without "..".
-func isLocalPart(s string) bool {
-	if len(s) < 1 || len(s) > 64 || strings.Contains(s, "..") {
-		return false
-	}
-	end := func(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }
-	if !end(s[0]) || !end(s[len(s)-1]) {
-		return false
-	}
-	for i := range len(s) {
-		if c := s[i]; !end(c) && c != '.' && c != '_' && c != '-' {
-			return false
-		}
-	}
-	return true
-}
-
-// parseGroup is the group name s, lowercased: a DNS label.
-func parseGroup(s string) (string, error) {
-	if n := lowerASCII(s); isLabel(n) {
-		return n, nil
-	}
-	return "", usagef("invalid group name %q: want a DNS label (a-z, 0-9 and -, at most 63 characters)", s)
-}
-
-// parseDomain is the domain name s, lowercased: two or more DNS labels,
-// IDNs as A-labels (xn--...).
-func parseDomain(s string) (string, error) {
-	if n := lowerASCII(s); isDomain(n) {
-		return n, nil
-	}
-	return "", usagef("invalid domain %q: want two or more DNS labels (a-z, 0-9 and -; IDNs as xn--...), at most 253 characters", s)
-}
-
-// parseHost is the host name s (a store's gate name), lowercased.
-func parseHost(s string) (string, error) {
-	if n := lowerASCII(s); isHost(n) {
-		return n, nil
-	}
-	return "", usagef("invalid store gate name %q: want one or more DNS labels", s)
-}
-
-// parseAddress is the mailbox address local@domain, lowercased. With
-// domainOnly, @domain (an empty local part) is accepted too: a catch-all
-// alias or a send-as grant for a whole domain.
-func parseAddress(s string, domainOnly bool) (store.Address, error) {
-	local, domain, ok := strings.Cut(lowerASCII(s), "@")
-	bad := func() (store.Address, error) {
-		want := "local@domain"
-		if domainOnly {
-			want = "local@domain or @domain"
-		}
-		return store.Address{}, usagef("invalid address %q: want %s (local part: a-z, 0-9, '.', '_' and '-', at most 64 characters)", s, want)
-	}
-	if !ok || !isDomain(domain) || (local == "" && !domainOnly) || (local != "" && !isLocalPart(local)) {
-		return bad()
-	}
-	if len(local)+1+len(domain) > 254 {
-		return store.Address{}, usagef("invalid address %q: longer than 254 characters", s)
-	}
-	return store.Address{LocalPart: local, Domain: domain}, nil
-}
+// The checks that the commands share with the pages.
+var (
+	lowerASCII   = operate.LowerASCII
+	isLabel      = operate.IsLabel
+	isDomain     = operate.IsDomain
+	parseGroup   = operate.ParseGroup
+	parseDomain  = operate.ParseDomain
+	parseHost    = operate.ParseStoreName
+	parseAddress = operate.ParseAddress
+	parseState   = operate.ParseState
+)
 
 // The binary units of --quota.
 var quotaUnits = []struct {
@@ -329,14 +232,6 @@ func formatQuota(n int64) string {
 		}
 	}
 	return strconv.FormatInt(n, 10)
-}
-
-// parseState parses --state: active or disabled.
-func parseState(s string) (string, error) {
-	if s == store.MailboxActive || s == store.MailboxDisabled {
-		return s, nil
-	}
-	return "", usagef("invalid state %q: want active or disabled", s)
 }
 
 // openDataStore opens the store for a data-model command, with the

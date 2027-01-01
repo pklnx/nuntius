@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/pklnx/nuntius/internal/operate"
 	"github.com/pklnx/nuntius/internal/store"
 )
 
@@ -30,7 +31,8 @@ func (e *usageError) Unwrap() error { return e.err }
 func usagef(format string, a ...any) error { return &usageError{fmt.Errorf(format, a...)} }
 
 // exitStatus is the exit code of a command that returned err, and the
-// message to print: 0 and nothing on success; 64 for a usage error; 3 for
+// message to print: 0 and nothing on success; 64 for a usage error or a value
+// that internal/operate refuses; 3 for
 // a write refused because its row already exists (store.ErrExists); 1 and
 // the error otherwise. The message is err's text only: an error of the
 // store never carries PostgreSQL's DETAIL, which can quote a row.
@@ -39,14 +41,18 @@ func exitStatus(err error) (int, string) {
 		return exitOK, ""
 	}
 	var u *usageError
+	var i *operate.InvalidError
 	switch {
-	case errors.As(err, &u):
+	case errors.As(err, &u), errors.As(err, &i):
 		return exitUsage, err.Error()
 	case errors.Is(err, store.ErrExists):
 		return exitExists, err.Error()
 	}
 	return exitFailed, err.Error()
 }
+
+// groupOnly is the annotation of a command that only groups subcommands.
+const groupOnly = "group-only"
 
 // setUsageErrors makes every usage error of root's command tree exit 64:
 // an unknown flag or a bad flag value (SetFlagErrorFunc), a wrong number
@@ -70,6 +76,7 @@ func setUsageErrors(root *cobra.Command) {
 				}
 			}
 		case c.HasSubCommands():
+			c.Annotations = map[string]string{groupOnly: ""}
 			c.Args = cobra.ArbitraryArgs
 			c.RunE = func(cmd *cobra.Command, a []string) error {
 				if len(a) > 0 {

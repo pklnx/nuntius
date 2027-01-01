@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -9,10 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/pklnx/nuntius/internal/operate"
 	"github.com/pklnx/nuntius/internal/store"
 )
-
-var errNoMailName = errors.New("the mail name is not known: set NUNTIUS_HOSTNAME in .env and start nuntius again")
 
 func newDomainSendingCmd(o options) *cobra.Command {
 	return &cobra.Command{
@@ -62,41 +60,33 @@ func newDomainDNSCmd(o options) *cobra.Command {
 				return err
 			}
 			return withStore(cmd, o, func(st *store.Store) error {
-				d, err := st.SendingDomain(cmd.Context(), name)
+				d, err := operate.DomainRecords(cmd.Context(), st, name)
 				if err != nil {
 					return err
 				}
-				m, err := st.MailSettings(cmd.Context())
-				if err != nil {
-					return err
-				}
-				if m.MailName == "" {
-					return errNoMailName
-				}
-				return printDNS(cmd.OutOrStdout(), d, m.MailName)
+				return printDNS(cmd.OutOrStdout(), d)
 			})
 		},
 	}
 }
 
-// printDNS prints the records of the domain for the mail server mailName.
-func printDNS(w io.Writer, d store.SendingDomain, mailName string) error {
+// printDNS prints the records as lines of a zone file, with notes.
+func printDNS(w io.Writer, d operate.DomainDNS) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s. IN MX 10 %s.\n", d.Name, mailName)
-	fmt.Fprintf(&b, "; If %s has an SPF record already, join the two: only one is allowed.\n", d.Name)
-	b.WriteString(txtRecord(d.Name, "v=spf1 mx ~all") + "\n")
-	if len(d.Keys) == 0 {
-		fmt.Fprintf(&b, "; No DKIM key yet: run nuntius dkim add %s\n", d.Name)
+	b.WriteString(d.MX.ZoneLine() + "\n")
+	fmt.Fprintf(&b, "; If %s has an SPF record already, join the two: only one is allowed.\n", d.Domain)
+	b.WriteString(d.SPF.ZoneLine() + "\n")
+	if len(d.DKIM) == 0 {
+		fmt.Fprintf(&b, "; No DKIM key yet: run nuntius dkim add %s\n", d.Domain)
 	}
-	if err := printDKIMRecords(&b, d); err != nil {
-		return err
+	for _, r := range d.DKIM {
+		b.WriteString(r.ZoneLine() + "\n")
 	}
-	b.WriteString(txtRecord("_dmarc."+d.Name, "v=DMARC1; p=none") + "\n")
+	b.WriteString(d.DMARC.ZoneLine() + "\n")
 	fmt.Fprintf(&b, "; The mail server, once for all domains. Its name needs the A and AAAA records of the server,\n"+
-		"; and the reverse name of these addresses (set at the server's provider) must be %s.\n", mailName)
-	// A name can have only one SPF record.
-	if mailName != d.Name {
-		b.WriteString(txtRecord(mailName, "v=spf1 a -all") + "\n")
+		"; and the reverse name of these addresses (set at the server's provider) must be %s.\n", d.MailName)
+	if d.ServerSPF != nil {
+		b.WriteString(d.ServerSPF.ZoneLine() + "\n")
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
