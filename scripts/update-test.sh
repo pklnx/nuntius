@@ -282,14 +282,18 @@ else
 	pass "of the old containers only valkey is gone"
 	documented update 'docker volume rm nuntius_valkey-data' >/dev/null
 	pass "its volume was still there, and can be deleted"
-	may_pass() { [ -n "$(documented update "docker compose logs filter-gate | grep 'mail may pass'" 2>/dev/null)" ]; }
+	may_pass() { # the filter's gate and the edge's both say so
+		local got
+		got=$(documented update "docker compose logs filter-gate edge-gate | grep -E 'listening listener=(milter|filter)'" 2>/dev/null)
+		[[ $got == *"listener=milter"* && $got == *"listener=filter"* ]]
+	}
 	until_ok 300 "the filter lets mail pass" may_pass
-	until_ok 180 "a mail passes" takes text after
+	until_ok 30 "a mail passes" takes text after
 	settled up
 	until_ok 240 "every role is healthy" healthy_roles 5
 	documented update 'docker compose exec edge-postfix postqueue -f'
-	got=$(documented mail.md "docker compose logs filter-gate | grep -E 'mail may pass|stopped listening' | tail -n 1")
-	[[ $got == *"mail may pass"* ]] || die "the filter gate's last line is [$got]"
+	got=$(documented mail.md 'docker compose logs filter-gate | grep -E '\''listening"? listener=milter'\'' | tail -n 1')
+	[[ $got == *"msg=listening listener=milter"* ]] || die "the filter gate's last line is [$got]"
 	until_ok 60 "the mail that waited is there" has waits
 	[ "$(grep -cx waits "$tmp/ids")" = 1 ] && ! in_queue || die "the mail that waited is there $(grep -cx waits "$tmp/ids") times"
 	./nuntius quarantine list >"$tmp/list" && ! grep -q ' virus ' "$tmp/list" || die "before the virus: $(<"$tmp/list")"

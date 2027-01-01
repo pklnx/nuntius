@@ -461,7 +461,7 @@ them for some days. A mail program keeps the mail that it could not send.
 
    ```sh
    docker compose ps filter-gate filter-rspamd filter-clamd filter-olefy
-   docker compose logs filter-gate | grep -E 'mail may pass|stopped listening' | tail -n 1
+   docker compose logs filter-gate | grep -E 'listening"? listener=milter' | tail -n 1
    ```
 
    All four must be `healthy`. If the table is empty, `COMPOSE_PROFILES` in `.env` does not name
@@ -469,16 +469,18 @@ them for some days. A mail program keeps the mail that it could not send.
    --no-build`.
 
    `filter-gate` sends a test virus through the filter every 30 seconds and lets mail in only while
-   that is refused. It writes a line only when this changes, so the last one counts, also an old
-   one: `the filter refused the test virus: mail may pass` is good. No line, or `stopped
-   listening`: no mail passes. If `filter-gate` is not healthy and the other three are, read the
-   log of `filter-rspamd`. After a start ClamAV first loads its signatures, which can take a
-   minute. If `filter-clamd` starts again and again, go
+   that is refused. It also needs a certificate. It writes this line only when its port for mail opens
+   or closes, so the last one counts, also an old one: `msg=listening listener=milter` is good. No
+   line, or `msg="stopped listening" listener=milter`: no mail passes. Is there no line, but the log
+   has `mail may pass`? Then the gate waits for its certificate: look at `docker compose logs agent`.
+
+   If `filter-gate` is not healthy and the other three are, read the log of `filter-rspamd`. After a
+   start ClamAV first loads its signatures, which can take a minute. If `filter-clamd` starts again and again, go
    [back to the signatures of the release](#the-virus-signatures). If only `filter-olefy` is
    away, only mails with Office files wait.
 3. On the edge: `docker compose logs --since 10m edge-gate`. A line `mail waits: …` names the reason
    on this side, for example an expired certificate.
-4. **If all containers are healthy and the gate says `mail may pass`**, the filter itself has a
+4. **If all containers are healthy and the last line is the good one**, the filter itself has a
    reason. This shows it for each mail:
 
    ```sh
@@ -687,8 +689,9 @@ lands in the folder Junk. Give them a login or enter them in step 9:
 From 0.3.0 on **every mail goes through [the filter](#the-filter), and without one all mail
 waits**. So one server needs the role filter, and control must know it: that is step 9. If you
 have several servers, begin with [their order](agent.md#update-of-several-servers). Steps 8 and 9
-are then only for the server with control, step 11 only for the one with the role filter, and
-steps 7 and 12 only for a server with the role edge.
+are then only for the server with control, and steps 7 and 12 only for a server with the role edge.
+Of the two lines in step 11, the one with `listener=milter` comes on the server with the role filter and the
+other one on each edge.
 **Run `./nuntius` only on the server with control:** on another one it starts a second database
 and a second control.
 
@@ -698,11 +701,16 @@ and a second control.
    it. Then [check networks 10 and 11 and the name of the new bridge](#check-the-networks-first) there.
 
    **Can the server with the filter reach other name servers on port 53,** over UDP and TCP? Some providers allow
-   only their own. 0.2.0 received mail without it; from 0.3.0 on mail from outside waits.
+   only their own. 0.2.0 received mail without it; from 0.3.0 on mail from outside waits. This asks
+   a root name server over TCP and must print `result 0`:
 
-   **Is there enough room on the disk?** `df -h /var/lib/docker` must show at least 15 GB free on each
-   server: about 3 GB for the new images, up to 2 GB for refused mail on the one with control, and
-   below 8 GiB no mail arrives.
+   ```sh
+   timeout 5 bash -c '</dev/tcp/198.41.0.4/53'; echo "result $?"
+   ```
+
+   **Is there enough room on the disk?** `df -h /var/lib/docker /var/lib/containerd` must show
+   at least 15 GB free in each line, on each server: about 3 GB for the new images, up to 2 GB for
+   refused mail on the one with control, and below 8 GiB no mail arrives.
 2. **Before you unpack the new release**, look for your own changes in the old copy:
 
    ```sh
@@ -719,6 +727,9 @@ and a second control.
    tar -xzOf ../nuntius-0.2.0.tar.gz nuntius/deploy/edge/egress.nft |
      diff - /etc/nuntius-edge-firewall.nft
    ```
+
+   Did this server run 0.3.0 before, and did you go back? Then compare after unpacking, with the new
+   `deploy/edge/egress.nft`.
 3. **Back up the database**, on the server with control, in the directory `nuntius`. Without this
    file there is no way back to 0.2.0:
 
@@ -776,7 +787,8 @@ and a second control.
    failure notice that 0.2.0 could not send. You need not do anything: the update deletes it.
 8. **Update control alone:** `./nuntius migrate`. This also starts the new control. The rest of the
    server still runs 0.2.0 and takes mail. The command warns that mail waits without a
-   filter: the next step ends that.
+   filter: the next step ends that. Until step 10 each command also warns about
+   `orphan containers (nuntius-valkey-1)`. That is normal: step 10 removes it.
 9. **Give the server the role filter and the address of its gate**, here for `mail-one`:
 
    ```sh
@@ -803,12 +815,14 @@ and a second control.
     project, name their file with `-f` too, or they are removed as well.
 
     From now on mail waits at the other servers, and nobody can send, until the filter is ready.
-    That takes some minutes. Nothing is lost; only for mail older than 7 days see step 7. Mail
-    that the server had already accepted is delivered without the filter.
-11. **Wait until this prints a line**, `the filter refused the test virus: mail may pass`:
+    That takes some minutes. Nothing is lost; only for mail older than 7 days see step 7. A mail
+    that is being delivered in just this moment can arrive twice. Mail that the server had already
+    accepted is delivered without the filter.
+11. **Wait until this prints two lines**, one with `listener=milter` and one with `listener=filter`.
+    One can come some minutes after the other:
 
     ```sh
-    docker compose logs filter-gate | grep 'mail may pass'
+    docker compose logs filter-gate edge-gate | grep -E 'listening listener=(milter|filter)'
     ```
 
     Then send yourself a mail from another provider. If it does not arrive:
@@ -1021,6 +1035,30 @@ and do the steps in [Before you send](#before-you-send).
 4. **Open the ports in the firewall** of your provider: 25, 465, 587, 993, 995, and
    443 if Nuntius gets the certificate from Let's Encrypt.
 
+### Without IPv6
+
+Does this server have no IPv6 address, or can you not set the reverse name for it? Then
+`.env` must have `EDGE_IPV6=2001:db8::10`, as in `.env.example`, and your mail name no AAAA record. Mail
+goes out over IPv4 only. The server does not have this address, and without these two commands the
+edge does not start:
+
+```sh
+echo 'net.ipv6.ip_nonlocal_bind=1' | sudo tee /etc/sysctl.d/91-nuntius.conf
+sudo sysctl -p /etc/sysctl.d/91-nuntius.conf
+```
+
+This setting lets programs listen on an IPv6 address that the server does not have. It stays after a
+restart of the server. Does Nuntius run already? Then run `docker compose down` and
+`docker compose up -d --no-build`.
+
+Does the server get an IPv6 address later? Then delete the file and run
+`sudo sysctl -w net.ipv6.ip_nonlocal_bind=0` before you change `EDGE_IPV6`. Otherwise nothing stops a
+wrong address.
+
+After every change of `EDGE_IPV4` or `EDGE_IPV6` run `docker compose down` and then
+`docker compose up -d --no-build`. With `up` alone the edge can lose its DNS: everything looks healthy,
+but mail to other servers waits.
+
 ### Before you send
 
 Mail to mailboxes on this installation always arrives. **Mail to other servers is off at first,
@@ -1035,8 +1073,7 @@ into the folder for spam.
    [This check](#check-the-firewall-file) shows both.
 2. **Reverse DNS:** ask your provider to set the name for `EDGE_IPV4`, and for `EDGE_IPV6` if you
    use it, to your mail name, such as `mail.example.org`. The mail name must lead to the same
-   addresses. If you cannot set it for IPv6, leave `EDGE_IPV6` as it is in `.env.example`: then
-   mail goes out over IPv4 only.
+   addresses. If you cannot set it for IPv6, [do without IPv6](#without-ipv6).
 3. **SPF:** `./nuntius domain dns example.org` prints all DNS records for this domain. Two of
    them are for SPF. Set both:
 
@@ -1245,7 +1282,7 @@ database: the keys are stored there, sealed. The export has the key that opens t
 
 | The mail program says | Meaning |
 |---|---|
-| Wrong password (`535`, `AUTHENTICATIONFAILED`) | The password, the address or the protocol is really not allowed. The answer comes after 2 seconds |
+| Wrong password (`535`, `AUTHENTICATIONFAILED`) | The password, the address or the protocol is really not allowed. The answer comes after 2 seconds, and after several wrong passwords from one address after up to 17 |
 | Temporary error (`454`, `450`, `421`, `UNAVAILABLE`, `SYS/TEMP`), or the connection closes | A part of the server is away (only for sending: also [the filter](#when-mail-waits-for-the-filter)), a limit is reached, or the address is banned for 1 to 24 hours ([below](#when-an-address-is-banned)). The password is not the reason; the program tries again |
 
 The log of `edge-postfix` (`authentication failed`) and of `edge-dovecot` names the address

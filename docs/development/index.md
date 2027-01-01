@@ -958,7 +958,8 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   attempt): docker-proxy can briefly accept a TCP handshake, but nothing
   in the container listens and no data is handled (measured: 8 of 6468
   probes accepted, no `220` banner). After a refusal, fix `.env`, then
-  run `docker compose rm -f edge-postfix edge-dovecot edge-acme` and `up` again.
+  run `docker compose down` and `up` again. `up` alone makes the network again and can
+  take the fixed address of `edge-unbound` away (#215).
   `edge-acme`'s image has no shell; its command makes the same check on the
   addresses in `--published` and exits 64. The check is in
   Compose and not in `./nuntius`, because `./nuntius` never starts the edge role.

@@ -218,6 +218,8 @@ First start:
   install -m 600 .env.example .env    # only you can read it; fill it in
                                       # (NUNTIUS_SERVER_NAME, edge addresses,
                                       # NUNTIUS_POSTGRES_PASSWORD)
+  # No IPv6 on this host? Then the edge needs one more step to start:
+  # https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#without-ipv6
   # Check that its networks are free on this host, and load the firewall files:
   # https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#load-the-firewall-file
   docker compose pull
@@ -285,8 +287,8 @@ so that it replaces these files and keeps .env and the volumes:
   docker compose up -d --no-build --remove-orphans   # also removes the
                                   # container "valkey" of 0.2.0
   # From 0.2.0: mail waits at the other servers for some minutes, until this
-  # prints a line:
-  docker compose logs filter-gate | grep 'mail may pass'
+  # prints two lines; one can come some minutes after the other:
+  docker compose logs filter-gate edge-gate | grep -E 'listening listener=(milter|filter)'
   # From 0.2.0, on an edge: about a minute after "docker compose ps" shows
   # everything as healthy, and before you switch on sending, try all waiting
   # mail once.

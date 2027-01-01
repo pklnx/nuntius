@@ -203,7 +203,7 @@ The most important steps for **one server**, in this order. Do you have several?
    \`./nuntius ban allow <network>\`.
    \`<address>\` is \`172.29.8.50\`, unless you changed \`NUNTIUS_SUBNET4\` in \`.env\`.
 7. **\`docker compose up -d --no-build --remove-orphans\`.** Valkey now belongs to the filter: this removes the old container \`valkey\`. Its volume \`nuntius_valkey-data\` stays, but nothing uses it any more. You can delete it.
-8. **Wait until \`docker compose logs filter-gate | grep 'mail may pass'\` prints a line:** from then on mail arrives. When everything is healthy, try all waiting mail once: \`docker compose exec edge-postfix postqueue -f\`.
+8. **Wait until \`docker compose logs filter-gate edge-gate | grep -E 'listening listener=(milter|filter)'\` prints two lines;** one can come some minutes after the other. Then mail arrives. When everything is healthy, try all waiting mail once: \`docker compose exec edge-postfix postqueue -f\`.
 
 **The way [back to $last]($docs/agent.md#back-to-020)** needs the backup from step 3. What you changed after it is then gone.
 EOF

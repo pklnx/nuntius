@@ -413,7 +413,8 @@ services:
     # accident. A wildcard is refused on `up` by edge-addresses before
     # anything is published; a start that skips it ends in the check above,
     # so Postfix never runs with one. After a refusal: fix .env, then
-    # `docker compose rm -f edge-postfix` and `up` again.
+    # `docker compose down` and `up` again: `up` alone makes the network again
+    # and can take the fixed address of edge-unbound away (#215).
     depends_on:
       edge-addresses:
         condition: service_completed_successfully
