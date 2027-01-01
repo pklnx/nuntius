@@ -38,7 +38,7 @@ done
 
 p=${SIGNATURES_TEST_PREFIX:-nuntius-signatures-test}
 export NUNTIUS_SUBNET4=${SIGNATURES_TEST_SUBNET:-10.166} NUNTIUS_SUBNET6=fd7c:3b9e:5a26 NUNTIUS_LOG_DRIVER=local
-export NUNTIUS_FILTER_BRIDGE=nuntius-stest COMPOSE_PROFILES=filter NUNTIUS_POSTGRES_PASSWORD=unused
+export NUNTIUS_FILTER_BRIDGE=nuntius-stest COMPOSE_PROFILES=filter NUNTIUS_POSTGRES_PASSWORD=unused EDGE_IPV6=
 tmp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/signatures-test.XXXXXX")
 chmod 755 "$tmp"
 export FILTER_TEST_DIR=$tmp

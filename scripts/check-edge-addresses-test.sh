@@ -13,13 +13,14 @@ guard=deploy/edge/check-edge-addresses.sh
 
 failed=0
 n=0
-# expect <ok|wildcard|invalid> <EDGE_IPV4> <EDGE_IPV6>
+# expect <ok|none|wildcard|invalid> <EDGE_IPV4> <EDGE_IPV6>
 expect() {
 	n=$((n + 1))
 	out=$(EDGE_IPV4=$2 EDGE_IPV6=$3 sh "$guard" 2>&1)
 	rc=$?
 	case $1 in
 	ok) want_rc=0 want_msg="edge addresses" ;;
+	none) want_rc=0 want_msg="and no IPv6" ;;
 	wildcard) want_rc=1 want_msg="every interface" ;;
 	invalid) want_rc=1 want_msg="is not an IPv" ;;
 	esac
@@ -46,6 +47,10 @@ expect ok 192.0.2.1 2001:db8:1:2:3:4:5:6
 expect ok 192.0.2.1 2001:db8::
 expect ok 192.0.2.1 2001:db8:1:2:3:4:5::
 
+# No IPv6 address (pklnx/nuntius#212). EDGE_IPV4 is checked all the same.
+expect none "$good4" ""
+expect wildcard 0.0.0.0 ""
+
 # Every interface, IPv4: 0.0.0.0 and the rest of 0.0.0.0/8.
 expect wildcard 0.0.0.0 "$good6"
 expect wildcard 0.1.2.3 "$good6"
@@ -66,7 +71,7 @@ expect wildcard "$good4" 0:0:0:0:0:ffff:c000:20a
 # Not an address of the family, or a form the guard does not read.
 expect invalid "" "$good6"
 expect invalid " " "$good6"
-expect invalid "$good4" ""
+expect invalid "$good4" " "
 expect invalid 0 "$good6"
 expect invalid 000.0.0.0 "$good6"
 expect invalid 192.0.2.010 "$good6"
@@ -110,6 +115,15 @@ if [ "$rc" = 1 ]; then
 	echo "ok   unset variables are refused"
 else
 	echo "FAIL unset variables gave exit $rc: $out" >&2
+	failed=$((failed + 1))
+fi
+# Only an empty EDGE_IPV6 means "no IPv6", not a missing one.
+n=$((n + 1))
+out=$(env -u EDGE_IPV6 EDGE_IPV4=$good4 sh "$guard" 2>&1) && rc=0 || rc=$?
+if [ "$rc" = 1 ]; then
+	echo "ok   an unset EDGE_IPV6 is refused"
+else
+	echo "FAIL an unset EDGE_IPV6 gave exit $rc: $out" >&2
 	failed=$((failed + 1))
 fi
 

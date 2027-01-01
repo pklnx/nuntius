@@ -147,7 +147,7 @@ case $first in
 *"tls.md "*"/v99.0.0/docs/operations/mail.md#the-first-domain-and-mailbox "*"./nuntius ban allow <network>"*"/v99.0.0/docs/operations/mail.md#before-you-send "*) pass ;;
 *) fail "README" "the first start does not end with the first mailbox, the allowed network and sending: $first" ;;
 esac
-grep -q '^  # https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/mail.md#without-ipv6$' "$b/README.txt" && pass || fail "README" "no step for a server without IPv6"
+grep -q '^  # No IPv6 address on this host? Then leave EDGE_IPV6 empty in .env.$' "$b/README.txt" && pass || fail "README" "nothing for a server without IPv6"
 # .env holds the database password: only its owner can read it.
 grep -q '^  install -m 600 \.env\.example \.env ' "$b/README.txt" && grep -q '^  chmod 600 \.env ' "$b/README.txt" && pass || fail "README" ".env is not made readable for its owner only"
 # An update that renames a network needs it.

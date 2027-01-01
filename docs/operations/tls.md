@@ -25,8 +25,8 @@ to users.
 2. **Point the names at your edges.** Every name of the certificate needs an A record,
    an AAAA record or both, with the addresses `EDGE_IPV4` and `EDGE_IPV6` of an edge, **and
    no other address**: Let's Encrypt asks any one of them. Look also for an old AAAA
-   record that leads elsewhere. A server without IPv6 gets only the A record and
-   [needs one more step](mail.md#without-ipv6).
+   record that leads elsewhere. A server [without IPv6](mail.md#without-ipv6)
+   gets only the A record.
 
    **If your provider translates the IPv4 address**, `ip -br addr` on the server shows only
    a private one, such as `10.0.0.5`, and the public one stands in the provider's console.

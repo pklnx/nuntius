@@ -1037,27 +1037,12 @@ and do the steps in [Before you send](#before-you-send).
 
 ### Without IPv6
 
-Does this server have no IPv6 address, or can you not set the reverse name for it? Then
-`.env` must have `EDGE_IPV6=2001:db8::10`, as in `.env.example`, and your mail name no AAAA record. Mail
-goes out over IPv4 only. The server does not have this address, and without these two commands the
-edge does not start:
+Does this server have no IPv6 address, or can you not set the reverse name for it? Then leave `EDGE_IPV6=` in `.env` empty (the line itself must stay), and give your mail name no AAAA record.
 
-```sh
-echo 'net.ipv6.ip_nonlocal_bind=1' | sudo tee /etc/sysctl.d/91-nuntius.conf
-sudo sysctl -p /etc/sysctl.d/91-nuntius.conf
-```
+### Change the addresses
 
-This setting lets programs listen on an IPv6 address that the server does not have. It stays after a
-restart of the server. Does Nuntius run already? Then run `docker compose down` and
-`docker compose up -d --no-build`.
-
-Does the server get an IPv6 address later? Then delete the file and run
-`sudo sysctl -w net.ipv6.ip_nonlocal_bind=0` before you change `EDGE_IPV6`. Otherwise nothing stops a
-wrong address.
-
-After every change of `EDGE_IPV4` or `EDGE_IPV6` run `docker compose down` and then
-`docker compose up -d --no-build`. With `up` alone the edge can lose its DNS: everything looks healthy,
-but mail to other servers waits.
+After every change of `EDGE_IPV4` or `EDGE_IPV6` in `.env` run `docker compose up -d --no-build`. The edge
+is away for some seconds. Then change the DNS records too, and the reverse names.
 
 ### Before you send
 

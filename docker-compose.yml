@@ -355,7 +355,9 @@ services:
     pids_limit: 16
     environment:
       EDGE_IPV4: ${EDGE_IPV4:-192.0.2.10}
-      EDGE_IPV6: ${EDGE_IPV6:-2001:db8::10}
+      # Without the line in .env `up` already stops at the ports of edge-postfix. "not set"
+      # is for a start without COMPOSE_PROFILES: the script refuses it.
+      EDGE_IPV6: ${EDGE_IPV6-not set}
     configs:
       - source: edge-addresses
         target: /etc/nuntius/check-edge-addresses.sh
@@ -390,7 +392,7 @@ services:
       NUNTIUS_GENERATION_DIR: /var/lib/nuntius/postfix
       NUNTIUS_RELOAD_COMMAND: "true"
       EDGE_IPV4: ${EDGE_IPV4:-192.0.2.10}
-      EDGE_IPV6: ${EDGE_IPV6:-2001:db8::10}
+      EDGE_IPV6: ${EDGE_IPV6:-}
       # edge-unbound. nuntius-postfix-start puts it into /etc/resolv.conf.
       NUNTIUS_RESOLVER: ${NUNTIUS_SUBNET4:-172.29}.2.53
     configs:
@@ -408,13 +410,11 @@ services:
       - postfix-config:/var/lib/nuntius/postfix:ro
       # How much mail waits, without addresses. The health check writes it.
       - edge-queue:/run/nuntius-queue
-    # Only to the edge addresses. Unset, they are documentation addresses
-    # (RFC 5737, RFC 3849) that no host has, so nothing is published by
-    # accident. A wildcard is refused on `up` by edge-addresses before
-    # anything is published; a start that skips it ends in the check above,
-    # so Postfix never runs with one. After a refusal: fix .env, then
-    # `docker compose down` and `up` again: `up` alone makes the network again
-    # and can take the fixed address of edge-unbound away (#215).
+    # Only to the edge addresses. Unset, EDGE_IPV4 is a documentation address
+    # (RFC 5737) that no host has, so nothing is published by accident. A
+    # wildcard is refused on `up` by edge-addresses before anything is
+    # published; a start that skips it ends in the check above, so Postfix never
+    # runs with one. After a refusal: fix .env, then `up` again.
     depends_on:
       edge-addresses:
         condition: service_completed_successfully
@@ -426,13 +426,20 @@ services:
       # Nuntius image; not healthy, so that mail never waits for the agent.
       agent:
         condition: service_started
+    # An empty EDGE_IPV6 means: no IPv6 (pklnx/nuntius#212). Compose cannot leave a
+    # line out, so the second of each pair then says the same as the first, and
+    # Compose takes the two as one. If the line EDGE_IPV6 is missing in .env, the IPv6 line
+    # of port 25 is the sentence below instead: a lost line must not take the ports off IPv6
+    # without a word. Compose refuses it as an address while it reads this file, so nothing
+    # that runs is stopped. (Not ${EDGE_IPV6?...}, and only with COMPOSE_PROFILES, which
+    # every server has: the image builds read this file too, without .env.)
     ports:
       - "${EDGE_IPV4:-192.0.2.10}:25:25"
-      - "[${EDGE_IPV6:-2001:db8::10}]:25:25"
+      - "${EDGE_IPV6:+[}${EDGE_IPV6:-${EDGE_IPV6-${COMPOSE_PROFILES:+EDGE_IPV6 is missing in .env, write EDGE_IPV6= and the IPv6 address of this server, or only EDGE_IPV6= if it has none. EDGE_IPV4=}}${EDGE_IPV4:-192.0.2.10}}${EDGE_IPV6:+]}:25:25"
       - "${EDGE_IPV4:-192.0.2.10}:465:465"
-      - "[${EDGE_IPV6:-2001:db8::10}]:465:465"
+      - "${EDGE_IPV6:+[}${EDGE_IPV6:-${EDGE_IPV4:-192.0.2.10}}${EDGE_IPV6:+]}:465:465"
       - "${EDGE_IPV4:-192.0.2.10}:587:587"
-      - "[${EDGE_IPV6:-2001:db8::10}]:587:587"
+      - "${EDGE_IPV6:+[}${EDGE_IPV6:-${EDGE_IPV4:-192.0.2.10}}${EDGE_IPV6:+]}:587:587"
     dns: ["${NUNTIUS_SUBNET4:-172.29}.2.53"]
     networks:
       edge-private:
@@ -467,7 +474,7 @@ services:
       GOMEMLIMIT: 24MiB
     # --published repeats the addresses of ports: below, so that the command
     # refuses a wildcard however the container is started, like edge-postfix.
-    command: ["acme-responder", "--listen", "${NUNTIUS_SUBNET4:-172.29}.3.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::20", "--published", "${EDGE_IPV4:-192.0.2.10},${EDGE_IPV6:-2001:db8::10}"]
+    command: ["acme-responder", "--listen", "${NUNTIUS_SUBNET4:-172.29}.3.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::20", "--published", "${EDGE_IPV4:-192.0.2.10}${EDGE_IPV6:+,}${EDGE_IPV6:-}"]
     volumes:
       # Read-only here; only the agent writes to it.
       - edge-acme:/var/lib/nuntius/edge-acme:ro
@@ -477,7 +484,7 @@ services:
         condition: service_completed_successfully
     ports:
       - "${EDGE_IPV4:-192.0.2.10}:443:443"
-      - "[${EDGE_IPV6:-2001:db8::10}]:443:443"
+      - "${EDGE_IPV6:+[}${EDGE_IPV6:-${EDGE_IPV4:-192.0.2.10}}${EDGE_IPV6:+]}:443:443"
     healthcheck:
       <<: *health
       test: ["CMD", "/usr/local/bin/nuntius", "healthcheck", "--acme-status-dir", "/run/nuntius-acme-status"]
@@ -562,7 +569,7 @@ services:
       # 993 and 995, on edge-public only.
       NUNTIUS_DOVECOT_PUBLIC: ${NUNTIUS_SUBNET4:-172.29}.3.11 ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::11
       EDGE_IPV4: ${EDGE_IPV4:-192.0.2.10}
-      EDGE_IPV6: ${EDGE_IPV6:-2001:db8::10}
+      EDGE_IPV6: ${EDGE_IPV6:-}
     tmpfs:
       - /run/dovecot:rw,noexec,nosuid,nodev,size=32m,uid=0,gid=0,mode=0755
       - /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777
@@ -608,9 +615,9 @@ services:
     # closed until the agent has brought a public certificate.
     ports:
       - "${EDGE_IPV4:-192.0.2.10}:993:993"
-      - "[${EDGE_IPV6:-2001:db8::10}]:993:993"
+      - "${EDGE_IPV6:+[}${EDGE_IPV6:-${EDGE_IPV4:-192.0.2.10}}${EDGE_IPV6:+]}:993:993"
       - "${EDGE_IPV4:-192.0.2.10}:995:995"
-      - "[${EDGE_IPV6:-2001:db8::10}]:995:995"
+      - "${EDGE_IPV6:+[}${EDGE_IPV6:-${EDGE_IPV4:-192.0.2.10}}${EDGE_IPV6:+]}:995:995"
     healthcheck:
       <<: *health
       # IMAP: LOGOUT with stdin held open for a second, the tagged "a OK"
@@ -652,6 +659,14 @@ services:
     mem_limit: 128m
     pids_limit: 64
     command: ["unbound", "-d", "-p", "-c", "/etc/nuntius/unbound.conf"]
+    # Unbound does not read them. They are options of the network edge-public: after a
+    # change Compose makes it again, and attaches a container whose own settings are
+    # the same without its fixed addresses and MAC address, which the edge's firewall
+    # file knows it by (pklnx/nuntius#215). With them here Compose makes this container
+    # again too. Every service on edge-public must name both somewhere.
+    environment:
+      EDGE_IPV4: ${EDGE_IPV4:-192.0.2.10}
+      EDGE_IPV6: ${EDGE_IPV6:-}
     configs:
       - source: edge-unbound
         target: /etc/nuntius/unbound.conf
@@ -1181,6 +1196,7 @@ networks:
     driver_opts:
       com.docker.network.bridge.name: ${NUNTIUS_EDGE_BRIDGE:-nuntius-edge}
       com.docker.network.host_ipv4: ${EDGE_IPV4:-192.0.2.10}
+      # Docker takes no empty address here. Without IPv6 nothing leaves with this one.
       com.docker.network.host_ipv6: ${EDGE_IPV6:-2001:db8::10}
     ipam:
       config:
@@ -1345,6 +1361,9 @@ configs:
         # Postfix alone. A taken-over edge Dovecot could send the edge's key for
         # the stores out inside questions, past every firewall file.
         access-control: ${NUNTIUS_SUBNET4:-172.29}.2.10/32 allow
+        # Without EDGE_IPV6 no name server is asked over IPv6: where the server has
+        # IPv6 all the same, no answer would come back. Otherwise a comment.
+        ${EDGE_IPV6:+#}do-ip6: no
   filter-unbound:
     content: |
       include: "/etc/unbound/unbound.conf"
@@ -1479,7 +1498,8 @@ configs:
       smtp_dns_support_level = enabled
       smtp_host_lookup = dns
       # IPv4 first. IPv6 only with an own address: other servers see EDGE_IPV6 as the
-      # sender, and nobody can answer to the documentation address.
+      # sender, and nobody can answer to the documentation address. It stands here for
+      # an empty EDGE_IPV6 too.
       smtp_address_preference = ipv4
       edge_ipv6 = ${EDGE_IPV6:-2001:db8::10}
       way_out_protocols = $${{$$edge_ipv6} == {2001:db8::10} ? {ipv4} : {ipv4, ipv6}}

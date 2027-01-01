@@ -985,11 +985,24 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   attempt): docker-proxy can briefly accept a TCP handshake, but nothing
   in the container listens and no data is handled (measured: 8 of 6468
   probes accepted, no `220` banner). After a refusal, fix `.env`, then
-  run `docker compose down` and `up` again. `up` alone makes the network again and can
-  take the fixed address of `edge-unbound` away (#215).
+  run `up` again.
   `edge-acme`'s image has no shell; its command makes the same check on the
   addresses in `--published` and exits 64. The check is in
   Compose and not in `./nuntius`, because `./nuntius` never starts the edge role.
+- **Without IPv6** (pklnx/nuntius#212) `EDGE_IPV6` is empty. Compose cannot leave a line of `ports:`
+  out, so the IPv6 line then says the same as the IPv4 line above it, and Compose takes the
+  two as one. Postfix and `edge-unbound` ask and send over IPv4 only. The containers still have
+  their private IPv6 addresses. Only an empty value means this. If the line is missing in `.env`, the
+  first IPv6 line of `edge-postfix` becomes a sentence that says what to write. That is no address, so
+  Compose refuses it while it reads the template, before it touches a container. `edge-addresses` refuses a
+  missing one too, but `up` has stopped the edge by then. `${EDGE_IPV6?…}` would also stop the image
+  builds, which read the template without `.env`. So the sentence comes only with `COMPOSE_PROFILES`, and a
+  script that sets those also sets `EDGE_IPV6`.
+- **Every service on `edge-public` names both edge addresses** in its own settings, also `edge-unbound`,
+  which does not read them (pklnx/nuntius#215). They are options of that network: after a change `up`
+  makes it again, and only a container whose own settings have changed too gets its fixed
+  addresses and MAC address on it. Test 32 (`scripts/compose-addresses-test.sh`) shows both, and checks the
+  rule for each service and each address.
 - **The host cannot reach the internal networks:** their bridges use the
   gateway mode `isolated` and have no host address, so host processes
   cannot reach memcached, olefy, clamd or rspamd (no authentication), and
@@ -1054,13 +1067,15 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   `./nuntius` would pull it. Each also names its `build:` definition (the same as
   `docker-bake.hcl`'s), but the template is only used with `--no-build`.
 - **No IPv6 on the host** (such as the agents' sandbox): the networks and
-  `edge-postfix`'s `main.cf` need IPv6. A local run there needs an
+  `edge-postfix`'s `main.cf` need IPv6 in the kernel, but no address. A local run without it needs an
   untracked override file (`COMPOSE_FILE=docker-compose.yml:<override>`)
   that drops the IPv6 subnets and addresses with `!reset`/`!override`.
 
 [`scripts/compose-test.sh`](../../scripts/compose-test.sh) starts the
 template (`up -d`, then test 12 and the test-only provisioning of
-`nuntius-edge`, then `up -d --wait --no-build --pull never`) and checks it. First, a
+`nuntius-edge`, then `up -d --wait --no-build --pull never`) and checks it. First come a start
+without IPv6 and a change of both edge addresses with `up` alone
+([`scripts/compose-addresses-test.sh`](../../scripts/compose-addresses-test.sh), test 32). Then a
 start with `EDGE_IPV4=0.0.0.0` and then `EDGE_IPV6=::` must fail in
 `edge-addresses` without `edge-postfix` ever running, and a `docker
 start` of the `edge-postfix` that the refusal left behind must exit 1 on

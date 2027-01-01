@@ -663,7 +663,7 @@ the settings.
 - **An address is only what it says.** `a%b@c` and `c!a` are not read as other addresses, and
   `nuntius-edge` takes a dot off the end as Postfix does. So it counts the same alias that
   Postfix resolves.
-- **IPv6 only with a real `EDGE_IPV6`:** with the documentation address of `.env.example` a
+- **IPv6 only with a real `EDGE_IPV6`:** with an empty one, or with the documentation address of `.env.example`, a
   connection would leave with an address that no answer finds.
 - **Notices tell nothing about the inside.** An alias must not show where it leads, and no
   address of our networks may leave.
@@ -2207,7 +2207,8 @@ takes a place without a mail:
   container has a fixed `ipv4_address` and `ipv6_address` on each network it
   joins, because R-BIND-PRIVATE binds to fixed addresses. Prototype precedent:
   [`prototypes/dovecot-proxy/compose.yml:29-31`](../../prototypes/dovecot-proxy/compose.yml). Public ports
-  bind to the operator's edge addresses (`EDGE_IPV4`, `EDGE_IPV6`).
+  bind to the operator's edge addresses (`EDGE_IPV4`, `EDGE_IPV6`; an empty `EDGE_IPV6` means no
+  IPv6, a missing one is refused). Every service on `edge-public` names both, so that `up` makes it again after a change.
 - **Real client IP:** `edge-public` has `enable_ipv6: true`, so IPv6 clients
   are DNATed instead of going through Docker's userland proxy, which would
   hide their address (upstream). **Rejected:** `network_mode: host` for the
