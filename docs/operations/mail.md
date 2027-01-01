@@ -1055,6 +1055,10 @@ Does the server get an IPv6 address later? Then delete the file and run
 `sudo sysctl -w net.ipv6.ip_nonlocal_bind=0` before you change `EDGE_IPV6`. Otherwise nothing stops a
 wrong address.
 
+After every change of `EDGE_IPV4` or `EDGE_IPV6` run `docker compose down` and then
+`docker compose up -d --no-build`. With `up` alone the edge can lose its DNS: everything looks healthy,
+but mail to other servers waits.
+
 ### Before you send
 
 Mail to mailboxes on this installation always arrives. **Mail to other servers is off at first,
