@@ -489,10 +489,11 @@ them for some days. A mail program keeps the mail that it could not send.
    |---|---|
    | `there is no DKIM key for` and a domain | On control: `./nuntius dkim show <domain>`. No active key: make one and activate it, steps 1 and 2 [here](#after-the-theft-of-a-key). There is one: the server has not got it yet, as in the next line |
    | `filter.json was not read yet` | The server has no data from control. Look at `./nuntius server list` and at `docker compose logs agent` on this server. Also look for `filter.json is not used` in the log of `filter-rspamd`: it names the reason. If it names the DKIM key of a domain, make a new key for that domain, steps 1 to 3 [here](#after-the-theft-of-a-key) |
+   | `filter.json cannot be used` | As in the line before. rspamd has started with a file that it cannot use, so **mail from outside waits too** until there is a good one |
    | `no signature could be made for` and a domain | `docker compose restart filter-rspamd`. If the line comes again, make a new key, steps 1 to 3 [here](#after-the-theft-of-a-key) |
    | `our resolver does not answer` | The server must reach port 53 of other servers, over UDP and TCP. Check its firewall and its provider's |
 
-   With the first three only your users cannot send, and mail from outside still arrives.
+   With the first two and the fourth only your users cannot send, and mail from outside still arrives.
 5. After a repair nothing else is needed. The next try of the other servers brings the mail.
 
 Look at `docker compose ps` and not at control for this: **control hears about a broken filter

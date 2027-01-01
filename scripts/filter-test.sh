@@ -437,7 +437,7 @@ changed_sender() { # <sed command> <what> <text> <arguments of sender.py...>
 # Puts filter.json there as the agent does, and waits until rspamd has read it.
 new_data() { # <file>
 	local n seen
-	reads() { grep -c 'nuntius: filter.json' <<<"$(docker logs "$(id filter-rspamd)" 2>&1)" || true; }
+	reads() { grep -c '(rspamd_proxy) .*nuntius: filter.json' <<<"$(docker logs "$(id filter-rspamd)" 2>&1)" || true; }
 	seen=$(reads)
 	cp "$1" "$tmp/data/next"
 	mv "$tmp/data/next" "$tmp/data/filter.json"
@@ -446,6 +446,16 @@ new_data() { # <file>
 		sleep 0.2
 	done
 	fail "rspamd does not read the new filter.json"
+}
+
+# Kills the worker that checks the mails. rspamd starts another one; until then a mail has no answer.
+new_worker() {
+	docker exec "$(id filter-rspamd)" bash -c '
+		for p in /proc/[0-9]*; do
+			[[ $(tr "\0" " " <"$p/cmdline") != "rspamd: rspamd_proxy"* ]] || { kill -KILL "${p#/proc/}"; exit; }
+		done
+		exit 1' || fail "no worker was killed"
+	docker exec "$client" python3 /test/ask.py ready "$net.10"
 }
 
 log_has() { local log; log=$(docker logs "$(id filter-rspamd)" 2>&1); grep -qF -- "$1" <<<"$log"; }
@@ -543,6 +553,44 @@ part_sender() {
 	jq -c '.dkim_keys |= map(select(.domain != "early.example.test"))' "$tmp/filter.json" >"$tmp/less.json"
 	new_data "$tmp/less.json"
 	who_fails "the key is gone" "a key: early: 451" login "a key: early"
+	echo "---- a new worker in place of one that was killed: rspamd itself was started with the old filter.json"
+	new_worker
+	who_fails "the key is gone, with a new worker" "a key: early: 451" login "a key: early"
+	new_data "$tmp/damaged.json"
+	new_worker
+	ask milter text=451 eicar=554
+	echo "---- the same worker with a good file, then new ones with a file that they may not read, and without one"
+	new_data "$tmp/less.json"
+	ask milter text=250
+	chmod 0 "$tmp/data/filter.json"
+	new_worker
+	ask milter text=451 eicar=554
+	log_has "filter.json is not used: /var/lib/nuntius/filter-data/filter.json: Permission denied" && pass "the log says why the file cannot be read" || fail "the log does not say why the file cannot be read"
+	rm -f "$tmp/data/filter.json"
+	new_worker
+	who no-data
+	broken 's/^  data, unusable = new, nil$/  data = new/' sender
+	cp "$tmp/damaged.json" "$tmp/data/filter.json"
+	rspamd
+	new_data "$tmp/less.json"
+	ask milter text=451 | sed 's/^ok  /&counter-proof: a good file does not end the wait: /'
+	[ "${PIPESTATUS[0]}" = 0 ] || failed=$((failed + 1))
+	broken 's/^  data = nil$//' sender
+	cp "$tmp/filter.json" "$tmp/data/filter.json"
+	rspamd
+	rm "$tmp/data/filter.json"
+	new_worker
+	who_fails "a new worker without a file keeps the old keys" "without filter.json, with a login: confirmed" no-data
+	broken "s/^  if worker:get_name() ~= 'rspamd_proxy' then return end\$/  if true then return end/" sender
+	cp "$tmp/filter.json" "$tmp/data/filter.json"
+	rspamd
+	new_data "$tmp/less.json"
+	new_worker
+	docker exec "$client" python3 /test/sender.py login "a key: early" >/dev/null && pass "counter-proof: a new worker that does not read filter.json itself uses the key that is gone" ||
+		fail "counter-proof: a new worker that does not read filter.json itself does not use the key that is gone"
+	sender
+	cp "$tmp/less.json" "$tmp/data/filter.json"
+	rspamd
 	new_data "$tmp/filter.json"
 	echo "---- counter-proofs"
 	changed_sender 's/^    local ok = rspamd_plugins.dkim.sign(.*$/    local ok = true/' "without the signature" "a key: on: unsigned" login "a key: on"
