@@ -42,6 +42,9 @@ The first mailbox, receiving and sending mail, the filter, bans, the update from
 0.2.0, what is encrypted, quotas and limits:
 [docs/operations/mail.md](docs/operations/mail.md).
 
+What the next update will ask of an operator, collected until the next release:
+[docs/operations/next-update.md](docs/operations/next-update.md).
+
 What to raise for more than about 50 active mailboxes:
 [docs/operations/larger-server.md](docs/operations/larger-server.md).
 
