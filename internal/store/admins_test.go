@@ -471,3 +471,34 @@ func TestListAdmins(t *testing.T) {
 		t.Errorf("list %+v", list)
 	}
 }
+
+// A login that began first and adds its session while a reset or a change of the
+// name waits for it: the session ends too.
+func TestNoSessionSurvivesAReset(t *testing.T) {
+	d := newAdminDB(t)
+	ctx := context.Background()
+	_, err := d.st.AddAdmin(ctx, "anna")
+	must(t, err)
+	for name, change := range map[string]func() error{
+		"reset": func() error { _, err := d.st.ResetAdmin(ctx, "anna"); return err },
+		"name": func() error {
+			_, _, err := d.st.SetWebNames(ctx, store.WebNames{Admin: "new.example.test"}, true)
+			return err
+		},
+	} {
+		login, err := connect(t, d.url).Begin(ctx)
+		must(t, err)
+		_, err = login.Exec(ctx, "SELECT 1 FROM admins WHERE name = 'anna' FOR SHARE")
+		must(t, err)
+		done := make(chan error, 1)
+		go func() { done <- change() }()
+		waitForLockWait(t, d.conn, done, name)
+		_, err = login.Exec(ctx, "INSERT INTO admin_sessions (token_hash, admin_id) SELECT sha256('a login'), id FROM admins")
+		must(t, err)
+		must(t, login.Commit(ctx))
+		must(t, <-done)
+		if n := count(t, d.conn, "SELECT count(*) FROM admin_sessions"); n != 0 {
+			t.Errorf("%s: %d sessions survive", name, n)
+		}
+	}
+}
