@@ -2149,7 +2149,7 @@ and the service list as every caller does (section 5a).
 
 ### Large mails
 
-One mail of 100 MiB needs up to 930 MiB in rspamd (HTML with very many links; an ordinary
+One mail of 100 MiB needs up to 977 MiB in rspamd (HTML with very many links; an ordinary
 large mail needs far less), and rspamd has no limit for all mails together. So
 `filter-gate` follows the milter packets, counts the headers and the body of a mail, and
 holds it back before rspamd has it. Recipients and other steps count nothing, so nobody
@@ -2434,7 +2434,7 @@ server with 12 GiB and 2 vCPU, so it does not run in CI (pklnx/nuntius#168).
 EPYC 9454P, amd64), 11.7 GiB and no swap, with the code of 0.3.0 before its release. The first
 value is at rest, the second the highest in 20 minutes of load, looked at every 2 seconds.
 Both are what the kernel cannot take back, without the page cache. Of 1,152 mails
-each arrived once, but for the test viruses, which were refused. Nothing was ended for memory, and at least 7.6 GiB stayed available. Nobody used the
+each arrived once, but for the test viruses, which were refused. Nothing was ended for memory, and more than 7.5 GiB stayed available. Nobody used the
 groupware in it, and no mail went to other servers.
 
 | Role | Container | Basis | Limit |
@@ -2446,7 +2446,7 @@ groupware in it, and no mail went to other servers.
 | edge | nuntius-edge | real run: 10 and 139 MiB, the second while 200 connections logged in. It holds the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak; pklnx/nuntius#112 frees each array before its worker takes the next login ([Edge service](edge-service.md), "Throughput tuning"). | 384 MiB |
 | edge | edge-acme | real run: 7 and 14 MiB; measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
 | store | dovecot | real run: 6 and 513 MiB with 200 IMAP connections; on arm64 200 IMAP sessions hold 391 MiB after the login and up to 653 MiB under load (pklnx/nuntius#5, "The store limit scales with sessions" below) | 1 GiB for 200 IMAP, 20 POP3 and 20 LMTP sessions |
-| filter | rspamd | real run: 88 and 1132 MiB, the second with three mails of 99 MiB and others beside them. The test that needs the most is `scripts/filter-test.sh gates`: about 900 MiB for one mail of 100 MiB, HTML with very many links; not all of it is given back, and a series of such mails reached 1024 MiB (pklnx/nuntius#160). A series with other large mails beside it: 1313 to 1414 MiB in CI. With two copies of 24.9 MiB always waiting for control 1401 to 1500 MiB in five runs on arm64, without them 1295 and 1323 MiB there (pklnx/nuntius#167). With Bayes 1455 (400 mails learned) to 1490 MiB in three runs on arm64 (pklnx/nuntius#165), with the block lists on 1432 to 1507 MiB in CI (pklnx/nuntius#203) and 1528 MiB in one run on arm64 (pklnx/nuntius#168). If an operator teaches it a mail with 600 parts 100 times during the largest mails: up to 1648 MiB. `scripts/filter-test.sh gates` fails above 90 % of the limit, so that the next growth shows in the pull request that brings it | 1792 MiB |
+| filter | rspamd | real run: 88 and 1132 MiB, the second with three mails of 99 MiB and others beside them. The test that needs the most is `scripts/filter-test.sh gates`. One mail of 100 MiB, HTML with very many links, needs 875 to 977 MiB in CI; not all of it is given back, and a series of such mails reached 1024 MiB (pklnx/nuntius#160). A series with other large mails beside it: 1313 to 1414 MiB in CI. With two copies of 24.9 MiB always waiting for control 1401 to 1500 MiB in five runs on arm64, without them 1295 and 1323 MiB there (pklnx/nuntius#167). With Bayes 1455 (400 mails learned) to 1490 MiB in three runs on arm64 (pklnx/nuntius#165), with the block lists on 1429 to 1534 MiB in CI (pklnx/nuntius#203, 18 values) and 1528 MiB in one run on arm64 (pklnx/nuntius#168). If an operator teaches it a mail with 600 parts 100 times during the largest mails: up to 1648 MiB. `scripts/filter-test.sh gates` fails above 90 % of the limit, so that the next growth shows in the pull request that brings it | 1792 MiB |
 | filter | clamd + freshclam | real run: clamd 962 and 2123 MiB, the second while it loaded new signatures, freshclam 1 and 8 MiB; upstream: 1.2 GiB for the engine, about 2.4 GiB during the daily concurrent reload; 3 GiB minimum, 4 GiB preferred | 3 GiB (clamd 2944 MiB, freshclam 128 MiB) |
 | filter | olefy | measured: one 20 MB attachment is OOM-killed at 128 MiB and handled at 256 MiB (#44); real run: 12 and 39 MiB | 256 MiB |
 | filter | valkey | real run: 9 and 15 MiB, with little learned; measured: 1.5 million groups of words are 144 MiB of data, and 206 to 220 MiB in all while it saves and learns. It takes at most 160 MiB of data (pklnx/nuntius#165) | 256 MiB |
