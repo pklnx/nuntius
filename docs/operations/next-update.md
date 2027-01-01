@@ -19,7 +19,7 @@ this page, and then it starts again empty.
 
   If it prints nothing, add one: `EDGE_IPV6=` and the server's own IPv6 address, or only `EDGE_IPV6=` if
   it has none. Without the line `docker compose pull`, `up` and `./nuntius` of the new release stop with
-  `EDGE_IPV6 is missing in .env` and says what to write. Nothing that runs is stopped by that.
+  `EDGE_IPV6 is missing in .env` and say what to write. Nothing that runs is stopped by that.
 
 ## To do after the update
 
@@ -41,3 +41,5 @@ this page, and then it starts again empty.
 - **After a change of `EDGE_IPV4` or `EDGE_IPV6`, `docker compose up -d --no-build` is enough**
   (pklnx/nuntius#215). In 0.3.0 the edge could lose its DNS by that, and mail to other servers waited. If that
   has happened to a server, the update repairs it.
+- **Migration 00017 adds tables for administrators** (pklnx/nuntius#219). There is none after the update, and
+  nothing to do. Going back with `migrate down` removes them, and the bans that came from the web pages.
