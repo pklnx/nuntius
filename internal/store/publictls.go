@@ -417,7 +417,7 @@ func (ss *SecretsSession) ConfigureTLS(ctx context.Context, expected TLSState, p
 		if _, err := tx.Exec(ctx, `INSERT INTO public_tls_edge(server_id,dropped_at,dropped_sequence) SELECT unnest($1::bigint[]),now(),$2 ON CONFLICT(server_id) DO UPDATE SET dropped_at=excluded.dropped_at,dropped_sequence=excluded.dropped_sequence`, drop, sequence); err != nil {
 			return err
 		}
-		return tlsAudit(ctx, tx, "cli", "tls.configure")
+		return tlsAudit(ctx, tx, ss.actor, "tls.configure")
 	})
 }
 
@@ -488,7 +488,7 @@ func (ss *SecretsSession) ImportTLS(ctx context.Context, expected TLSState, c TL
 		if _, err := tx.Exec(ctx, `DELETE FROM acme_order`); err != nil {
 			return err
 		}
-		return tlsAudit(ctx, tx, "cli", "tls.import")
+		return tlsAudit(ctx, tx, ss.actor, "tls.import")
 	})
 }
 
@@ -567,7 +567,7 @@ func (ss *SecretsSession) RaiseTLSAfterRestore(ctx context.Context, expected TLS
 		if _, err := tx.Exec(ctx, `UPDATE public_tls_profile SET tls_sequence=$1`, r.To); err != nil {
 			return err
 		}
-		return tlsAudit(ctx, tx, "cli", "tls.after-restore")
+		return tlsAudit(ctx, tx, ss.actor, "tls.after-restore")
 	})
 	return r, err
 }

@@ -168,6 +168,35 @@ func TestBootstrapFirstAndSecondStart(t *testing.T) {
 	}
 }
 
+// The keyring of the first start, of a later one and of a command have the same
+// key for TOTP secrets: what one seals, the others open.
+func TestKeyringHasTheTOTPKey(t *testing.T) {
+	st, _ := newDB(t)
+	c := testConfig(t)
+	first := bootstrap(t, st, c).Keyring
+	second := bootstrap(t, st, c).Keyring
+	read, err := Read(context.Background(), st, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]*TOTPKey{"first start": first.TOTP(), "second start": second.TOTP(), "Read": read.TOTP()}
+	for name, k := range keys {
+		if k == nil {
+			t.Fatalf("%s: no key", name)
+		}
+	}
+	var admin AdminHandle
+	secret := []byte("made for this test")
+	for from, k := range keys {
+		id, sealed := k.KEKID(), k.Seal(admin, secret)
+		for to, k := range keys {
+			if got, err := k.Open(admin, id[:], sealed); err != nil || !bytes.Equal(got, secret) {
+				t.Errorf("sealed by %s, opened by %s: %v", from, to, err)
+			}
+		}
+	}
+}
+
 // B3. KEK missing, secrets present: locked, and nothing is written.
 func TestBootstrapKEKMissing(t *testing.T) {
 	st, dbURL := newDB(t)

@@ -20,6 +20,7 @@ import (
 type Keyring struct {
 	sealer       *sealer
 	quarantine   *QuarantineKey
+	totp         *TOTPKey
 	kekID        KEKID
 	deploymentID []byte
 	createdAt    time.Time
@@ -33,6 +34,9 @@ func (k *Keyring) KEKID() KEKID { return k.kekID }
 
 // Quarantine is the key of the kept refused mails.
 func (k *Keyring) Quarantine() *QuarantineKey { return k.quarantine }
+
+// TOTP is the key of the administrators' TOTP secrets.
+func (k *Keyring) TOTP() *TOTPKey { return k.totp }
 
 // DeploymentID is the deployment's random 16-byte id.
 func (k *Keyring) DeploymentID() []byte { return slices.Clone(k.deploymentID) }
@@ -385,6 +389,10 @@ func generateAll(ctx context.Context, sess *store.SecretsSession, c Config) (*Ke
 	if err != nil {
 		return nil, err
 	}
+	tk, err := kek.totp()
+	if err != nil {
+		return nil, err
+	}
 	m, err := generate(c.now())
 	if err != nil {
 		return nil, err
@@ -415,7 +423,7 @@ func generateAll(ctx context.Context, sess *store.SecretsSession, c Config) (*Ke
 	if err != nil {
 		return nil, err
 	}
-	return &Keyring{sealer: sl, quarantine: qk, kekID: kek.id, deploymentID: m.deploymentID, createdAt: kr.CreatedAt, m: m, versions: rowVersions(rows)}, nil
+	return &Keyring{sealer: sl, quarantine: qk, totp: tk, kekID: kek.id, deploymentID: m.deploymentID, createdAt: kr.CreatedAt, m: m, versions: rowVersions(rows)}, nil
 }
 
 // loadKeyring opens the database's secrets with kek.
@@ -425,6 +433,10 @@ func loadKeyring(ctx context.Context, sess *store.SecretsSession, kr *store.Keyr
 		return nil, err
 	}
 	qk, err := kek.quarantine()
+	if err != nil {
+		return nil, err
+	}
+	tk, err := kek.totp()
 	if err != nil {
 		return nil, err
 	}
@@ -454,7 +466,7 @@ func loadKeyring(ctx context.Context, sess *store.SecretsSession, kr *store.Keyr
 		// err's text already starts with the reason's.
 		return nil, &LockedError{Reason: reason, cause: err, msg: err.Error()}
 	}
-	return &Keyring{sealer: sl, quarantine: qk, kekID: kek.id, deploymentID: kr.DeploymentID, createdAt: kr.CreatedAt, lastExportAt: kr.LastExportAt, m: m, versions: rowVersions(rows)}, nil
+	return &Keyring{sealer: sl, quarantine: qk, totp: tk, kekID: kek.id, deploymentID: kr.DeploymentID, createdAt: kr.CreatedAt, lastExportAt: kr.LastExportAt, m: m, versions: rowVersions(rows)}, nil
 }
 
 // Versions returns immutable secret versions loaded with this keyring.

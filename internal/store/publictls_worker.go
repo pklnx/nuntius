@@ -288,6 +288,6 @@ func (ss *SecretsSession) RenewTLS(ctx context.Context, expected TLSState, now t
 				return err
 			}
 		}
-		return tlsAudit(ctx, tx, "cli", "tls.renew")
+		return tlsAudit(ctx, tx, ss.actor, "tls.renew")
 	})
 }

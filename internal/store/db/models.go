@@ -39,6 +39,44 @@ type AcmeOrder struct {
 	ChainPem         []byte
 }
 
+type Admin struct {
+	ID           int64
+	Name         string
+	Handle       []byte
+	PasswordHash *string
+	TotpKekID    []byte
+	TotpSealed   []byte
+	TotpStep     *int64
+	CreatedAt    pgtype.Timestamptz
+}
+
+type AdminLink struct {
+	AdminID    int64
+	SecretHash []byte
+	CreatedAt  pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
+}
+
+type AdminPasskey struct {
+	ID           int64
+	AdminID      int64
+	CredentialID []byte
+	RpID         string
+	Credential   []byte
+	Label        string
+	CreatedAt    pgtype.Timestamptz
+	UsedAt       pgtype.Timestamptz
+}
+
+type AdminSession struct {
+	TokenHash []byte
+	AdminID   int64
+	PasskeyID *int64
+	CreatedAt pgtype.Timestamptz
+	UsedAt    pgtype.Timestamptz
+	LoginAt   pgtype.Timestamptz
+}
+
 type AgentComponentStatus struct {
 	ServerID          int64
 	Role              string
@@ -116,7 +154,7 @@ type AuditLog struct {
 
 type Ban struct {
 	ID        int64
-	ServerID  int64
+	ServerID  *int64
 	ReportID  string
 	Network   netip.Prefix
 	Protocol  string
@@ -410,4 +448,17 @@ type TrustedSender struct {
 	DomainID  int64
 	Network   netip.Prefix
 	CreatedAt pgtype.Timestamptz
+}
+
+type UserSession struct {
+	TokenHash []byte
+	MailboxID int64
+	CreatedAt pgtype.Timestamptz
+	UsedAt    pgtype.Timestamptz
+}
+
+type WebName struct {
+	ID        bool
+	AdminName *string
+	UserName  *string
 }

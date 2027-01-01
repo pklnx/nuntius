@@ -49,7 +49,7 @@ func (q *Queries) ActiveBans(ctx context.Context, arg ActiveBansParams) ([]Activ
 }
 
 const banReportKnown = `-- name: BanReportKnown :one
-SELECT EXISTS (SELECT 1 FROM bans WHERE server_id = $1 AND report_id = $2)::boolean AS known,
+SELECT EXISTS (SELECT 1 FROM bans WHERE server_id = $1::bigint AND report_id = $2)::boolean AS known,
 	EXISTS (SELECT 1 FROM ban_allowed_networks a WHERE $3::cidr <<= a.network)::boolean AS allowed
 `
 
@@ -73,7 +73,7 @@ func (q *Queries) BanReportKnown(ctx context.Context, arg BanReportKnownParams) 
 
 const countActiveBans = `-- name: CountActiveBans :one
 
-SELECT count(*) AS total, count(*) FILTER (WHERE server_id = $1) AS of_server
+SELECT count(*) AS total, count(*) FILTER (WHERE server_id = $1::bigint) AS of_server
 FROM bans WHERE lifted_at IS NULL AND ends_at > $2::timestamptz
 `
 
@@ -121,7 +121,7 @@ func (q *Queries) DeleteBanAllowed(ctx context.Context, network netip.Prefix) (i
 
 const insertBan = `-- name: InsertBan :exec
 INSERT INTO bans (server_id, report_id, network, protocol, guesses, started_at, ends_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+VALUES ($1::bigint, $2, $3, $4, $5, $6, $7)
 `
 
 type InsertBanParams struct {
@@ -234,8 +234,8 @@ func (q *Queries) ListBanAllowed(ctx context.Context) ([]netip.Prefix, error) {
 }
 
 const listBans = `-- name: ListBans :many
-SELECT b.network, b.started_at, b.ends_at, b.lifted_at, b.protocol, b.guesses, s.name AS edge
-FROM bans b JOIN servers s ON s.id = b.server_id
+SELECT b.network, b.started_at, b.ends_at, b.lifted_at, b.protocol, b.guesses, coalesce(s.name, 'control') AS edge
+FROM bans b LEFT JOIN servers s ON s.id = b.server_id
 WHERE $1::boolean OR (b.lifted_at IS NULL AND b.ends_at > $2::timestamptz)
 ORDER BY b.started_at DESC, b.id DESC
 `
@@ -255,6 +255,7 @@ type ListBansRow struct {
 	Edge      string
 }
 
+// A ban from the pages has no edge: control made it.
 func (q *Queries) ListBans(ctx context.Context, arg ListBansParams) ([]ListBansRow, error) {
 	rows, err := q.db.Query(ctx, listBans, arg.WithPast, arg.AtTime)
 	if err != nil {
