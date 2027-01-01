@@ -19,8 +19,10 @@
 #   no zone, no brackets, and not in ::/80: that range holds :: (every
 #   interface), ::1, and the IPv4-mapped and -compatible forms, which
 #   Docker may unmap to an IPv4 address such as 0.0.0.0.
-# An empty value cannot reach it through Compose (the template's :- turns
-# it into the documentation address); it is refused all the same.
+# An empty EDGE_IPV6 means: this server has no IPv6 address, and the template
+# publishes nothing over IPv6 (pklnx/nuntius#212). EDGE_IPV4 is never empty:
+# the template's :- turns that into the documentation address. A variable
+# that is not set at all did not come from the template and is refused.
 #
 # Only shell builtins, so it depends on no tool of the image it runs in
 # (nuntius-dovecot and nuntius-postfix).
@@ -152,7 +154,7 @@ check_v6() {
 }
 
 v4=${EDGE_IPV4-}
-v6=${EDGE_IPV6-}
+v6=${EDGE_IPV6-not set}
 
 rc=0
 check_v4 "$v4" || rc=$?
@@ -163,18 +165,18 @@ case $rc in
 esac
 
 rc=0
-check_v6 "$v6" || rc=$?
+[ -z "$v6" ] || check_v6 "$v6" || rc=$?
 case $rc in
 0) ;;
-2) refuse "EDGE_IPV6='$v6' is in ::/80 (:: means every interface; ::1 and the IPv4-mapped forms are no edge address either). Set this server's own IPv6 address." ;;
-*) refuse "EDGE_IPV6='$v6' is not an IPv6 address in hex form (no embedded IPv4, zone or brackets). Set this server's own IPv6 address." ;;
+2) refuse "EDGE_IPV6='$v6' is in ::/80 (:: means every interface; ::1 and the IPv4-mapped forms are no edge address either). Set this server's own IPv6 address, or leave it empty if it has none." ;;
+*) refuse "EDGE_IPV6='$v6' is not an IPv6 address in hex form (no embedded IPv4, zone or brackets). Set this server's own IPv6 address, or leave it empty if it has none." ;;
 esac
 
 if [ "$bad" != 0 ]; then
 	echo "nuntius: refusing to start the edge role; fix EDGE_IPV4/EDGE_IPV6 in .env" >&2
 	exit 1
 fi
-echo "nuntius: edge addresses $v4 and $v6"
+echo "nuntius: edge addresses $v4 and ${v6:-no IPv6}"
 if [ "$#" -gt 0 ]; then
 	exec "$@"
 fi

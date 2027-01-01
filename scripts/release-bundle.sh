@@ -218,8 +218,7 @@ First start:
   install -m 600 .env.example .env    # only you can read it; fill it in
                                       # (NUNTIUS_SERVER_NAME, edge addresses,
                                       # NUNTIUS_POSTGRES_PASSWORD)
-  # No IPv6 on this host? Then the edge needs one more step to start:
-  # https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#without-ipv6
+  # No IPv6 address on this host? Then leave EDGE_IPV6 empty in .env.
   # Check that its networks are free on this host, and load the firewall files:
   # https://github.com/pklnx/nuntius/blob/v$version/docs/operations/mail.md#load-the-firewall-file
   docker compose pull

@@ -10,7 +10,7 @@
 # stops at its end (test 14b); the caller removes them (`docker compose
 # down -v`). Then:
 #
-# 14  wildcard edge addresses (first, before the template starts): with
+# 14  wildcard edge addresses (before the template starts): with
 #     EDGE_IPV4=0.0.0.0, and then EDGE_IPV6=::, starting edge-postfix
 #     fails, the guard edge-addresses names the variable, and edge-postfix
 #     never runs (#61). A `docker start` of the edge-postfix left behind
@@ -92,6 +92,8 @@
 #     against the gate's cap. Test 19 fills them and measures the memory.
 # 26  the ways out of control, the edge and the filter
 #     (scripts/compose-egress-test.sh).
+# 32  the edge addresses, before all others (scripts/compose-addresses-test.sh): a start
+#     without IPv6, and other addresses with `up` alone.
 #
 # Every test runs, also after a failure, and names what failed; the exit
 # status is 1 if any failed. Every wait is `--wait` or bounded by a timeout.
@@ -101,7 +103,8 @@
 # must be given as verified image IDs (NUNTIUS_IMAGE, NUNTIUS_POSTFIX_IMAGE,
 # NUNTIUS_UNBOUND_IMAGE, NUNTIUS_OLEFY_IMAGE, NUNTIUS_SOGO_IMAGE,
 # NUNTIUS_DOVECOT_IMAGE), and the
-# script puts EDGE_IPV4 and EDGE_IPV6 on the runner's loopback.
+# script puts EDGE_IPV4 and, after test 32, EDGE_IPV6 on the runner's loopback. Elsewhere
+# the host has EDGE_IPV4, and test 32 needs a host without any IPv6 address.
 #
 # Usage: scripts/compose-test.sh   (needs root or sudo to read the NAT
 # rules and, in GitHub Actions, to put the edge addresses on loopback;
@@ -186,15 +189,16 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
 	for v in NUNTIUS_IMAGE NUNTIUS_POSTFIX_IMAGE NUNTIUS_UNBOUND_IMAGE NUNTIUS_OLEFY_IMAGE NUNTIUS_SOGO_IMAGE NUNTIUS_DOVECOT_IMAGE; do
 		[[ ${!v:-} =~ $image_id ]] || die "$v is '${!v:-}', want a verified image ID"
 	done
-	# The edge addresses on the runner's loopback, so port 25 can be
-	# published to them and the NAT rules name them (test 13).
-	for a in "${EDGE_IPV4:?}/32" "${EDGE_IPV6:?}/128"; do
-		got=$(ip -o addr show dev lo) # not into grep -q, which may end before ip
-		if ! grep -qF " ${a%/*}/" <<<"$got"; then
-			$sudo ip addr add "$a" dev lo
-		fi
-	done
 fi
+# on_loopback <address>/<bits>: in GitHub Actions, puts an edge address on the runner's
+# loopback, so port 25 can be published to it and the NAT rules name it (test 13).
+on_loopback() {
+	local got
+	[ "${GITHUB_ACTIONS:-}" = true ] || return 0
+	got=$(ip -o addr show dev lo) # not into grep -q, which may end before ip
+	grep -qF " ${1%/*}/" <<<"$got" || $sudo ip addr add "$1" dev lo
+}
+on_loopback "${EDGE_IPV4:?}/32"
 
 # The whole template, every profile: the expected addresses and volumes.
 config=$(docker compose --profile '*' config --format json)
@@ -230,6 +234,13 @@ client() {
 tcp_open() {
 	timeout 3 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$1" "$2"
 }
+
+# ---- test 32: edge addresses ------------------------------------------------
+
+# First of all: the host gets its IPv6 address only after it.
+. scripts/compose-addresses-test.sh
+address_checks
+on_loopback "${EDGE_IPV6:?}/128"
 
 # ---- test 14: wildcard edge addresses -------------------------------------
 
@@ -1312,4 +1323,4 @@ if [ "$failed" != 0 ]; then
 	echo "FAIL compose-test: $failed failure(s)" >&2
 	exit 1
 fi
-echo "ok   compose-test: tests 6, 8-13, 14, 14b, 15–26 passed"
+echo "ok   compose-test: tests 6, 8-13, 14, 14b, 15–26, 32 passed"
