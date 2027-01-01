@@ -142,18 +142,24 @@ grep -q 'nothing here builds or pulls them' "$b/docker-compose.yml" && fail "hea
 grep -q 'Docker Engine 28 or later' "$b/README.txt" && pass || fail "README" "no Docker Engine 28"
 grep -q '^  (umask 077; ./nuntius secrets export < passphrase > nuntius-export)$' "$b/README.txt" && pass || fail "README" "no key export"
 grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/tls.md$' "$b/README.txt" && pass || fail "README" "no link to the certificate"
+first=$(sed '/^Upgrade: /,$d' "$b/README.txt" | tr '\n' ' ')
+case $first in
+*"tls.md "*"/v99.0.0/docs/operations/mail.md#the-first-domain-and-mailbox "*"./nuntius ban allow <network>"*"/v99.0.0/docs/operations/mail.md#before-you-send "*) pass ;;
+*) fail "README" "the first start does not end with the first mailbox, the allowed network and sending: $first" ;;
+esac
 # .env holds the database password: only its owner can read it.
 grep -q '^  install -m 600 \.env\.example \.env ' "$b/README.txt" && grep -q '^  chmod 600 \.env ' "$b/README.txt" && pass || fail "README" ".env is not made readable for its owner only"
 # An update that renames a network needs it.
 grep -q '^  docker compose down ' "$b/README.txt" && pass || fail "README" "no docker compose down before the update's up"
 # Before the update's up stand, in this order: the check of the new network, the
-# look for own changes and at the waiting mail, the new files, the pull, both firewall
-# files, and the role filter with its address: without that all mail waits. After it: the
-# filter is ready, and one try of all waiting mail.
+# look for own changes and at the waiting mail (what is older than 7 days is tried again,
+# or the update deletes it), the new files, the pull, both firewall
+# files, the role filter with its address (without that all mail waits), and the network
+# that is never banned. After it: the filter is ready, and one try of all waiting mail.
 upgrade=$(sed -n '/^Upgrade: /,$p' "$b/README.txt" | tr '\n' ' ')
 case $upgrade in
-*"networks 10 and 11"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"on an edge, look"*"postqueue -p"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"server roles mail-one --add filter"*"server configure mail-one --filter-gate-ipv4"*"docker compose up -d --no-build"*"grep 'mail may pass'"*"on an edge: about a minute after"*"healthy"*"postqueue -f"*) pass ;;
-*) fail "README" "the upgrade does not name the networks, both firewall files, the role filter and the waiting mail in order: $upgrade" ;;
+*"networks 10 and 11"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"on an edge, look"*"postqueue -p"*"first remove the reason that stands under it"*"postqueue -f"*"Then extract"*"docker compose pull"*"deploy/edge/egress.nft"*"deploy/filter/egress.nft"*"./nuntius migrate"*"server roles mail-one --add filter"*"server configure mail-one --filter-gate-ipv4"*"./nuntius ban allow <network>"*"docker compose up -d --no-build"*"grep 'mail may pass'"*"on an edge: about a minute after"*"healthy"*"postqueue -f"*) pass ;;
+*) fail "README" "the upgrade does not name the networks, both firewall files, the role filter, the allowed network and the waiting mail in order: $upgrade" ;;
 esac
 grep -q '^https://github.com/pklnx/nuntius/blob/v99.0.0/docs/operations/mail.md#update-from-020$' "$b/README.txt" && pass || fail "README" "no link to the update of the firewall files"
 grep -q 'for trying out' "$b/README.txt" && fail "README" "99.0.0 is not 0.x" || pass
@@ -166,7 +172,8 @@ grep -q '^EDGE_IPV4=192.0.2.10$' "$b/.env.example" && pass || fail ".env.example
 if sh "$bundle" 0.1.0 "$tmp/dist0" "$digests" > "$tmp/log" 2>&1; then
 	r=$(tar -xzOf "$tmp/dist0/nuntius-0.1.0.tar.gz" nuntius/README.txt)
 	case $r in
-	*"\`latest\` follows every 0.x release"*"0.1.0 is for trying out and does not replace a mail server yet"*) pass ;;
+	*"does not replace a mail server"*) fail "0.x README" "has the sentence of 0.2.x" ;;
+	*"\`latest\` follows every 0.x release"*"0.1.0 is for trying out. It can do the daily mail of a small company."*) pass ;;
 	*) fail "0.x README" "$r" ;;
 	esac
 	tar -tzf "$tmp/dist0/nuntius-0.1.0.tar.gz" | grep -q SOURCES.md && fail "no SOURCES.md" "listed" || pass
@@ -313,6 +320,47 @@ if out=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" 0.2.0 0.1.0 "$digests" 
 else
 	fail "notes 0.2.0" "$out"
 fi
+
+# 0.3.x: what it can do now, and nothing that was true only for 0.2.x.
+if out=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" 0.3.0 0.2.0 "$digests" "$lic" 2>&1); then
+	contains "0.3.x text" "**Nuntius 0.3.0 is for trying out.** It can now do the daily mail of a small company."
+	contains "sending" "**sends mail to other servers**"
+	contains "sending is off" "off for each domain until you [switch it on](https://github.com/pklnx/nuntius/blob/v0.3.0/docs/operations/mail.md#before-you-send)"
+	contains "learning" "Until it knows about 200 spam mails and 200 normal mails"
+	contains "block lists" "**It asks no block list** until you"
+	contains "refused mail" "for up to 30 days, if the mail has at most 25 MiB and there is room"
+	contains "forwarding" "lead to an address at another server"
+	contains "plain text" "(its whole text, for up to 7 days) are in plain text, and the mail key and the private DKIM keys are on the same server"
+	contains "breaking changes" "Read the breaking changes and database migrations below first."
+	contains "Junk without a login" "its mail now goes to the folder Junk, unless SPF or DKIM confirms it"
+	contains "sending limits" "at most 200 recipients in an hour and 1,000 in a day"
+	contains "port 53 for receiving" "Where the server cannot reach other name servers on port 53, it also gets no mail from outside"
+	contains "port 53 at the update" "The server must reach other name servers on port 53, over UDP and TCP"
+	contains "several servers" "Then follow [their order](https://github.com/pklnx/nuntius/blob/v0.3.0/docs/operations/agent.md#update-of-several-servers) instead"
+	for old in "sends no mail to the Internet" "no spam or virus filter" "does not ban" "does not replace a mail server" "up to 30 days) are in plain text" "planned for 0.3.0" "same installation"; do
+		case $out in
+		*"$old"*) fail "notes 0.3.0" "still says '$old'" ;;
+		*) pass ;;
+		esac
+	done
+	# The update in the order of the guide: what changes, then the steps.
+	case $(printf '%s\n' "$out" | tr '\n' ' ') in
+	*"back up first, and follow"*"Every mail now goes through a filter"*"is now banned"*"waits 7 days, not 30"*"networks 10 and 11"*"\`nuntius-filter\`"*"diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft"*"Back up the database and check the backup"*"Then extract"*"Load the new firewall files"*"postqueue -p"*"older than 7 days?"*"remove the reason that stands under it"*"postqueue -f"*"look again"*"./nuntius migrate"*"\`COMPOSE_PROFILES\` in \`.env\` names \`filter\`"*"server roles <name> --add filter"*"--filter-gate-ipv4 <address>"*"./nuntius ban allow <network>"*"\`<address>\` is \`172.29.8.50\`"*"docker compose up -d --no-build --remove-orphans"*"nuntius_valkey-data"*"mail may pass"*"postqueue -f"*"back to 0.2.0"*) pass ;;
+	*) fail "notes 0.3.0" "the steps of the update are not all there in order" ;;
+	esac
+	# Every link into the docs leads to a page and a heading of this tree.
+	printf '%s\n' "$out" | grep -o 'blob/v0\.3\.0/[^)]*' | sed 's|blob/v0\.3\.0/||' | sort -u > "$tmp/links"
+	bad=
+	while IFS= read -r l; do
+		page=$repo/${l%%#*}
+		[ -f "$page" ] || bad="$bad $l"
+		case $l in *'#'*) sed -n 's/^#\{2,6\} //p' "$page" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9 -]//g; s/ /-/g' | grep -qxF -- "${l#*#}" || bad="$bad $l" ;; esac
+	done < "$tmp/links"
+	if [ -s "$tmp/links" ] && [ -z "$bad" ]; then pass; else fail "notes 0.3.0" "links that lead nowhere:$bad"; fi
+	if printf '%s\n' "$out" | grep -Eq '(^|[^&[:alnum:]_/])#[0-9]'; then fail "notes 0.3.0" "has a bare issue number"; else pass; fi
+else
+	fail "notes 0.3.0" "$out"
+fi
 out=$(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" 1.0.0 "" "$digests" "$lic")
 case $out in
 *"for trying out"* | *"Upgrade from"* | *"public repository"*) fail "notes 1.0.0" "has the 0.x, upgrade or public-repository text" ;;
@@ -321,7 +369,7 @@ case $out in
 esac
 
 # Only the update from 0.2.x needs the filter first.
-for v in "1.0.0 0.2.1 yes" "0.2.1 0.2.0 no" "1.0.1 1.0.0 no"; do
+for v in "0.3.0 0.2.0 yes" "1.0.0 0.2.1 yes" "0.3.1 0.3.0 no" "0.2.1 0.2.0 no" "1.0.1 1.0.0 no"; do
 	set -- $v
 	case $(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" "$1" "$2" "$digests" "$lic") in
 	*"without one all mail waits"*) got=yes ;;
@@ -330,22 +378,26 @@ for v in "1.0.0 0.2.1 yes" "0.2.1 0.2.0 no" "1.0.1 1.0.0 no"; do
 	if [ "$got" = "$3" ]; then pass; else fail "notes $1 from $2" "the filter's paragraph: $got, want $3"; fi
 done
 
-# The 0.2.x text is only for 0.2.x: a patch release has it, any other 0.x
-# version is refused before anything is printed.
+# The 0.2.x text is only for 0.2.x: a patch release has it. A 0.x version without
+# a text of its own is refused before anything is printed.
 case $(sh "$notes" 0.2.1 0.2.0 "$digests" "$lic" 2>&1) in
-*"**Nuntius 0.2.1 is for trying out."*) pass ;;
+*"**Nuntius 0.2.1 is for trying out. It does not replace a mail server yet.**"*) pass ;;
 *) fail "notes 0.2.1" "no 0.2.x text" ;;
 esac
+case $(sh "$notes" 0.3.1 0.3.0 "$digests" "$lic" 2>&1) in
+*"**Nuntius 0.3.1 is for trying out.** It can now do"*"**Upgrade from 0.3.0:** back up, extract"*) pass ;;
+*) fail "notes 0.3.1" "no 0.3.x text, or not the short sentence about the update" ;;
+esac
 # The update from 0.2.x ends mail that is older than 7 days: only its notes say so.
-for v in "1.0.0 0.2.0 yes" "1.0.0 0.3.0 no" "0.2.1 0.2.0 no"; do
+for v in "0.3.0 0.2.1 yes" "1.0.0 0.2.0 yes" "1.0.0 0.3.0 no" "0.2.1 0.2.0 no"; do
 	set -- $v
 	case $(NUNTIUS_PREVIOUS_RELEASE_FILE=$none sh "$notes" "$1" "$2" "$digests" "$lic" 2>&1) in
-	*"now waits 7 days, not 30"*"/v$1/docs/operations/mail.md#update-from-020"*) got=yes ;;
+	*"/v$1/docs/operations/mail.md#update-from-020"*"now waits 7 days, not 30"*) got=yes ;;
 	*) got=no ;;
 	esac
 	if [ "$got" = "$3" ]; then pass; else fail "notes $1 from $2" "text about waiting mail: $got, want $3"; fi
 done
-for v in 0.1.1 0.3.0 0.20.0; do
+for v in 0.1.1 0.4.0 0.20.0 0.30.0; do
 	if o=$(sh "$notes" "$v" 0.1.0 "$digests" "$lic" 2> "$tmp/log"); then
 		fail "notes $v" "accepted without a text of its own"
 	elif [ -n "$o" ] || ! grep -q "no text for $v:" "$tmp/log"; then

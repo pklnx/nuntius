@@ -1292,7 +1292,9 @@ the released 0.2.0 with stored mail and runs the commands of
 [Update from 0.2.0](../operations/mail.md#update-from-020) and then those of
 [Back to 0.2.0](../operations/agent.md#back-to-020), which must stand there word for word. All the
 time another server brings a mail every 2 s and keeps what is not taken; at the end each has
-arrived once. With `half` the way back starts from an update that stopped after control. It is a
+arrived once. A mail program logs in before the update, after it and after the way back, and gets
+the same certificate; a mail that waited, a second domain, an alias, an alias domain and a send-as
+right of 0.2.0 still work (pklnx/nuntius#168). With `half` the way back starts from an update that stopped after control. It is a
 workflow of its own, "Update test" (`.github/workflows/update.yml`), started by hand with the number of a green CI run of the same commit, because 0.2.0 does not
 change. Run it before a release and after a change of these steps.
 
