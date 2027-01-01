@@ -167,6 +167,21 @@ func TestTLSConfigurationAndImportLifecycle(t *testing.T) {
 	}
 }
 
+// The TLS commands through a store with another actor write that one.
+func TestTLSWritesHaveTheActorOfTheStore(t *testing.T) {
+	st, c, db := tlsFixture(t)
+	ctx := t.Context()
+	anna, err := st.WithActor(store.AdminActor("anna"))
+	tlsMust(t, err)
+	tlsMust(t, ConfigureTLS(ctx, anna, c, importedConfig()))
+	tlsMust(t, ImportTLS(ctx, anna, c, publictlsfixture.BundleAt(t, publictlsfixture.Key(t), importedConfig().Names, 0, c.now())))
+	var got string
+	tlsMust(t, db.QueryRow(ctx, `SELECT string_agg(actor||' '||action,', ' ORDER BY id) FROM audit_log WHERE action LIKE 'tls.%'`).Scan(&got))
+	if want := "admin:anna tls.configure, admin:anna tls.import"; got != want {
+		t.Errorf("audit rows %q, want %q", got, want)
+	}
+}
+
 func TestRetryTLSConflict(t *testing.T) {
 	other := errors.New("other")
 	for _, c := range []struct {

@@ -38,6 +38,8 @@ type SecretRow struct {
 // dies loses the lock with its connection.
 type SecretsSession struct {
 	conn *pgx.Conn
+	// actor is the audit_log actor of its writes, from the store that opened it.
+	actor string
 }
 
 // LockSecrets opens a SecretsSession: a dedicated connection that takes
@@ -73,7 +75,7 @@ func (s *Store) LockSecrets(ctx context.Context, exclusive bool, lockTimeout tim
 	if _, err := conn.Exec(ctx, "SELECT set_config('lock_timeout', '0', false)"); err != nil {
 		return fail(fmt.Errorf("reset lock_timeout: %w", err))
 	}
-	return &SecretsSession{conn: conn}, nil
+	return &SecretsSession{conn: conn, actor: s.actor}, nil
 }
 
 // Close releases the bootstrap lock and closes the session's connection.

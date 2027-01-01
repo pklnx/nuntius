@@ -308,8 +308,13 @@ func TestTLSDeliveryReadsOneSnapshot(t *testing.T) {
 // Only a report that this database cannot explain raises T, once and above the
 // highest; nothing else of the state changes. An impossible report is refused.
 func TestRaiseTLSAfterRestore(t *testing.T) {
-	d, ss := tlsStoreFixture(t)
+	d, _ := tlsStoreFixture(t)
 	ctx := context.Background()
+	anna, err := d.st.WithActor(store.AdminActor("anna"))
+	must(t, err)
+	ss, err := anna.LockSecrets(ctx, false, shortTimeout)
+	must(t, err)
+	defer ss.Close(ctx)
 	exec(t, d.conn, `INSERT INTO servers(id,name,roles,joined_at,removed_at) OVERRIDING SYSTEM VALUE VALUES(13,'tls-removed','{edge}',now(),now());
 		UPDATE public_tls_profile SET tls_sequence=20,failures=3,retry_at=now()+interval '1 day';
 		UPDATE public_tls_edge SET dropped_at=now(),dropped_sequence=7 WHERE server_id=12;`+tlsSchemaOrder)
@@ -361,7 +366,7 @@ func TestRaiseTLSAfterRestore(t *testing.T) {
 			audited++
 		}
 		var audits int
-		must(t, d.conn.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE actor='cli' AND action='tls.after-restore' AND object='public-tls'`).Scan(&audits))
+		must(t, d.conn.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE actor='admin:anna' AND action='tls.after-restore' AND object='public-tls'`).Scan(&audits))
 		if audits != audited {
 			t.Errorf("%s: %d audit entries, want %d", step.name, audits, audited)
 		}

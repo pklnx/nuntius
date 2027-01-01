@@ -288,6 +288,7 @@ func (ss *SecretsSession) RenewTLS(ctx context.Context, expected TLSState, now t
 				return err
 			}
 		}
+		// Fixed, unlike the other writes of a SecretsSession: see TestNoFixedAuditActor.
 		return tlsAudit(ctx, tx, "cli", "tls.renew")
 	})
 }
