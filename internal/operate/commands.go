@@ -14,9 +14,13 @@ const (
 // Commands says for every command, without the name nuntius, whether a page may
 // have it. A new command needs a line here. Only on the server are the commands
 // that print or take a secret of the installation, that change who belongs to it
-// (servers, names, certificates), and that run a part of it.
+// (servers, names, certificates, administrators), and that run a part of it.
 var Commands = map[string]Place{
 	"acme-responder":        OnlyServer,
+	"admin add":             OnlyServer, // prints the one-time link
+	"admin list":            OnlyServer,
+	"admin remove":          OnlyServer,
+	"admin reset":           OnlyServer, // prints the one-time link
 	"agent":                 OnlyServer,
 	"agent token":           OnlyServer,
 	"alias add":             Page,
@@ -80,4 +84,5 @@ var Commands = map[string]Place{
 	"trusted-sender add":    Page,
 	"trusted-sender list":   Page,
 	"trusted-sender remove": Page,
+	"web set":               OnlyServer,
 }
