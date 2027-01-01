@@ -965,11 +965,17 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
 - **Without IPv6** (pklnx/nuntius#212) `EDGE_IPV6` is empty. Compose cannot leave a line of `ports:`
   out, so the IPv6 line then says the same as the IPv4 line above it, and Compose takes the
   two as one. Postfix and `edge-unbound` ask and send over IPv4 only. The containers still have
-  their private IPv6 addresses.
+  their private IPv6 addresses. Only an empty value means this. If the line is missing in `.env`, the
+  first IPv6 line of `edge-postfix` becomes a sentence that says what to write. That is no address, so
+  Compose refuses it while it reads the template, before it touches a container. `edge-addresses` refuses a
+  missing one too, but `up` has stopped the edge by then. `${EDGE_IPV6?…}` would also stop the image
+  builds, which read the template without `.env`. So the sentence comes only with `COMPOSE_PROFILES`, and a
+  script that sets those also sets `EDGE_IPV6`.
 - **Every service on `edge-public` names both edge addresses** in its own settings, also `edge-unbound`,
   which does not read them (pklnx/nuntius#215). They are options of that network: after a change `up`
   makes it again, and only a container whose own settings have changed too gets its fixed
-  addresses and MAC address on it. Test 32 (`scripts/compose-addresses-test.sh`) shows both.
+  addresses and MAC address on it. Test 32 (`scripts/compose-addresses-test.sh`) shows both, and checks the
+  rule for each service and each address.
 - **The host cannot reach the internal networks:** their bridges use the
   gateway mode `isolated` and have no host address, so host processes
   cannot reach memcached, olefy, clamd or rspamd (no authentication), and

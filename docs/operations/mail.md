@@ -1037,7 +1037,7 @@ and do the steps in [Before you send](#before-you-send).
 
 ### Without IPv6
 
-Does this server have no IPv6 address, or can you not set the reverse name for it? Then leave `EDGE_IPV6=` in `.env` empty, and give your mail name no AAAA record.
+Does this server have no IPv6 address, or can you not set the reverse name for it? Then leave `EDGE_IPV6=` in `.env` empty (the line itself must stay), and give your mail name no AAAA record.
 
 ### Change the addresses
 

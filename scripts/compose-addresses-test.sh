@@ -17,6 +17,8 @@
 #     Before that, without a start: a change of only one of the two addresses changes the
 #     settings (Compose's hash) of every service on edge-public, because `up` makes only
 #     such a container again together with the network.
+#     At the end the line EDGE_IPV6 is missing: `up` refuses it and says what to write, and
+#     every container of the running server stays as it is.
 
 # addresses_healthy: waits until the services on edge-public are healthy.
 addresses_healthy() {
@@ -136,6 +138,19 @@ while True:
 	kill "$pid" 2>/dev/null || true
 	wait "$pid" 2>/dev/null || true
 	rm -r "$dir"
+
+	# The line is missing. Without a local .env, which may have it.
+	want=$(docker ps -a --no-trunc --filter "label=com.docker.compose.project=$project" --format '{{.ID}} {{.State}}' | sort)
+	if out=$(env -u EDGE_IPV6 COMPOSE_PROFILES=edge,acme timeout 300 docker compose --env-file /dev/null up -d --no-build --pull never 2>&1); then
+		fail "test 32: up without a line EDGE_IPV6 is not refused"
+	elif [[ $out == *"EDGE_IPV6 is missing in .env, write EDGE_IPV6="* ]]; then
+		pass "test 32: up without a line EDGE_IPV6 is refused: $(tail -n 1 <<<"$out")"
+	else
+		fail "test 32: up without a line EDGE_IPV6: $(tr '\n' ' ' <<<"$out" | tail -c 600)"
+	fi
+	got=$(docker ps -a --no-trunc --filter "label=com.docker.compose.project=$project" --format '{{.ID}} {{.State}}' | sort)
+	[ -n "$want" ] && [ "$got" = "$want" ] && pass "test 32: the refusal changes no container" || fail "test 32: the refusal changed containers: $(diff <(echo "$want") <(echo "$got") | grep -c '^[<>]') lines differ"
+
 	timeout 120 docker compose down --volumes --timeout 10 2>&1 | tail -n 3 || true
 	for a in "$v4/32" "$v6/128"; do $sudo ip addr del "$a" dev lo; done
 }

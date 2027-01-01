@@ -10,7 +10,16 @@ this page, and then it starts again empty.
 
 ## To do before the update
 
-Nothing so far.
+- **Look whether `.env` has a line `EDGE_IPV6=`** (pklnx/nuntius#212), on every server, also without the role
+  edge:
+
+  ```sh
+  grep '^EDGE_IPV6=' .env
+  ```
+
+  If it prints nothing, add one: `EDGE_IPV6=` and the server's own IPv6 address, or only `EDGE_IPV6=` if
+  it has none. Without the line `docker compose pull`, `up` and `./nuntius` of the new release stop with
+  `EDGE_IPV6 is missing in .env` and says what to write. Nothing that runs is stopped by that.
 
 ## To do after the update
 
@@ -27,7 +36,7 @@ Nothing so far.
 
 ## What changes by itself
 
-- **An empty or missing `EDGE_IPV6` in `.env` now means "no IPv6"** (pklnx/nuntius#212). In 0.3.0 it meant the
+- **An empty `EDGE_IPV6=` in `.env` now means "no IPv6"** (pklnx/nuntius#212). In 0.3.0 it meant the
   address `2001:db8::10` from `.env.example`.
 - **After a change of `EDGE_IPV4` or `EDGE_IPV6`, `docker compose up -d --no-build` is enough**
   (pklnx/nuntius#215). In 0.3.0 the edge could lose its DNS by that, and mail to other servers waited. If that

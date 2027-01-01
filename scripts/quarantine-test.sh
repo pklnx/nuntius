@@ -24,7 +24,7 @@ cd "$(dirname "$0")/.."
 
 [[ ${NUNTIUS_IMAGE:-} =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "NUNTIUS_IMAGE: expected a verified image ID (sha256:<64 hex>), got [${NUNTIUS_IMAGE:-}]" >&2; exit 1; }
 project=${QUARANTINE_TEST_PROJECT:-nuntius-quarantine-test}
-export NUNTIUS_SUBNET4=${QUARANTINE_TEST_SUBNET:-10.164} NUNTIUS_SUBNET6=fd7c:3b9e:5a24 NUNTIUS_LOG_DRIVER=local COMPOSE_PROFILES=control
+export NUNTIUS_SUBNET4=${QUARANTINE_TEST_SUBNET:-10.164} NUNTIUS_SUBNET6=fd7c:3b9e:5a24 NUNTIUS_LOG_DRIVER=local COMPOSE_PROFILES=control EDGE_IPV6=
 NUNTIUS_POSTGRES_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 export NUNTIUS_POSTGRES_PASSWORD
 tmp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/quarantine-test.XXXXXX")

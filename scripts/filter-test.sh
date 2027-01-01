@@ -64,7 +64,7 @@ done
 data=scripts/testdata/filter
 project=${FILTER_TEST_PROJECT:-nuntius-filter-test}
 export NUNTIUS_SUBNET4=${FILTER_TEST_SUBNET:-10.160} NUNTIUS_SUBNET6=fd7c:3b9e:5a22 NUNTIUS_LOG_DRIVER=local
-export NUNTIUS_FILTER_BRIDGE=nuntius-ftest COMPOSE_PROFILES=filter,edge NUNTIUS_POSTGRES_PASSWORD=unused
+export NUNTIUS_FILTER_BRIDGE=nuntius-ftest COMPOSE_PROFILES=filter,edge NUNTIUS_POSTGRES_PASSWORD=unused EDGE_IPV6=
 net=$NUNTIUS_SUBNET4.5
 tmp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/filter-test.XXXXXX")
 chmod 755 "$tmp"

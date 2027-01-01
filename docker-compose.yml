@@ -355,7 +355,9 @@ services:
     pids_limit: 16
     environment:
       EDGE_IPV4: ${EDGE_IPV4:-192.0.2.10}
-      EDGE_IPV6: ${EDGE_IPV6:-}
+      # Without the line in .env `up` already stops at the ports of edge-postfix. "not set"
+      # is for a start without COMPOSE_PROFILES: the script refuses it.
+      EDGE_IPV6: ${EDGE_IPV6-not set}
     configs:
       - source: edge-addresses
         target: /etc/nuntius/check-edge-addresses.sh
@@ -426,10 +428,14 @@ services:
         condition: service_started
     # An empty EDGE_IPV6 means: no IPv6 (pklnx/nuntius#212). Compose cannot leave a
     # line out, so the second of each pair then says the same as the first, and
-    # Compose takes the two as one.
+    # Compose takes the two as one. If the line EDGE_IPV6 is missing in .env, the IPv6 line
+    # of port 25 is the sentence below instead: a lost line must not take the ports off IPv6
+    # without a word. Compose refuses it as an address while it reads this file, so nothing
+    # that runs is stopped. (Not ${EDGE_IPV6?...}, and only with COMPOSE_PROFILES, which
+    # every server has: the image builds read this file too, without .env.)
     ports:
       - "${EDGE_IPV4:-192.0.2.10}:25:25"
-      - "${EDGE_IPV6:+[}${EDGE_IPV6:-${EDGE_IPV4:-192.0.2.10}}${EDGE_IPV6:+]}:25:25"
+      - "${EDGE_IPV6:+[}${EDGE_IPV6:-${EDGE_IPV6-${COMPOSE_PROFILES:+EDGE_IPV6 is missing in .env, write EDGE_IPV6= and the IPv6 address of this server, or only EDGE_IPV6= if it has none. EDGE_IPV4=}}${EDGE_IPV4:-192.0.2.10}}${EDGE_IPV6:+]}:25:25"
       - "${EDGE_IPV4:-192.0.2.10}:465:465"
       - "${EDGE_IPV6:+[}${EDGE_IPV6:-${EDGE_IPV4:-192.0.2.10}}${EDGE_IPV6:+]}:465:465"
       - "${EDGE_IPV4:-192.0.2.10}:587:587"

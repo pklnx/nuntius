@@ -2208,7 +2208,7 @@ takes a place without a mail:
   joins, because R-BIND-PRIVATE binds to fixed addresses. Prototype precedent:
   [`prototypes/dovecot-proxy/compose.yml:29-31`](../../prototypes/dovecot-proxy/compose.yml). Public ports
   bind to the operator's edge addresses (`EDGE_IPV4`, `EDGE_IPV6`; an empty `EDGE_IPV6` means no
-  IPv6). Every service on `edge-public` names both, so that `up` makes it again after a change.
+  IPv6, a missing one is refused). Every service on `edge-public` names both, so that `up` makes it again after a change.
 - **Real client IP:** `edge-public` has `enable_ipv6: true`, so IPv6 clients
   are DNATed instead of going through Docker's userland proxy, which would
   hide their address (upstream). **Rejected:** `network_mode: host` for the
