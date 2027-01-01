@@ -6,6 +6,11 @@ stay as they are until you raise them. This page says which ones belong together
 them, with the file that sets each: [architecture, "Every
 limit"](../development/architecture.md#every-limit).
 
+On a server of this size (2 vCPU, AMD EPYC, 11.7 GiB) we tested them on 1 January 2027 with
+mails made for the test: 50 mailboxes, 200 IMAP connections, about 1,150 mails in 20 minutes. No
+mail was lost, no limit was reached, and at least 7.6 GiB of memory stayed available. Mails up to
+1 MB needed at most 4 seconds, large ones up to 80 seconds.
+
 **Nothing above these limits has been measured.** There is no formula here for the
 number of mailboxes. Raise in small steps, and look after each step ("Is a limit
 reached?" below).
@@ -92,9 +97,9 @@ The limits are in `docker-compose.yml`:
 
 - **`filter-rspamd`** (1792 MiB): one mail of 100 MiB can need up to 930 MiB, and a series of such
   mails with many smaller ones beside it up to 1530 MiB. When the limit is reached, the log has
-  `respawn process rspamd_proxy`. Then run `docker compose restart filter-rspamd`: until then
-  rspamd can work with the domains that it knew when it started.
-- **`filter-clamd`** (2944 MiB): about 1 GiB for the signatures, and more than twice as much for a
+  `respawn process rspamd_proxy`. rspamd goes on by itself, and the mails that it was checking
+  wait at their sender, which tries again.
+- **`filter-clamd`** (2944 MiB): about 1 GiB for the signatures, and 2.1 GiB for a
   moment when it loads new ones. Do not lower it.
 - **`filter-gate`** (96 MiB, 128 connections): each edge uses at most 72 of them. It lets one mail
   above 8 MiB through at a time, and two between 1 and 8 MiB. These numbers are part of the program,
