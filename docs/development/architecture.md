@@ -2914,7 +2914,9 @@ mailbox of an inactive domain (R-DISABLED-AS-UNKNOWN).
 | `servers`, `stores` | Server: name, roles, certificate fingerprint, last seen, applied generation, joined and removed times. Store: server, gate name (`stores.gate_name`, certificate DNS SAN), gate addresses, egress port (R-ROUTE-VALID), state. |
 | `secret_keyring`, `control_secrets`, `certificates`, `anchor_crls`, `join_tokens` | The KEK id and the sealed secrets (section 5), the issued certificates, the newest revocation list per anchor, and join tokens, which are stored only as hashes (#96). |
 | `public_tls_profile`, `public_tls_edge`, `public_tls_certificate`, `public_tls_status`, `acme_account`, `acme_order` | Single local public-mail-TLS profile, assigned edges, immutable public certificate/selected sealed-key references, stored drops, one bounded report per edge and local account/order state. Independent T/epoch; no ACME worker yet. |
-| `admins`, `admin_totp`, `admin_passkeys` | Operator admins with TOTP and WebAuthn credentials (no domain admins in 1.0). |
+| `web_names` | One row: the name of the page for administrators and of the one for users. |
+| `admins`, `admin_passkeys`, `admin_links` | Operator admins (no domain admins in 1.0): password hash and sealed TOTP secret, only together; WebAuthn credentials; the open one-time link, only its SHA-256. |
+| `admin_sessions`, `user_sessions` | Session of a page, a table for each: the SHA-256 of its token, when it began and was last used. |
 | `mail_status` | One row for each server with the role edge or filter: how much mail waits and since when, in three groups, whether the filter takes mail and since when, the age of the edge's data. No address. |
 | `refused_mails`, `refused_mail_pieces` | A mail that the filter refused: time, size, kind of reason, server and the state of its copy; sender, recipients, subject, client and finding sealed. The copy in sealed pieces of 1 MiB. Deleted after `mail_settings.refused_mail_days`. |
 | `audit_log` | As in pklnx/archivum, kept at most 30 days. |

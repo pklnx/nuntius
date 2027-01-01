@@ -117,6 +117,10 @@ that are never banned (pklnx/nuntius#161); its Down drops both. `00012_edge_gate
 allows version 3 of the stored source (pklnx/nuntius#160); its Down makes control publish
 again. `00013_refused_mail.sql` holds the mail that the filter refused, sealed, and for how
 many days it is kept (pklnx/nuntius#164); its Down deletes all of it.
+`00017_admins.sql` holds the names of the two web pages, the administrators with their
+passkeys, one-time links and sessions, the sessions of users, and bans without an edge,
+which come from the pages (pklnx/nuntius#219); its Down drops all of it, and with it the
+administrators.
 
 - The queries are in `internal/store/queries/`; sqlc (version pinned in the
   Makefile) generates typed Go from them into `internal/store/db/`, reading
@@ -548,6 +552,11 @@ write), and the hash never appears in an audit row, an output or an error.
 | `quarantine release <number>` | `--again`, `--with-virus` | who has the mail after at most 30 seconds, and what goes on by itself; exit 1 if nothing was ordered or a mailbox did not get it |
 | `quarantine delete <number>...` | or `--reason`, `--before <day>` and `--yes` | `refused mail <numbers> deleted`, or `refused mails deleted: <n>`; without `--yes` it only counts |
 | `quarantine retention [<days>]` | `--yes` | `refused mail is kept for <n> days` |
+| `admin add <name>` | | `administrator <name> added`, and the link for the set-up of the login |
+| `admin list` | | `NAME  PASSWORD  PASSKEYS  LINK` (never the link itself) |
+| `admin reset <name>` | | `administrator <name> reset: the password, the passkeys and the sessions are gone`, and a new link |
+| `admin remove <name>` | | `administrator <name> removed` |
+| `web set` | `--admin-name`, `--user-name`, at least one; `--yes` | the names of both pages, and who needs `admin reset` |
 
 - **Values.** Names are lowercased (ASCII only) and must match the
   schema's patterns: a group is one DNS label; a domain two or more, with
@@ -588,6 +597,22 @@ write), and the hash never appears in an audit row, an output or an error.
     stderr names the number that counts.
   - A trusted sender is a network that may send mail as an address of the domain:
     IPv4 from /16, IPv6 from /32, or one address.
+- **Administrators and the names of the pages** (pklnx/nuntius#219). These commands store the
+  data. No page answers yet.
+  - `web set` comes first: the link, the passkeys and the check of `Origin` need the name of
+    the administrators' page. The two names differ, and neither is the mail name or a name in
+    the mail certificate.
+  - `admin add` and `admin reset` print a link that works once, for one hour. Its secret has 32
+    random bytes and stands after `#`, so a browser does not send it. It is only in this
+    output. The database has its SHA-256, the audit log nothing of it.
+  - A name has `a-z`, `0-9`, `.`, `_` and `-`, at most 58 characters: with `admin:` in front it
+    is the actor in the audit log. Only these commands make or reset an administrator.
+  - A password is never there without a TOTP secret; the database refuses it. The secret
+    is sealed under a key from the KEK and bound to its administrator (`internal/secrets/totp.go`).
+  - Another `--admin-name` ends every passkey, open link and session of the administrators.
+    If there are administrators, the command first says so and needs `--yes`.
+  - A user's sessions end through a trigger when the password changes or the mailbox or its
+    domain is locked.
 - **Refused mail** (pklnx/nuntius#164, `internal/quarantine`). A mail is stored in pieces of
   1 MiB, each sealed for its place in this mail. A look saves its audit row before the first
   output, without it there is none. `export` checks all pieces, then reads and checks each again
