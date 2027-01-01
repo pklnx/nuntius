@@ -70,6 +70,11 @@ func (e *cliEnv) keyring(ctx context.Context, stderr io.Writer) (*secrets.Keyrin
 // so nothing here is an error of the command.
 func warnOutdated(ctx context.Context, stderr io.Writer, st *store.Store) {
 	servers, err := st.OutdatedServers(ctx)
+	printOutdated(stderr, servers, err)
+}
+
+// printOutdated prints the warnings of warnOutdated.
+func printOutdated(stderr io.Writer, servers []store.OutdatedServer, err error) {
 	if err != nil {
 		fmt.Fprintln(stderr, "warning: cannot tell whether every server gets this change:", err)
 	}
