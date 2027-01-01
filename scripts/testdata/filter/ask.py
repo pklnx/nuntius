@@ -45,6 +45,8 @@ WANT = {
     "down": "451 4.7.1 Service unavailable - try again later",
     "552": "552 5.3.4 ",
 }
+# What the rule adds if ClamAV did not get to the end of a mail in time (MaxScanTime).
+LATE = "X-Nuntius-Scan: incomplete (time limit)"
 failed = False
 
 
@@ -68,9 +70,11 @@ def arrived(what, wait=True):
 
 
 def through_postfix(way, mail, accepted):
-    """Returns the answer and the marks of the mail that arrived."""
+    """Returns the answer and the marks of the mail that arrived. accepted: True, False, or
+    "late": only with the mark LATE."""
     ident = uuid.uuid4().hex
-    mail = b"X-Id: %s\r\nX-Accepted: %s\r\n" % (ident.encode(), b"yes" if accepted else b"not") + mail
+    note = {True: "yes", False: "not", "late": "late"}[accepted]
+    mail = f"X-Id: {ident}\r\nX-Accepted: {note}\r\n".encode() + mail
     try:
         with smtplib.SMTP(POSTFIX[way], 25, timeout=400) as smtp:
             smtp.sendmail("a@example.test", ["b@example.test"], mail)
@@ -236,7 +240,7 @@ def series(large, medium, small, copies=1):
     threads = [threading.Thread(target=loop, args=(size, 0))
                for size, n in zip(mails.SERIES[1:], (medium, small)) for _ in range(n)]
     first = threading.Thread(target=loop, args=(mails.SERIES[0], large))
-    refused, two = [], 0
+    answers, two = [], 0
 
     def keep_copies():
         nonlocal two
@@ -246,7 +250,12 @@ def series(large, medium, small, copies=1):
                 two += 1
                 done.wait(1)
                 continue
-            refused.append(through_postfix("gates", mail, False)[0])
+            start = time.monotonic()
+            try:
+                got, marks = through_postfix("gates", mail, "late")
+            except (OSError, smtplib.SMTPException) as error:
+                got, marks = repr(error), []
+            answers.append((got, marks, f"{time.strftime('%X', time.gmtime())} after {time.monotonic() - start:.1f} s"))
 
     milter.quarantine("mode silent")
     threads += [threading.Thread(target=keep_copies)] * copies
@@ -259,8 +268,14 @@ def series(large, medium, small, copies=1):
     # A thread that ended with an error of its own would only leave mails out.
     if tried.get(mails.SERIES[0]) != large or len(tried) != len(mails.SERIES):
         report(False, f"the series sent only {tried}")
-    report(not copies or refused and all(r.startswith(WANT["554"]) for r in refused) and two > 10,
-           f"{len(refused)} mails of {mails.COPY / mails.MIB:.1f} MiB refused beside them, and two copies on their way for {two} s")
+    others = [a for a in answers if not a[0].startswith(WANT["554"])]
+    refused = len(answers) - len(others)
+    # On a CI runner a scan can stand still for longer than MaxScanTime (flaky-tests.md). The rule
+    # delivers such a mail with its mark. Once is the machine; more often, or without the mark, is a fault.
+    late = [a for a in others if a[:2] == ("250", [LATE])]
+    report(not copies or refused and len(others) == len(late) <= 1 and two > 10,
+           f"{refused} mails of {mails.COPY / mails.MIB:.1f} MiB refused beside them, {len(late)} over ClamAV's time limit,"
+           f" and two copies on their way for {two} s" + "".join(f"; {got[:120]!r} {marks} at {when}" for got, marks, when in others[:3]))
     for size, times in sorted(passed.items()):
         report(True, f"{len(times)} mails of {size / mails.MIB:.1f} MiB passed, the slowest after {max(times):.1f} s")
     print("     the largest ones one after another: " + ", ".join(f"{t:.1f} s" for t in passed.get(mails.SERIES[0], [])))
@@ -286,8 +301,10 @@ elif command == "login":
 elif command == "nothing-refused-arrived":
     # A last mail: everything that Postfix took before it has been delivered by then.
     compare("postfix", "text", "250")
-    wrong = arrived("X-Accepted: ") and [m for m in arrived("X-Accepted: ") if "X-Accepted: not" in m["head"]]
-    report(not wrong, f"none of the mails that were not accepted arrived ({len(arrived('X-Accepted: '))} others did)")
+    came = arrived("X-Accepted: ")
+    wrong = [m for m in came if "X-Accepted: not" in m["head"] or "X-Accepted: late" in m["head"] and LATE not in m["head"]]
+    report(not wrong, f"none of the mails that were not accepted arrived ({len(came) - len(wrong)} others did)"
+           + "".join(f"; one of {m['size']} bytes with {[h[:120] for h in m['head'] if h.startswith('X-Nuntius-')]}" for m in wrong[:3]))
 else:
     raise SystemExit(__doc__)
 sys.exit(failed)

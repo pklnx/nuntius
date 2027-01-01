@@ -43,6 +43,7 @@ local ONCE = { 'To', 'Cc', 'Subject', 'Message-ID' }
 -- ---- what control says: filter.json, written by the agent -------------------------
 
 local data -- nil until the file was read once
+local unusable -- the worker started with a file that cannot be used, so mail waits
 
 -- Whether a name is this domain or one below it.
 local function within(name, domain) return ('.' .. name):sub(-#domain - 1) == '.' .. domain end
@@ -96,15 +97,33 @@ local function read(text)
   return new, #file.domains + #file.alias_domains, #file.dkim_keys
 end
 
+local function take(text)
+  local ok, new, names, keys = pcall(read, text)
+  if not ok then return log.errx(rspamd_config, 'nuntius: filter.json is not used: %s', new) end
+  data, unusable = new, nil
+  log.infox(rspamd_config, 'nuntius: filter.json: %s domains, %s keys', names, keys)
+end
+
 rspamd_config:add_map({
-  type = 'callback', url = cfg.data, description = 'the domains and DKIM keys of Nuntius',
-  callback = function(text)
-    local ok, new, names, keys = pcall(read, text)
-    if not ok then return log.errx(rspamd_config, 'nuntius: filter.json is not used: %s', new) end
-    data = new
-    log.infox(rspamd_config, 'nuntius: filter.json: %s domains, %s keys', names, keys)
-  end,
+  type = 'callback', url = cfg.data, description = 'the domains and DKIM keys of Nuntius', callback = take,
 })
+
+-- rspamd replaces a worker that has died with a new copy of its main process. That one has read the
+-- file only at its own start, and the new worker does not notice that it is old. So the worker
+-- reads the file itself, before its first mail.
+rspamd_config:add_on_load(function(_, _, worker)
+  if worker:get_name() ~= 'rspamd_proxy' then return end
+  data = nil
+  local text
+  local file, err, code = io.open(cfg.data)
+  if code == 2 then return end -- no such file: this server has no data yet
+  unusable = true
+  if file then
+    text, err = file:read('*a')
+    file:close()
+  end
+  if text then take(text) else log.errx(rspamd_config, 'nuntius: filter.json is not used: %s', err) end
+end)
 
 -- ---- addresses --------------------------------------------------------------------
 
@@ -401,6 +420,7 @@ end
 -- What scan.lua asks at the end: 'refuse' and the text for the sender, 'later' and the
 -- reason for the log, or nothing. Then the changes are in reply.
 local function verdict(task, reply)
+  if unusable then return 'later', 'filter.json cannot be used' end
   local s = task:cache_get(STATE)
   if s and s.refuse then return 'refuse', s.refuse end
   if not s or not s.checked or not s.finished or s.asked then return 'later', 'the check of the sender did not end' end
