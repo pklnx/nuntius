@@ -217,6 +217,33 @@ edge 162.5–168.2 MB, 33 pids (window max 37).
   On the runners most post-reload lookup failures were `auth-client`
   connect errors while the new auth process was starting, not worker drops.
   Both are temporary failures for #40.
+- **A lookup during a reload can stay without an answer** (found 2027-01-01,
+  CI run 53123556252). During the reload the `auth-worker` socket is missing
+  for some milliseconds. If the old generation's auth process has no worker
+  then, it cannot connect to one (`Unable to connect worker`), queues the
+  lookup, and nothing takes the queue up again: this auth process answers no
+  lookup any more.
+  - It has no worker in two cases: it has answered no lookup since its own
+    start, or its last lookup came after more than 60 s without one. A worker
+    asks to leave after 60 s without work (`default_idle_kill_interval`), and
+    the auth process lets it go after the next lookup. So one reload on a
+    quiet edge is enough.
+  - It hits real logins, not only `doveadm auth test`: an IMAP login on a
+    connection opened before the reload got no answer and was closed after
+    180 s. New connections reach the new generation and work.
+    - No lookup since the start: 1 of 11 trials, with the login sent up to
+      30 ms after the signal (two reloads with no login between them).
+    - Two logins 66 s apart, then the first reload: 1 of 1, and 2 of 2 with
+      the interval at 2 s. Here the moment was stretched: the master was
+      stopped for 0.3 s while the socket was missing. Without that, no login
+      was lost in 83 reloads (39 with six logins each, 44 with one).
+  - With a login answered just before the reload, 77 of 77 passed:
+    the auth process still had its worker.
+  - `idle_kill_interval = infinite` in `service auth-worker` keeps the last
+    worker: 44 of 44 logins passed with the moment stretched (met in 43).
+    Measured on this fixture, not on the template, which does not set it.
+  - `doveadm auth test` has no limit of its own and waits for ever. The burst
+    here gives each lookup 20 s and records it as "no answer".
 - **A warm-up lookup does not close the window.** Locally a warm-up (one
   lookup answered first, then the same 32) passed 32 of 32 in 5 of 5 and 3
   of 3 trials, and a one-second pause 3 of 3. #48's second review repeated
