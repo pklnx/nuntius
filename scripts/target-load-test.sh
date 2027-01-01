@@ -7,7 +7,7 @@
 #   scripts/target-load-test.sh short
 #
 # Run it in the directory of an installation that is up, takes mail and has a certificate, on a
-# server that you throw away: it adds the domain on.example.test with 50 mailboxes and leaves
+# server that you throw away. It refuses if there is another domain than its own. It adds the domain on.example.test with 50 mailboxes and leaves
 # them and their mail there. No mail goes to another server. The load comes from <ssh host>, which
 # needs only python3, to <address> (else EDGE_IPV4 of .env). `short` sends from this machine.
 #
@@ -20,13 +20,14 @@
 #  4         3 min   60 s   the same, three mails of 99 MiB with very many links, and 20 users send 10 MB each
 #  5         up to 5 min    until all mail is there
 #
-# It fails if a mail is missing or there twice, a virus arrives, a container was ended or
+# It fails if a mail is missing, there twice or in a wrong mailbox, a virus arrives, a mail program is lost, a container was ended or
 # started again, or a log says that a limit was reached. Only `full` also judges the host and the time:
 # MemAvailable stays above 1 GiB; half of the logins within 10 s; in step 2 mail up to 1 MB
 # within 60 s, half of it within 10 s. Larger mail waits for its turn at the filter gate.
 #
 #   EDGE_PROBE            tools/edge-probe for the sending machine; without it Go builds it
 #   TARGET_LOAD_SECONDS   the seconds of steps 0 to 4, for `short`
+#   TARGET_LOAD_ANYWAY    1: run although the installation has other domains
 #   TARGET_LOAD_LEAVE_OUT 1: the sender leaves one mail out. The test must name it.
 set -euo pipefail
 source=$(cd "$(dirname "$0")/.." && pwd)
@@ -44,6 +45,12 @@ if [ "$form" = full ] && { [ "$cpus" != 2 ] || [ "$memory" -gt 12800 ] || [ "$(w
 	exit 2
 fi
 [ -x ./nuntius ] && [ -f docker-compose.yml ] && [ -f .env ] || { echo "run it in the directory of the installation" >&2; exit 2; }
+domains=$(./nuntius domain list </dev/null) || { echo "the domains of this installation cannot be read" >&2; exit 2; }
+others=$(awk 'NR > 1 && $1 != "on.example.test" { print $1 }' <<<"$domains")
+if [ -n "$others" ] && [ "${TARGET_LOAD_ANYWAY:-}" != 1 ]; then
+	echo "target-load-test: somebody may use this installation: it has the domain $(head -n 1 <<<"$others"). The test leaves 50 mailboxes here that cannot be deleted, and other mail waits behind its mail. To run it all the same: TARGET_LOAD_ANYWAY=1" >&2
+	exit 2
+fi
 address=${3:-${EDGE_IPV4:-$(sed -n 's/^EDGE_IPV4=//p' .env)}}
 
 failed=0
@@ -123,6 +130,7 @@ sampler=$!
 
 echo "---- the load, in steps of $seconds seconds, from ${from:-this machine} to $address"
 ahead=0 reload=
+# Nothing in this loop may read stdin: that is what the sender says.
 while IFS= read -r line; do
 	echo "$line" >>"$tmp/sent"
 	case $line in
@@ -132,7 +140,7 @@ while IFS= read -r line; do
 		mark "${line#step }"
 		if [ "$line" = "step 3" ]; then
 			reload=$(now)
-			docker compose exec -T filter-clamd sh -c "printf 'zRELOAD\0' | nc -U -q 1 -w 3 /tmp/clamd.sock" >/dev/null || fail "clamd was not told to load its signatures"
+			docker compose exec -T filter-clamd sh -c "printf 'zRELOAD\0' | nc -U -q 1 -w 3 /tmp/clamd.sock" </dev/null >/dev/null || fail "clamd was not told to load its signatures"
 		fi
 		;;
 	fail\ *) fail "${line#fail }" ;;
@@ -145,6 +153,8 @@ while IFS= read -r line; do
 	esac
 done < <(there python3 "$away/load.py" run "$address" "$name" "$away/ca.pem" "$away/edge-probe" "$seconds" ${TARGET_LOAD_LEAVE_OUT:+leave-out} <<<"$password" 2>"$tmp/errors")
 grep -qx end "$tmp/sent" || fail "the sender has ended before the end: $(tail -n 5 "$tmp/errors")"
+asked=$(sed -n 's/^reads //p' "$tmp/sent") seen=$(grep -c '^imap fetched' "$tmp/sent" || true)
+[ "$seen" = "$asked" ] && pass "the mail programs have read $seen times" || fail "the mail programs have read $seen times, want ${asked:-an answer}"
 for i in $(seq 150); do
 	queue=$(docker compose exec -T edge-postfix postqueue -p) || true
 	[[ $queue != *"queue is empty"* ]] || break

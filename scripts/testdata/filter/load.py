@@ -3,7 +3,7 @@ It needs only Python, the files beside it and tools/edge-probe.
 
 load.py run <address> <mail name> <ca file> <edge-probe> <seconds of the steps 0 to 4> [leave-out]
     The load; the script describes the steps. stdin: the password of load0 to load49. It prints
-    "step <n>" when one begins, "fail <text>", and at the end a line "mail" for each mail.
+    "step <n>" when one begins, "fail <text>", "reads <how often the mail programs were asked to read>", and at the end a line "mail" for each mail.
     With leave-out it does not send one mail, but says it did.
 judge <output of run> <mails that are there> <seconds that the sender's clock is ahead> [times]
     Compares both. With times it also judges how long ordinary mail took.
@@ -230,7 +230,7 @@ def run(name, ca, probe, steps, leave_out):
             pools[pool].submit(guarded, list(batch), time.time())
 
     reader = concurrent.futures.ThreadPoolExecutor(1)
-    began, step, count, coming, minute = time.time(), 1, 0, [], []
+    began, step, count, reads, coming, minute = time.time(), 1, 0, 0, [], []
     limits = [0, steps[2], steps[2] + steps[3], sum(steps[2:])]
 
     def outside(kinds):
@@ -259,6 +259,7 @@ def run(name, ca, probe, steps, leave_out):
             if len(coming) < 60:
                 coming += chance.sample(HUNDRED, 100)
             minute, coming = coming[:60], coming[60:]
+            reads += 1
             reader.submit(clients.step, "fetch 20", "fetched ")
         put("ordinary", *outside([kind for kind in minute if kind not in BIG][place::10]))
         if place in (2, 7):
@@ -270,6 +271,7 @@ def run(name, ca, probe, steps, leave_out):
     for pool in [*pools.values(), reader]:
         pool.shutdown()
     clients.step("end", "ended ")
+    say("reads", reads)
 
 
 def judge(sent, there, ahead, times):
@@ -293,6 +295,8 @@ def judge(sent, there, ahead, times):
                 failures.append(f"a mail is in the folder {copies[0][0]}: {what}")
             group = "up to 1 MB" if int(size) <= ORDINARY else kind
             took.setdefault((group, "2" if step == "2" else "0" if step == "0" else "3 and 4"), []).append(max(0.0, min(at for _, at in copies) - float(first) + float(ahead)))  # the server counts whole seconds
+    to = {name: users.split() for name, *_, users, _ in sent}
+    failures += [f"a mail is in the mailbox of {user}, who is no recipient: {name}" for name, user in found if user not in to.get(name, [user])]
     print(f"\n{len(sent)} mails were sent. Seconds from the first try to the mailbox (step 0: one of each kind, before the load):\n\n| Mails | Step | Number | Half within | 95 % within | Longest |\n|---|---|---:|---:|---:|---:|")
     for (group, step), all_of in sorted(took.items()):
         all_of.sort()
