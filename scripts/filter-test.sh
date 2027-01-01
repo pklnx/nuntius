@@ -28,7 +28,7 @@
 #   load     ten costly mails and a small one beside them, with the real signatures
 #   gates    the same through the edge gate and the filter gate: a virus, the rule
 #            that becomes empty behind an open gate, no clamd, and memory with a
-#            series of the largest mails
+#            series of the largest mails: rspamd must stay below 90 % of its limit
 #   names    only the domains of the senders, their mail servers and the address that a mail
 #            comes from are asked about over DNS
 #
@@ -1728,7 +1728,7 @@ peak() {
 }
 
 part_gates() {
-	local took used limit s
+	local took used limit most s
 	CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$tmp/gate-probe" ./tools/gate-probe
 	start filter-gate edge-gate test-gates
 	gate_mark
@@ -1799,8 +1799,11 @@ part_gates() {
 	for s in filter-rspamd filter-gate edge-gate; do
 		used=$(peak "$(id "$s")")
 		limit=$(($(jq -r --arg s "$s" '.services[$s].mem_limit' <<<"$config") >> 20))
-		[ "${used#* }" = "false 0" ] && [ "${used%% *}" -lt "$limit" ] && pass "$s needed at most ${used%% *} of $limit MiB" ||
-			fail "$s needed ${used%% *} of $limit MiB, or was ended (${used#* })"
+		# rspamd must keep a tenth, so that the next growth shows before the limit is reached (pklnx/nuntius#168).
+		most=$limit
+		[ "$s" != filter-rspamd ] || most=$((limit * 9 / 10))
+		[ "${used#* }" = "false 0" ] && [ "${used%% *}" -lt "$most" ] && pass "$s needed at most ${used%% *} of $limit MiB" ||
+			fail "$s needed ${used%% *} of $limit MiB, want less than $most, or was ended (${used#* })"
 	done
 	for s in filter-gate edge-gate; do
 		! docker logs "$(id "$s")" 2>&1 | grep -c "PRIVATE KEY" >/dev/null || fail "$s wrote a key into its log"

@@ -235,8 +235,9 @@ edge 162.5–168.2 MB, 33 pids (window max 37).
       30 ms after the signal (two reloads with no login between them).
     - Two logins 66 s apart, then the first reload: 1 of 1, and 2 of 2 with
       the interval at 2 s. Here the moment was stretched: the master was
-      stopped for 0.3 s while the socket was missing. Without that, no login
-      was lost in 83 reloads (39 with six logins each, 44 with one).
+      stopped for 0.3 s while the socket was missing. Without that, in 83
+      reloads (39 with six logins each, 44 with one, interval 2 s) no login
+      stayed without an answer; 75 of 278 got a temporary failure.
   - With a login answered just before the reload, 77 of 77 passed:
     the auth process still had its worker.
   - `idle_kill_interval = infinite` in `service auth-worker` keeps the last

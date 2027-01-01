@@ -728,11 +728,11 @@ services:
     image: rspamd/rspamd:4.3.3@sha256:03afc1fc363b96d4bfa54dabed7af312428dc1ceaf04761859f07ad047d07581
     user: "11333:11333"
     read_only: true
-    # One mail of 100 MiB of HTML with very many links needs up to 930 MiB, a series
+    # One mail of 100 MiB of HTML with very many links needs up to 980 MiB, a series
     # of them one after another up to 1100 MiB. filter-gate lets large mails in one
     # at a time, and the smaller ones beside them and the copies of refused mail
-    # that wait for control need the rest (architecture section 9).
-    mem_limit: 1664m
+    # that wait for control need up to 1540 MiB in all (architecture section 9).
+    mem_limit: 1792m
     pids_limit: 512
     # Our own configuration, whole: the image's is not read (rspamd.conf says why).
     command: ["rspamd", "-f", "-c", "/etc/nuntius/rspamd.conf"]

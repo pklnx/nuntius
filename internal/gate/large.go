@@ -10,7 +10,7 @@ import (
 )
 
 // Large mails go through the filter one at a time (pklnx/nuntius#160): one mail of
-// 100 MiB needs up to 930 MiB in rspamd, and rspamd reads every mail into its memory
+// 100 MiB needs up to 980 MiB in rspamd, and rspamd reads every mail into its memory
 // before it checks it. The gate stops reading a connection until there is a place,
 // and the rest of the mail waits in Postfix. mem_limit of filter-rspamd in
 // docker-compose.yml follows from these numbers (architecture.md, section 9).
