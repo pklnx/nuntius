@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/pklnx/nuntius/internal/operate"
 	"github.com/pklnx/nuntius/internal/store"
 )
 
@@ -46,7 +47,7 @@ func newMailboxAddCmd(o options) *cobra.Command {
 				return err
 			}
 			return withStore(cmd, o, func(st *store.Store) error {
-				m, err := st.AddMailbox(cmd.Context(), store.AddMailboxRequest{
+				m, err := operate.AddMailbox(cmd.Context(), st, store.AddMailboxRequest{
 					Address: addr, Password: pw.password, PasswordHash: pw.hash,
 					QuotaBytes: q, IMAP: imap, POP3: pop3, SMTP: smtp, Store: g,
 				})
@@ -88,7 +89,7 @@ func newMailboxListCmd(o options) *cobra.Command {
 				return err
 			}
 			return withStore(cmd, o, func(st *store.Store) error {
-				list, err := st.ListMailboxes(cmd.Context(), store.MailboxFilter{Domain: d, Group: g, Store: s})
+				list, err := operate.ListMailboxes(cmd.Context(), st, store.MailboxFilter{Domain: d, Group: g, Store: s})
 				if err != nil {
 					return err
 				}
@@ -155,7 +156,7 @@ func newMailboxSetCmd(o options) *cobra.Command {
 					*l.dst = &n
 				}
 			}
-			if c.LimitHour != nil && c.LimitDay != nil && *c.LimitDay != 0 && *c.LimitHour > *c.LimitDay {
+			if operate.HourAboveDay(c) {
 				return usagef("--limit-hour %d is higher than --limit-day %d", *c.LimitHour, *c.LimitDay)
 			}
 			pw, err := readPasswordInput(cmd, o, false)
@@ -170,28 +171,22 @@ func newMailboxSetCmd(o options) *cobra.Command {
 					cmd.CommandPath(), flagPasswordStdin, flagPasswordHashStdin)
 			}
 			return withStore(cmd, o, func(st *store.Store) error {
+				var newPassword *string
 				if pw.password != "" {
-					err = st.SetMailboxPassword(cmd.Context(), addr, pw.password, c)
-				} else {
-					err = st.UpdateMailbox(cmd.Context(), addr, c)
+					newPassword = &pw.password
 				}
+				done, err := operate.SetMailbox(cmd.Context(), st, addr, newPassword, c)
 				if err != nil {
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "mailbox %s updated\n", addr)
-				if c.LimitHour != nil {
-					m, err := st.MailSettings(cmd.Context())
-					if err != nil {
-						return err
-					}
-					if *c.LimitHour > m.Limits.MailboxHourMax() {
-						warnHourLimit(cmd.ErrOrStderr(), addr.String(), *c.LimitHour, m.Limits)
-					}
+				if done.LimitsErr != nil {
+					return done.LimitsErr
 				}
-				// Who can log in must reach every server.
-				if pw.password != "" || c.PasswordHash != nil || c.State != nil || c.IMAP != nil || c.POP3 != nil || c.SMTP != nil {
-					warnOutdated(cmd.Context(), cmd.ErrOrStderr(), st)
+				if done.HourTooHigh {
+					warnHourLimit(cmd.ErrOrStderr(), addr.String(), *c.LimitHour, done.Limits)
 				}
+				printOutdated(cmd.ErrOrStderr(), done.Outdated, done.OutdatedErr)
 				return nil
 			})
 		},
