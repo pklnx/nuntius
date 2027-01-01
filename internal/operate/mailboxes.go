@@ -7,19 +7,27 @@ import (
 	"github.com/pklnx/nuntius/internal/store"
 )
 
-// checkPassword checks a new password or an imported hash; an empty one is not
-// given. The errors quote neither.
-func checkPassword(pw, hash string) error {
-	if pw != "" && hash != "" {
+// given is s, or nil for an empty s.
+func given(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// checkPassword checks a new password or an imported hash; nil is not given. The
+// errors quote neither.
+func checkPassword(pw, hash *string) error {
+	if pw != nil && hash != nil {
 		return invalidf("give only one of a password and a password hash")
 	}
-	if pw != "" {
-		if err := password.Check(pw); err != nil {
+	if pw != nil {
+		if err := password.Check(*pw); err != nil {
 			return &InvalidError{err}
 		}
 	}
-	if hash != "" {
-		if _, err := password.ValidateStored(hash); err != nil {
+	if hash != nil {
+		if _, err := password.ValidateStored(*hash); err != nil {
 			return &InvalidError{err}
 		}
 	}
@@ -49,7 +57,7 @@ func AddMailbox(ctx context.Context, st *store.Store, r store.AddMailboxRequest)
 	if r.Password == "" && r.PasswordHash == "" {
 		return store.Mailbox{}, invalidf("a new mailbox needs a password")
 	}
-	if err := checkPassword(r.Password, r.PasswordHash); err != nil {
+	if err := checkPassword(given(r.Password), given(r.PasswordHash)); err != nil {
 		return store.Mailbox{}, err
 	}
 	return st.AddMailbox(ctx, r)
@@ -90,14 +98,15 @@ type MailboxChanged struct {
 	OutdatedErr error
 }
 
-// SetMailbox changes the mailbox at addr: c, and with pw also its password.
-func SetMailbox(ctx context.Context, st *store.Store, addr store.Address, pw string, c store.MailboxChange) (MailboxChanged, error) {
+// SetMailbox changes the mailbox at addr: c, and its password unless pw is nil. An
+// empty password is refused, so that nobody takes the old one for changed.
+func SetMailbox(ctx context.Context, st *store.Store, addr store.Address, pw *string, c store.MailboxChange) (MailboxChanged, error) {
 	addr, err := checkMailboxChange(addr, pw, c)
 	if err != nil {
 		return MailboxChanged{}, err
 	}
-	if pw != "" {
-		err = st.SetMailboxPassword(ctx, addr, pw, c)
+	if pw != nil {
+		err = st.SetMailboxPassword(ctx, addr, *pw, c)
 	} else {
 		err = st.UpdateMailbox(ctx, addr, c)
 	}
@@ -110,7 +119,7 @@ func SetMailbox(ctx context.Context, st *store.Store, addr store.Address, pw str
 		done.Limits, done.LimitsErr = m.Limits, err
 		done.HourTooHigh = err == nil && *c.LimitHour > m.Limits.MailboxHourMax()
 	}
-	if pw != "" || c.PasswordHash != nil || c.State != nil || c.IMAP != nil || c.POP3 != nil || c.SMTP != nil {
+	if pw != nil || c.PasswordHash != nil || c.State != nil || c.IMAP != nil || c.POP3 != nil || c.SMTP != nil {
 		done.Outdated, done.OutdatedErr = st.OutdatedServers(ctx)
 	}
 	return done, nil
@@ -118,12 +127,12 @@ func SetMailbox(ctx context.Context, st *store.Store, addr store.Address, pw str
 
 // checkMailboxChange checks the arguments of SetMailbox and returns the address
 // in lower case.
-func checkMailboxChange(addr store.Address, pw string, c store.MailboxChange) (store.Address, error) {
+func checkMailboxChange(addr store.Address, pw *string, c store.MailboxChange) (store.Address, error) {
 	addr, err := ParseAddress(addr.String(), false)
 	if err != nil {
 		return addr, err
 	}
-	if c == (store.MailboxChange{}) && pw == "" {
+	if c == (store.MailboxChange{}) && pw == nil {
 		return addr, invalidf("no change for the mailbox %s", addr)
 	}
 	if c.QuotaBytes != nil {
@@ -144,11 +153,5 @@ func checkMailboxChange(addr store.Address, pw string, c store.MailboxChange) (s
 	if HourAboveDay(c) {
 		return addr, invalidf("the limit of %d for an hour is higher than the limit of %d for a day", *c.LimitHour, *c.LimitDay)
 	}
-	if c.PasswordHash == nil {
-		return addr, checkPassword(pw, "")
-	}
-	if *c.PasswordHash == "" {
-		return addr, invalidf("the password hash is empty")
-	}
-	return addr, checkPassword(pw, *c.PasswordHash)
+	return addr, checkPassword(pw, c.PasswordHash)
 }

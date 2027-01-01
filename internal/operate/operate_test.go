@@ -103,7 +103,7 @@ func TestOperations(t *testing.T) {
 	if err != nil || m.Scheme != "SSHA512" {
 		t.Errorf("bob: %+v, %v", m, err)
 	}
-	if _, err = SetMailbox(ctx, st, mailbox("BOB"), pw2, store.MailboxChange{State: new(store.MailboxDisabled)}); err != nil {
+	if _, err = SetMailbox(ctx, st, mailbox("BOB"), &pw2, store.MailboxChange{State: new(store.MailboxDisabled)}); err != nil {
 		t.Error(err)
 	}
 	list, err := ListMailboxes(ctx, st, store.MailboxFilter{Domain: "Example.test", Group: "ACME", Store: "STORE-a"})
@@ -132,7 +132,7 @@ func TestOperations(t *testing.T) {
 func TestInvalidArguments(t *testing.T) {
 	ctx, alice, long := t.Context(), mailbox("alice"), newPassword()
 	set := func(addr store.Address, pw string, c store.MailboxChange) func() error {
-		return func() error { _, err := SetMailbox(ctx, nil, addr, pw, c); return err }
+		return func() error { _, err := SetMailbox(ctx, nil, addr, given(pw), c); return err }
 	}
 	add := func(r store.AddMailboxRequest) func() error {
 		return func() error { _, err := AddMailbox(ctx, nil, r); return err }
@@ -171,6 +171,10 @@ func TestInvalidArguments(t *testing.T) {
 		"an empty hash":      set(alice, "", store.MailboxChange{PasswordHash: new("")}),
 		"password and hash":  set(alice, long, store.MailboxChange{PasswordHash: new(newHash())}),
 		"password and quota": set(alice, long, store.MailboxChange{QuotaBytes: new(int64(-1))}),
+		"an empty password": func() error {
+			_, err := SetMailbox(ctx, nil, alice, new(""), store.MailboxChange{QuotaBytes: new(int64(1))})
+			return err
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := call()
@@ -213,7 +217,7 @@ func TestMailboxChanged(t *testing.T) {
 		"pop3":               {change: store.MailboxChange{POP3: off}, outdated: true},
 		"smtp":               {change: store.MailboxChange{SMTP: off}, outdated: true},
 	} {
-		got, err := SetMailbox(ctx, st, alice, c.pw, c.change)
+		got, err := SetMailbox(ctx, st, alice, given(c.pw), c.change)
 		if err != nil || got.LimitsErr != nil || got.OutdatedErr != nil || got.HourTooHigh != c.tooHigh || (len(got.Outdated) == 1) != c.outdated {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
@@ -222,12 +226,21 @@ func TestMailboxChanged(t *testing.T) {
 	// The change stands although what comes after it cannot be read.
 	_, err = conn.Exec(ctx, `ALTER TABLE agent_release RENAME TO away`)
 	check(t, err)
-	got, err := SetMailbox(ctx, st, alice, "", store.MailboxChange{State: new(store.MailboxActive)})
+	got, err := SetMailbox(ctx, st, alice, nil, store.MailboxChange{State: new(store.MailboxActive)})
 	if err != nil || got.OutdatedErr == nil {
 		t.Errorf("without the releases: %+v, %v", got, err)
 	}
 	if list, err := ListMailboxes(ctx, st, store.MailboxFilter{}); err != nil || list[0].State != store.MailboxActive {
 		t.Errorf("the change is gone: %+v, %v", list, err)
+	}
+	_, err = conn.Exec(ctx, `ALTER TABLE away RENAME TO agent_release; ALTER TABLE mail_settings RENAME COLUMN edge_hour TO away`)
+	check(t, err)
+	got, err = SetMailbox(ctx, st, alice, nil, store.MailboxChange{State: new(store.MailboxDisabled), LimitHour: new(int32(7)), LimitDay: new(int32(8))})
+	if err != nil || got.LimitsErr == nil || got.HourTooHigh || got.OutdatedErr != nil || len(got.Outdated) != 1 {
+		t.Errorf("without the limits: %+v, %v", got, err)
+	}
+	if list, err := ListMailboxes(ctx, st, store.MailboxFilter{}); err != nil || list[0].State != store.MailboxDisabled {
+		t.Errorf("the lock is gone: %+v, %v", list, err)
 	}
 }
 
@@ -265,7 +278,7 @@ func TestPasswordsStayInside(t *testing.T) {
 				c.PasswordHash = &hash
 			}
 			if a != alice || what != "right" {
-				done, err := SetMailbox(ctx, st, a, pw, c)
+				done, err := SetMailbox(ctx, st, a, given(pw), c)
 				quiet(what+": set "+a.String(), done, err)
 			}
 		}
@@ -282,7 +295,7 @@ func TestPasswordsStayInside(t *testing.T) {
 	quiet("the same address", m, err)
 	_, err = conn.Exec(ctx, `ALTER TABLE mailboxes ADD CONSTRAINT no_more CHECK (false) NOT VALID`)
 	check(t, err)
-	done, err := SetMailbox(ctx, st, alice, "", store.MailboxChange{PasswordHash: &hash})
+	done, err := SetMailbox(ctx, st, alice, nil, store.MailboxChange{PasswordHash: &hash})
 	quiet("a refused row", done, err)
 
 	var audit string

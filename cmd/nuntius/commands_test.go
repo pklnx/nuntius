@@ -2,6 +2,7 @@ package main
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,15 +43,14 @@ func TestEveryCommandHasItsPlace(t *testing.T) {
 	if commands, lines := unlisted(root, operate.Commands); commands != nil || lines != nil {
 		t.Errorf("internal/operate/commands.go: commands without a line %q, lines without a command %q", commands, lines)
 	}
-	// What prints or takes a secret of the installation, or changes its database as
-	// a whole, never gets a page.
+	// Only these may have a page. Every other command, also a new one, stays on the
+	// server until somebody decides otherwise here too.
+	pages := []string{"alias", "alias-domain", "ban", "dkim", "domain", "group", "mailbox", "quarantine", "send-as", "sending-limit", "status", "trusted-sender"}
+	onlyServer := []string{"quarantine export", "quarantine retention"}
 	for name, p := range operate.Commands {
 		first, _, _ := strings.Cut(name, " ")
-		switch first {
-		case "migrate", "secrets", "server", "tls", "srs", "agent":
-			if p != operate.OnlyServer {
-				t.Errorf("%s must stay only on the server", name)
-			}
+		if p != operate.OnlyServer && (!slices.Contains(pages, first) || slices.Contains(onlyServer, name)) {
+			t.Errorf("%s must stay only on the server", name)
 		}
 	}
 
@@ -62,6 +62,30 @@ func TestEveryCommandHasItsPlace(t *testing.T) {
 	setUsageErrors(root)
 	if commands, _ := unlisted(root, operate.Commands); strings.Join(commands, ",") != "new,new one" {
 		t.Errorf("new commands without a line: %q", commands)
+	}
+}
+
+// mailbox set when a read after the change fails: the change stands, and the operator
+// hears what is not known.
+func TestMailboxSetAfterTheChange(t *testing.T) {
+	c := newCLIDB(t)
+	seedCLI(t, c)
+	const updated = "mailbox ann@example.org updated\n"
+	c.ok(t, "mailbox ann@example.org added on store store-a\n", hashSSHA512, "mailbox", "add", "ann@example.org", "--quota", "1", "--password-hash-stdin")
+	c.exec(t, "ALTER TABLE agent_release RENAME TO away")
+	code, out, stderr, msg := c.run(t, "", nil, "mailbox", "set", "ann@example.org", "--state", "disabled")
+	if code != exitOK || out != updated || !strings.HasPrefix(stderr, "warning: cannot tell whether every server gets this change: ") {
+		t.Errorf("without the releases: exit %d (%s), stdout %q, stderr %q", code, msg, out, stderr)
+	}
+	c.exec(t, "ALTER TABLE mail_settings RENAME COLUMN edge_hour TO away")
+	code, out, _, msg = c.run(t, "", nil, "mailbox", "set", "ann@example.org", "--limit-hour", "7", "--limit-day", "8")
+	if code != exitFailed || out != updated || !strings.Contains(msg, "edge_hour") {
+		t.Errorf("without the limits: exit %d (%s), stdout %q", code, msg, out)
+	}
+	var state string
+	var hour int
+	if err := c.conn.QueryRow(t.Context(), "SELECT state, limit_hour FROM mailboxes").Scan(&state, &hour); err != nil || state != "disabled" || hour != 7 {
+		t.Errorf("stored: %s, %d, %v", state, hour, err)
 	}
 }
 

@@ -171,7 +171,11 @@ func newMailboxSetCmd(o options) *cobra.Command {
 					cmd.CommandPath(), flagPasswordStdin, flagPasswordHashStdin)
 			}
 			return withStore(cmd, o, func(st *store.Store) error {
-				done, err := operate.SetMailbox(cmd.Context(), st, addr, pw.password, c)
+				var newPassword *string
+				if pw.password != "" {
+					newPassword = &pw.password
+				}
+				done, err := operate.SetMailbox(cmd.Context(), st, addr, newPassword, c)
 				if err != nil {
 					return err
 				}
