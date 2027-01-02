@@ -74,12 +74,10 @@ jobs:
           done >"$RUNNER_TEMP/digests"
           sh scripts/release-bundle.sh 99.0.0 "$RUNNER_TEMP/bundle" "$RUNNER_TEMP/digests"
           sudo ip addr add 192.0.2.10/32 dev lo
-          sudo ip addr add 2001:db8::10/128 dev lo
       - name: From 0.3.0 to this tree and back
         env:
           NUNTIUS_POSTGRES_PASSWORD: compose-ci-only
           EDGE_IPV4: 192.0.2.10
-          EDGE_IPV6: 2001:db8::10
           NUNTIUS_IMAGE: ${{ steps.nuntius.outputs.image }}
           NUNTIUS_POSTFIX_IMAGE: ${{ steps.postfix.outputs.image }}
           NUNTIUS_UNBOUND_IMAGE: ${{ steps.unbound.outputs.image }}

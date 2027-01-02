@@ -43,14 +43,28 @@ several servers, control comes first.
    ```sh
    diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft
    ```
-5. Look at the mail that waits: `docker compose exec edge-postfix postqueue -p`. It goes on waiting
-   during the update.
-6. **Update control:** `./nuntius migrate`. This also starts the new control. The rest of the server still
-   runs 0.3.0 and takes mail.
-7. **Update the rest:** `docker compose up -d --no-build`. Mail waits at the other servers until the
-   filter is ready again; that can take some minutes.
+5. Look at the mail that waits. It goes on waiting during the update:
+
+   ```sh
+   docker compose exec edge-postfix postqueue -p
+   ```
+6. **Update control.** This also starts the new control. The rest of the server still runs 0.3.0 and takes
+   mail:
+
+   ```sh
+   ./nuntius migrate
+   ```
+7. **Update the rest.** Mail waits at the other servers until the filter is ready again; that can take some
+   minutes:
+
+   ```sh
+   docker compose up -d --no-build
+   ```
 8. When `docker compose ps` shows everything as healthy, try the waiting mail once:
-   `docker compose exec edge-postfix postqueue -f`.
+
+   ```sh
+   docker compose exec edge-postfix postqueue -f
+   ```
 
 ## To do after the update
 
@@ -65,25 +79,39 @@ several servers, control comes first.
   sudo sysctl -w net.ipv6.ip_nonlocal_bind=0
   ```
 
+  0.3.0 does not start its edge like this. If you go back, you have to undo the switch first:
+  [Back to 0.3.0](#back-to-030) says when and how. So you can also wait with it until you are sure that you
+  stay.
+
 ## Back to 0.3.0
 
 An older release over the new one is not enough, also if the update stopped halfway: every server has to
 join again. You need the backup from step 2. **What you changed on control since the backup is gone.**
 What that means for passwords, new mailboxes and mail that waits is the same as in
-[Back to 0.2.0](agent.md#back-to-020), which explains each step.
+[Back to 0.2.0](agent.md#back-to-020), which explains each step. Two things are different here:
+
+- **Copies of refused mail** go back to the backup too: those from after it are gone, and one that you deleted
+  since then is there again.
+- **`.env` can need a change:** if you have emptied `EDGE_IPV6=` since the update, see step 4.
 
 1. **On control, check the backup.** It must print nothing:
 
    ```sh
    docker compose exec -T postgres pg_restore -f /dev/null < nuntius-0.3.0.dump
    ```
-2. **Stop control and save the newer database too.** With it you can undo step 3: run its commands again,
-   the second with `nuntius-new.dump`, and then `docker compose start nuntius`.
+2. **Stop control and save the newer database too.** With it you can undo step 3, as long as you
+   have not begun step 4: run its commands again, the second with `nuntius-new.dump`.
 
    ```sh
    docker compose stop nuntius
    (umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-new.dump)
    docker compose exec -T postgres pg_restore -f /dev/null < nuntius-new.dump
+   ```
+
+   This starts control again after you have undone step 3:
+
+   ```sh
+   docker compose start nuntius
    ```
 3. **Put the backup in the place of the database.** The second command must print nothing:
 
@@ -100,7 +128,21 @@ What that means for passwords, new mailboxes and mail that waits is the same as 
    docker volume ls --quiet --filter name=gate-pki
    ```
 
-   Then unpack 0.3.0 over this release and start it: `docker compose up -d --no-build`.
+   **Only on a server whose `EDGE_IPV6=` in `.env` is empty**: 0.3.0 reads that as the address
+   `2001:db8::10`, and without this setting of the host its edge does not start, so no mail comes in and
+   nobody can log in. Before you start 0.3.0:
+
+   ```sh
+   sed -i 's/^EDGE_IPV6=.*/EDGE_IPV6=2001:db8::10/' .env
+   echo 'net.ipv6.ip_nonlocal_bind=1' | sudo tee /etc/sysctl.d/91-nuntius.conf
+   sudo sysctl -p /etc/sysctl.d/91-nuntius.conf
+   ```
+
+   Then unpack 0.3.0 over this release and start it:
+
+   ```sh
+   docker compose up -d --no-build
+   ```
 5. **Join every server again**, the edges first ([Rejoin a server](agent.md#rejoin-a-server)). On the
    server itself:
 

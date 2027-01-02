@@ -27,15 +27,20 @@
 #  8. The virus that 0.3.0 refused can be read from the quarantine after the update and after
 #     the way back. `nuntius status` has no warning, and it has one while the filter gate is
 #     stopped. No container and no volume of 0.3.0 is left over.
+#  9. The server without IPv6 switches to an empty EDGE_IPV6 after the update, and back to what
+#     0.3.0 needs on the way back (pklnx/nuntius#212).
 #
 # With `half` the update stops after `./nuntius migrate`, and the way back starts there.
 #
 # Usage: scripts/update-test.sh OLD.tar.gz NEW.tar.gz [half]
 #   OLD.tar.gz  the bundle nuntius-0.3.0.tar.gz of the release
 #   NEW.tar.gz  a bundle of this tree (scripts/release-bundle.sh)
+# The server has no IPv6 address: its .env has EDGE_IPV6=2001:db8::10 and the host the setting
+# that 0.3.0 asks for. The host must not have that address, or the test does not see an edge
+# that cannot listen on it.
 # Environment: NUNTIUS_IMAGE, NUNTIUS_POSTFIX_IMAGE, NUNTIUS_UNBOUND_IMAGE,
-# NUNTIUS_OLEFY_IMAGE and NUNTIUS_DOVECOT_IMAGE of this tree, NUNTIUS_POSTGRES_PASSWORD, EDGE_IPV4 and EDGE_IPV6
-# (addresses of this host). The images of 0.3.0 come from its bundle, by digest;
+# NUNTIUS_OLEFY_IMAGE and NUNTIUS_DOVECOT_IMAGE of this tree, NUNTIUS_POSTGRES_PASSWORD and EDGE_IPV4
+# (an address of this host). The images of 0.3.0 come from its bundle, by digest;
 # OLD_NUNTIUS_IMAGE and so on name others.
 #
 # It runs on its own and not on every push (.github/workflows/update.yml): 0.3.0 does not
@@ -58,6 +63,10 @@ own=/etc/nuntius-edge-firewall.nft
 [ ! -e "$own" ] || die "there is $own on this host already"
 command -v sudo >/dev/null || sudo() { "$@"; } # root in a container
 [ -z "$(docker volume ls -q --filter label=com.docker.compose.project=nuntius)" ] || die "there is an installation on this host already"
+nonlocal=/etc/sysctl.d/91-nuntius.conf
+[ ! -e "$nonlocal" ] || die "there is $nonlocal on this host already"
+unset EDGE_IPV6 # Compose would take it before the line in .env
+bind=$(cat /proc/sys/net/ipv6/ip_nonlocal_bind)
 tmp=$(mktemp -d)
 sender=
 cleanup() {
@@ -76,7 +85,8 @@ cleanup() {
 	docker volume ls -q --filter label=com.docker.compose.project=nuntius | while IFS= read -r v; do
 		docker volume rm "$v" >/dev/null
 	done || rc=1
-	sudo rm -f "$own" || rc=1
+	sudo rm -f "$own" "$nonlocal" || rc=1
+	sudo sysctl -q -w net.ipv6.ip_nonlocal_bind="$bind" || rc=1
 	cd / && rm -rf "$tmp"
 	exit "$rc"
 }
@@ -97,12 +107,18 @@ release() {
 		if [ -n "${!v:-}" ]; then export "NUNTIUS_$i=${!v}"; else unset "NUNTIUS_$i"; fi
 	done
 }
-# documented <update|back> <command>: runs a command of that part of next-update.md, which must
-# stand there.
+# documented <update|after|back> <command>: runs a command of that part of next-update.md. It
+# must stand there as a whole line of a block of commands.
 guide=$repo/docs/operations/next-update.md
-awk '/^## / { on = $0 == "## To do before the update" || $0 == "## The steps of the update" } on' "$guide" >"$tmp/update"
-awk '/^## / { on = $0 == "## Back to 0.3.0" } on' "$guide" >"$tmp/back"
-stands() { grep -qF -- "$2" "$tmp/$1" || die "not in the guide, $1: $2"; }
+commands() { # <heading>...
+	printf '%s\n' "$@" | awk 'NR == FNR { want["## " $0]; next }
+		/^## / { on = $0 in want } /^ *```/ { block = !block; next }
+		on && block { sub(/^ +/, ""); print }' - "$guide"
+}
+commands "To do before the update" "The steps of the update" >"$tmp/update"
+commands "To do after the update" >"$tmp/after"
+commands "Back to 0.3.0" >"$tmp/back"
+stands() { grep -qxF -- "$2" "$tmp/$1" || die "not in the guide, $1: $2"; }
 documented() {
 	stands "$@"
 	eval "$2" || die "$2"
@@ -202,13 +218,17 @@ warned() { ./nuntius status 2>&1 >/dev/null | grep -q 'warning: .* is closed sin
 in_quarantine() { [ "$(./nuntius quarantine list | grep -c ' virus .* kept ')" = "${1:-1}" ]; }
 running() { docker compose exec -T "$1" nuntius --version 2>/dev/null; }
 
+on_ipv6() { docker ps --filter label=com.docker.compose.project=nuntius --format '{{.Ports}}' | grep -qF '[2001:db8::10]:25->'; }
+
 echo "---- update: 0.3.0"
 release OLD
 cd "$tmp/nuntius"
 trap cleanup EXIT
 install -m 600 .env.example .env
 sed -i "s/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=control,edge,store,filter/; s/^NUNTIUS_SERVER_NAME=.*/NUNTIUS_SERVER_NAME=mail-one/
-	s/^EDGE_IPV4=.*/EDGE_IPV4=$EDGE_IPV4/; s/^EDGE_IPV6=.*/EDGE_IPV6=$EDGE_IPV6/" .env
+	s/^EDGE_IPV4=.*/EDGE_IPV4=$EDGE_IPV4/; s/^EDGE_IPV6=.*/EDGE_IPV6=2001:db8::10/" .env
+echo 'net.ipv6.ip_nonlocal_bind=1' | sudo tee "$nonlocal" >/dev/null
+sudo sysctl -q -p "$nonlocal"
 [ -n "${OLD_NUNTIUS_IMAGE:-}" ] || docker compose pull -q
 ./nuntius migrate >/dev/null
 sh "$repo/scripts/no-signature-update.sh" # for a day, and its volume stays over the update
@@ -327,6 +347,13 @@ else
 	to=$later until_ok 120 "a new mailbox gets mail" takes text later
 	to=$later until_ok 60 "its mail is there" has later
 	pass "the update is done"
+	documented after "sed -i 's/^EDGE_IPV6=.*/EDGE_IPV6=/' .env"
+	documented after 'docker compose up -d --no-build'
+	documented after 'sudo rm /etc/sysctl.d/91-nuntius.conf'
+	documented after 'sudo sysctl -w net.ipv6.ip_nonlocal_bind=0'
+	! on_ipv6 || die "with an empty EDGE_IPV6 there is still a port on 2001:db8::10"
+	until_ok 120 "with an empty EDGE_IPV6 a mail passes" takes text switched
+	until_ok 60 "and is there" has switched
 fi
 
 echo "---- update: back to 0.3.0"
@@ -352,11 +379,17 @@ fi
 documented back 'docker compose down --remove-orphans'
 documented back 'docker volume rm nuntius_control-gate-pki nuntius_edge-gate-pki nuntius_store-gate-pki nuntius_filter-gate-pki'
 [ -z "$(documented back 'docker volume ls --quiet --filter name=gate-pki')" ] || die "a volume of a gate is left"
+if [ "$half" != half ]; then
+	documented back "sed -i 's/^EDGE_IPV6=.*/EDGE_IPV6=2001:db8::10/' .env"
+	documented back "echo 'net.ipv6.ip_nonlocal_bind=1' | sudo tee /etc/sysctl.d/91-nuntius.conf"
+	documented back 'sudo sysctl -p /etc/sysctl.d/91-nuntius.conf'
+fi
 release OLD
 documented back 'docker compose up -d --no-build'
 documented back 'docker compose rm --stop --force agent'
 documented back 'docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-staging nuntius_agent-token'
 documented back 'docker compose up -d --no-build agent'
+on_ipv6 || die "the edge of 0.3.0 has no port on 2001:db8::10"
 until_ok 120 "control of 0.3.0 answers" ./nuntius server list
 documented back '(umask 077; ./nuntius server token mail-one --rejoin > token)'
 documented back 'docker compose exec -T agent nuntius agent token < token && rm token'
@@ -365,7 +398,7 @@ until_ok 300 "the server has joined again" ready
 until_ok 300 "0.3.0 takes mail again" takes text back
 settled "$name"
 marks=(before waits between back)
-[ "$half" = half ] || marks+=(after)
+[ "$half" = half ] || marks+=(after switched)
 for m in "${marks[@]}"; do until_ok 60 "the mail $m is there" arrived "$m"; done
 [ "$(running nuntius)" = "$old_version" ] && [ "$(running agent)" = "$old_version" ] || die "control runs $(running nuntius), the agent $(running agent)"
 old_virus || die "the copy of the virus from before the update cannot be read"

@@ -1339,8 +1339,9 @@ arrived once. A mail program logs in and sends before the update, after it and a
 the same certificate; a mail that waited, a second domain, an alias, an alias domain, a send-as
 right, a network that is never banned and the copy of a refused virus of 0.3.0 are still there
 (pklnx/nuntius#168). It fails if a firewall file changes or a container or a volume is left over, and
-the steps do not say what to do then. With `half` the way back starts from an update that stopped after
-control. It is a workflow of its own, "Update test" (`.github/workflows/update.yml`), started by hand
+the steps do not say what to do then. The server has no IPv6: after the update it switches to an
+empty `EDGE_IPV6=`, and on the way back it does what 0.3.0 needs. With `half` the way back starts from
+an update that stopped after control. It is a workflow of its own, "Update test" (`.github/workflows/update.yml`), started by hand
 with the number of a green CI run of the same commit, because 0.3.0 does not
 change. Run it before a release and after a change of these steps. Until 0.3.0 was released it started
 from 0.2.0; those steps stay in the guide as they were tested.
