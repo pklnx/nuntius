@@ -2814,7 +2814,8 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Front: connections that are not passed on | 64 | `maxOpening`, same file | The oldest is closed and the new one stays |
 | Front: KiB of a first message | 64 | `maxHello`, `internal/acmeresponder/hello.go` | The connection is closed |
 | Front: seconds of a first message | 5 | `connTimeout`, `internal/acmeresponder/responder.go` | The connection is closed, also during the answer to a validation |
-| Front: seconds without a byte | 30 | `idleTimeout`, `internal/acmeresponder/pass.go` | A connection that is passed on is closed |
+| Front: seconds without a byte | 30 | `idleTimeout`, `internal/acmeresponder/pass.go` | A connection that is passed on is reset. Until then it keeps its place, also if only its last bytes are not read yet |
+| Front: seconds for the next hop to answer | 5 | `nextTimeout`, same file | The connection is closed |
 | Firewall file: IMAP connections of one client | 250 | `clients`, `deploy/edge/egress.nft` | Refused at once by the host, only where the operator [loads the file](../operations/mail.md#load-the-firewall-file). 50 people with 4 each need 200. For IPv6 a client is a /64 |
 | Firewall file: POP3 connections of one client | 60 | As above | As above |
 | Firewall file: one client on 25, 465 and 587 | 12 | As above, for each port | As above. Postfix itself refuses more than 10 with `421`, which takes one of its processes |

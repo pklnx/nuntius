@@ -41,8 +41,10 @@ this page, and then it starts again empty.
   ```
 
   The container `edge-acme` is now called `edge-front`. Without `--remove-orphans` the old one stays and keeps
-  port 443, and `edge-front` cannot start: `up` stops with an error, and the next certificate would not come. The same
-  command again with `--remove-orphans` repairs that. If you have added containers of your own to this
+  port 443, and `edge-front` cannot start: `up` stops with an error and can leave other containers stopped
+  too, so mail can wait, and the next certificate would not come. The same
+  command again with `--remove-orphans` starts them all. **The way back to 0.3.0 needs `--remove-orphans` too:** there
+  `edge-front` is the old container that keeps port 443. If you have added containers of your own to this
   Compose project, name their file with `-f` too, or they are removed as well.
 
 ## What changes by itself

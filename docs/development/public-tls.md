@@ -405,13 +405,14 @@ It reads the first message of a connection, the ClientHello, and then decides:
 | No name, no TLS, more than 64 KiB, or not complete within 5 seconds | The connection is closed |
 
 The front has no key of a web name, so it cannot read what it passes on. It sends nothing
-before it has decided. Who is not answered sees a closed connection, no TLS alert and no
+before it has decided. Who is not answered sees a connection that is reset, no TLS alert and no
 certificate.
 
 **The next hop is not there yet.** The way through the gates of edge and control comes as the next part of
 pklnx/nuntius#220, as `Options.Next` of `internal/acmeresponder`. It gets the client's address, for
-the PROXY header. Until then, and whenever the next hop does not answer, the connection is closed
-right after its first message and holds no place.
+the PROXY header. Until then the connection is closed right after its first message and holds no
+place. It is the same when the next hop refuses. A next hop that does not answer at all holds one of the
+64 places for web connections for 5 seconds; then the connection is closed.
 
 **Two profiles,** next to `edge`. The command reads them from `COMPOSE_PROFILES`:
 
@@ -422,6 +423,14 @@ right after its first message and holds no place.
 | neither | not published: a server that only imports certificates and shows no web pages |
 
 With `docker compose --profile front` alone `COMPOSE_PROFILES` is empty, and the front does as with `acme`.
+
+Compose does not remove a container whose profiles are no longer named, also not with
+`--remove-orphans`. So who takes `front` out and has no `acme` there either also removes the container.
+Otherwise it goes on, with port 443 open:
+
+```sh
+docker compose rm --stop --force edge-front
+```
 
 The agent (pklnx/nuntius#100) puts the challenge into the volume `edge-acme` (the container's
 name until 0.3.0), which the front mounts read-only: `challenge.json` (0400) first, then
@@ -465,8 +474,10 @@ One IPv4 address or IPv6 /64 has at most 16 places of both kinds together. 16 is
 it validates from several addresses, and
 one of them asks for at most the ten names of a certificate at the same time.
 
-A connection that is passed on ends when one of its sides ends it, or after 30 seconds without a byte
-in either direction. Each has 4 KiB to copy and at most 32 KiB of socket buffers for each direction and side,
+A connection that is passed on ends when both sides have ended it, when one of them breaks, or after 30 seconds
+without a byte in either direction. **It keeps its place until the other sides have taken every byte** that the kernel
+still holds for them, and at the end of the 30 seconds it is reset and the kernel drops them. Otherwise
+clients that never read could leave any amount behind, outside the places and the memory limit. Each has 4 KiB to copy and at most 32 KiB of socket buffers for each direction and side,
 which Linux doubles ([the limits](architecture.md#every-limit)).
 Connections are counted in the status and never logged.
 
@@ -503,8 +514,8 @@ interface.
   mail key, no key of a web name, no password and no path to another role.
 - One client cannot fill the places: it gets 16. Four or more
   addresses (for IPv6, four /64) can. For the first 64 places they must open 64 new connections
-  within the few round trips of a validation, again and again: about 640 a second if a validation takes
-  100 ms. Then it fails, and the next try has a new challenge. The 64 places for web pages they can hold for
+  within the few round trips of a validation, again and again: from about 200 to 640 a second, depending
+  on how long the validation takes and how busy the front is. Then it fails, and the next try has a new challenge. The 64 places for web pages they can hold for
   as long as they like, with one byte in 30 seconds on each connection. The web pages are then not reachable; mail and
   validations go on. Where Docker hides the
   clients' addresses (no DNAT), all clients share the 16, and one can fill them.

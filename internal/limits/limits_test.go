@@ -150,6 +150,7 @@ var sources = map[string]struct{ file, expr string }{
 	"Front: KiB of a first message":                        {"internal/acmeresponder/hello.go", `maxHello = (\d+) << 10`},
 	"Front: seconds of a first message":                    {"internal/acmeresponder/responder.go", `connTimeout += (\d+) \* time\.Second`},
 	"Front: seconds without a byte":                        {frontPass, `idleTimeout += (\d+) \* time\.Second`},
+	"Front: seconds for the next hop to answer":            {frontPass, `nextTimeout += (\d+) \* time\.Second`},
 	"Firewall file: IMAP connections of one client":        {firewall, oneClient("993")},
 	"Firewall file: POP3 connections of one client":        {firewall, oneClient("995")},
 	"Firewall file: one client on 25, 465 and 587":         {firewall, oneClient("{ 25, 465, 587 }")},
