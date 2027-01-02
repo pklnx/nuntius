@@ -221,7 +221,8 @@ short lock, each request copies only its bounded result/hash/route strings.
 It releases that lock before crypto or network work. Consequently blocked
 clients cannot pin old indexes across reloads. `BeginAuth` returns only a
 small copied candidate; `FinishAuth` rejects a candidate from a replaced
-generation and rechecks store readiness after crypto. Resource tests use a
+generation and rechecks store readiness after crypto. The service then asks the
+new data once ([the order inside a login](edge-service.md#bans)). Resource tests use a
 100000-record/20000-mailbox fixture near the 8 MiB cap and actual retirement
 of its old index while copied request state remains live. These are library
 heap proofs; the service's login throughput with crypto in the 384 MiB

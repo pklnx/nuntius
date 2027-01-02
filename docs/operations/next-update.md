@@ -41,8 +41,12 @@ this page, and then it starts again empty.
 - **After a change of `EDGE_IPV4` or `EDGE_IPV6`, `docker compose up -d --no-build` is enough**
   (pklnx/nuntius#215). In 0.3.0 the edge could lose its DNS by that, and mail to other servers waited. If that
   has happened to a server, the update repairs it.
+- **A login in the moment of a change now works** (pklnx/nuntius#213). In 0.3.0 it could get the error
+  `Temporary authentication failure` while control published any change, for example a new mailbox.
 - **Edge Dovecot keeps its login helpers when nobody logs in** (pklnx/nuntius#211). Before, a login on an older
   connection could hang for three minutes if the edge got a new certificate after a quiet time. The container
   `edge-dovecot` then shows up to 16 processes more, and about 16 MiB.
+- **`./nuntius domain list` has a new last column, `SENDING`:** `on` or `off` (pklnx/nuntius#213). A
+  script that reads this list by the number of the column goes on working.
 - **Migration 00017 adds tables for administrators** (pklnx/nuntius#219). There is none after the update, and
   nothing to do. Going back with `migrate down` removes them, and the bans that came from the web pages.
