@@ -168,6 +168,12 @@ func TestBanWebClient(t *testing.T) {
 	if b.rows() != rows {
 		t.Error("an address that is never banned was banned")
 	}
+	// Like every write of bans it waits for the others.
+	release := holdLock(t, b.testDB, store.LockClassBans, "0")
+	if err := b.short.BanWebClient(ctx, netip.MustParseAddr("198.51.100.8"), 10, b.now); !errors.Is(err, store.ErrLockTimeout) {
+		t.Errorf("while another write holds the bans: %v, want ErrLockTimeout", err)
+	}
+	release()
 	// The pages have 1,000 places at most; an edge still gets one.
 	exec(t, b.conn, `INSERT INTO bans (report_id, network, protocol, guesses, started_at, ends_at)
 		SELECT 'f' || lpad(to_hex(n), 31, '0'), ('192.0.' || n / 256 || '.' || n % 256 || '/32')::cidr, 'web', 10, $1, $1::timestamptz + interval '1 hour' FROM generate_series(1, $2::integer) n`, b.now, banlist.MaxOwn-1)
