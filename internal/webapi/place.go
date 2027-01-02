@@ -24,6 +24,7 @@ const (
 type place struct {
 	sources map[Page]*sourcelimit.Limit
 	wait    time.Duration
+	free    func() // debug.FreeOSMemory, outside of tests
 
 	mu      sync.Mutex
 	busy    bool
@@ -34,6 +35,7 @@ func newPlace() place {
 	return place{
 		sources: map[Page]*sourcelimit.Limit{Admin: sourcelimit.New(maxOfSource), User: sourcelimit.New(maxOfSource)},
 		wait:    placeWait,
+		free:    debug.FreeOSMemory,
 		waiting: map[Page][]chan struct{}{},
 	}
 }
@@ -51,7 +53,7 @@ func (p *place) run(ctx context.Context, c *Call, compute func() error) error {
 	}
 	defer p.next()
 	// Before the next one starts, the memory goes back to the system.
-	defer debug.FreeOSMemory()
+	defer p.free()
 	return compute()
 }
 

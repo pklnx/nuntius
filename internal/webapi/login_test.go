@@ -270,8 +270,8 @@ func TestNoSecretIsKept(t *testing.T) {
 	f.learn(hashOfAlice, alice)
 	u := f.browser(User, "198.51.100.1")
 	f.wants("alice", u.userLogIn("alice@example.test", alice), 200, "")
-	for range guessesOfSource {
-		b.logIn(typo, anna.password, code2) // the password in the field of the name
+	for i := range guessesOfKnown {
+		b.logIn(typo+fmt.Sprint(i), anna.password, code2) // the password in the field of the name
 		u.userLogIn(typo+"@example.test", typo)
 	}
 	f.wants("banned", b.logIn("anna", anna.password, f.code(anna)), 429, "too_many_attempts")

@@ -84,7 +84,7 @@ func TestGuessesCountWithoutABan(t *testing.T) {
 	c := &Call{page: Admin, name: pageNames[Admin], client: netip.MustParseAddr("198.51.100.2")}
 	for i := range guessesOfSource {
 		ctx, cancel := context.WithCancel(context.Background())
-		err := f.guarded(ctx, c, fmt.Sprint(i), func() (bool, error) { cancel(); return false, nil })
+		err := f.guarded(ctx, c, fmt.Sprint(i), "x", func() (bool, error) { cancel(); return false, nil })
 		if !errors.Is(err, errLoginFailed) {
 			t.Fatal(err)
 		}
@@ -172,12 +172,12 @@ func TestGuessesInAll(t *testing.T) {
 
 // Many logins at once do not pass a limit together: each counts before its check.
 func TestGuessesAtOnce(t *testing.T) {
-	l := &attempts{window: guessWindow, all: 50, source: 10, account: 20}
+	l := newAttempts(50)
 	now, source := time.Now(), netip.MustParsePrefix("198.51.100.1/32")
 	var wg sync.WaitGroup
 	got := make(chan *attempt, 40)
 	for i := range 40 {
-		wg.Go(func() { a, _ := l.take(now, source, fmt.Sprint(i)); got <- a })
+		wg.Go(func() { a, _ := l.take(now, source, fmt.Sprint(i), uint64(i)); got <- a })
 	}
 	wg.Wait()
 	close(got)
@@ -192,13 +192,13 @@ func TestGuessesAtOnce(t *testing.T) {
 	}
 	// Those that still run are no guesses yet.
 	for i, a := range taken[:9] {
-		if n := l.fail(a); n != 0 {
+		if n := l.fail(a, now); n != 0 {
 			t.Errorf("a ban after %d wrong logins", i+1)
 		}
 	}
 	l.undo(taken[9])
-	a, _ := l.take(now, source, "x")
-	if a == nil || l.fail(a) != 10 {
+	a, _ := l.take(now, source, "x", 99)
+	if a == nil || l.fail(a, now) != 10 {
 		t.Error("no ban after 10 wrong logins")
 	}
 }
@@ -233,6 +233,22 @@ func TestCodesForAKnownPassword(t *testing.T) {
 	}
 	f.later(24 * time.Hour)
 	f.wants("a day later", try(31, anna.password, right), 200, "")
+
+	// The count is for this secret: another administrator has an own one, and a reset
+	// with a new set-up starts from zero.
+	for i := range 10 {
+		f.wants("a wrong code", try(i, anna.password, wrong), 401, "login_failed")
+	}
+	f.wants("the right code after 10 wrong ones", try(32, anna.password, right), 401, "login_failed")
+	f.quick = nil
+	b := f.browser(Admin, "203.0.113.2")
+	ben := b.newAdmin("ben")
+	f.wants("another administrator", b.logIn("ben", ben.password, f.code(ben)), 200, "")
+	link := f.link(f.st.ResetAdmin(context.Background(), "anna"))
+	setup, secret := b.beginSetUp(link)
+	anna = admin{"anna", rand.Text(), secret}
+	f.wants("the new set-up", b.call("POST", "/api/setup/password", map[string]string{"link": link, "setup": setup, "password": anna.password, "code": f.code(anna)}), 200, "")
+	f.wants("the new login", b.logIn("anna", anna.password, f.code(anna)), 200, "")
 }
 
 // remembered is the number of guesses at the page that count now.
@@ -367,6 +383,167 @@ func TestRightLoginsDoNotCount(t *testing.T) {
 	}
 	if n := f.remembered(Admin); n != 0 {
 		t.Errorf("%d guesses", n)
+	}
+}
+
+// As at the edges, one person who repeats a wrong password does not ban the office.
+// The limit for the account counts every try.
+func TestRepeatedPassword(t *testing.T) {
+	f := newFixture(t)
+	f.quick = never
+	const office = "198.51.100.1"
+	for _, page := range []Page{Admin, User} {
+		try := func(account, pw string) reply {
+			if page == User {
+				return f.browser(page, office).userLogIn(account, pw)
+			}
+			// Each time with another code, as the app shows it.
+			f.later(time.Second)
+			return f.browser(page, office).logIn(account, pw, fmt.Sprintf("%06d", f.now().Unix()%1000000))
+		}
+		for range guessesOfAccount {
+			f.wants("the same password", try("anna", "x"), 401, "login_failed")
+		}
+		f.wants("the account", try("anna", "x"), 429, "too_many_attempts")
+		if n := f.count("SELECT count(*) FROM bans"); n != 0 {
+			t.Fatalf("%s: a repeated password banned the address", page)
+		}
+		// The password for another account is another guess.
+		for i := range guessesOfSource - 2 {
+			f.wants("another account", try(fmt.Sprint("n", i), "x"), 401, "login_failed")
+		}
+		if n := f.count("SELECT count(*) FROM bans"); n != 0 {
+			t.Fatalf("%s: %d guesses banned the address", page, guessesOfSource-1)
+		}
+		f.wants("guess 10", try("last", "x"), 401, "login_failed")
+		if n := f.count("SELECT count(*) FROM bans WHERE guesses = 10"); n != 1 {
+			t.Fatalf("%s: %d bans after 10 guesses", page, n)
+		}
+		must(t, f.st.RemoveBan(context.Background(), netip.MustParsePrefix(office+"/32"), f.now()))
+		f.exec("DELETE FROM bans")
+	}
+}
+
+// An address with a good login in the last 24 hours has 30 guesses, at the page of
+// this login only.
+func TestGuessesAfterAGoodLogin(t *testing.T) {
+	f := newFixture(t)
+	hash, err := password.Hash(rand.Text())
+	must(t, err)
+	f.newUser("alice@example.test", hash)
+	b := f.browser(User, "198.51.100.1")
+	f.quick = func(stored string, _ []byte) bool { return stored == hash }
+	guess := func(n int) {
+		t.Helper()
+		for range n {
+			f.wants("guess", b.userLogIn(rand.Text(), "x"), 401, "login_failed")
+		}
+	}
+	bans := func(want int) {
+		t.Helper()
+		if n := f.count("SELECT count(*) FROM bans"); n != want {
+			t.Fatalf("%d bans, want %d", n, want)
+		}
+	}
+	f.wants("alice", b.userLogIn("alice@example.test", "x"), 200, "")
+	guess(guessesOfKnown - 1)
+	bans(0)
+	f.wants("alice again: the count goes on", b.userLogIn("alice@example.test", "x"), 200, "")
+	guess(1)
+	bans(1)
+	f.exec("DELETE FROM bans")
+	for range guessesOfSource {
+		f.wants("the other page", f.browser(Admin, b.address).logIn(rand.Text(), "x", "000000"), 401, "login_failed")
+	}
+	bans(1)
+	f.exec("DELETE FROM bans")
+	f.later(addressMemory)
+	guess(guessesOfSource)
+	bans(1)
+}
+
+// What is remembered of addresses has an end, and a good login stays longest.
+func TestAddressesRemembered(t *testing.T) {
+	l, now := newAttempts(0), time.Now()
+	source := func(i int) netip.Prefix {
+		return netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 18, byte(i >> 8), byte(i)}), 32)
+	}
+	l.good(&attempt{source: source(0)}, now)
+	for i := 1; i <= maxAddresses; i++ {
+		l.fail(&attempt{source: source(i)}, now.Add(time.Duration(i)*time.Second))
+	}
+	if n := len(l.addresses); n != maxAddresses || l.addresses[source(0)] == nil || l.addresses[source(1)] != nil || l.addresses[source(2)] == nil {
+		t.Errorf("%d addresses; the oldest without a good login goes", n)
+	}
+	later := now.Add(2 * addressMemory)
+	for i := range 2 * maxWrongLogins {
+		l.fail(&attempt{source: source(0), login: uint64(i)}, later)
+	}
+	l.fail(&attempt{source: source(maxAddresses + 1)}, later)
+	if n := len(l.addresses); n != 2 || len(l.addresses[source(0)].wrong) != maxWrongLogins {
+		t.Errorf("%d addresses a day later, want 2; %d logins of one, want %d", n, len(l.addresses[source(0)].wrong), maxWrongLogins)
+	}
+	// A repeat keeps a login remembered, and a day without it ends that.
+	a := &address{}
+	for i, want := range []bool{false, true, true, false} {
+		later = later.Add([]time.Duration{0, addressMemory - 1, addressMemory - 1, addressMemory}[i])
+		if got := a.repeats(7, later); got != want {
+			t.Errorf("login %d: repeated %t, want %t", i, got, want)
+		}
+	}
+	// Two different logins have two names, and another process has others.
+	if l.login("a", "b") == l.login("a", "c") || l.login("a", "b") == l.login("c", "b") || l.login("ab", "c") == l.login("a", "bc") || l.login("a", "b") == newAttempts(0).login("a", "b") {
+		t.Error("the names of logins in memory")
+	}
+}
+
+// A set-up makes its hash in the place too.
+func TestSetUpWaitsForThePlace(t *testing.T) {
+	f := newFixture(t)
+	f.hashing.wait = testwait.Limit(t)
+	link := f.link(f.st.AddAdmin(context.Background(), "anna"))
+	b := f.browser(Admin, "198.51.100.1")
+	setup, secret := b.beginSetUp(link)
+	in := map[string]string{"link": link, "setup": setup, "password": rand.Text(), "code": f.code(admin{secret: secret})}
+	done := make(chan reply, 1)
+	must(t, f.hashing.run(context.Background(), &Call{page: User}, func() error {
+		go func() {
+			r, err := b.send(context.Background(), "POST", "/api/setup/password", in)
+			if err != nil {
+				t.Error(err)
+			}
+			done <- r
+		}()
+		f.waitFor(Admin, 1)
+		return nil
+	}))
+	f.wants("the set-up", <-done, 200, "")
+}
+
+// The memory of a check goes back before the next one starts, also after an error.
+func TestMemoryGoesBackBeforeTheNext(t *testing.T) {
+	p := newPlace()
+	p.wait = testwait.Limit(t)
+	freed := 0
+	p.free = func() {
+		if !p.busy {
+			t.Error("the place is free before the memory")
+		}
+		freed++
+	}
+	c := &Call{page: User}
+	for i, want := range []error{nil, errBadRequest, nil} {
+		if err := p.run(context.Background(), c, func() error {
+			if freed != i {
+				t.Errorf("check %d starts after %d times", i, freed)
+			}
+			return want
+		}); !errors.Is(err, want) {
+			t.Error(err)
+		}
+	}
+	if freed != 3 {
+		t.Errorf("%d times for 3 checks", freed)
 	}
 }
 

@@ -22,7 +22,7 @@ func (a *API) logInUser(ctx context.Context, c *Call) (any, error) {
 		return nil, errBadRequest
 	}
 	address := operate.LowerASCII(in.Address)
-	err := a.guarded(ctx, c, address, func() (bool, error) { return a.checkUser(ctx, c, address, in.Password) })
+	err := a.guarded(ctx, c, address, in.Password, func() (bool, error) { return a.checkUser(ctx, c, address, in.Password) })
 	if err != nil {
 		return nil, err
 	}

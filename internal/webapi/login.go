@@ -101,10 +101,10 @@ func checkable(pw string) bool {
 	return pw != "" && len(pw) <= password.MaxVerifyBytes && strings.IndexByte(pw, 0) < 0
 }
 
-// guarded runs check, a login with a password for account, under the limits against
-// guessing. check says whether all of it was right. With an error nobody knows, and
-// it does not count.
-func (a *API) guarded(ctx context.Context, c *Call, account string, check func() (bool, error)) error {
+// guarded runs check, a login for account with the password pw, under the limits
+// against guessing. check says whether all of it was right. With an error nobody
+// knows, and it does not count.
+func (a *API) guarded(ctx context.Context, c *Call, account, pw string, check func() (bool, error)) error {
 	origin, err := a.store.WebOrigin(ctx, c.client, a.now())
 	if err != nil {
 		return err
@@ -117,16 +117,20 @@ func (a *API) guarded(ctx context.Context, c *Call, account string, check func()
 		source = netip.Prefix{}
 	}
 	guesses := a.guesses[c.page]
-	t, wait := guesses.take(a.now(), source, account)
+	t, wait := guesses.take(a.now(), source, account, guesses.login(account, pw))
 	if t == nil {
 		return tooMany(wait)
 	}
 	good, err := check()
-	if err != nil || good {
+	if err != nil {
 		guesses.undo(t)
 		return err
 	}
-	if n := guesses.fail(t); n > 0 {
+	if good {
+		guesses.good(t, a.now())
+		return nil
+	}
+	if n := guesses.fail(t, a.now()); n > 0 {
 		a.ban(ctx, c, source, n)
 	}
 	return errLoginFailed
@@ -160,7 +164,7 @@ func (a *API) logInAdmin(ctx context.Context, c *Call) (any, error) {
 		return nil, errBadRequest
 	}
 	name := operate.LowerASCII(in.Name)
-	err := a.guarded(ctx, c, name, func() (bool, error) { return a.checkAdmin(ctx, c, name, in.Password, in.Code) })
+	err := a.guarded(ctx, c, name, in.Password, func() (bool, error) { return a.checkAdmin(ctx, c, name, in.Password, in.Code) })
 	if err != nil {
 		return nil, err
 	}
@@ -195,8 +199,9 @@ func (a *API) checkAdmin(ctx context.Context, c *Call, name, pw, code string) (b
 		return false, errLoginFailed
 	}
 	// Who has come so far knows the password. So the code has a limit of its own,
-	// which only such a person can reach, and the answer does not say so.
-	t, _ := a.codes.take(a.now(), netip.Prefix{}, name)
+	// which only such a person can reach, and the answer does not say so. It belongs
+	// to this TOTP secret and not to the name: a new set-up starts from zero.
+	t, _ := a.codes.take(a.now(), netip.Prefix{}, string(admin.Sealed), 0)
 	if t == nil {
 		a.log.Warn("10 wrong codes with the right password of an administrator in 24 hours: no login with the password for now. If that was not the administrator, run admin reset", "admin", name)
 		return false, nil

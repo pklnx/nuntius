@@ -139,10 +139,10 @@ func New(st *store.Store, key *secrets.TOTPKey, routes []Route, log *slog.Logger
 		pages:   map[Page]*http.ServeMux{Admin: http.NewServeMux(), User: http.NewServeMux()},
 		hashing: newPlace(),
 		guesses: map[Page]*attempts{
-			Admin: {window: guessWindow, all: 50, source: guessesOfSource, account: 10},
-			User:  {window: guessWindow, all: 200, source: guessesOfSource, account: 10},
+			Admin: newAttempts(guessesOfAdmins),
+			User:  newAttempts(guessesOfUsers),
 		},
-		codes: &attempts{window: 24 * time.Hour, account: 10},
+		codes: &attempts{window: 24 * time.Hour, account: wrongCodes},
 	}
 	seen := map[string]bool{}
 	for _, r := range routes {
