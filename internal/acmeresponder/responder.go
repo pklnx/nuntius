@@ -301,6 +301,8 @@ func (r *Responder) accept(ctx context.Context, l net.Listener) {
 				continue
 			}
 		}
+		// Who is refused leaves nothing in the kernel, where no place counts it.
+		setLinger(conn, 0)
 		p, ok := r.places.enter(conn)
 		if !ok {
 			_ = conn.Close()
@@ -339,12 +341,13 @@ func (r *Responder) serve(ctx context.Context, p *place) (ok bool) {
 }
 
 // answer does the handshake of a validation. No application data is read.
-func (r *Responder) answer(conn net.Conn, cert *tls.Certificate) bool {
+func (r *Responder) answer(conn *replay, cert *tls.Certificate) bool {
 	t := tls.Server(conn, &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{publictls.ACMEProtocol}, Certificates: []tls.Certificate{*cert}, SessionTicketsDisabled: true})
 	if t.Handshake() != nil {
 		return false
 	}
 	r.answered.Add(1)
+	setLinger(conn.Conn, -1) // the CA gets a proper end, a few bytes
 	_ = t.Close()
 	return true
 }

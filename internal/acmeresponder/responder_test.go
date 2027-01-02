@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -254,6 +255,9 @@ func (h *harness) dialFrom(client byte, name string, protocols ...string) (state
 	if n, err := c.Read(make([]byte, 1)); n != 0 || err == nil {
 		h.t.Fatalf("the responder sent application data (%d, %v)", n, err)
 	}
+	if _, err := c.NetConn().Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		h.t.Fatalf("a validation ends with %v, want a proper end", err)
+	}
 	return c.ConnectionState(), cert, nil
 }
 
@@ -454,12 +458,13 @@ func (l countedListener) Close() error {
 	return err
 }
 
+// countedConn can do all that the program's own connection can.
 type countedConn struct {
-	net.Conn
+	*net.TCPConn
 	closed func()
 }
 
-func (c *countedConn) Close() error { defer c.closed(); return c.Conn.Close() }
+func (c *countedConn) Close() error { defer c.closed(); return c.TCPConn.Close() }
 
 func (l countedListener) Accept() (net.Conn, error) {
 	c, err := l.Listener.Accept()
@@ -473,7 +478,7 @@ func (l countedListener) Accept() (net.Conn, error) {
 		l.h.changed.Notify()
 	}
 	add(1)
-	return &countedConn{Conn: c, closed: sync.OnceFunc(func() { add(-1) })}, nil
+	return &countedConn{TCPConn: c.(*net.TCPConn), closed: sync.OnceFunc(func() { add(-1) })}, nil
 }
 
 // silent opens n connections of one client that say nothing.
@@ -481,14 +486,24 @@ func (h *harness) silent(client byte, n int) []net.Conn {
 	h.t.Helper()
 	conns := make([]net.Conn, n)
 	for i := range conns {
-		c, err := h.from(client).Dial("tcp", h.address())
-		if err != nil {
-			h.t.Fatal(err)
-		}
-		h.t.Cleanup(func() { _ = c.Close() })
-		conns[i] = c
+		conns[i] = h.connection(client)
 	}
 	return conns
+}
+
+// connection opens one of client's. The reset of a refused one can come before the
+// dial returns: then it is one that has ended.
+func (h *harness) connection(client byte) net.Conn {
+	h.t.Helper()
+	c, err := h.from(client).Dial("tcp", h.address())
+	if errors.Is(err, syscall.ECONNRESET) {
+		c, _ = net.Pipe()
+		_ = c.Close()
+	} else if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { _ = c.Close() })
+	return c
 }
 
 // closed waits until the responder has closed c.
@@ -551,6 +566,24 @@ func TestConnectionBounds(t *testing.T) {
 	h.waitActive(0)
 	for _, c := range conns {
 		h.closed(c, "a connection after the challenge")
+	}
+}
+
+// A connection that has ended takes no place from the others: after as many as there
+// are places, one after the other, the silent one from before is still open.
+func TestEndedConnectionGivesItsPlaceBack(t *testing.T) {
+	h := startWith(t, time.Hour, true, nil)
+	first := h.silent(1, 1)[0]
+	h.waitActive(1)
+	for range maxOpening {
+		c := h.connect(2)
+		_, _ = c.Write([]byte("no TLS"))
+		h.closed(c, "a connection without TLS")
+		h.waitActive(1)
+	}
+	_ = first.SetReadDeadline(time.Now())
+	if _, err := first.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("the silent connection was closed: %v", err)
 	}
 }
 

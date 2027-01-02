@@ -18,11 +18,14 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/pklnx/nuntius/internal/publictls"
+	"github.com/pklnx/nuntius/internal/testfixtures/acmefixture"
 	"github.com/pklnx/nuntius/internal/testwait"
 )
 
@@ -32,9 +35,12 @@ const web = "admin.example.org"
 type wire struct {
 	*net.TCPConn
 	client         netip.AddrPort
+	closed         atomic.Bool
 	mu             sync.Mutex
 	toNext, toBack bytes.Buffer
 }
+
+func (w *wire) Close() error { w.closed.Store(true); return w.TCPConn.Close() }
 
 func (w *wire) Write(p []byte) (int, error) {
 	w.mu.Lock()
@@ -49,6 +55,13 @@ func (w *wire) Read(p []byte) (int, error) {
 	w.toBack.Write(p[:n])
 	w.mu.Unlock()
 	return n, err
+}
+
+// seen gives the bytes of each direction so far.
+func (w *wire) seen() (toNext, toBack []byte) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return bytes.Clone(w.toNext.Bytes()), bytes.Clone(w.toBack.Bytes())
 }
 
 // behind is the test server behind the front, and the recorder in between.
@@ -174,11 +187,7 @@ func (c *pieces) Read(p []byte) (int, error) {
 
 func (h *harness) connect(client byte) net.Conn {
 	h.t.Helper()
-	c, err := h.from(client).Dial("tcp", h.address())
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	h.t.Cleanup(func() { _ = c.Close() })
+	c := h.connection(client)
 	_ = c.SetDeadline(time.Now().Add(testwait.Limit(h.t)))
 	return c
 }
@@ -252,10 +261,11 @@ func TestPassedOnUnopened(t *testing.T) {
 			if want := raw.LocalAddr().(*net.TCPAddr).AddrPort(); w.client != want {
 				t.Errorf("the next hop hears of the client %s, want %s", w.client, want)
 			}
-			if !bytes.Equal(w.toNext.Bytes(), raw.sent.Bytes()) || !bytes.HasPrefix(w.toBack.Bytes(), raw.received.Bytes()) {
+			toNext, toBack := w.seen()
+			if !bytes.Equal(toNext, raw.sent.Bytes()) || !bytes.HasPrefix(toBack, raw.received.Bytes()) {
 				t.Error("the bytes at the next hop are not the client's")
 			}
-			for what, seen := range map[string][]byte{"to the server": w.toNext.Bytes(), "to the client": w.toBack.Bytes()} {
+			for what, seen := range map[string][]byte{"to the server": toNext, "to the client": toBack} {
 				if bytes.Contains(seen, text[:33]) {
 					t.Errorf("the front can read what goes %s", what)
 				}
@@ -536,6 +546,156 @@ func TestHalfClose(t *testing.T) {
 		t.Fatal("the server did not get what the client sent")
 	}
 	h.waitActive(0)
+	if !b.passed()[0].closed.Load() {
+		t.Error("the connection to the next hop is still open")
+	}
+}
+
+// unread opens a connection whose client has ended its side and reads nothing. The
+// server behind has answered and is gone, and the front holds most of the answer.
+func (h *harness) unread(answered <-chan struct{}) net.Conn {
+	h.t.Helper()
+	d := h.from(1)
+	d.Control = func(_, _ string, rc syscall.RawConn) error {
+		return rc.Control(func(fd uintptr) { _ = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 1) })
+	}
+	c, err := d.Dial("tcp", h.address())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { _ = c.Close() })
+	_ = c.SetDeadline(time.Now().Add(testwait.Limit(h.t)))
+	if _, err := c.Write(firstMessage(h.t, &tls.Config{ServerName: web})); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := c.(*net.TCPConn).CloseWrite(); err != nil {
+		h.t.Fatal(err)
+	}
+	<-answered
+	return c
+}
+
+// answers is a server behind that answers size bytes at the client's end and goes.
+func answers(t *testing.T, size int) (*behind, <-chan struct{}) {
+	t.Helper()
+	answered := make(chan struct{})
+	return startBehind(t, func(c net.Conn) {
+		_, _ = io.Copy(io.Discard, c)
+		_, _ = c.Write(make([]byte, size))
+		_ = c.Close()
+		answered <- struct{}{}
+	}), answered
+}
+
+// A connection that has ended on both sides keeps its place as long as the kernel
+// holds bytes that the client has not read: otherwise one client could fill the
+// memory with any number of them. Once it has read them the place is free.
+func TestUnreadBytesKeepThePlace(t *testing.T) {
+	const size = 16 << 10
+	b, answered := answers(t, size)
+	h := startWith(t, time.Hour, true, b.next)
+	conns := make([]net.Conn, maxSource)
+	for i := range conns {
+		conns[i] = h.unread(answered)
+	}
+	for range 4 { // the first would have ended long ago
+		h.closed(h.connect(1), "a client's 17th connection")
+	}
+	h.waitActive(maxSource)
+	for _, c := range conns {
+		if got, err := io.ReadAll(c); err != nil || len(got) != size {
+			t.Fatalf("the client gets %d bytes, %v; want %d and the end", len(got), err, size)
+		}
+	}
+	h.waitActive(0)
+}
+
+// The same for what the next hop has not read: a front that closed earlier would
+// lose it, or leave it behind.
+func TestUnreadBytesForTheNextHop(t *testing.T) {
+	first := firstMessage(t, &tls.Config{ServerName: web})
+	sent := append(first, make([]byte, 16<<10)...)
+	read := make(chan struct{})
+	got := make(chan int, maxSource)
+	b := startBehind(t, func(c net.Conn) {
+		_ = c.(*net.TCPConn).CloseWrite()
+		<-read
+		all, _ := io.ReadAll(c)
+		got <- len(all)
+	})
+	// Small from the start, so that the front holds the bytes.
+	rc, err := b.l.(*net.TCPListener).SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rc.Control(func(fd uintptr) { err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 1) }); err != nil {
+		t.Fatal(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	letRead := sync.OnceFunc(func() { close(read) })
+	t.Cleanup(letRead)
+	h := startWith(t, time.Hour, true, b.next)
+	for range maxSource {
+		c := h.connect(1)
+		if _, err := c.Write(sent); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.(*net.TCPConn).CloseWrite(); err != nil {
+			t.Fatal(err)
+		}
+		h.closed(c, "the next hop's end")
+	}
+	for range 4 {
+		h.closed(h.connect(1), "a client's 17th connection")
+	}
+	letRead()
+	for range maxSource {
+		if n := <-got; n != len(sent) {
+			t.Fatalf("the next hop gets %d bytes, want %d", n, len(sent))
+		}
+	}
+	h.waitActive(0)
+}
+
+// At the idle end such a connection is reset, and the kernel drops what it holds.
+func TestUnreadBytesAreDropped(t *testing.T) {
+	const size = 16 << 10
+	b, answered := answers(t, size)
+	h := startWith(t, 2*time.Second, true, b.next)
+	c := h.unread(answered)
+	h.waitActive(0)
+	if n, err := io.Copy(io.Discard, c); !errors.Is(err, syscall.ECONNRESET) || n == size {
+		t.Errorf("the client still gets %d bytes, %v; want a reset", n, err)
+	}
+
+	// A next hop that reads nothing.
+	idle, got := make(chan struct{}), make(chan error, 1)
+	b = startBehind(t, func(c net.Conn) {
+		<-idle
+		_, err := io.Copy(io.Discard, c)
+		got <- err
+	})
+	h = startWith(t, 2*time.Second, true, b.next)
+	c = h.connect(1)
+	if _, err := c.Write(firstMessage(t, &tls.Config{ServerName: web})); err != nil {
+		t.Fatal(err)
+	}
+	h.waitActive(0)
+	close(idle)
+	if err := <-got; !errors.Is(err, syscall.ECONNRESET) {
+		t.Errorf("the next hop's connection ends with %v, want a reset", err)
+	}
+}
+
+// Who is refused is reset as well, so no kernel waits for it.
+func TestRefusedIsReset(t *testing.T) {
+	h := startWith(t, time.Second, true, nil)
+	c := h.connect(1)
+	if _, err := io.Copy(io.Discard, c); !errors.Is(err, syscall.ECONNRESET) {
+		t.Errorf("a silent connection ends with %v, want a reset", err)
+	}
 }
 
 // front is a responder without its ports, for tests on a clock of their own.
@@ -552,7 +712,13 @@ func front(t *testing.T, next func(context.Context, netip.AddrPort) (net.Conn, e
 // served serves one connection and says when it ended.
 func served(t *testing.T, r *Responder) (client net.Conn, ended chan time.Duration) {
 	t.Helper()
-	client, conn := net.Pipe()
+	return servedOn(t.Context(), t, r, func(c net.Conn) net.Conn { return c })
+}
+
+func servedOn(ctx context.Context, t *testing.T, r *Responder, wrap func(net.Conn) net.Conn) (client net.Conn, ended chan time.Duration) {
+	t.Helper()
+	client, pipe := net.Pipe()
+	conn := wrap(pipe)
 	p, ok := r.places.enter(conn)
 	if !ok {
 		t.Fatal("no place")
@@ -560,7 +726,7 @@ func served(t *testing.T, r *Responder) (client net.Conn, ended chan time.Durati
 	ended = make(chan time.Duration, 1)
 	begin := time.Now()
 	go func() {
-		r.serve(t.Context(), p)
+		r.serve(ctx, p)
 		r.places.leave(p)
 		ended <- time.Since(begin)
 	}()
@@ -599,6 +765,173 @@ func TestSlowFirstMessage(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A validation has the same 5 seconds in all: who sends its first message and then
+// nothing more does not keep its place, reading the answer or not.
+func TestSlowValidation(t *testing.T) {
+	message := firstMessage(t, &tls.Config{ServerName: mail, NextProtos: []string{publictls.ACMEProtocol}})
+	for name, reads := range map[string]bool{"reads the answer": true, "reads nothing": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, err := acmefixture.Challenge([]string{mail}, 1, time.Now().Add(time.Hour))
+				if err != nil {
+					t.Fatal(err)
+				}
+				b, err := publictls.EncodeChallenge(c)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c, certs, err := publictls.DecodeChallenge(b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r := front(t, nil)
+				r.open.Store(&challenge{Challenge: c, expires: time.Now().Add(time.Hour), loaded: time.Now(), certs: certs})
+				client, ended := served(t, r)
+				if _, err := client.Write(message); err != nil {
+					t.Fatal(err)
+				}
+				answer := make(chan int64, 1)
+				if reads {
+					go func() { n, _ := io.Copy(io.Discard, client); answer <- n }()
+				}
+				if got := <-ended; got != 5*time.Second {
+					t.Errorf("it ended after %s, want 5s", got)
+				}
+				if reads && <-answer == 0 {
+					t.Error("the validation was not answered")
+				}
+			})
+		})
+	}
+}
+
+// A next hop that does not answer holds a web place for 5 seconds and no longer.
+func TestNextHopHangs(t *testing.T) {
+	first := firstMessage(t, &tls.Config{ServerName: web})
+	synctest.Test(t, func(t *testing.T) {
+		client, ended := served(t, front(t, func(ctx context.Context, _ netip.AddrPort) (net.Conn, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}))
+		if _, err := client.Write(first); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-ended; got != 5*time.Second {
+			t.Errorf("it ended after %s, want 5s", got)
+		}
+	})
+}
+
+// broken is a connection whose reads or writes fail after a time.
+type broken struct {
+	net.Conn
+	read, write time.Duration // 0: never
+	begin       time.Time
+}
+
+var errBroken = errors.New("broken")
+
+func (c *broken) Read(p []byte) (int, error) {
+	if c.read == 0 {
+		return c.Conn.Read(p)
+	}
+	time.Sleep(time.Until(c.begin.Add(c.read)))
+	return 0, errBroken
+}
+
+func (c *broken) Write(p []byte) (int, error) {
+	if c.write != 0 && time.Since(c.begin) >= c.write {
+		return 0, errBroken
+	}
+	return c.Conn.Write(p)
+}
+
+// When one side breaks, by a read or by a write, the connection ends at once on
+// both sides, and not at the idle end. So it does at the end of the process, also
+// while the next hop takes nothing.
+func TestBrokenEnds(t *testing.T) {
+	const at = 10 * time.Second
+	first := firstMessage(t, &tls.Config{ServerName: web})
+	for name, v := range map[string]struct {
+		next, client broken
+		speaks       string // who sends a byte at that time
+		stuck        bool   // the next hop reads only the first message
+		stop         time.Duration
+	}{
+		"the next hop aborts":                    {next: broken{read: at}},
+		"a write to the next hop fails":          {next: broken{write: at}, speaks: "client"},
+		"a write to the client fails":            {client: broken{write: at}, speaks: "server"},
+		"the process ends":                       {stop: at},
+		"the process ends, the next hop is full": {stop: at, stuck: true, speaks: "client"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				pipe, server := net.Pipe()
+				v.next.Conn, v.next.begin = pipe, time.Now()
+				r := front(t, func(context.Context, netip.AddrPort) (net.Conn, error) { return &v.next, nil })
+				client, ended := servedOn(ctx, t, r, func(c net.Conn) net.Conn {
+					v.client.Conn, v.client.begin = c, time.Now()
+					return &v.client
+				})
+				var sides sync.WaitGroup
+				for who, c := range map[string]net.Conn{"client": client, "server": server} {
+					sides.Go(func() {
+						if who == "server" && v.stuck {
+							_, _ = io.CopyN(io.Discard, c, int64(len(first)))
+							return
+						}
+						_, _ = io.Copy(io.Discard, c) // until the front closes it
+					})
+				}
+				if _, err := client.Write(first); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(at - time.Second)
+				if v.stuck {
+					go func() { _, _ = client.Write([]byte("x")) }()
+				}
+				if v.stop != 0 {
+					time.AfterFunc(time.Second, cancel)
+				}
+				time.Sleep(time.Second)
+				switch {
+				case v.stuck:
+				case v.speaks == "client":
+					go func() { _, _ = client.Write([]byte("x")) }()
+				case v.speaks == "server":
+					go func() { _, _ = server.Write([]byte("x")) }()
+				}
+				if got := <-ended; got != at {
+					t.Errorf("it ended after %s, want %s", got, at)
+				}
+				sides.Wait()
+			})
+		})
+	}
+}
+
+// A client that aborts ends the connection to the next hop at once.
+func TestAbort(t *testing.T) {
+	ended := make(chan error, 1)
+	b := startBehind(t, func(c net.Conn) { _, err := io.Copy(io.Discard, c); ended <- err })
+	h := startWith(t, time.Hour, true, b.next)
+	c := h.connect(1)
+	if _, err := c.Write(firstMessage(t, &tls.Config{ServerName: web})); err != nil {
+		t.Fatal(err)
+	}
+	b.wait(1)
+	_ = c.(*net.TCPConn).SetLinger(0)
+	_ = c.Close()
+	select {
+	case <-ended:
+	case <-time.After(testwait.Limit(t)):
+		t.Fatal("the next hop does not hear of the abort")
+	}
+	h.waitActive(0)
 }
 
 // A passed-on connection ends 30 seconds after the last byte of either direction,
