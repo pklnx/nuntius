@@ -260,6 +260,14 @@ func (s *service) verifyLogin(ctx context.Context, l *edgereplica.Loader, from o
 		return edgereplica.Result{Status: edgereplica.Temporary}, ""
 	}
 	r := l.FinishAuth(a, good)
+	if r.Status == edgereplica.Temporary {
+		// New data can have arrived during the check, a change of any mailbox
+		// (pklnx/nuntius#213): ask the new data once. The check holds only for the
+		// hash it was made with, so with another one the answer stays Temporary.
+		if b, status := l.BeginAuth(req.User, req.Protocol); status == edgereplica.Found && b.StoredHash() == a.StoredHash() {
+			r = l.FinishAuth(b, good)
+		}
+	}
 	switch r.Status {
 	case edgereplica.Absent:
 		s.wrongLogin(from, req.Protocol, login)

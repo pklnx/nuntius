@@ -582,7 +582,7 @@ write), and the hash never appears in an audit row, an output or an error.
 | `group list` | | `GROUP  DOMAINS` |
 | `group set <name>` | `--name <new>` | `group <new> updated` |
 | `domain add <domain>` | `--group <g>` (required) | `domain <domain> added to group <g>` |
-| `domain list` | `--group` | `DOMAIN  GROUP  ACTIVE` |
+| `domain list` | `--group` | `DOMAIN  GROUP  ACTIVE  SENDING` (`on` or `off`) |
 | `domain set <domain>` | `--active=<bool>` (the group never changes) | `domain <domain> updated` |
 | `alias-domain add <name>` | `--domain <d>` (required) | `alias domain <name> added for <d>` |
 | `alias-domain list` | `--domain`, `--group` | `ALIAS DOMAIN  DOMAIN  GROUP  ACTIVE` |
@@ -1396,16 +1396,21 @@ The test leaves out:
 - a wall between the stores by encryption: both hold the same `mail_crypt` key by design, so
   the check shows only that the text is not stored in the clear.
 
-**The update from 0.2.0 and the way back** (pklnx/nuntius#160): `scripts/update-test.sh` starts
-the released 0.2.0 with stored mail and runs the commands of
-[Update from 0.2.0](../operations/mail.md#update-from-020) and then those of
-[Back to 0.2.0](../operations/agent.md#back-to-020), which must stand there word for word. All the
+**The update from 0.3.0 and the way back** (pklnx/nuntius#160, #217): `scripts/update-test.sh` starts
+the released 0.3.0 with stored mail and runs the commands of
+[The steps of the update](../operations/next-update.md#the-steps-of-the-update) and then those of
+[Back to 0.3.0](../operations/next-update.md#back-to-030), which must stand there word for word. All the
 time another server brings a mail every 2 s and keeps what is not taken; at the end each has
-arrived once. A mail program logs in before the update, after it and after the way back, and gets
-the same certificate; a mail that waited, a second domain, an alias, an alias domain and a send-as
-right of 0.2.0 still work (pklnx/nuntius#168). With `half` the way back starts from an update that stopped after control. It is a
-workflow of its own, "Update test" (`.github/workflows/update.yml`), started by hand with the number of a green CI run of the same commit, because 0.2.0 does not
-change. Run it before a release and after a change of these steps.
+arrived once. A mail program logs in and sends before the update, after it and after the way back, and gets
+the same certificate; a mail that waited, a second domain, an alias, an alias domain, a send-as
+right, a network that is never banned and the copy of a refused virus of 0.3.0 are still there
+(pklnx/nuntius#168). It fails if a firewall file changes or a container or a volume is left over, and
+the steps do not say what to do then. The server has no IPv6: after the update it switches to an
+empty `EDGE_IPV6=`, and on the way back it does what 0.3.0 needs. With `half` the way back starts from
+an update that stopped after control. It is a workflow of its own, "Update test" (`.github/workflows/update.yml`), started by hand
+with the number of a green CI run of the same commit, because 0.3.0 does not
+change. Run it before a release and after a change of these steps. Until 0.3.0 was released it started
+from 0.2.0; those steps stay in the guide as they were tested.
 
 **Public TLS on the whole template** (pklnx/nuntius#103): `scripts/tls-acceptance-test.sh`
 starts and enrols a server in a job of its own and gets its first certificate and a renewal

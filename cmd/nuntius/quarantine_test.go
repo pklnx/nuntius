@@ -313,7 +313,9 @@ func TestStalledExportHoldsNoTransaction(t *testing.T) {
 		case <-limit:
 			t.Fatal("no output")
 		}
-		if n := q.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend' AND (xact_start IS NOT NULL OR backend_xmin IS NOT NULL)`); n != 0 {
+		// A session with an open transaction is never `idle`. An idle one can still show a
+		// start for a moment: PostgreSQL lets it read the changes of other databases' tables.
+		if n := q.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend' AND state <> 'idle' AND (xact_start IS NOT NULL OR backend_xmin IS NOT NULL)`); n != 0 {
 			t.Errorf("%d open transactions while the reader stands still", n)
 		}
 		meanwhile()

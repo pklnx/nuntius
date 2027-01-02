@@ -222,10 +222,10 @@ func TestCLICommands(t *testing.T) {
 	seedCLI(t, c)
 
 	c.ok(t, "GROUP  DOMAINS\nacme   2\nother  1\n", "", "group", "list")
-	c.ok(t, "DOMAIN       GROUP  ACTIVE\nexample.com  other  true\nexample.net  acme   true\nexample.org  acme   true\n", "", "domain", "list")
-	c.ok(t, "DOMAIN       GROUP  ACTIVE\nexample.com  other  true\n", "", "domain", "list", "--group", "other")
+	c.ok(t, "DOMAIN       GROUP  ACTIVE  SENDING\nexample.com  other  true    off\nexample.net  acme   true    off\nexample.org  acme   true    off\n", "", "domain", "list")
+	c.ok(t, "DOMAIN       GROUP  ACTIVE  SENDING\nexample.com  other  true    off\n", "", "domain", "list", "--group", "other")
 	c.ok(t, "domain example.net updated\n", "", "domain", "set", "example.net", "--active=false")
-	c.ok(t, "DOMAIN       GROUP  ACTIVE\nexample.net  acme   false\nexample.org  acme   true\n", "", "domain", "list", "--group", "acme")
+	c.ok(t, "DOMAIN       GROUP  ACTIVE  SENDING\nexample.net  acme   false   off\nexample.org  acme   true    off\n", "", "domain", "list", "--group", "acme")
 
 	c.ok(t, "alias domain example.biz added for example.org\n", "", "alias-domain", "add", "example.biz", "--domain", "example.org")
 	c.ok(t, "alias domain example.biz updated\n", "", "alias-domain", "set", "example.biz", "--domain", "example.net", "--active=false")
