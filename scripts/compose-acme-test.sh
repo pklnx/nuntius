@@ -122,6 +122,8 @@ front_profile() {
 			fail "test 23: up with the profiles $1: $(tr '\n' ' ' <<<"$out" | tail -c 400)"
 		c=$(container edge-front)
 	}
+	out=$(jq -c '.services["edge-front"].profiles | sort' <<<"$config")
+	[ "$out" = '["acme","front"]' ] && pass "test 23: edge-front has the profiles $out" || fail "test 23: edge-front has the profiles $out, want acme and front"
 	recreate "$profiles,front"
 	out=$(acme_status -refusal waiting) && [ "$(acme_health exec "$c" /usr/local/bin/nuntius)" = 0 ] &&
 		pass "test 23: with the profile front: healthy, $out" || fail "test 23: with the profile front: $out"
