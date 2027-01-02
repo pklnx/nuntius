@@ -81,7 +81,7 @@ cleanup() {
 	fi
 	exec 7>&-
 	docker rm -f nuntius-update-sender >/dev/null 2>&1
-	docker compose --profile '*' down --volumes --timeout 10 >/dev/null 2>&1 || rc=1
+	docker compose --profile '*' down --volumes --remove-orphans --timeout 10 >/dev/null 2>&1 || rc=1
 	# After the way back the template is that of 0.3.0, which does not know a newer volume.
 	# All of the project are of this test: it does not start beside an installation.
 	docker volume ls -q --filter label=com.docker.compose.project=nuntius | while IFS= read -r v; do
