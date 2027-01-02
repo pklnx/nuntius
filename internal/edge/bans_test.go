@@ -203,10 +203,11 @@ func TestWhatDoesNotCount(t *testing.T) {
 		"a broken hash": {func(f *banFixture) {
 			f.s.verify = func(string, []byte) (bool, error) { return false, fmt.Errorf("broken") }
 		}, "one@example.test", verdictTempfail},
-		"a new generation": {func(f *banFixture) {
+		"a new password during the check": {func(f *banFixture) {
 			verify, g := f.s.verify, uint64(1)
 			f.s.verify = func(stored string, pw []byte) (bool, error) {
 				g++
+				f.p.Mailboxes[0].PasswordHash = storedHash(fmt.Sprint("new ", g))
 				f.publish(f.t, g, f.clock.Now())
 				return verify(stored, pw)
 			}

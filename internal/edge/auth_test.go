@@ -521,6 +521,72 @@ func TestServiceFreshnessAndSlowAuthRecheck(t *testing.T) {
 	}
 }
 
+// New data that arrive during a password check do not refuse the login, and a
+// result of the check counts only for the hash it was made with (pklnx/nuntius#213).
+func TestNewDataDuringALogin(t *testing.T) {
+	const right, wrong, next = "päss", "falsch", "neu"
+	password := func(f *edgeFixture) { f.p.Mailboxes[0].PasswordHash = storedHash(next) }
+	for name, c := range map[string]struct {
+		change   func(*edgeFixture)
+		password string
+		during   string // the answer to the login that the new data meet
+		old, new string // the answers afterwards to the right password and to next
+	}{
+		"another mailbox":              {func(f *edgeFixture) { f.p.Mailboxes[2].PasswordHash = storedHash(next) }, right, verdictOK, verdictOK, verdictFailed},
+		"another mailbox, wrong login": {func(f *edgeFixture) { f.p.Mailboxes[2].PasswordHash = storedHash(next) }, wrong, verdictFailed, verdictOK, verdictFailed},
+		"new password, old one given":  {password, right, verdictTempfail, verdictFailed, verdictOK},
+		"new password, new one given":  {password, next, verdictTempfail, verdictFailed, verdictOK},
+		"mailbox disabled":             {func(f *edgeFixture) { f.p.Mailboxes[0].State = "disabled" }, right, verdictTempfail, verdictFailed, verdictFailed},
+		"protocols switched off": {func(f *edgeFixture) {
+			m := &f.p.Mailboxes[0]
+			m.IMAP, m.POP3, m.SMTP = false, false, false
+		}, right, verdictTempfail, verdictFailed, verdictFailed},
+		"domain switched off": {func(f *edgeFixture) { f.p.Domains[0].Active = false }, right, verdictTempfail, verdictFailed, verdictFailed},
+		"another store port":  {func(f *edgeFixture) { f.p.Stores[0].EgressPort = pointer(20004) }, right, verdictOK, verdictOK, verdictFailed},
+	} {
+		for _, protocol := range []string{"imap", "pop3", "smtp"} {
+			t.Run(name+"/"+protocol, func(t *testing.T) {
+				f := newFixture(t)
+				check, checks := f.s.verify, 0
+				f.s.verify = func(stored string, pw []byte) (bool, error) {
+					if checks++; checks == 1 {
+						c.change(f)
+						f.publish(t, 2, f.clock.Now())
+					}
+					return check(stored, pw)
+				}
+				login := func(pw string) authResponse {
+					return f.s.authenticate(t.Context(), authRequest{User: "one@example.test", Protocol: protocol}, []byte(pw))
+				}
+				r := login(c.password)
+				if r.Verdict != c.during || checks != 1 {
+					t.Errorf("during the change: %s after %d checks, want %s after one", r.Verdict, checks, c.during)
+				}
+				switch {
+				case r.Verdict != verdictOK:
+					if r.Proxy != nil || r.session != "" || r.User != "" {
+						t.Errorf("a refused login got %+v", r)
+					}
+				case r.Generation != "2":
+					t.Errorf("the answer is of generation %s", r.Generation)
+				case protocol == "smtp":
+					if answer, _ := f.s.smtpSession(f.l, r.session); answer != "DUNNO" {
+						t.Errorf("the session of this login gets %q", answer)
+					}
+				case r.Proxy.Port != *f.p.Stores[0].EgressPort+map[string]int{"imap": 0, "pop3": 1}[protocol]:
+					t.Errorf("the route is not of the new data: %+v", r.Proxy)
+				}
+				if got := login(right).Verdict; got != c.old {
+					t.Errorf("afterwards the old password gets %s, want %s", got, c.old)
+				}
+				if got := login(next).Verdict; got != c.new {
+					t.Errorf("afterwards the new password gets %s, want %s", got, c.new)
+				}
+			})
+		}
+	}
+}
+
 // Without identity or replica every login and lookup is a tempfail.
 func TestAuthWithoutReplica(t *testing.T) {
 	s := newService(nil, "172.30.1.2")

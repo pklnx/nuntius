@@ -332,7 +332,10 @@ network can belong to many customers of one provider.
 4. Did this address have the same login refused before? Then `auth_failed` without a check.
    The memory is asked with the hash of step 3, so after a new password, or for a mailbox
    that was switched on again, nothing old applies.
-5. The place, the check, `FinishAuth`.
+5. The place, the check, `FinishAuth`. If the replica changed during the check, `FinishAuth` refuses
+   the old candidate, and the new data are asked once more (pklnx/nuntius#213): with the same stored
+   hash the result of the check counts, for a right and for a wrong password. With another hash, or
+   if the mailbox may not log in any more, the answer is `tempfail`, and the next login decides.
 6. The login is remembered as wrong only if the answer is `Absent`, and as good if it is
    `Found`, also if the user has no login place left then.
 
