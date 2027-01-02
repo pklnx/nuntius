@@ -12,7 +12,7 @@
 #            both, clamd's with a reload beside costly mails; the first day of a new filter
 #   keep     nuntius-clamd alone, with a few small signatures: a cut file, signatures that
 #            do not load, a full disk, a stop at every step of the copy, a file that changes
-#            during the copy, no answer to a reload or at a start, a file that is no ordinary one, and the start after each; what clamd
+#            during the copy, no answer to a reload or at a start, no connection at a start, a file that is no ordinary one, and the start after each; what clamd
 #            has unpacked of a mail when it is killed
 #   time     nuntius-freshclam alone: a full disk, a volume that it cannot write, a wrong
 #            clock, a kill in the middle of a check
@@ -77,8 +77,17 @@ says() {
 		sleep 0.2
 	done
 	fail "$1 did not write [$2] ${3:-1} times"
-	docker logs --tail 15 "$1" 2>&1 | cut -c1-200
+	docker logs -t --tail 15 "$1" 2>&1 | cut -c1-230
+	where "$1"
 	return 1
+}
+# where <container>: whether it runs, and what each of its processes waits for in the kernel. A log
+# that only ends does not say at which command the script stands.
+where() {
+	echo "now $(date -u +%T), $(docker inspect -f '{{.State.Status}}, exit code {{.State.ExitCode}}, out of memory {{.State.OOMKilled}}, started {{.State.StartedAt}}' "$1" 2>&1)"
+	timeout -k 1 20 docker exec "$1" bash -c 'for p in /proc/[0-9]*; do
+		[ "$p" = "/proc/$$" ] || echo "${p#/proc/} $(sed -n "s/^\(State\|PPid\):\t//p" "$p/status" | xargs) in $(cat "$p/wchan"): $(tr "\0\n" "  " <"$p/cmdline" | cut -c1-100)"
+	done' 2>&1 || true
 }
 
 # ---- keep -------------------------------------------------------------------------
@@ -349,31 +358,38 @@ keep_left_proof() {
 	! cmp -s deploy/filter/clamav/nuntius-clamd "$tmp/leaving" || fail "the counter-proof does not match nuntius-clamd"
 	left left-proof "counter-proof: without that the part of the mail stays" "0 1 1"
 }
-# stuck <name>: with the file stuck.ndb among freshclam's, the stand-in for clamd neither
-# answers nor ends at a start.
+# stuck <name> <stuck|deaf>: with the file stuck.ndb among freshclam's, the stand-in for clamd neither
+# answers nor ends at a start. With deaf.ndb it has a socket too, but takes no connection, and its
+# queue is full: nc waits for good to connect.
 stuck() {
 	local c=$p-$1
 	prepare "$1"
 	clamd "$1" $(kept_at "$1") -e NUNTIUS_LONGEST_SECONDS=5 -v "$tmp/tools-left:/steps:ro" -e PATH=/steps:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 	says "$c" "$kept"
 	docker stop -t 5 "$c" >/dev/null
-	signature two | put "$tmp/$1" stuck.ndb
+	signature two | put "$tmp/$1" "$2.ndb"
 	docker start "$c" >/dev/null
 }
-keep_stuck() {
-	stuck stuck
-	says "$p-stuck" "$fell_back"
-	check "clamd neither answers nor ends at a start: the script ends it, says WARN and uses the copy" \
-		"$(said "$p-stuck" "WARN clamd did not answer within 5 s") $(finds "$p-stuck" one) $(finds "$p-stuck" two)" "1 yes no"
+# stuck_ends <name> <stuck|deaf> <what>
+stuck_ends() {
+	stuck "$1" "$2"
+	says "$p-$1" "$fell_back"
+	check "$3: the script ends it, says WARN and uses the copy" \
+		"$(said "$p-$1" "WARN clamd did not answer within 5 s") $(finds "$p-$1" one) $(finds "$p-$1" two)" "1 yes no"
 }
-keep_stuck_proof() {
-	local script=$tmp/patient
-	sed 's#start "$fetched" "$longest"#start "$fetched"#' deploy/filter/clamav/nuntius-clamd >"$tmp/patient"
-	! cmp -s deploy/filter/clamav/nuntius-clamd "$tmp/patient" || fail "the counter-proof does not match nuntius-clamd"
-	stuck stuck-proof
+# stuck_stays <name> <stuck|deaf> <sed command for nuntius-clamd> <what>
+stuck_stays() {
+	local script=$tmp/patient-$2
+	sed "$3" deploy/filter/clamav/nuntius-clamd >"$script"
+	! cmp -s deploy/filter/clamav/nuntius-clamd "$script" || fail "the counter-proof does not match nuntius-clamd"
+	stuck "$1" "$2"
 	sleep 15
-	check "counter-proof: without a limit there is no way to the copy" "$(said "$p-stuck-proof" "$fell_back") $(said "$p-stuck-proof" "WARN clamd did not")" "0 0"
+	check "counter-proof: $4" "$(said "$p-$1" "$fell_back") $(said "$p-$1" "WARN clamd did not")" "0 0"
 }
+keep_stuck() { stuck_ends stuck stuck "clamd neither answers nor ends at a start"; }
+keep_stuck_proof() { stuck_stays stuck-proof stuck 's#start "$fetched" "$longest"#start "$fetched"#' "without a limit there is no way to the copy"; }
+keep_deaf() { stuck_ends deaf deaf "clamd takes no connection at a start and its queue is full"; }
+keep_deaf_proof() { stuck_stays deaf-proof deaf 's#timeout -s KILL 5 nc#nc#' "without a limit for nc there is no way to the copy"; }
 # Something in the folder that is no ordinary file.
 keep_other() {
 	local c=$p-other
@@ -476,11 +492,14 @@ part_keep() {
 		#!/bin/bash
 		echo "clamd starts beside $(grep -rl NUNTIUS-MARK-one /tmp /var/tmp 2>/dev/null | wc -l)"
 		[ ! -e /tmp/signatures/stuck.ndb ] || exec sleep infinity
+		[ ! -e /tmp/signatures/deaf.ndb ] || exec perl -MSocket -e '
+			socket($_, PF_UNIX, SOCK_STREAM, 0) or die for *S, *C; $at = sockaddr_un("/tmp/clamd.sock");
+			bind(S, $at) && listen(S, 0) && connect(C, $at) or die; sleep'
 		exec /usr/sbin/clamd "$@"
 	END
 	chmod 755 "$tmp"/tools-*/*
 	jq -r '.configs["filter-clamd"].content' <<<"$config" | sed 's/^TCPAddr .*/TCPAddr 127.0.0.1/' >"$tmp/clamd.conf"
-	for job in bad status_proof image filled worst full full_proof swapped swapped_proof left left_proof stuck stuck_proof other silent silent_proof steps_proof "step 2 old" "step 3 old" "step 4 old" "step 4_half old" \
+	for job in bad status_proof image filled worst full full_proof swapped swapped_proof left left_proof stuck stuck_proof deaf deaf_proof other silent silent_proof steps_proof "step 2 old" "step 3 old" "step 4 old" "step 4_half old" \
 		"step 5 old" "step 6 old" "step 7 old" "step 8 new" "step 9 new"; do
 		n=${job//[ _]/-}
 		{ set -- $job "" ""; "keep_$1" "${2/_/ }" "$3"; } >"$tmp/log.$n" 2>&1 &
