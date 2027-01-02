@@ -81,7 +81,9 @@ hear() {
 		fi
 	done
 }
-tell() { printf 'z%s\0' "$1" | nc -U -q 1 -w 3 "$socket" 2>/dev/null | tr -d '\0'; }
+# tell <command>: asks clamd, for 5 s at most. nc's own limit does not count for the connection: if clamd
+# takes none and its queue is full, nc waits for good.
+tell() { printf 'z%s\0' "$1" | timeout -s KILL 5 nc -U -q 1 -w 3 "$socket" 2>/dev/null | tr -d '\0'; }
 # report: writes for `nuntius status` (docs/development/agent.md, "Mail status") what clamd says about
 # the signatures that it has loaded: their number and when they were made, both 0 without a file
 # daily.cvd; whether the newest ones do not load; and whether it is the first day of this server's
