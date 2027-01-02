@@ -16,7 +16,6 @@ const (
 // that print or take a secret of the installation, that change who belongs to it
 // (servers, names, certificates, administrators), and that run a part of it.
 var Commands = map[string]Place{
-	"acme-responder":        OnlyServer,
 	"admin add":             OnlyServer, // prints the one-time link
 	"admin list":            OnlyServer,
 	"admin remove":          OnlyServer,
@@ -42,6 +41,7 @@ var Commands = map[string]Place{
 	"domain sending":        Page,
 	"domain set":            Page,
 	"edge":                  OnlyServer,
+	"front":                 OnlyServer,
 	"gate":                  OnlyServer,
 	"group add":             Page,
 	"group list":            Page,

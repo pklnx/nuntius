@@ -39,9 +39,8 @@ func main() {
 type options struct {
 	// edgeOptions changes only the edge service's clock and ready hook.
 	edgeOptions edge.Options
-	// acmeResponderOptions changes only the ACME responder's clock, ticker and
-	// listeners.
-	acmeResponderOptions acmeresponder.Options
+	// frontOptions changes only the front's clock, ticker, listeners and next hop.
+	frontOptions acmeresponder.Options
 	// gateOptions changes only runtime dependencies in command tests;
 	// the command always uses the real generation and bundle readers.
 	gateOptions gate.Options
@@ -100,7 +99,7 @@ func newRootCmd(o options) *cobra.Command {
 		newTLSCmd(o),
 		newGateCmd(o),
 		newEdgeCmd(o),
-		newACMEResponderCmd(o),
+		newFrontCmd(o),
 		newAgentCmd(o),
 	)
 	setUsageErrors(root)

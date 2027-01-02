@@ -1,12 +1,18 @@
-// Package acmeresponder answers the CA's TLS-ALPN-01 validations (RFC 8737) on
-// an edge's public port 443 (`nuntius acme-responder`, the service edge-acme).
+// Package acmeresponder is the process on an edge's public port 443
+// (`nuntius front`, the service edge-front). It answers the CA's TLS-ALPN-01
+// validations (RFC 8737), and it is the front of the web pages.
 //
-// Once a second it looks at a read-only volume that the agent writes. The port
-// is open only while a valid challenge is there and before its deadline. A
-// connection gets a certificate only if it offers exactly the protocol
-// acme-tls/1 and a name that has a challenge; it is closed after the handshake,
-// and no application data is read. The process holds no key but the
-// challenge's, which is worth nothing after the validation.
+// Of each connection it reads only the first message of TLS, the ClientHello
+// (hello.go). A validation with a waiting challenge for its name is answered
+// here. Every other connection with a name is passed on unopened to the next hop
+// (pass.go); without one it is closed, like everything else. places.go says how
+// many connections there can be, and which one goes when there are too many.
+//
+// Once a second it looks at a read-only volume, where the agent puts the
+// challenge. With the profile acme alone the port is open only while a valid
+// challenge is there and before its deadline, and nothing is passed on. With the
+// profile front it is always open. The process holds no key but the challenge's,
+// which is worth nothing after the validation.
 package acmeresponder
 
 import (
@@ -26,18 +32,14 @@ import (
 	"github.com/pklnx/nuntius/internal/gatebundle"
 	"github.com/pklnx/nuntius/internal/privatefile"
 	"github.com/pklnx/nuntius/internal/publictls"
-	"github.com/pklnx/nuntius/internal/sourcelimit"
 )
 
 const (
 	// MaxOpen is how long one challenge can keep the port open. Control gives a
 	// challenge one hour; a host clock that is behind must not extend that.
 	MaxOpen = time.Hour
-	// maxConns and connTimeout bound all connections together and each one.
-	maxConns = 64
-	// maxSource of them are for one client address (IPv6: one /64) at most. One
-	// validation server can ask for all ten names of a certificate at once.
-	maxSource   = 16
+	// connTimeout bounds a connection until it is passed on: its first message,
+	// and the answer to a validation.
 	connTimeout = 5 * time.Second
 	// lookEvery is how often the volume and the deadline are looked at.
 	lookEvery = time.Second
@@ -52,6 +54,11 @@ type Options struct {
 	Looks <-chan time.Time
 	// Listen opens one TCP listener.
 	Listen func(ctx context.Context, address string) (net.Listener, error)
+	// Next connects to the next hop for a connection of client that is passed
+	// on. It may send something of its own first, such as the client's address.
+	// The command does not set it yet (pklnx/nuntius#220, part E2): without it
+	// such a connection is closed.
+	Next func(ctx context.Context, client netip.AddrPort) (net.Conn, error)
 }
 
 // challenge is one accepted challenge.
@@ -60,6 +67,17 @@ type challenge struct {
 	id              string
 	expires, loaded time.Time
 	certs           map[string]*tls.Certificate
+}
+
+// certificate is the answer to a client's first message, or nil if that is no
+// validation of this challenge. NextProtos of crypto/tls alone would not do: Go
+// also serves a client without ALPN, and one that offers other protocols beside
+// acme-tls/1.
+func (c *challenge) certificate(h hello, now time.Time) *tls.Certificate {
+	if c == nil || len(h.protocols) != 1 || h.protocols[0] != publictls.ACMEProtocol || !c.valid(now) {
+		return nil
+	}
+	return c.certs[strings.ToLower(h.name)]
 }
 
 func (c *challenge) valid(now time.Time) bool {
@@ -78,12 +96,14 @@ type Responder struct {
 	// stop closes the open listeners and their connections; nil while closed.
 	stop func()
 
-	status            atomic.Pointer[Status]
-	answered, refused atomic.Uint64
-	slots             chan struct{}
-	sources           *sourcelimit.Limit
-	timeout           time.Duration // connTimeout, except in a test
-	wg                sync.WaitGroup
+	// open is the challenge that is answered now: held while it is valid.
+	open atomic.Pointer[challenge]
+
+	status                    atomic.Pointer[Status]
+	answered, passed, refused atomic.Uint64
+	places                    *places
+	timeout, idle             time.Duration // connTimeout and idleTimeout, except in a test
+	wg                        sync.WaitGroup
 }
 
 // New checks cfg and returns a responder that Run starts.
@@ -99,10 +119,10 @@ func New(cfg Config, opt Options) (*Responder, error) {
 	}
 	if opt.Listen == nil {
 		opt.Listen = func(ctx context.Context, address string) (net.Listener, error) {
-			return new(net.ListenConfig).Listen(ctx, "tcp", address)
+			return (&net.ListenConfig{Control: boundBuffers}).Listen(ctx, "tcp", address)
 		}
 	}
-	r := &Responder{cfg: cfg, opt: opt, slots: make(chan struct{}, maxConns), sources: sourcelimit.New(maxSource), timeout: connTimeout}
+	r := &Responder{cfg: cfg, opt: opt, places: newPlaces(), timeout: connTimeout, idle: idleTimeout}
 	r.status.Store(&Status{Schema: StatusSchema, RefusalCode: RefusalWaiting})
 	return r, nil
 }
@@ -110,11 +130,11 @@ func New(cfg Config, opt Options) (*Responder, error) {
 // Status is what the last look found.
 func (r *Responder) Status() Status {
 	s := *r.status.Load()
-	s.Counters = Counters{Answered: r.answered.Load(), Refused: r.refused.Load()}
+	s.Counters = Counters{Answered: r.answered.Load(), Passed: r.passed.Load(), Refused: r.refused.Load()}
 	return s
 }
 
-// Run answers validations until ctx ends. It fails only if the status socket
+// Run serves the port until ctx ends. It fails only if the status socket
 // cannot be served.
 func (r *Responder) Run(ctx context.Context) error {
 	stopStatus, err := gate.ListenStatus(r.cfg.StatusDir, gate.StatusHandler(func() any { return r.Status() }), &r.wg)
@@ -142,21 +162,28 @@ func (r *Responder) Run(ctx context.Context) error {
 	}
 }
 
-// look brings the port in line with the volume and the clock.
+// look brings the challenge that is answered and the port in line with the volume
+// and the clock.
 func (r *Responder) look(ctx context.Context) {
 	before := r.held
 	refusal := r.read()
-	if r.held != before {
+	valid := r.held != nil && r.held.valid(r.opt.Now())
+	if valid {
+		r.open.Store(r.held)
+	} else {
+		r.open.Store(nil)
+	}
+	if r.held != nil && !valid {
+		refusal = RefusalExpired
+	}
+	if !r.cfg.Front && (!valid || r.held != before) {
 		r.shut()
 	}
-	switch {
-	case r.held == nil:
-	case !r.held.valid(r.opt.Now()):
-		r.shut()
-		refusal = RefusalExpired
-	case r.stop == nil:
+	if r.stop == nil && (r.cfg.Front || valid) {
 		if err := r.listen(ctx); err != nil {
 			refusal = RefusalNotListening
+		} else if r.cfg.Front {
+			r.opt.Log.Info("front: port 443 is open")
 		}
 	}
 	r.observe(refusal)
@@ -211,7 +238,7 @@ func readVolume(dir string, known uint64) (uint64, []byte, error) {
 
 // observe publishes the state and logs a change of it.
 func (r *Responder) observe(refusal string) {
-	s := &Status{Schema: StatusSchema, Listening: r.stop != nil, RefusalCode: refusal}
+	s := &Status{Schema: StatusSchema, Listening: refusal == "", RefusalCode: refusal}
 	if r.held != nil {
 		s.Epoch, s.ChallengeID, s.ExpiresAt = r.held.Epoch, r.held.id, r.held.Expires
 	}
@@ -243,10 +270,9 @@ func (r *Responder) listen(ctx context.Context) error {
 		}
 		open = append(open, l)
 	}
-	config := r.tlsConfig(r.held)
 	for _, l := range open {
 		r.wg.Add(1)
-		go r.accept(ctx, l, config)
+		go r.accept(ctx, l)
 	}
 	r.stop = stop
 	return nil
@@ -260,9 +286,9 @@ func (r *Responder) shut() {
 	}
 }
 
-// accept takes every connection at once and closes the ones without a place.
-// None waits in the kernel's queue, where one source could stand before others.
-func (r *Responder) accept(ctx context.Context, l net.Listener, config *tls.Config) {
+// accept takes every connection at once. None waits in the kernel's queue, where
+// one source could stand before others.
+func (r *Responder) accept(ctx context.Context, l net.Listener) {
 	defer r.wg.Done()
 	for {
 		conn, err := l.Accept()
@@ -275,7 +301,7 @@ func (r *Responder) accept(ctx context.Context, l net.Listener, config *tls.Conf
 				continue
 			}
 		}
-		leave, ok := r.place(conn)
+		p, ok := r.places.enter(conn)
 		if !ok {
 			_ = conn.Close()
 			r.refused.Add(1)
@@ -284,56 +310,41 @@ func (r *Responder) accept(ctx context.Context, l net.Listener, config *tls.Conf
 		r.wg.Add(1)
 		go func() {
 			defer r.wg.Done()
-			defer leave()
-			r.serve(ctx, conn, config)
+			defer r.places.leave(p)
+			if !r.serve(ctx, p) {
+				r.refused.Add(1)
+			}
 		}()
 	}
 }
 
-// place takes a place for conn, of all and of its source's.
-func (r *Responder) place(conn net.Conn) (leave func(), ok bool) {
-	var client netip.Addr // zero, one source, if there is no address
-	if a, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
-		client = a.AddrPort().Addr()
+// serve reads the first message, answers it or passes the connection on, and
+// closes it. It sends nothing before it has decided, and nothing to a client that
+// it refuses: ok is false for those.
+func (r *Responder) serve(ctx context.Context, p *place) (ok bool) {
+	defer func() { _ = p.conn.Close() }()
+	defer context.AfterFunc(ctx, func() { _ = p.conn.Close() })()
+	_ = p.conn.SetDeadline(time.Now().Add(r.timeout))
+	h, first, err := readHello(p.conn)
+	if err != nil {
+		return false
 	}
-	leaveSource, ok := r.sources.Take(client)
-	if !ok {
-		return nil, false
+	if cert := r.open.Load().certificate(h, r.opt.Now()); cert != nil {
+		return r.answer(&replay{Conn: p.conn, first: first}, cert)
 	}
-	select {
-	case r.slots <- struct{}{}:
-		return func() { <-r.slots; leaveSource() }, true
-	default:
-		leaveSource()
-		return nil, false
+	if h.name == "" || !r.cfg.Front || r.opt.Next == nil || !r.places.toWeb(p) {
+		return false
 	}
+	return r.pass(ctx, p.conn, first)
 }
 
-// serve does the handshake and closes the connection.
-func (r *Responder) serve(ctx context.Context, conn net.Conn, config *tls.Config) {
-	defer func() { _ = conn.Close() }()
-	ctx, cancel := context.WithTimeout(ctx, r.timeout)
-	defer cancel()
-	t := tls.Server(conn, config)
-	if t.HandshakeContext(ctx) != nil {
-		r.refused.Add(1)
-		return
+// answer does the handshake of a validation. No application data is read.
+func (r *Responder) answer(conn net.Conn, cert *tls.Certificate) bool {
+	t := tls.Server(conn, &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{publictls.ACMEProtocol}, Certificates: []tls.Certificate{*cert}, SessionTicketsDisabled: true})
+	if t.Handshake() != nil {
+		return false
 	}
 	r.answered.Add(1)
 	_ = t.Close()
-}
-
-var errNotAValidation = errors.New("not a TLS-ALPN-01 validation of an open challenge")
-
-// tlsConfig refuses in GetConfigForClient, before any certificate is chosen.
-// NextProtos alone would not do: Go also serves a client without ALPN, and one
-// that offers other protocols beside acme-tls/1.
-func (r *Responder) tlsConfig(c *challenge) *tls.Config {
-	return &tls.Config{MinVersion: tls.VersionTLS12, GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
-		cert := c.certs[strings.ToLower(h.ServerName)]
-		if len(h.SupportedProtos) != 1 || h.SupportedProtos[0] != publictls.ACMEProtocol || cert == nil || !c.valid(r.opt.Now()) {
-			return nil, errNotAValidation
-		}
-		return &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{publictls.ACMEProtocol}, Certificates: []tls.Certificate{*cert}, SessionTicketsDisabled: true}, nil
-	}}
+	return true
 }
