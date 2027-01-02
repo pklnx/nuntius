@@ -94,7 +94,7 @@ func TestGuessesCountWithoutABan(t *testing.T) {
 	}
 }
 
-// Addresses that are never banned have no limit of their own, but the others hold.
+// Addresses that are never banned have all other limits.
 func TestGuessesFromANetworkNeverBanned(t *testing.T) {
 	f := newFixture(t)
 	b := f.browser(Admin, "10.0.0.1")
@@ -109,6 +109,7 @@ func TestGuessesFromANetworkNeverBanned(t *testing.T) {
 		b.logIn("anna", "x", "000000")
 	}
 	f.wants("one account", b.logIn("anna", "x", "000000"), 429, "too_many_attempts")
+	f.wants("the account at another address", f.browser(Admin, "203.0.113.1").logIn("anna", "x", "000000"), 401, "login_failed")
 }
 
 // Guesses for one account from many addresses, for a name that exists and one that
@@ -177,7 +178,7 @@ func TestGuessesAtOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	got := make(chan *attempt, 40)
 	for i := range 40 {
-		wg.Go(func() { a, _ := l.take(now, source, fmt.Sprint(i), uint64(i)); got <- a })
+		wg.Go(func() { a, _, _ := l.take(now, source, false, fmt.Sprint(i), uint64(i)); got <- a })
 	}
 	wg.Wait()
 	close(got)
@@ -197,7 +198,7 @@ func TestGuessesAtOnce(t *testing.T) {
 		}
 	}
 	l.undo(taken[9])
-	a, _ := l.take(now, source, "x", 99)
+	a, _, _ := l.take(now, source, false, "x", 99)
 	if a == nil || l.fail(a, now) != 10 {
 		t.Error("no ban after 10 wrong logins")
 	}
@@ -386,41 +387,207 @@ func TestRightLoginsDoNotCount(t *testing.T) {
 	}
 }
 
-// As at the edges, one person who repeats a wrong password does not ban the office.
-// The limit for the account counts every try.
+// One person who repeats a wrong password holds back only that account at that
+// address: no ban, and nobody else waits, neither there nor elsewhere.
 func TestRepeatedPassword(t *testing.T) {
 	f := newFixture(t)
-	f.quick = never
 	const office = "198.51.100.1"
+	anna := f.browser(Admin, "203.0.113.1").newAdmin("anna")
+	f.quick = func(_ string, pw []byte) bool { return string(pw) == "right" }
+	f.newUser("anna@example.test", hashOf(t))
+	f.newUser("ben@example.test", hashOf(t))
+	names := map[Page]string{Admin: "anna", User: "anna@example.test"}
 	for _, page := range []Page{Admin, User} {
-		try := func(account, pw string) reply {
+		try := func(address, account, pw string) reply {
 			if page == User {
-				return f.browser(page, office).userLogIn(account, pw)
+				return f.browser(page, address).userLogIn(account, pw)
 			}
-			// Each time with another code, as the app shows it.
-			f.later(time.Second)
-			return f.browser(page, office).logIn(account, pw, fmt.Sprintf("%06d", f.now().Unix()%1000000))
+			return f.browser(page, address).logIn(account, pw, f.code(anna)) // each time another code
 		}
-		for range guessesOfAccount {
-			f.wants("the same password", try("anna", "x"), 401, "login_failed")
+		for range triesAtAccount {
+			f.wants("the same password", try(office, names[page], "x"), 401, "login_failed")
 		}
-		f.wants("the account", try("anna", "x"), 429, "too_many_attempts")
+		r := try(office, names[page], "right")
+		f.wants("the account at this address", r, 429, "too_many_attempts")
+		if s, err := strconv.Atoi(r.header.Get("Retry-After")); err != nil || s < 1 || s > 600 {
+			t.Errorf("Retry-After %q", r.header.Get("Retry-After"))
+		}
+		f.wants("the account at another address", try("203.0.113.2", names[page], "right"), 200, "")
+		if page == User {
+			f.wants("another account at this address", try(office, "ben@example.test", "right"), 200, "")
+		}
+		f.wants("another account, once wrong", try(office, "other", "x"), 401, "login_failed")
 		if n := f.count("SELECT count(*) FROM bans"); n != 0 {
 			t.Fatalf("%s: a repeated password banned the address", page)
 		}
 		// The password for another account is another guess.
-		for i := range guessesOfSource - 2 {
-			f.wants("another account", try(fmt.Sprint("n", i), "x"), 401, "login_failed")
+		f.later(guessWindow)
+		limit := map[Page]int{Admin: guessesOfSource, User: guessesOfKnown}[page]
+		for i := range limit {
+			if n := f.count("SELECT count(*) FROM bans"); n != 0 {
+				t.Fatalf("%s: %d guesses banned the address", page, i)
+			}
+			f.wants("another account", try(office, fmt.Sprint("n", i), "x"), 401, "login_failed")
 		}
-		if n := f.count("SELECT count(*) FROM bans"); n != 0 {
-			t.Fatalf("%s: %d guesses banned the address", page, guessesOfSource-1)
+		if n := f.count("SELECT count(*) FROM bans WHERE guesses = $1", limit); n != 1 {
+			t.Fatalf("%s: %d bans after %d guesses", page, n, limit)
 		}
-		f.wants("guess 10", try("last", "x"), 401, "login_failed")
-		if n := f.count("SELECT count(*) FROM bans WHERE guesses = 10"); n != 1 {
-			t.Fatalf("%s: %d bans after 10 guesses", page, n)
-		}
-		must(t, f.st.RemoveBan(context.Background(), netip.MustParsePrefix(office+"/32"), f.now()))
 		f.exec("DELETE FROM bans")
+	}
+}
+
+func hashOf(t *testing.T) string {
+	t.Helper()
+	hash, err := password.Hash(rand.Text())
+	must(t, err)
+	return hash
+}
+
+// What one address repeats at a page holds nobody back at another address, round
+// after round.
+func TestRepeatsHoldNobodyElse(t *testing.T) {
+	f := newFixture(t)
+	anna := f.browser(Admin, "203.0.113.1").newAdmin("anna")
+	f.newUser("anna@example.test", hashOf(t))
+	f.quick = func(_ string, pw []byte) bool { return string(pw) == "right" }
+	f.later(guessWindow)
+	for _, page := range []Page{Admin, User} {
+		try := func(address, name, pw string) reply {
+			if page == User {
+				return f.browser(page, address).userLogIn(name+"@example.test", pw)
+			}
+			return f.browser(page, address).logIn(name, pw, totpCode(anna.secret, f.now().Unix()/totpStep))
+		}
+		for round := range 3 {
+			for _, names := range [][]string{{"n0", "n1", "n2", "n3", "n4"}, {"anna"}} {
+				held := 0
+				for _, name := range names {
+					for range triesAtAccount {
+						if r := try("198.51.100.66", name, "x"); r.status == 429 {
+							held++
+						} else {
+							f.wants("a wrong login", r, 401, "login_failed")
+						}
+					}
+				}
+				if want := max(0, len(names)*triesAtAccount-triesOfSource); held != want {
+					t.Errorf("%s, round %d: %d of %d held back, want %d", page, round, held, len(names)*triesAtAccount, want)
+				}
+				f.wants(fmt.Sprintf("%s, round %d: the right login elsewhere", page, round), try("203.0.113.1", "anna", "right"), 200, "")
+				f.later(guessWindow)
+			}
+		}
+	}
+	if n := f.count("SELECT count(*) FROM bans"); n != 0 {
+		t.Errorf("%d bans", n)
+	}
+}
+
+// Whatever one address sends, it is banned or held back before it fills a limit that
+// others share. Each round somebody at another address types one wrong password and
+// then the right one.
+func TestOneAddressHoldsNobodyBack(t *testing.T) {
+	fresh := uint64(1 << 32)
+	next := func() uint64 { fresh++; return fresh }
+	evil, other := netip.MustParsePrefix("198.51.100.66/32"), netip.MustParsePrefix("203.0.113.1/32")
+	kinds := map[string]func(i int) (string, uint64){
+		"one password for anna":          func(int) (string, uint64) { return "anna", 1 },
+		"new passwords for anna":         func(int) (string, uint64) { return "anna", next() },
+		"a few passwords for anna":       func(i int) (string, uint64) { return "anna", uint64(i % 7) },
+		"five names, one password each":  func(i int) (string, uint64) { return fmt.Sprint(i % 5), uint64(100 + i%5) },
+		"20 names, one password each":    func(i int) (string, uint64) { return fmt.Sprint(i % 20), uint64(200 + i%20) },
+		"40 names, one password each":    func(i int) (string, uint64) { return fmt.Sprint(i % 40), uint64(300 + i%40) },
+		"new names":                      func(int) (string, uint64) { n := next(); return fmt.Sprint(n), n },
+		"new passwords for anna and ben": func(i int) (string, uint64) { return []string{"anna", "ben"}[i%2], next() },
+	}
+	for name, kind := range kinds {
+		for _, all := range []int{guessesOfAdmins, guessesOfUsers} {
+			for _, address := range []string{"new", "known", "never banned"} {
+				// most is the number of tries in a round: some stay below the limit for a ban.
+				for _, most := range []int{guessesOfSource - 1, guessesOfKnown - 1, 300} {
+					for _, atOnce := range []bool{false, true} {
+						what := fmt.Sprintf("%s, %d in all, %s address, %d tries, at once %t", name, all, address, most, atOnce)
+						l, now := newAttempts(all), time.Now()
+						banned := now
+						for round := range 30 {
+							if address == "known" {
+								l.good(&attempt{source: evil}, now)
+							}
+							var running []*attempt
+							answered := 0
+							for i := range most {
+								if now.Before(banned) {
+									break
+								}
+								account, login := kind(i)
+								a, _, _ := l.take(now, evil, address == "never banned", account, login)
+								if a == nil {
+									continue
+								}
+								answered++
+								if running = append(running, a); atOnce && len(running) < 50 && i < most-1 {
+									continue
+								}
+								for _, a := range running {
+									if l.fail(a, now) > 0 {
+										l.banned(evil)
+										banned = now.Add(time.Hour)
+									}
+								}
+								running = nil
+							}
+							if answered > triesOfSource {
+								t.Fatalf("%s: %d checks for one address in round %d", what, answered, round)
+							}
+							typo, _, _ := l.take(now, other, false, "anna", next())
+							if typo == nil {
+								t.Fatalf("%s: anna is held back in round %d", what, round)
+							}
+							// All that run still count.
+							if a, _, _ := l.take(now, other, false, "anna", 7777); a == nil {
+								t.Fatalf("%s: after one mistake anna is held back in round %d", what, round)
+							} else {
+								l.good(a, now)
+							}
+							l.fail(typo, now)
+							for _, a := range running {
+								l.fail(a, now)
+							}
+							now = now.Add(guessWindow)
+						}
+						if address == "never banned" && banned.After(now.Add(-30*guessWindow)) {
+							t.Errorf("%s: a ban", what)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// The log says that a page takes no password any more, once an hour and without
+// a name.
+func TestFullPageIsInTheLog(t *testing.T) {
+	f := newFixture(t)
+	f.quick = never
+	const line = "too many wrong logins"
+	round := func(from int) {
+		for i := range guessesOfAdmins {
+			f.wants("guess", f.browser(Admin, fmt.Sprintf("198.51.100.%d", from+i/9)).logIn(fmt.Sprint("name", from, "-", i), "x", "000000"), 401, "login_failed")
+		}
+		if from == 0 && strings.Contains(f.log.String(), line) {
+			t.Error("the log speaks before the limit")
+		}
+		for range 2 {
+			f.wants("the next", f.browser(Admin, "203.0.113.1").logIn("name-of-anna", "x", "000000"), 429, "too_many_attempts")
+		}
+	}
+	for i, want := range []int{1, 1, 2} {
+		round(20 * i)
+		if log := f.log.String(); strings.Count(log, line) != want || !strings.Contains(log, "page=admin") || strings.Contains(log, "name-of-anna") {
+			t.Errorf("round %d, want %d lines:\n%s", i, want, log)
+		}
+		f.later([]time.Duration{guessWindow, warnAgainAfter, 0}[i])
 	}
 }
 
@@ -574,5 +741,20 @@ func TestNamesOutsideTheRule(t *testing.T) {
 	}
 	if strings.Contains(f.log.String(), "ERROR") {
 		t.Errorf("log:\n%s", f.log)
+	}
+}
+
+// Repeats count for no shared limit, from however many addresses.
+func TestManyAddressesRepeat(t *testing.T) {
+	l, now := newAttempts(guessesOfAdmins), time.Now()
+	for i := range 20 {
+		source := netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 51, 100, byte(i)}), 32)
+		for try := range triesAtAccount {
+			a, _, _ := l.take(now, source, false, fmt.Sprint(i), uint64(i))
+			if a == nil {
+				t.Fatalf("address %d is held back at try %d", i, try)
+			}
+			l.fail(a, now)
+		}
 	}
 }

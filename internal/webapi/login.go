@@ -119,11 +119,11 @@ func (a *API) guarded(ctx context.Context, c *Call, account, pw string, check fu
 		return tooMany(wait)
 	}
 	source := sourcelimit.Source(c.client)
-	if origin.Exempt {
-		source = netip.Prefix{}
-	}
 	guesses := a.guesses[c.page]
-	t, wait := guesses.take(a.now(), source, account, guesses.login(account, pw))
+	t, wait, warn := guesses.take(a.now(), source, origin.Exempt, account, guesses.login(account, pw))
+	if warn {
+		a.log.Warn("too many wrong logins from many addresses: for up to 10 minutes nobody can log in at this page with a password", "page", c.page)
+	}
 	if t == nil {
 		return tooMany(wait)
 	}
@@ -207,7 +207,7 @@ func (a *API) checkAdmin(ctx context.Context, c *Call, name, pw, code string) (b
 	// Who has come so far knows the password. So the code has a limit of its own,
 	// which only such a person can reach, and the answer does not say so. It belongs
 	// to this TOTP secret and not to the name: a new set-up starts from zero.
-	t, _ := a.codes.take(a.now(), netip.Prefix{}, string(admin.Sealed), 0)
+	t, _, _ := a.codes.take(a.now(), netip.Prefix{}, false, string(admin.Sealed), 0)
 	if t == nil {
 		a.log.Warn("10 wrong codes with the right password of an administrator in 24 hours: no login with the password for now. If that was not the administrator, run admin reset", "admin", name)
 		return false, nil

@@ -2728,9 +2728,12 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Web pages: the same after a good login | 30 | `guessesOfKnown`, same file | As above, if the address had a good login at this page in the last 24 hours |
 | Web pages: wrong logins remembered of one address | 32 | `maxWrongLogins`, same file | The one used longest ago is forgotten, and counts again |
 | Web pages: addresses with remembered logins | 5000 | `maxAddresses`, same file | The oldest is forgotten, first one without a good login |
-| Web pages: wrong logins for one account | 10 | `guessesOfAccount`, same file | Within 10 minutes, repeats included. Then `429` for this account until the first is 10 minutes old |
-| Web pages: wrong logins of administrators in all | 50 | `guessesOfAdmins`, same file | As above, for every password login of administrators |
-| Web pages: wrong logins of users in all | 200 | `guessesOfUsers`, same file | As above, for every login of users |
+| Web pages: different wrong logins for one account | 10 | `guessesOfAccount`, same file | Within 10 minutes, from all addresses. Then `429` for this account until the first is 10 minutes old. Repeats of an address do not count |
+| Web pages: different wrong logins of administrators in all | 50 | `guessesOfAdmins`, same file | As above, for every password login of administrators. WARN at most once an hour |
+| Web pages: different wrong logins of users in all | 200 | `guessesOfUsers`, same file | As above, for every login of users |
+| Web pages: wrong logins of one address | 30 | `triesOfSource`, same file | Within 10 minutes, repeats included. Then `429` for this address alone, without a ban |
+| Web pages: wrong logins of one address for one account | 10 | `triesAtAccount`, same file | As above, for this account at this address |
+| Web pages: different wrong logins of one address for one account | 5 | `guessesAtAccount`, same file | As above. Below the 10 of all addresses, so that one address does not hold the account back |
 | Web pages: wrong codes with the right password in a day | 10 | `wrongCodes`, same file | No password login of this administrator until the first is 24 hours old, or after `admin reset` and a new set-up. Only the log says so |
 | Web pages: password checks that wait | 8 | `maxWaiting`, `internal/webapi/place.go` | For each page. A further login gets `503` at once. One check runs at a time |
 | Web pages: password checks of one client | 4 | `maxOfSource`, same file | As above, those that run included |

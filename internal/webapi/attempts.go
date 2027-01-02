@@ -13,13 +13,20 @@ import (
 	"time"
 )
 
-// Guessing. A page lets only so many wrong logins through in the last 10 minutes:
-// from one address, for one account and in all. The limit for an address leads to
-// a ban, so for it, as at the edges (internal/edge/bans.go), the same password for
-// the same account counts once, and an address with a good login in the last 24
-// hours has more guesses. The other two limits count every wrong login. No account is
-// locked for good, and an account that does not exist has the same limit. All of it is
-// only in memory: a restart starts from zero.
+// Guessing. A page counts the wrong logins of the last 10 minutes in two ways.
+//
+// A guess is a password for an account that its address has not tried in the last 24
+// hours. Guesses have limits that others share: for an account and in all. The limit
+// for an address leads to a ban. So it follows the edges (internal/edge/bans.go): an
+// address with a good login in the last 24 hours has more guesses.
+//
+// A repeat tells nobody anything new and counts for none of these. But each try, a
+// repeat too, counts for its own address, which is then held back alone, without a
+// ban. These limits are so low that one address never fills a shared one before it is
+// banned or held back itself (TestOneAddressHoldsNobodyBack).
+//
+// No account is locked for good, and an account that does not exist has the same limits.
+// All of it is only in memory: a restart starts from zero.
 const (
 	guessWindow = 10 * time.Minute
 	// The numbers of the edges: a ban is one for all of them.
@@ -32,6 +39,12 @@ const (
 	guessesOfAccount = 10
 	guessesOfAdmins  = 50  // in all
 	guessesOfUsers   = 200 // in all
+
+	// For one address alone, without a ban.
+	triesOfSource    = 30
+	triesAtAccount   = 10
+	guessesAtAccount = 5 // below guessesOfAccount: others need the rest
+	warnAgainAfter   = time.Hour
 	// wrongCodes with the right password, for one TOTP secret in 24 hours.
 	wrongCodes = 10
 )
@@ -41,12 +54,13 @@ const (
 type attempts struct {
 	window               time.Duration
 	all, source, account int
+	quiet                time.Time // no further warning about all before
 	// known is source for an address with a good login.
 	known int
 	key   [32]byte // of login
 
 	mu sync.Mutex
-	// list is short: it never has more than all, or account for each account.
+	// list is short: an address has at most triesOfSource in it.
 	list      []*attempt
 	addresses map[netip.Prefix]*address
 }
@@ -84,19 +98,21 @@ func (l *attempts) login(account, pw string) uint64 {
 type attempt struct {
 	at      time.Time
 	source  netip.Prefix // zero: it does not count for an address
+	exempt  bool         // the address is never banned
 	account string
 	login   uint64
 	wrong   bool
+	repeat  bool // no guess: the address had this login refused before
 }
 
 // take counts a login before its check, so that many at once cannot pass a limit
-// together. At a limit it gives nil and how long that lasts.
-func (l *attempts) take(now time.Time, source netip.Prefix, account string, login uint64) (*attempt, time.Duration) {
+// together. At a limit it gives nil and how long that lasts, and warn says that it is
+// time to log that the limit in all is reached.
+func (l *attempts) take(now time.Time, source netip.Prefix, exempt bool, account string, login uint64) (t *attempt, wait time.Duration, warn bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.list = slices.DeleteFunc(l.list, func(t *attempt) bool { return now.Sub(t.at) >= l.window })
-	var wait time.Duration
-	full := func(limit int, counts func(*attempt) bool) {
+	full := func(limit int, counts func(*attempt) bool) bool {
 		n, first := 0, now
 		for _, t := range l.list {
 			if counts(t) {
@@ -106,25 +122,39 @@ func (l *attempts) take(now time.Time, source netip.Prefix, account string, logi
 				}
 			}
 		}
-		if limit > 0 && n >= limit {
-			wait = max(wait, l.window-now.Sub(first))
+		if limit == 0 || n < limit {
+			return false
 		}
+		wait = max(wait, l.window-now.Sub(first))
+		return true
 	}
-	full(l.all, func(*attempt) bool { return true })
-	full(l.account, func(t *attempt) bool { return t.account == account })
+	if full(l.all, func(t *attempt) bool { return !t.repeat }) && !now.Before(l.quiet) {
+		l.quiet, warn = now.Add(warnAgainAfter), true
+	}
+	full(l.account, func(t *attempt) bool { return !t.repeat && t.account == account })
+	repeat := false
 	if source.IsValid() {
-		limit := l.source
-		if a := l.addresses[source]; a != nil && now.Sub(a.good) < addressMemory {
-			limit = l.known
+		a := l.addresses[source]
+		repeat = a != nil && a.remembers(login, now)
+		if !exempt {
+			limit := l.source
+			if a != nil && now.Sub(a.good) < addressMemory {
+				limit = l.known
+			}
+			full(limit, func(t *attempt) bool { return !t.repeat && !t.exempt && t.source == source })
 		}
-		full(limit, func(t *attempt) bool { return t.source == source })
+		full(triesOfSource, func(t *attempt) bool { return t.source == source })
+		full(triesAtAccount, func(t *attempt) bool { return t.source == source && t.account == account })
+		if !repeat {
+			full(guessesAtAccount, func(t *attempt) bool { return !t.repeat && t.source == source && t.account == account })
+		}
 	}
 	if wait > 0 {
-		return nil, wait
+		return nil, wait, warn
 	}
-	t := &attempt{at: now, source: source, account: account, login: login}
+	t = &attempt{at: now, source: source, exempt: exempt, account: account, login: login, repeat: repeat}
 	l.list = append(l.list, t)
-	return t, 0
+	return t, 0, false
 }
 
 // undo forgets t: nobody knows whether it was right.
@@ -149,9 +179,8 @@ func (l *attempts) drop(t *attempt) {
 	l.list = slices.DeleteFunc(l.list, func(o *attempt) bool { return o == t })
 }
 
-// fail says that t was wrong. It returns the number of wrong ones from t's address
-// if that has reached its limit, else 0. A repeated one does not count for the
-// address, but for the other limits it does.
+// fail says that t was wrong. It returns the number of guesses from t's address if
+// that has reached the limit for a ban, else 0.
 func (l *attempts) fail(t *attempt, now time.Time) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -160,8 +189,7 @@ func (l *attempts) fail(t *attempt, now time.Time) int {
 		return 0
 	}
 	a := l.address(t.source, now)
-	if a.repeats(t.login, now) {
-		t.source = netip.Prefix{}
+	if t.repeat = a.repeats(t.login, now); t.repeat || t.exempt {
 		return 0
 	}
 	limit, n := l.source, 0
@@ -169,7 +197,7 @@ func (l *attempts) fail(t *attempt, now time.Time) int {
 		limit = l.known
 	}
 	for _, o := range l.list {
-		if o.wrong && o.source == t.source {
+		if o.wrong && !o.repeat && !o.exempt && o.source == t.source {
 			n++
 		}
 	}
@@ -179,12 +207,14 @@ func (l *attempts) fail(t *attempt, now time.Time) int {
 	return n
 }
 
+func (a *address) remembers(login uint64, now time.Time) bool {
+	return slices.ContainsFunc(a.wrong, func(w wrongLogin) bool { return w.login == login && now.Sub(w.used) < addressMemory })
+}
+
 // repeats notes the wrong login and tells whether it was remembered before.
 func (a *address) repeats(login uint64, now time.Time) bool {
-	a.wrong = slices.DeleteFunc(a.wrong, func(w wrongLogin) bool { return now.Sub(w.used) >= addressMemory })
-	before := len(a.wrong)
-	a.wrong = slices.DeleteFunc(a.wrong, func(w wrongLogin) bool { return w.login == login })
-	repeated := len(a.wrong) < before
+	repeated := a.remembers(login, now)
+	a.wrong = slices.DeleteFunc(a.wrong, func(w wrongLogin) bool { return w.login == login || now.Sub(w.used) >= addressMemory })
 	if len(a.wrong) >= maxWrongLogins {
 		a.wrong = slices.Delete(a.wrong, 0, 1)
 	}

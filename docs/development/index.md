@@ -98,14 +98,20 @@ yet: without `nuntius-web` nobody would use it. Who sets it must also give the c
 - **Login.** Name, password and code go in one call, so no answer tells a password without a second factor.
   A wrong name costs the same Argon2id. A login always makes a new session and ends the one that
   the browser had; so a recent login is a new one.
-- **Limits**, counted in memory and apart for the two pages, for wrong logins in 10 minutes:
-  - **10 from an address** (IPv6: a /64), or 30 if it had a good login at this page in the last 24 hours. The
-    last one bans it, for both pages and on every edge, for 1, then 4, then 24 hours. As at the
-    [edges](edge-service.md#bans), the same password for the same account counts once here, and a good login
-    does not clear the count. The code does not matter for that: else a ban would show that only the
-    code was wrong. What is remembered is 8 bytes of an HMAC with a key of this process.
-  - **10 for an account**, whether it exists or not, and **50 (administrators) or 200 (users) in all**. Both count every
-    wrong login, repeats included. A network that is never banned has only these two.
+- **Limits**, counted in memory and apart for the two pages, for wrong logins in 10 minutes. A *guess* is a
+  password for an account that this address (IPv6: a /64) has not tried in the last 24 hours. Every other wrong
+  login is a *repeat*. The code does not matter for that: else a ban would show that only the code was wrong.
+  What is remembered is 8 bytes of an HMAC with a key of this process.
+  - **A ban: 10 guesses of an address**, or 30 if it had a good login at this page in the last 24 hours. It holds
+    for both pages and on every edge, for 1, then 4, then 24 hours. As at the [edges](edge-service.md#bans), repeats
+    do not count, and a good login does not clear the count.
+  - **Shared limits: 10 guesses for an account**, whether it exists or not, and **50 (administrators) or 200 (users) in
+    all**. Repeats do not count. When the limit in all stops a login, the log has a WARN, at most once an hour.
+  - **Limits of one address alone, without a ban: 30 wrong logins, 10 of them for one account, repeats included, and
+    5 guesses for one account.** Above them only this address waits. They also hold for a network that is never banned.
+  - **No address can hold others back alone.** That is why one address has only 5 of the 10 guesses for an
+    account. Who changes one of the numbers must keep this (`TestOneAddressHoldsNobodyBack`). Several addresses together
+    still can, for up to 10 minutes each time.
   - **10 wrong codes with the right password in 24 hours** stop that administrator's password login, repeats
     included. The log says so, the answer does not. The count belongs to the TOTP secret: after
     `admin reset` and a new set-up it starts from zero.
