@@ -369,3 +369,33 @@ func TestRightLoginsDoNotCount(t *testing.T) {
 		t.Errorf("%d guesses", n)
 	}
 }
+
+// A name or an address that nobody can have is one that does not exist: the same
+// answer, the same work and the same limits.
+func TestNamesOutsideTheRule(t *testing.T) {
+	f := newFixture(t)
+	f.quick = never
+	names := []string{"", "a\x00", "\x00", "a b", "\u212a", "-a", "a-", "\ufffd", strings.Repeat("a", 59), strings.Repeat("a", 4000)}
+	for i, page := range []Page{Admin, User} {
+		b := f.browser(page, fmt.Sprintf("198.51.100.%d", i))
+		for _, name := range names {
+			f.checked = nil
+			var r reply
+			if page == Admin {
+				r = b.logIn(name, "x", "000000")
+			} else {
+				r = b.userLogIn(name, "x")
+			}
+			f.wants(fmt.Sprintf("%s: %.10q", page, name), r, 401, "login_failed")
+			if len(f.checked) != 1 || f.checked[0] != f.unknown {
+				t.Errorf("%s: %.10q: other work", page, name)
+			}
+		}
+		if n := f.count("SELECT count(*) FROM bans WHERE network = $1::cidr", b.address+"/32"); n != 1 {
+			t.Errorf("%s: %d bans after 10 of them", page, n)
+		}
+	}
+	if strings.Contains(f.log.String(), "ERROR") {
+		t.Errorf("log:\n%s", f.log)
+	}
+}

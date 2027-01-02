@@ -18,9 +18,6 @@ import (
 	"github.com/pklnx/nuntius/internal/store"
 )
 
-// maxAccount is longer than every name and address.
-const maxAccount = 320
-
 // unknownHash is a hash as a new password gets it, and of no password.
 func unknownHash() string {
 	salt, key := make([]byte, 16), make([]byte, 32)
@@ -159,7 +156,7 @@ func (a *API) logInAdmin(ctx context.Context, c *Call) (any, error) {
 	if err := c.decode(&in); err != nil {
 		return nil, err
 	}
-	if in.Name == "" || len(in.Name) > maxAccount || !checkable(in.Password) || !isCode(in.Code) {
+	if !checkable(in.Password) || !isCode(in.Code) {
 		return nil, errBadRequest
 	}
 	name := operate.LowerASCII(in.Name)
@@ -171,7 +168,13 @@ func (a *API) logInAdmin(ctx context.Context, c *Call) (any, error) {
 }
 
 func (a *API) checkAdmin(ctx context.Context, c *Call, name, pw, code string) (bool, error) {
-	admin, err := a.store.AdminPassword(ctx, name)
+	// A name outside the rule is as unknown as any other, without a question to the
+	// database.
+	var admin store.AdminPassword
+	err := store.ErrNotFound
+	if operate.IsAdminName(name) {
+		admin, err = a.store.AdminPassword(ctx, name)
+	}
 	known := err == nil
 	if errors.Is(err, store.ErrNotFound) {
 		admin.Hash = a.unknown

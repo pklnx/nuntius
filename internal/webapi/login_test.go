@@ -206,7 +206,7 @@ func TestSetUp(t *testing.T) {
 	}
 	code := func(secret []byte) string { return f.code(admin{secret: secret}) }
 
-	for what, link := range map[string]string{"no link": "", "a wrong one": base64.RawURLEncoding.EncodeToString(make([]byte, 32)), "a short one": annaLink[:40]} {
+	for what, link := range map[string]string{"no link": "", "a wrong one": base64.RawURLEncoding.EncodeToString(make([]byte, 32)), "a short one": annaLink[:40], "one with a NUL": annaLink[:42] + "\x00"} {
 		f.wants("begin with "+what, b.call("POST", "/api/setup/totp", map[string]string{"link": link}), 403, "link_invalid")
 		f.wants("finish with "+what, finish(link, "", pw, "000000"), 403, "link_invalid")
 	}
@@ -222,6 +222,9 @@ func TestSetUp(t *testing.T) {
 	// The password rule.
 	f.wants("a short password", finish(annaLink, setup, "elf Zeichen", code(secret)), 422, "password_too_short")
 	f.wants("a long password", finish(annaLink, setup, strings.Repeat("ä", 257), code(secret)), 422, "password_too_long")
+	f.wants("a NUL in the password", finish(annaLink, setup, "\x00"+pw, code(secret)), 422, "password_not_allowed")
+	f.wants("a NUL in the code", finish(annaLink, setup, pw, "00000\x00"), 422, "code_wrong")
+	f.wants("a NUL in the set-up", finish(annaLink, setup+"\x00", pw, code(secret)), 409, "setup_outdated")
 	f.wants("a tab in the password", finish(annaLink, setup, "\t"+pw, code(secret)), 422, "password_not_allowed")
 	if n := f.count("SELECT count(*) FROM admin_links") + 10*f.count("SELECT count(*) FROM admins WHERE password_hash IS NOT NULL") + 100*f.count("SELECT count(*) FROM admin_sessions"); n != 2 || b.cookie != "" {
 		t.Errorf("before the end something changed: %d", n)
@@ -388,8 +391,8 @@ func TestUserLogin(t *testing.T) {
 	wrong("a locked domain", "alice@example.test", pw)
 }
 
-// An imported hash is replaced at the first right login, and the work for a wrong
-// password does not show that it was there.
+// An imported hash is replaced at the first right login. A wrong password for it
+// costs an Argon2id too, like one for an unknown address.
 func TestOldHashIsReplaced(t *testing.T) {
 	f := newFixture(t)
 	pw := rand.Text()

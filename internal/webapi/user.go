@@ -18,7 +18,7 @@ func (a *API) logInUser(ctx context.Context, c *Call) (any, error) {
 	if err := c.decode(&in); err != nil {
 		return nil, err
 	}
-	if in.Address == "" || len(in.Address) > maxAccount || !checkable(in.Password) {
+	if !checkable(in.Password) {
 		return nil, errBadRequest
 	}
 	address := operate.LowerASCII(in.Address)
@@ -49,7 +49,8 @@ func (a *API) checkUser(ctx context.Context, c *Call, address, pw string) (bool,
 			return err
 		}
 		// An imported hash can be much quicker than Argon2id. A right password gets a
-		// new hash, and a wrong one costs the same.
+		// new hash, and a wrong one costs an Argon2id on top, so it is never quicker
+		// than one for an unknown address. With a slow old hash it takes longer.
 		if old, err := password.NeedsRehash(user.Hash); err != nil || !old {
 			return err
 		}

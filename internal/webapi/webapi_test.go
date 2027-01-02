@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -146,11 +147,17 @@ func TestPageWithoutName(t *testing.T) {
 func TestBodies(t *testing.T) {
 	f := newFixture(t)
 	b := f.browser(Admin, "198.51.100.1")
-	for _, body := range []string{"", "null", "[]", "{}", `{"name":"a","password":"b","code":"000000","more":1}`, `{"name":"a","password":"b","code":"000000"} {}`,
-		`{"name":"a","password":"b","code":"00000"}`, `{"name":"a","password":"b","code":"00000a"}`, `{"name":"a","password":"b"}`, `{"name":"a","code":"000000"}`,
-		`{"name":"a","password":"b\u0000","code":"000000"}`, `{"name":"a","password":"` + strings.Repeat("b", 1025) + `","code":"000000"}`,
-		`{"name":"` + strings.Repeat("a", 321) + `","password":"b","code":"000000"}`, `{"name":"a","password":"b","code":"000000"}` + strings.Repeat(" ", maxBody)} {
-		f.wants(body[:min(len(body), 60)], b.call("POST", "/api/login", body), 400, "bad_request")
+	for page, bodies := range map[Page][]string{
+		Admin: {"", "null", "[]", "{}", `{"name":"a","password":"b","code":"000000","more":1}`, `{"name":"a","password":"b","code":"000000"} {}`,
+			`{"name":"a","password":"b","code":"00000"}`, `{"name":"a","password":"b","code":"00000a"}`, `{"name":"a","password":"b","code":"00000\u0000"}`, `{"name":"a","password":"b"}`,
+			`{"name":"a","code":"000000"}`, `{"name":"a","password":"b\u0000","code":"000000"}`, `{"name":"a","password":"` + strings.Repeat("b", 1025) + `","code":"000000"}`,
+			`{"name":"a","password":"b","code":"000000"}` + strings.Repeat(" ", maxBody)},
+		User: {"", "{}", `{"address":"a@example.test","password":""}`, `{"address":"a@example.test"}`, `{"address":"a@example.test","password":"b\u0000"}`,
+			`{"address":"a@example.test","password":"` + strings.Repeat("b", 1025) + `"}`, `{"address":"a@example.test","password":"b","code":"000000"}`},
+	} {
+		for _, body := range bodies {
+			f.wants(fmt.Sprintf("%s: %.60s", page, body), f.browser(page, "198.51.100.1").call("POST", "/api/login", body), 400, "bad_request")
+		}
 	}
 	if len(f.checked) != 0 {
 		t.Errorf("%d passwords checked", len(f.checked))
