@@ -2720,10 +2720,24 @@ what it is stands behind the links and in the budget above. For a larger server 
 | The same after a good login | 30 | `banGuessesKnown`, same file | As above, if the address had a good login in the last 24 hours |
 | Wrong logins remembered of one address | 32 | `maxWrongLogins`, same file | The one used longest ago is forgotten; repeated, it costs a check and counts again |
 | Addresses with remembered logins | 5000 | `maxGuessers`, same file | The oldest 500 are forgotten, first those without a good login |
-| Bans of one edge at once | 1000 | `MaxOwn`, `internal/banlist/banlist.go` | At the edge the one that ends first is lifted, WARN once an hour. Control takes no more from this edge: a new one counts only there |
+| Bans of one edge at once | 1000 | `MaxOwn`, `internal/banlist/banlist.go` | At the edge the one that ends first is lifted, WARN once an hour. Control takes no more from this edge: a new one counts only there. The web pages together have the same number |
 | Bans of all edges at once | 2000 | `MaxActive`, same file | Control takes no more, WARN once an hour: a new one counts only at the edge that made it, for an hour |
 | Bans in one report of an edge | 100 | `MaxReports`, same file | The others come with the next passes |
 | Networks that are never banned | 1000 | `MaxAllowed`, same file | `ban allow` refuses |
+| Web pages: different wrong logins of one address before a ban | 10 | `guessesOfSource`, `internal/webapi/attempts.go` | As at an edge, for both pages and every edge ([the pages](index.md#the-api-of-the-web-pages)). Counted for each page |
+| Web pages: the same after a good login | 30 | `guessesOfKnown`, same file | As above, if the address had a good login at this page in the last 24 hours |
+| Web pages: wrong logins remembered of one address | 32 | `maxWrongLogins`, same file | The one used longest ago is forgotten, and counts again |
+| Web pages: addresses with remembered logins | 5000 | `maxAddresses`, same file | The oldest is forgotten, first one without a good login |
+| Web pages: different wrong logins for one account | 10 | `guessesOfAccount`, same file | Within 10 minutes, from all addresses. Then `429` for this account until the first is 10 minutes old. Repeats of an address do not count |
+| Web pages: different wrong logins of administrators in all | 50 | `guessesOfAdmins`, same file | As above, for every password login of administrators. WARN at most once an hour |
+| Web pages: different wrong logins of users in all | 200 | `guessesOfUsers`, same file | As above, for every login of users |
+| Web pages: wrong logins of one address | 30 | `triesOfSource`, same file | Within 10 minutes, repeats included. Then `429` for this address alone, without a ban |
+| Web pages: wrong logins of one address for one account | 10 | `triesAtAccount`, same file | As above, for this account at this address |
+| Web pages: different wrong logins of one address for one account | 5 | `guessesAtAccount`, same file | As above. Below the 10 of all addresses, so that one address does not hold the account back |
+| Web pages: wrong codes with the right password in a day | 10 | `wrongCodes`, same file | No password login of this administrator until the first is 24 hours old, or after `admin reset` and a new set-up. Only the log says so |
+| Web pages: password checks that wait | 8 | `maxWaiting`, `internal/webapi/place.go` | For each page. A further login gets `503` at once. One check runs at a time |
+| Web pages: password checks of one client | 4 | `maxOfSource`, same file | As above, those that run included |
+| Web pages: seconds that a password check waits | 5 | `placeWait`, same file | `503` |
 | Memory of one Argon2id check | 64 MiB | `argonMemory`, `internal/password/password.go` | Fixed, with 3 passes and 1 lane (section 4) |
 | Edge Dovecot: auth workers | 16 | `auth-worker`, `deploy/edge/dovecot/dovecot.conf` | Password checks and LMTP lookups wait in Dovecot. Must stay above the 10 of the two rows above, and at 16 or more ([reload](dovecot-reload.md)). Those that were started stay, about 1 MiB each ([idle workers](dovecot-reload.md#idle-auth-workers-on-the-template)) |
 | `nuntius-edge`: login connections | 64 | `maxAuthConnections`, `internal/edge/admission.go` | Further ones wait |

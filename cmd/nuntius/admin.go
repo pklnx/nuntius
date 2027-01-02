@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/pklnx/nuntius/internal/operate"
 	"github.com/pklnx/nuntius/internal/store"
 )
 
@@ -26,13 +27,7 @@ func parseAdmin(s string) (string, error) {
 	if len(n) > store.MaxAdminName {
 		return "", usagef("invalid administrator name %q: longer than %d characters", s, store.MaxAdminName)
 	}
-	end := func(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }
-	ok := n != "" && end(n[0]) && end(n[len(n)-1])
-	for i := range len(n) {
-		c := n[i]
-		ok = ok && (end(c) || c == '.' || c == '_' || c == '-')
-	}
-	if !ok {
+	if !operate.IsAdminName(n) {
 		return "", usagef("invalid administrator name %q: want a-z, 0-9, '.', '_' and '-', with a letter or a digit at both ends", s)
 	}
 	return n, nil
