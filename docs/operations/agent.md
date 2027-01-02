@@ -570,6 +570,7 @@ again with the same address, on the same store, and its mail is there again.
    ```
 
    Then unpack the bundle of 0.2.0 over this one, as for an update. In `.env` nothing changes.
+   (On the way back to 0.3.0 [`EDGE_IPV6` can need a change](next-update.md#back-to-030).)
    Start it: `docker compose up -d --no-build`.
 5. [Rejoin](#rejoin-a-server) every server at once, the edges first. `filter` is then only in
    `COMPOSE_PROFILES`, not in `./nuntius server list`. That is right: 0.2.0 does not know this role.

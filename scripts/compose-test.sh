@@ -915,6 +915,11 @@ for want in 'edge 0:2528 reload who "proxy kick" "process status" stop' 'store 6
 	[ "$commands" = "$allowed" ] && pass "test 10: the agent's key may run on $r-dovecot: $commands" ||
 		fail "test 10: the agent's key may run [$commands] on $r-dovecot, want [$allowed]"
 done
+# A quiet edge keeps an auth worker, or a login during a reload can stay without an
+# answer (pklnx/nuntius#211).
+got=$(docker exec "$(container edge-dovecot)" doveconf -h service/auth-worker/idle_kill_interval 2>/dev/null || true)
+[ "$got" = infinite ] && pass "test 10: edge-dovecot keeps idle auth workers" ||
+	fail "test 10: edge-dovecot has idle_kill_interval [$got] for auth-worker, want infinite"
 # The one-shot guard has exited: its configuration, not its processes.
 for s in "${oneshot_services[@]}"; do
 	c=$(container "$s")

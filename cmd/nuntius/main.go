@@ -19,6 +19,7 @@ import (
 	"github.com/pklnx/nuntius/internal/gate"
 	"github.com/pklnx/nuntius/internal/secrets"
 	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/webapi"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -65,6 +66,8 @@ type options struct {
 	releaseWait time.Duration
 	// tlsIssuer, when set, replaces the client of the ACME issuer.
 	tlsIssuer secrets.TLSIssuer
+	// webRoutes, when set, replaces the routes of the web pages.
+	webRoutes []webapi.Route
 }
 
 func newRootCmd(o options) *cobra.Command {

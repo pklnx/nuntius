@@ -43,6 +43,7 @@ make build   # bin/nuntius
 | `NUNTIUS_KEK_FILE` | `/var/lib/nuntius/kek/kek` | `serve`, `server`, `secrets`: the key-encryption key ([Control secrets](#control-secrets)); its `kek.new` lives next to it |
 | `NUNTIUS_ACME_RESOLVER` | none (ACME is off) | `serve`, `tls`: IP address of the validating resolver that knows the ACME issuer. The template sets it to `control-unbound`. Without it no worker starts and no command reaches the issuer ([Public mail TLS](public-tls.md#the-way-out)) |
 | `NUNTIUS_MAIL_NAME` | none | `serve`: the mail server's name in DNS, for the MX record and for forwarded mail. `serve` stores it at its start. If it is empty or not a valid name, the stored one stays and the log says so |
+| `NUNTIUS_WEB_SOCKET_DIR` | none (no API) | `serve`: directory for the two sockets of [the web pages' API](#the-api-of-the-web-pages) |
 | `NUNTIUS_CONTROL_GATE_DIR` | `/var/lib/nuntius/control-gate` | `serve`: the control gate's material ([The control gate's bundle](#the-control-gates-bundle)) |
 
 Commands: `serve` (migrate, create or load the [control
@@ -54,6 +55,70 @@ token`, `server remove`, `server list`](#servers-and-join-tokens), [`secrets exp
 `healthcheck`, `--version`, and the [operator CLI](#operator-cli)
 (`group`, `domain`, `alias-domain`, `mailbox`, `alias`, `send-as`, `dkim`,
 `sending-limit`, `trusted-sender`, `srs`, `ban`, `quarantine`).
+
+### The API of the web pages
+
+`serve` offers the API of the two web pages (pklnx/nuntius#219, `internal/webapi`) on two Unix
+sockets, `admin.sock` and `user.sock`, in `NUNTIUS_WEB_SOCKET_DIR`. The template does not set it
+yet: without `nuntius-web` nobody would use it. Who sets it must also give the container `nuntius` the
+96 MiB for a second Argon2id. While the secrets are locked there is no API.
+
+- **Only `nuntius-web` may reach the sockets** (mode 0600). It chooses the socket by the name of the
+  page, passes on `Origin`, `Sec-Fetch-Site`, `Content-Type` and `Cookie`, and sets
+  `Nuntius-Client` to the address of the browser's connection, after it has dropped every such header
+  that the browser sent. Without exactly one address each call is refused.
+- **Routes** are in one list, `webapi.Routes`, and each names its access: `Public`, `Session` or
+  `RecentLogin` (a login of the last 5 minutes, administrators only). With a route that names none
+  `serve` does not start.
+- **A call that changes something** needs JSON, and an `Origin` or a `Sec-Fetch-Site` that fits the stored
+  name of the page. If both are there, both must fit.
+- **Errors** are `{"error":"<code>"}`. The pages have the texts.
+
+| Call | Body | Answer |
+|---|---|---|
+| admin `POST /api/setup/totp` | `link` | `setup`, `name`, and the new TOTP secret as `secret`, `uri` and `qr` (rows of 0 and 1). Changes nothing |
+| admin `POST /api/setup/password` | `link`, `setup`, `password`, `code` | A session. Uses the link up |
+| admin `POST /api/login` | `name`, `password`, `code` | A session |
+| user `POST /api/login` | `address`, `password` | A session |
+| both `GET /api/session` | | `name`, for an administrator also `recent_login` if it is so |
+| both `POST /api/logout` | `{}` | `{}` |
+
+| Code | Status | Meaning |
+|---|---|---|
+| `login_failed` | 401 | Name, password or code wrong, or the code was used before: never which |
+| `no_session` | 401 | No session that counts |
+| `recent_login_needed` | 403 | Log in again |
+| `wrong_origin`, `not_json`, `bad_request`, `not_found` | 403, 415, 400, 404 | The call is not as the page makes it, or the page has no name |
+| `link_invalid` | 403 | The link is wrong, used or over |
+| `setup_outdated` | 409 | Begin again: the set-up was begun anew, or `serve` restarted |
+| `code_wrong`, `password_too_short`, `password_too_long`, `password_not_allowed` | 422 | Set-up only |
+| `too_many_attempts` | 429 | A limit or a ban; `Retry-After` says how long |
+| `busy`, `unavailable` | 503 | Try again; `unavailable` is also in the log |
+
+- **Login.** Name, password and code go in one call, so no answer tells a password without a second factor.
+  A wrong name costs the same Argon2id. A login always makes a new session and ends the one that
+  the browser had; so a recent login is a new one.
+- **Limits**, counted in memory and apart for the two pages, for wrong logins in 10 minutes. A *guess* is a
+  password for an account that this address (IPv6: a /64) has not tried in the last 24 hours. Every other wrong
+  login is a *repeat*. The code does not matter for that: else a ban would show that only the code was wrong.
+  What is remembered is 8 bytes of an HMAC with a key of this process.
+  - **A ban: 10 guesses of an address**, or 30 if it had a good login at this page in the last 24 hours. It holds
+    for both pages and on every edge, for 1, then 4, then 24 hours. As at the [edges](edge-service.md#bans), repeats
+    do not count, and a good login does not clear the count.
+  - **Shared limits: 10 guesses for an account**, whether it exists or not, and **50 (administrators) or 200 (users) in
+    all**. Repeats do not count. When the limit in all stops a login, the log has a WARN, at most once an hour.
+  - **Limits of one address alone, without a ban: 30 wrong logins, 10 of them for one account, repeats included, and
+    5 guesses for one account.** Above them only this address waits. They also hold for a network that is never banned.
+  - **No address can hold others back alone.** That is why one address has only 5 of the 10 guesses for an
+    account. Who changes one of the numbers must keep this (`TestOneAddressHoldsNobodyBack`). Several addresses together
+    still can, for up to 10 minutes each time.
+  - **10 wrong codes with the right password in 24 hours** stop that administrator's password login, repeats
+    included. The log says so, the answer does not. The count belongs to the TOTP secret: after
+    `admin reset` and a new set-up it starts from zero.
+- **Argon2id** has one place for both pages, beside the hash lock: a flood of logins does not hold up a command.
+  Eight logins of each page can wait for it, 4 from one address, for 5 seconds. Administrators go first.
+- An old hash of a mailbox becomes Argon2id at the first right login. That is a change of the hash, so the
+  open mail sessions of this mailbox end once, and its programs log in again.
 
 ## Tests
 
@@ -517,7 +582,7 @@ write), and the hash never appears in an audit row, an output or an error.
 | `group list` | | `GROUP  DOMAINS` |
 | `group set <name>` | `--name <new>` | `group <new> updated` |
 | `domain add <domain>` | `--group <g>` (required) | `domain <domain> added to group <g>` |
-| `domain list` | `--group` | `DOMAIN  GROUP  ACTIVE` |
+| `domain list` | `--group` | `DOMAIN  GROUP  ACTIVE  SENDING` (`on` or `off`) |
 | `domain set <domain>` | `--active=<bool>` (the group never changes) | `domain <domain> updated` |
 | `alias-domain add <name>` | `--domain <d>` (required) | `alias domain <name> added for <d>` |
 | `alias-domain list` | `--domain`, `--group` | `ALIAS DOMAIN  DOMAIN  GROUP  ACTIVE` |
@@ -598,7 +663,7 @@ write), and the hash never appears in an audit row, an output or an error.
   - A trusted sender is a network that may send mail as an address of the domain:
     IPv4 from /16, IPv6 from /32, or one address.
 - **Administrators and the names of the pages** (pklnx/nuntius#219). These commands store the
-  data. No page answers yet.
+  data. `serve` has [an API for the pages](#the-api-of-the-web-pages); no page answers yet.
   - `web set` comes first: the link, the passkeys and the check of `Origin` need the name of
     the administrators' page. The two names differ, and neither is the mail name or a name in
     the mail certificate.
@@ -672,7 +737,8 @@ write), and the hash never appears in an audit row, an output or an error.
     refused. A hash from `doveadm pw -s ARGON2ID` with its default cost
     passes; `-r 3` asks libsodium for 256 MiB and is refused.
   - One Argon2id runs at a time across every nuntius process on the
-    database (the hash lock, `internal/store/locks.go`), and its memory is
+    database (the hash lock, `internal/store/locks.go`; the
+    [web pages](#the-api-of-the-web-pages) have one more), and its memory is
     handed back to the system before the next one starts, so concurrent
     commands queue instead of adding up in nuntius's 256 MiB. A command that
     waits more than 60 s exits 1: "another nuntius command is hashing
@@ -1331,16 +1397,22 @@ The test leaves out:
 - a wall between the stores by encryption: both hold the same `mail_crypt` key by design, so
   the check shows only that the text is not stored in the clear.
 
-**The update from 0.2.0 and the way back** (pklnx/nuntius#160): `scripts/update-test.sh` starts
-the released 0.2.0 with stored mail and runs the commands of
-[Update from 0.2.0](../operations/mail.md#update-from-020) and then those of
-[Back to 0.2.0](../operations/agent.md#back-to-020), which must stand there word for word. All the
+**The update from 0.3.0 and the way back** (pklnx/nuntius#160, #217): `scripts/update-test.sh` starts
+the released 0.3.0 with stored mail and runs the commands of
+[The steps of the update](../operations/next-update.md#the-steps-of-the-update) and then those of
+[Back to 0.3.0](../operations/next-update.md#back-to-030), which must stand there word for word. All the
 time another server brings a mail every 2 s and keeps what is not taken; at the end each has
-arrived once. A mail program logs in before the update, after it and after the way back, and gets
-the same certificate; a mail that waited, a second domain, an alias, an alias domain and a send-as
-right of 0.2.0 still work (pklnx/nuntius#168). With `half` the way back starts from an update that stopped after control. It is a
-workflow of its own, "Update test" (`.github/workflows/update.yml`), started by hand with the number of a green CI run of the same commit, because 0.2.0 does not
-change. Run it before a release and after a change of these steps.
+arrived once. A mail program logs in and sends before the update, after it and after the way back, and gets
+the same certificate; a mail that waited, a second domain, an alias, an alias domain, a send-as
+right, a network that is never banned and the copy of a refused virus of 0.3.0 are still there
+(pklnx/nuntius#168). It fails if a firewall file changes or a container or a volume is left over, and
+the steps do not say what to do then. The server has no IPv6: after the update it switches to an
+empty `EDGE_IPV6=`, and on the way back it does what 0.3.0 needs. Port 443 goes from `edge-acme` to `edge-front`
+and back (pklnx/nuntius#220). With `half` the way back starts from
+an update that stopped after control. It is a workflow of its own, "Update test" (`.github/workflows/update.yml`), started by hand
+with the number of a green CI run of the same commit, because 0.3.0 does not
+change. Run it before a release and after a change of these steps. Until 0.3.0 was released it started
+from 0.2.0; those steps stay in the guide as they were tested.
 
 **Public TLS on the whole template** (pklnx/nuntius#103): `scripts/tls-acceptance-test.sh`
 starts and enrols a server in a job of its own and gets its first certificate and a renewal

@@ -65,9 +65,13 @@ func newDomainListCmd(o options) *cobra.Command {
 				}
 				rows := make([][]string, 0, len(domains))
 				for _, d := range domains {
-					rows = append(rows, []string{d.Name, d.Group, yesNo(d.Active)})
+					sending := "off" // the words of `domain sending`
+					if d.Sending {
+						sending = "on"
+					}
+					rows = append(rows, []string{d.Name, d.Group, yesNo(d.Active), sending})
 				}
-				return printTable(cmd, []string{"DOMAIN", "GROUP", "ACTIVE"}, rows)
+				return printTable(cmd, []string{"DOMAIN", "GROUP", "ACTIVE", "SENDING"}, rows)
 			})
 		},
 	}

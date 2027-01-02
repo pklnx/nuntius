@@ -96,6 +96,8 @@ func TestDKIMCommands(t *testing.T) {
 		c.fail(t, exitFailed, noKey, "", "domain", "sending", "on", domain)
 		c.ok(t, domain+" now signs with one.\nSending is still off. Next: nuntius domain sending on "+domain+"\n", "", "dkim", "activate", domain, "--selector", "one")
 		c.ok(t, "sending is on for "+domain+"\n", "", "domain", "sending", "on", domain)
+		list := "DOMAIN       GROUP  ACTIVE  SENDING\nexample.com  other  true    off\nexample.net  acme   true    off\nexample.org  acme   true    "
+		c.ok(t, list+map[string]string{"example.org": "on", "example.info": "off"}[domain]+"\n", "", "domain", "list") // example.info is an alias domain
 		c.ok(t, domain+" already signs with one: nothing changed.\n", "", "dkim", "activate", domain, "--selector", "one")
 		add("two")
 		c.ok(t, domain+" now signs with two. Keep the DNS record of one for 14 days, then run: nuntius dkim retire "+domain+" --selector one\n"+

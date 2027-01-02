@@ -22,6 +22,7 @@ import (
 	"github.com/pklnx/nuntius/internal/secrets"
 	"github.com/pklnx/nuntius/internal/server"
 	"github.com/pklnx/nuntius/internal/store"
+	"github.com/pklnx/nuntius/internal/webapi"
 )
 
 func newServeCmd(o options) *cobra.Command {
@@ -179,6 +180,19 @@ func runServe(ctx context.Context, cfg config.Config, logw io.Writer, o options)
 		}()
 	}
 
+	// The web pages need the key of the TOTP secrets.
+	if cfg.WebSocketDir != "" && kr != nil {
+		stop, err := startWebAPI(ctx, cancel, dbURL, kr, cfg.WebSocketDir, o.webRoutes, log)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if e := stop(); e != nil && retErr == nil {
+				retErr = e
+			}
+		}()
+	}
+
 	var apiResult chan error
 	if len(bind) > 0 {
 		apiStore, err := store.Open(ctx, dbURL, store.WithMaxConnections(4), store.WithLockTimeout(2*time.Second), store.WithAuditActor("agent-api"))
@@ -266,6 +280,41 @@ func startIntake(ctx context.Context, cancel func(), dbURL string, kr *secrets.K
 		result <- err
 		cancel()
 	}()
+	return func() error { cancel(); defer st.Close(); return <-result }, nil
+}
+
+// startWebAPI offers the API of the web pages in dir, on database connections of its
+// own: a flood of logins takes none from the agents and the health check. Like
+// startIntake it ends serve with cancel if it fails later, and stop gives the error.
+func startWebAPI(ctx context.Context, cancel func(), dbURL string, kr *secrets.Keyring, dir string, routes []webapi.Route, log *slog.Logger) (stop func() error, err error) {
+	if routes == nil {
+		routes = webapi.Routes()
+	}
+	st, err := store.Open(ctx, dbURL, store.WithMaxConnections(4), store.WithLockTimeout(2*time.Second), store.WithAuditActor("web-api"))
+	if err != nil {
+		return nil, err
+	}
+	api, err := webapi.New(st, kr.TOTP(), routes, log)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	done, err := api.Start(ctx, dir)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	result := make(chan error, 1)
+	go func() {
+		err := <-done
+		if err != nil {
+			log.Error("the API of the web pages stopped", "err", err)
+			err = errors.New("the API of the web pages failed")
+		}
+		result <- err
+		cancel()
+	}()
+	log.Info("the API of the web pages listens", "dir", dir)
 	return func() error { cancel(); defer st.Close(); return <-result }, nil
 }
 

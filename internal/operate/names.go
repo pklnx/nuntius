@@ -70,6 +70,21 @@ func isLocalPart(s string) bool {
 	return true
 }
 
+// IsAdminName reports whether an administrator can have the name s:
+// ^[a-z0-9]([a-z0-9._-]{0,56}[a-z0-9])?$ (00017_admins.sql).
+func IsAdminName(s string) bool {
+	end := func(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }
+	if s == "" || len(s) > store.MaxAdminName || !end(s[0]) || !end(s[len(s)-1]) {
+		return false
+	}
+	for i := range len(s) {
+		if c := s[i]; !end(c) && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 // ParseGroup is the group name s, lowercased: a DNS label.
 func ParseGroup(s string) (string, error) {
 	if n := LowerASCII(s); IsLabel(n) {
