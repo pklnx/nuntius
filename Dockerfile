@@ -68,7 +68,7 @@ COPY --from=build --chown=65532:65532 --chmod=0700 /out/edge-replica /var/lib/nu
 COPY --from=build --chown=65532:2526 --chmod=0750 /out/edge-auth /run/nuntius-edge-auth
 COPY --from=build --chown=65532:2525 --chmod=0750 /out/edge-maps /run/nuntius-edge-maps
 COPY --from=build --chown=65532:65532 --chmod=0700 /out/edge-status /run/nuntius-edge-status
-# The ACME responder's status socket (public-tls.md): 65532 0700, like the
+# The front's status socket (public-tls.md): 65532 0700, like the
 # challenge's volume /var/lib/nuntius/edge-acme above.
 COPY --from=build --chown=65532:65532 --chmod=0700 /out/acme-status /run/nuntius-acme-status
 USER 65532:65532

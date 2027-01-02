@@ -507,8 +507,8 @@ only about two minutes later**.
 does two things that Docker cannot do:
 
 - **Only two containers get out, each on one port:** Postfix to port 25 of other mail
-  servers, and the resolver `edge-unbound` to port 53 of name servers. Edge Dovecot and the
-  ACME responder may only answer. So somebody who takes over one of these containers does not
+  servers, and the resolver `edge-unbound` to port 53 of name servers. Edge Dovecot and
+  `edge-front` (port 443) may only answer. So somebody who takes over one of these containers does not
   reach this host, your local network or the metadata service of a cloud provider, which can
   hold credentials.
 - **One address gets only a part of the connections:** 250 on port 993, 60 on 995 and 12 on

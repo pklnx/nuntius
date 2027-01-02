@@ -29,6 +29,8 @@
 #     stopped. No container and no volume of 0.3.0 is left over.
 #  9. The server without IPv6 switches to an empty EDGE_IPV6 after the update, and back to what
 #     0.3.0 needs on the way back (pklnx/nuntius#212).
+# 10. Port 443 goes from the container edge-acme of 0.3.0 to edge-front, and back to edge-acme
+#     (pklnx/nuntius#220). The certificate is an imported one, so nothing asks a CA.
 #
 # With `half` the update stops after `./nuntius migrate`, and the way back starts there.
 #
@@ -79,7 +81,7 @@ cleanup() {
 	fi
 	exec 7>&-
 	docker rm -f nuntius-update-sender >/dev/null 2>&1
-	docker compose --profile '*' down --volumes --timeout 10 >/dev/null 2>&1 || rc=1
+	docker compose --profile '*' down --volumes --remove-orphans --timeout 10 >/dev/null 2>&1 || rc=1
 	# After the way back the template is that of 0.3.0, which does not know a newer volume.
 	# All of the project are of this test: it does not start beside an installation.
 	docker volume ls -q --filter label=com.docker.compose.project=nuntius | while IFS= read -r v; do
@@ -218,6 +220,12 @@ warned() { ./nuntius status 2>&1 >/dev/null | grep -q 'warning: .* is closed sin
 in_quarantine() { [ "$(./nuntius quarantine list | grep -c ' virus .* kept ')" = "${1:-1}" ]; }
 running() { docker compose exec -T "$1" nuntius --version 2>/dev/null; }
 
+# has_443 <service>: it has port 443 of the server and is healthy, and no other container of
+# the project has the port or is a front.
+has_443() {
+	[ "$(docker ps -a --filter label=com.docker.compose.project=nuntius --format '{{.Label "com.docker.compose.service"}}' | grep -E '^edge-(acme|front)$')" = "$1" ] &&
+		[ "$(docker ps --filter publish=443 --filter health=healthy --format '{{.Names}}')" = "nuntius-$1-1" ]
+}
 on_ipv6() { docker ps --filter label=com.docker.compose.project=nuntius --format '{{.Ports}}' | grep -qF '[2001:db8::10]:25->'; }
 
 echo "---- update: 0.3.0"
@@ -225,7 +233,7 @@ release OLD
 cd "$tmp/nuntius"
 trap cleanup EXIT
 install -m 600 .env.example .env
-sed -i "s/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=control,edge,store,filter/; s/^NUNTIUS_SERVER_NAME=.*/NUNTIUS_SERVER_NAME=mail-one/
+sed -i "s/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=control,edge,acme,store,filter/; s/^NUNTIUS_SERVER_NAME=.*/NUNTIUS_SERVER_NAME=mail-one/
 	s/^EDGE_IPV4=.*/EDGE_IPV4=$EDGE_IPV4/; s/^EDGE_IPV6=.*/EDGE_IPV6=2001:db8::10/" .env
 echo 'net.ipv6.ip_nonlocal_bind=1' | sudo tee "$nonlocal" >/dev/null
 sudo sysctl -q -p "$nonlocal"
@@ -255,6 +263,7 @@ new_certificate one
 ./nuntius tls configure --mode imported --dns-name mail.example.org --edge "$(./nuntius server list | awk '$1 == "mail-one" { print $NF }')"
 cat "$tmp/one.pem" "$tmp/one.key" | ./nuntius tls import --bundle-stdin
 mail_program "with 0.3.0"
+until_ok 60 "with 0.3.0 edge-acme has port 443" has_443 edge-acme
 refused_virus() { [ "$(once eicar "$1")" = "554 5.7.1 this mail contains a virus" ]; }
 refused_virus virus-old || die "the test virus gets [$(once eicar virus-old)]"
 until_ok 60 "a copy of it is in the quarantine" in_quarantine
@@ -309,7 +318,8 @@ else
 	services() { docker ps -a --filter label=com.docker.compose.project=nuntius --format '{{.Label "com.docker.compose.service"}}' | sort; }
 	volumes() { docker volume ls -q --filter label=com.docker.compose.project=nuntius | sort; }
 	docker compose config --volumes | sed 's/^/nuntius_/' | sort >"$tmp/known"
-	documented update 'docker compose up -d --no-build'
+	documented update 'docker compose up -d --no-build --remove-orphans'
+	until_ok 60 "edge-front has port 443, and edge-acme is gone" has_443 edge-front
 	until_ok 30 "the mail from before the update still waits" in_queue
 	allowed || die "after up, ban list: $(./nuntius ban list)"
 	gone=$(services | comm -23 - <(docker compose config --services | sort) | xargs)
@@ -390,6 +400,7 @@ documented back 'docker compose rm --stop --force agent'
 documented back 'docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-staging nuntius_agent-token'
 documented back 'docker compose up -d --no-build agent'
 on_ipv6 || die "the edge of 0.3.0 has no port on 2001:db8::10"
+until_ok 60 "edge-acme has port 443 again, and edge-front is gone" has_443 edge-acme
 until_ok 120 "control of 0.3.0 answers" ./nuntius server list
 documented back '(umask 077; ./nuntius server token mail-one --rejoin > token)'
 documented back 'docker compose exec -T agent nuntius agent token < token && rm token'

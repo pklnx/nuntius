@@ -1,4 +1,4 @@
-// Command acme-responder-probe tests the service edge-acme in the Compose
+// Command acme-responder-probe tests the service edge-front in the Compose
 // template (scripts/compose-acme-test.sh) with a synthetic challenge. It takes
 // the agent's part (write, clear, status) and the CA's (check). It is never
 // shipped.

@@ -144,7 +144,7 @@ What it does not cover:
   send data out.
 - The networks of the edge and the filter. They have files of their own
   ([edge](mail.md#load-the-firewall-file), [filter](mail.md#the-firewall-file-of-the-filter)).
-  Without the edge's, connections that a taken-over `edge-acme`, Postfix or edge Dovecot opens
+  Without the edge's, connections that a taken-over `edge-front`, Postfix or edge Dovecot opens
   leave from the edge addresses that your SPF record names, so it could send mail that
   passes SPF.
 - Rootless Docker and Docker Desktop: there the bridge is not in the host's network,

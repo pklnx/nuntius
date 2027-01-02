@@ -19,7 +19,7 @@ import (
 	"github.com/pklnx/nuntius/internal/testwait"
 )
 
-func TestACMEResponderRefusesAddresses(t *testing.T) {
+func TestFrontRefusesAddresses(t *testing.T) {
 	const good4, good6 = "192.0.2.10", "2001:db8::10"
 	for name, args := range map[string][]string{
 		"no addresses":           {},
@@ -36,11 +36,11 @@ func TestACMEResponderRefusesAddresses(t *testing.T) {
 		"a positional argument":  {"--listen", good4, "--published", good4, "x"},
 		"two addresses a family": {"--listen", good4 + ",192.0.2.11", "--published", good4},
 	} {
-		o := options{acmeResponderOptions: acmeresponder.Options{Listen: func(context.Context, string) (net.Listener, error) {
+		o := options{frontOptions: acmeresponder.Options{Listen: func(context.Context, string) (net.Listener, error) {
 			t.Errorf("%s: listens", name)
 			return nil, errors.New("no")
 		}}}
-		_, _, err := execute(t.Context(), o, append([]string{"acme-responder"}, args...)...)
+		_, _, err := execute(t.Context(), o, append([]string{"front"}, args...)...)
 		if code, _ := exitStatus(err); code != exitUsage {
 			t.Errorf("%s: exit %d, want %d", name, code, exitUsage)
 		}
@@ -49,7 +49,7 @@ func TestACMEResponderRefusesAddresses(t *testing.T) {
 
 // The command as the Compose service runs it: healthy without a challenge and
 // with nothing open; then exactly its addresses on 443.
-func TestACMEResponderCommand(t *testing.T) {
+func TestFrontCommand(t *testing.T) {
 	dir, status := t.TempDir(), statusDir(t)
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // the volume's mode
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestACMEResponderCommand(t *testing.T) {
 	var asked []string
 	var opened testwait.Signal
 	looks := make(chan time.Time)
-	o := options{acmeResponderOptions: acmeresponder.Options{Looks: looks, Listen: func(ctx context.Context, a string) (net.Listener, error) {
+	o := options{frontOptions: acmeresponder.Options{Looks: looks, Listen: func(ctx context.Context, a string) (net.Listener, error) {
 		mu.Lock()
 		asked = append(asked, a)
 		mu.Unlock()
@@ -69,7 +69,7 @@ func TestACMEResponderCommand(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := execute(ctx, o, "acme-responder", "--listen", "172.29.3.20,fd7c:3b9e:5a21:3::20", "--published", "192.0.2.10,2001:db8::10", "--dir", dir, "--status-dir", status)
+		_, _, err := execute(ctx, o, "front", "--listen", "172.29.3.20,fd7c:3b9e:5a21:3::20", "--published", "192.0.2.10,2001:db8::10", "--dir", dir, "--status-dir", status)
 		done <- err
 	}()
 	look := func() {
@@ -120,6 +120,45 @@ func TestACMEResponderCommand(t *testing.T) {
 	}
 	if code := health(); code != exitFailed {
 		t.Fatalf("health of a stopped responder: exit %d, want %d", code, exitFailed)
+	}
+}
+
+// Only the profile front opens the port without a challenge.
+func TestFrontProfiles(t *testing.T) {
+	for profiles, open := range map[string]bool{
+		"": false, "acme": false, "control,edge,acme,store,filter,groupware": false, "frontier,acme": false, "*": false,
+		"front": true, "edge,acme,front": true, "edge, front ,store": true,
+	} {
+		dir, status := t.TempDir(), statusDir(t)
+		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // the volume's mode
+			t.Fatal(err)
+		}
+		asked := make(chan string, 2)
+		looks := make(chan time.Time)
+		o := options{frontOptions: acmeresponder.Options{Looks: looks, Listen: func(ctx context.Context, a string) (net.Listener, error) {
+			asked <- a
+			return new(net.ListenConfig).Listen(ctx, "tcp", "127.0.0.1:0")
+		}}}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := execute(ctx, o, "front", "--profiles", profiles, "--listen", "172.29.3.20", "--published", "192.0.2.10", "--dir", dir, "--status-dir", status)
+			done <- err
+		}()
+		select {
+		case looks <- time.Time{}: // the first look is done
+		case err := <-done:
+			t.Fatalf("%q: it ended: %v", profiles, err)
+		case <-time.After(testwait.Limit(t)):
+			t.Fatalf("%q: no look", profiles)
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("%q: %v", profiles, err)
+		}
+		if got := len(asked) == 1; got != open {
+			t.Errorf("profiles %q: open=%v, want %v", profiles, got, open)
+		}
 	}
 }
 

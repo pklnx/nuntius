@@ -19,6 +19,9 @@ type Config struct {
 	// responder does not bind them. It only refuses to run with a wildcard,
 	// because Docker would then publish the port on every interface.
 	Published []netip.Addr
+	// Front keeps the port open without a challenge and passes connections on:
+	// the Compose profile front.
+	Front bool
 	// Dir is the volume with the challenge, which the agent writes.
 	Dir string
 	// StatusDir is the private directory of the status socket.

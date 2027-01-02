@@ -83,7 +83,7 @@ func ParseFlags(args []string, release string) (Config, error) {
 	c.DovecotAPI = map[Volume]string{}
 	c.DovecotIMAP = map[Volume]netip.Addr{}
 	f.StringVar(&c.Name, "name", "", "local server name")
-	roles := f.String("roles", "", "the server's profiles; control, edge, store and filter count, acme and groupware are ignored; empty: the agent waits")
+	roles := f.String("roles", "", "the server's profiles; control, edge, store and filter count, acme, front and groupware are ignored; empty: the agent waits")
 	gates := f.String("gates", "", "private IP literal of each role's own gate, as role=address,...; those of the roles that apply are used")
 	private := f.String("private-net", "", "local role private CIDRs")
 	mesh := f.String("mesh-net", "", "store mesh CIDRs for route validation only")
@@ -182,7 +182,7 @@ func parseRoles(list string) (roles, unknown []string) {
 		switch r = strings.TrimSpace(r); {
 		case slices.Contains(agentRoles, r):
 			roles = append(roles, r)
-		case r != "" && r != "acme" && !slices.Contains(pki.Roles, r):
+		case r != "" && r != "acme" && r != "front" && !slices.Contains(pki.Roles, r):
 			unknown = append(unknown, r)
 		}
 	}
