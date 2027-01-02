@@ -228,6 +228,41 @@ func TestWhatDoesNotCount(t *testing.T) {
 	}
 }
 
+// Another mailbox changes during each check, so the answer comes from the second
+// question (pklnx/nuntius#213). It counts like one without a change.
+func TestWhatCountsDuringAChange(t *testing.T) {
+	newFixture := func(t *testing.T) *banFixture {
+		f := newBanFixture(t)
+		verify, generation := f.s.verify, uint64(1)
+		f.s.verify = func(stored string, pw []byte) (bool, error) {
+			generation++
+			f.p.Mailboxes[2].PasswordHash = storedHash(fmt.Sprint("new ", generation))
+			f.publish(f.t, generation, f.clock.Now())
+			return verify(stored, pw)
+		}
+		return f
+	}
+	t.Run("wrong logins", func(t *testing.T) {
+		f := newFixture(t)
+		f.guess(guesserAddress, banGuesses-1)
+		if f.lines(bannedLine) != 0 {
+			t.Fatalf("banned too early: %s", &f.log)
+		}
+		f.guess(guesserAddress, 1)
+		f.isBanned(guesserAddress)
+	})
+	t.Run("a good login", func(t *testing.T) {
+		f := newFixture(t)
+		f.wants(guesserAddress, "imap", "one@example.test", rightPassword, verdictOK)
+		f.guess(guesserAddress, banGuessesKnown-1) // as many as after a good login
+		if f.lines(bannedLine) != 0 {
+			t.Fatalf("banned too early: %s", &f.log)
+		}
+		f.guess(guesserAddress, 1)
+		f.isBanned(guesserAddress)
+	})
+}
+
 // One device with an old password: one check, and never a ban for its office.
 func TestRepeatedLoginCountsOnce(t *testing.T) {
 	f := newBanFixture(t)
