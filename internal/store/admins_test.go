@@ -478,9 +478,9 @@ func TestListAdmins(t *testing.T) {
 // errOutdated is a login or a set-up that rests on something that is gone.
 var errOutdated = errors.New("outdated")
 
-// adminWrite is the last transaction of a login or a set-up, by the rule in
-// locks.go: page and hash are what it began with.
-func adminWrite(ctx context.Context, tx pgx.Tx, page, hash, kind string) error {
+// adminWrite is the last transaction of a login or a set-up with a passkey, by the
+// rule in locks.go: page is what it began with.
+func adminWrite(ctx context.Context, tx pgx.Tx, page, kind string) error {
 	var nowPage string
 	if err := tx.QueryRow(ctx, "SELECT admin_name FROM web_names FOR SHARE").Scan(&nowPage); err != nil {
 		return err
@@ -489,22 +489,15 @@ func adminWrite(ctx context.Context, tx pgx.Tx, page, hash, kind string) error {
 		return errOutdated
 	}
 	var id int64
-	var nowHash string
 	lock := " FOR SHARE"
 	if strings.HasPrefix(kind, "set-up") {
 		lock = " FOR UPDATE"
 	}
-	if err := tx.QueryRow(ctx, "SELECT id, coalesce(password_hash, '') FROM admins WHERE name = 'anna'"+lock).Scan(&id, &nowHash); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM admins WHERE name = 'anna'"+lock).Scan(&id); err != nil {
 		return err
 	}
 	const newPasskey = "INSERT INTO admin_passkeys (admin_id, credential_id, rp_id, credential, label) VALUES ($1, 'new', $2, '{}', 'New')"
 	switch kind {
-	case "password":
-		if nowHash != hash {
-			return errOutdated
-		}
-		_, err := tx.Exec(ctx, "INSERT INTO admin_sessions (token_hash, admin_id) VALUES (sha256('new'), $1)", id)
-		return err
 	case "passkey":
 		_, err := tx.Exec(ctx, "INSERT INTO admin_sessions (token_hash, admin_id, passkey_id) VALUES (sha256('new'), $1, 900)", id)
 		return err
@@ -518,26 +511,16 @@ func adminWrite(ctx context.Context, tx pgx.Tx, page, hash, kind string) error {
 		}
 		_, err := tx.Exec(ctx, newPasskey, id, page)
 		return err
-	case "set-up with the link":
-		tag, err := tx.Exec(ctx, "DELETE FROM admin_links WHERE secret_hash = sha256('link')")
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return errOutdated
-		}
-		_, err = tx.Exec(ctx, newPasskey, id, page)
-		return err
 	}
 	return errors.New("no such kind")
 }
 
 // A login or a set-up that began before a reset or a new name leaves no session
-// and no passkey behind, whichever of the two commits first.
+// and no passkey behind, whichever of the two commits first. The kinds with a
+// password are the real functions; those with a passkey are still adminWrite.
 func TestNoLoginSurvivesAReset(t *testing.T) {
 	d := newAdminDB(t)
 	ctx := context.Background()
-	const hash = "{ARGON2ID}x"
 	for change, run := range map[string]func() error{
 		"reset": func() error { _, err := d.st.ResetAdmin(ctx, "anna"); return err },
 		"new name": func() error {
@@ -558,13 +541,39 @@ func TestNoLoginSurvivesAReset(t *testing.T) {
 						SELECT 900, id, 'old', $1, '{}', 'Key' FROM admins`, adminPage)
 					exec(t, d.conn, "INSERT INTO admin_sessions (token_hash, admin_id) SELECT sha256('old'), id FROM admins")
 
+					began, err := d.st.AdminPassword(ctx, "anna")
+					must(t, err)
+					session := store.NewSession{Page: adminPage, Token: sha256.Sum256([]byte("new"))}
+					var login func(context.Context) error
+					switch kind {
+					case "password":
+						login = func(ctx context.Context) error { return d.st.LogInAdmin(ctx, began, 2, session) }
+					case "set-up with the link":
+						login = func(ctx context.Context) error {
+							return d.st.SetUpAdmin(ctx, "anna", sha256.Sum256([]byte("link")), store.NewAdminPassword{Hash: "{ARGON2ID}y", KEKID: began.KEKID, Sealed: began.Sealed, Step: 2}, session)
+						}
+					}
+
 					if changeFirst {
 						must(t, run())
+					}
+					if login != nil {
+						if changeFirst {
+							if err := login(ctx); !errors.Is(err, store.ErrOutdated) {
+								t.Errorf("after the change: %v, want ErrOutdated", err)
+							}
+						} else {
+							raceAfter(t, d, login, run, change)
+						}
+						if n := count(t, d.conn, "SELECT count(*) FROM admin_sessions"); n != 0 {
+							t.Errorf("%d sessions survive", n)
+						}
+						return
 					}
 					tx, err := connect(t, d.url).Begin(ctx)
 					must(t, err)
 					defer tx.Rollback(ctx) //nolint:errcheck // after the commit there is nothing to undo
-					err = adminWrite(ctx, tx, adminPage, hash, kind)
+					err = adminWrite(ctx, tx, adminPage, kind)
 					if changeFirst {
 						var refused *pgconn.PgError
 						if !errors.Is(err, errOutdated) && (!errors.As(err, &refused) || refused.ConstraintName != "admin_sessions_passkey_id_fkey") {
@@ -588,6 +597,29 @@ func TestNoLoginSurvivesAReset(t *testing.T) {
 			}
 		}
 	}
+}
+
+// raceAfter runs login up to its commit, then starts change, which must wait for
+// it, and then lets login commit first.
+func raceAfter(t *testing.T, d *testDB, login func(context.Context) error, change func() error, what string) {
+	t.Helper()
+	ready, commit := make(chan struct{}), make(chan struct{})
+	loggedIn, changed := make(chan error, 1), make(chan error, 1)
+	go func() {
+		loggedIn <- login(store.WithBeforeCommit(context.Background(), func() { close(ready); <-commit }))
+	}()
+	select {
+	case <-ready:
+	case err := <-loggedIn:
+		t.Fatalf("the login ended before its commit: %v", err)
+	}
+	go func() { changed <- change() }()
+	func() {
+		defer close(commit)
+		waitForLockWait(t, d.conn, changed, what)
+	}()
+	must(t, <-loggedIn)
+	must(t, <-changed)
 }
 
 // Removing one passkey ends the sessions from it, and no others.
