@@ -82,12 +82,14 @@ says() {
 	return 1
 }
 # where <container>: whether it runs, and what each of its processes waits for in the kernel. A log
-# that only ends does not say at which command the script stands.
+# that only ends does not say at which command the script stands. If status.json is there, the
+# script came past its line about the start, and Docker lost the end of the log.
 where() {
 	echo "now $(date -u +%T), $(docker inspect -f '{{.State.Status}}, exit code {{.State.ExitCode}}, out of memory {{.State.OOMKilled}}, started {{.State.StartedAt}}' "$1" 2>&1)"
 	timeout -k 1 20 docker exec "$1" bash -c 'for p in /proc/[0-9]*; do
 		[ "$p" = "/proc/$$" ] || echo "${p#/proc/} $(sed -n "s/^\(State\|PPid\):\t//p" "$p/status" | xargs) in $(cat "$p/wchan"): $(tr "\0\n" "  " <"$p/cmdline" | cut -c1-100)"
-	done' 2>&1 || true
+	done
+	ls -l --time-style=full-iso /run/nuntius-status' 2>&1 || true
 }
 
 # ---- keep -------------------------------------------------------------------------
@@ -494,7 +496,7 @@ part_keep() {
 		[ ! -e /tmp/signatures/stuck.ndb ] || exec sleep infinity
 		[ ! -e /tmp/signatures/deaf.ndb ] || exec perl -MSocket -e '
 			socket($_, PF_UNIX, SOCK_STREAM, 0) or die for *S, *C; $at = sockaddr_un("/tmp/clamd.sock");
-			bind(S, $at) && listen(S, 0) && connect(C, $at) or die; sleep'
+			unlink "/tmp/clamd.sock"; bind(S, $at) && listen(S, 0) && connect(C, $at) or die; sleep'
 		exec /usr/sbin/clamd "$@"
 	END
 	chmod 755 "$tmp"/tools-*/*
