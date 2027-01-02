@@ -36,8 +36,14 @@ func parseSecret(s string) (store.TokenHash, bool) {
 // exact name, over HTTPS and for all paths.
 func cookieName(page Page) string { return "__Host-nuntius-" + string(page) }
 
-func sessionCookie(page Page, value string, maxAge int) *http.Cookie {
-	return &http.Cookie{Name: cookieName(page), Value: value, Path: "/", MaxAge: maxAge, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+// setCookie gives the browser the secret of its session; an empty one removes the
+// cookie.
+func setCookie(w http.ResponseWriter, page Page, secret string) {
+	maxAge := 0
+	if secret == "" {
+		maxAge = -1
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookieName(page), Value: secret, Path: "/", MaxAge: maxAge, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 }
 
 // tokenOf is the session that the request names, nil without a usable one.
@@ -52,13 +58,13 @@ func tokenOf(r *http.Request, page Page) *store.TokenHash {
 	return nil
 }
 
-// newSession is a session for the login of c, and its cookie. The handler sets the
-// cookie once the session is stored.
-func (c *Call) newSession() (store.NewSession, *http.Cookie) {
+// newSession is a session for the login of c, and the secret for its cookie. The
+// handler sets the cookie once the session is stored.
+func (c *Call) newSession() (store.NewSession, string) {
 	secret := make([]byte, 32)
 	_, _ = rand.Read(secret) // it never fails
 	return store.NewSession{Page: c.name, Token: sha256.Sum256(secret), Before: c.token},
-		sessionCookie(c.page, base64.RawURLEncoding.EncodeToString(secret), 0)
+		base64.RawURLEncoding.EncodeToString(secret)
 }
 
 // findSession fills in whose session it is.
@@ -92,7 +98,7 @@ func (a *API) logOut(ctx context.Context, c *Call) (any, error) {
 	if err := end(ctx, *c.token); err != nil {
 		return nil, err
 	}
-	c.cookie = sessionCookie(c.page, "", -1)
+	c.cookie = new(string)
 	return struct{}{}, nil
 }
 
@@ -224,6 +230,6 @@ func (a *API) checkAdmin(ctx context.Context, c *Call, name, pw, code string) (b
 	if err != nil {
 		return false, err
 	}
-	c.cookie = cookie
+	c.cookie = &cookie
 	return true, nil
 }

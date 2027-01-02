@@ -205,8 +205,8 @@ type Call struct {
 	token *store.TokenHash
 	// who is the session's owner, for a route that needs one.
 	who sessionInfo
-	// cookie is set by a login and by a logout.
-	cookie *http.Cookie
+	// cookie is the secret that a login sets, and empty after a logout.
+	cookie *string
 }
 
 // sessionInfo is the answer about a session: an administrator's name or a user's
@@ -231,7 +231,7 @@ func (a *API) handler(route Route) http.HandlerFunc {
 			f = errUnavailable
 		}
 		if f == nil && c.cookie != nil {
-			http.SetCookie(w, c.cookie)
+			setCookie(w, route.Page, *c.cookie)
 		}
 		answer(w, out, f)
 	}

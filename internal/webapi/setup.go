@@ -142,7 +142,7 @@ func (a *API) finishSetUp(ctx context.Context, c *Call) (any, error) {
 		return nil, err
 	}
 	a.setUps.end(link)
-	c.cookie = cookie
+	c.cookie = &cookie
 	return sessionInfo{Name: owner.Name, RecentLogin: true}, nil
 }
 

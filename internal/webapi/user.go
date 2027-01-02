@@ -87,6 +87,6 @@ func (a *API) checkUser(ctx context.Context, c *Call, address, pw string) (bool,
 	if err != nil {
 		return false, err
 	}
-	c.cookie = cookie
+	c.cookie = &cookie
 	return true, nil
 }
