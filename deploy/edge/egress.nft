@@ -1,7 +1,7 @@
 #!/usr/sbin/nft -f
 # For a server with the role edge. On this host it does two things for the
 # containers that face the Internet (the Compose network edge-public: Postfix,
-# edge Dovecot, the ACME responder and the resolver edge-unbound):
+# edge Dovecot, the front on port 443 and the resolver edge-unbound):
 #
 #   1. Only Postfix may open connections to port 25 of other servers, and only
 #      edge-unbound may ask name servers on port 53, both only at public
@@ -113,7 +113,7 @@ table inet nuntius_edge {
 		# 11th. The 2 more are for connections that are just closing.
 		tcp dport { 25, 465, 587 } add @clients4 { ip saddr . tcp dport ct count over 12 } counter reject with tcp reset
 		tcp dport { 25, 465, 587 } add @clients6 { ip6 saddr & ffff:ffff:ffff:ffff:: . tcp dport ct count over 12 } counter reject with tcp reset
-		# Not 443: the responder itself closes what is above 16 of one client.
+		# Not 443: the front itself closes what is above 16 of one client.
 	}
 
 	# The host itself, on any of its addresses: only answers to what the host

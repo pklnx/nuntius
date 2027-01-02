@@ -29,6 +29,8 @@ const (
 	sendingDefaults = "internal/store/migrations/00010_sending.sql"
 	filterConf      = "deploy/filter/rspamd/rspamd.conf"
 	gateLimits      = "internal/gate/limit.go"
+	frontPlaces     = "internal/acmeresponder/places.go"
+	frontPass       = "internal/acmeresponder/pass.go"
 	largeMails      = "internal/gate/large.go"
 	filterProof     = "internal/gate/probe.go"
 	filterWay       = "internal/gate/filterway.go"
@@ -142,8 +144,12 @@ var sources = map[string]struct{ file, expr string }{
 	"Agent: seconds to fetch a released mail":              {releasePass, constant("refusedFetch")},
 	"Agent: seconds for a released mail and the answers":   {releaseLMTP, constant("lmtpMail")},
 	"Agent: seconds for the answers of the stores":         {releaseLMTP, constant("lmtpLast")},
-	"ACME responder: connections":                          {"internal/acmeresponder/responder.go", constant("maxConns")},
-	"ACME responder: connections of one client":            {"internal/acmeresponder/responder.go", constant("maxSource")},
+	"Front: connections passed on":                         {frontPlaces, constant("maxWeb")},
+	"Front: connections that are not passed on":            {frontPlaces, constant("maxOpening")},
+	"Front: connections of one client":                     {frontPlaces, constant("maxSource")},
+	"Front: KiB of a first message":                        {"internal/acmeresponder/hello.go", `maxHello = (\d+) << 10`},
+	"Front: seconds of a first message":                    {"internal/acmeresponder/responder.go", `connTimeout += (\d+) \* time\.Second`},
+	"Front: seconds without a byte":                        {frontPass, `idleTimeout += (\d+) \* time\.Second`},
 	"Firewall file: IMAP connections of one client":        {firewall, oneClient("993")},
 	"Firewall file: POP3 connections of one client":        {firewall, oneClient("995")},
 	"Firewall file: one client on 25, 465 and 587":         {firewall, oneClient("{ 25, 465, 587 }")},
@@ -503,6 +509,16 @@ func TestGateMemory(t *testing.T) {
 		if sockets+goLimit > limit {
 			t.Errorf("%s: %d MiB for the connections and %d MiB for Go do not fit into %d MiB", service, sockets, goLimit, limit)
 		}
+	}
+	// The front (pklnx/nuntius#220) has the same buffers, and only the client's side of a
+	// connection whose first message is still coming.
+	pass, places := read(t, frontPass), read(t, frontPlaces)
+	perWeb := sides * doubled * (number(pass, `recvBuffer += (\d+) << 10`) + number(pass, `sendBuffer += (\d+) << 10`)) * 5 / 4 // KiB
+	sockets := (number(places, constant("maxWeb"))*perWeb + number(places, constant("maxOpening"))*perWeb/2) / 1024
+	_, block, _ := strings.Cut(read(t, compose), "\n  edge-front:\n")
+	limit, goLimit := number(block, `(?m)^    mem_limit: (\d+)m$`), number(block, `(?m)^      GOMEMLIMIT: (\d+)MiB$`)
+	if sockets+goLimit > limit {
+		t.Errorf("edge-front: %d MiB for the connections and %d MiB for Go do not fit into %d MiB", sockets, goLimit, limit)
 	}
 }
 

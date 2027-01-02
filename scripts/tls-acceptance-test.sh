@@ -98,7 +98,7 @@ cleanup() {
 	set +e
 	if [ "$rc" != 0 ]; then
 		docker compose ps -a >&2
-		docker compose logs --no-log-prefix --tail 40 nuntius agent edge-acme edge-postfix edge-dovecot control-unbound >&2
+		docker compose logs --no-log-prefix --tail 40 nuntius agent edge-front edge-postfix edge-dovecot control-unbound >&2
 		for c in "${helpers[@]}"; do
 			echo "---- last log lines of $p-$c" >&2
 			docker logs "$p-$c" 2>&1 | tail -n 40 >&2
