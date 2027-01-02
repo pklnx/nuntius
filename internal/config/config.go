@@ -38,6 +38,9 @@ const (
 	// EnvMailName is the mail server's name in DNS (pklnx/nuntius#159). serve
 	// stores it at its start; empty keeps the stored one.
 	EnvMailName = "NUNTIUS_MAIL_NAME"
+	// EnvWebSocketDir is the directory for the two sockets of the web pages
+	// (pklnx/nuntius#219). Without it serve offers no API for them.
+	EnvWebSocketDir = "NUNTIUS_WEB_SOCKET_DIR"
 )
 
 // Defaults.
@@ -64,6 +67,7 @@ type Config struct {
 	EdgePrivatePrefixes string
 	ACMEResolver        string
 	MailName            string
+	WebSocketDir        string
 }
 
 // Load reads the configuration with getenv (os.Getenv outside tests) and
@@ -82,6 +86,7 @@ func Load(getenv func(string) string) Config {
 		EdgePrivatePrefixes: getenv("NUNTIUS_EDGE_PRIVATE_PREFIXES"),
 		ACMEResolver:        getenv(EnvACMEResolver),
 		MailName:            getenv(EnvMailName),
+		WebSocketDir:        getenv(EnvWebSocketDir),
 	}
 	if c.KEKFile == "" {
 		c.KEKFile = DefaultKEKFile

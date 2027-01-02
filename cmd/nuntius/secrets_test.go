@@ -80,9 +80,13 @@ func TestServeLockedWithoutKEK(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	sockets := webSockets(t)
 	addr, stop, log := startServeLog(t)
 	if code, body := getHealthz(t, addr); code != http.StatusServiceUnavailable || body != "secrets unavailable\n" {
 		t.Errorf("healthz while locked: %d %q", code, body)
+	}
+	if ents, err := os.ReadDir(sockets); err != nil || len(ents) != 0 {
+		t.Errorf("a locked serve offers the API of the web pages: %v, %v", ents, err)
 	}
 	// Still serving: a second request gets the same answer.
 	if code, _ := getHealthz(t, addr); code != http.StatusServiceUnavailable {

@@ -31,15 +31,15 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
 	// ConfigureTLS/ImportTLS/RenewTLS/RaiseTLSAfterRestore and TLSWorkerSession serialize through tlsWrite's9801
 	// boundary but intentionally do not dirty G: TestPublicTLSKeepsRealBasePublication.
 	// direct is for what no server gets: TestBansAndTheGeneration and
-	// TestRefusedMailsAndTheGeneration and TestReleaseAndTheGeneration and TestAdminsAndTheGeneration. The other writers of refused mails are
+	// TestRefusedMailsAndTheGeneration and TestReleaseAndTheGeneration and TestAdminsAndTheGeneration and TestLoginsAndTheGeneration. The other writers of refused mails are
 	// no actions of the operator.
 	// TLS fences/rollback/cancellation have dedicated state-preservation tests.
 	want := map[string][]string{
 		"write": {"AddAlias", "AddMailbox", "ConfigureServer", "CreateAliasDomain", "CreateDomain", "CreateGroup", "CreateMailbox", "CreateSendAs", "CreateServer", "CreateStore", "PKIWrite", "PKIWriteChanged", "RenameGroup", "SetDomainActive", "SetSendAsActive", "SetServerRoles", "SetStoreRouting", "SetStoreState", "UpdateAlias", "UpdateAliasDomain", "UpdateMailbox",
-			"ActivateDKIMKey", "AddDKIMKey", "AddFilterRole", "AddTrustedSender", "AllowNetwork", "DisallowNetwork", "RemoveFilterRole", "RemoveTrustedSender", "RetireDKIMKey", "RotateSRSKey", "SetMailName", "SetSending", "SetSendingLimits"},
+			"ActivateDKIMKey", "AddDKIMKey", "AddFilterRole", "AddTrustedSender", "AllowNetwork", "DisallowNetwork", "RemoveFilterRole", "RemoveTrustedSender", "RehashMailbox", "RetireDKIMKey", "RotateSRSKey", "SetMailName", "SetSending", "SetSendingLimits"},
 		"BeginTx": {"AgentTransaction", "AlignTLSContent", "CreateSecrets", "PKITransaction", "PublicationTransaction", "TLSDelivery", "WalkSecrets", "WithHashLock", "tlsState", "tlsWrite", "audited",
 			"DeleteRefusedMails", "ReserveRefusedMail"},
-		"direct":   {"AddAdmin", "RemoveAdmin", "ResetAdmin", "SetWebNames", "DeleteRefusedMailsByID", "LogRefusedMails", "OrderRelease", "RemoveBan", "SetRefusedMailDays"},
+		"direct":   {"AddAdmin", "BanWebClient", "LogInAdmin", "LogInUser", "SetUpAdmin", "RemoveAdmin", "ResetAdmin", "SetWebNames", "DeleteRefusedMailsByID", "LogRefusedMails", "OrderRelease", "RemoveBan", "SetRefusedMailDays"},
 		"audited":  {"direct", "write"},
 		"Query":    {"OptionalSecrets", "Secrets", "TLSObservations", "WalkRefusedMails", "WalkSecrets"},
 		"QueryRow": {"AlignTLSContent", "DesiredPublication", "InstallMasterHash", "Keyring", "LockTLSWorker", "MasterHash", "Ping", "Secrets", "Silent"},
@@ -119,6 +119,8 @@ func TestDesiredWriterEntryPointInventory(t *testing.T) {
         OrderRelease EndReleasesOfClosedMailboxes ClaimReleases MarkLastPiece EndTry FailReleasesOfMail
         SetWebNames InsertAdmin DeleteAdmin ClearAdminPassword ReplaceAdminLink DeletePasskeysOfAdmin DeleteSessionsOfAdmin
         DeleteAdminPasskeys DeleteAdminLinks DeleteAdminSessions DeleteUserSessions
+        TakeAdminCode InsertAdminSession UseAdminSession DeleteAdminSession DeleteOldAdminSessions UseAdminLink SetAdminPassword InsertWebBan
+        InsertUserSession UseUserSession DeleteUserSession DeleteOldUserSessions ReplaceMailboxHash
         DeleteAgentStatus DeleteAgentRoleStatus`) // reports, no source data: part of the source write of a rejoin or a role that goes
 	var queryGot []string
 	files, err := filepath.Glob("queries/*.sql")
@@ -230,6 +232,9 @@ func TestDesiredWriterCategoryAtomicity(t *testing.T) {
 		}},
 		{"mailbox-state-quota", func(ctx context.Context, d *testDB, _ fixture) error {
 			return d.st.UpdateMailbox(ctx, addr("alice"), store.MailboxChange{State: ptr(store.MailboxDisabled), QuotaBytes: ptr(int64(123))})
+		}},
+		{"mailbox-rehash", func(ctx context.Context, d *testDB, f fixture) error {
+			return d.st.RehashMailbox(ctx, store.UserPassword{Mailbox: f.alice, Address: addr("alice"), Hash: testHash}, testHash+"A")
 		}},
 		{"alias-create", func(ctx context.Context, d *testDB, _ fixture) error {
 			_, err := d.st.CreateAlias(ctx, addr("new-alias"), []store.Address{addr("alice")})
