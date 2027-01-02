@@ -21,6 +21,37 @@ this page, and then it starts again empty.
   it has none. Without the line `docker compose pull`, `up` and `./nuntius` of the new release stop with
   `EDGE_IPV6 is missing in .env` and say what to write. Nothing that runs is stopped by that.
 
+## The steps of the update
+
+For a server with all roles that runs 0.3.0. `scripts/update-test.sh` runs these commands, and those of
+[Back to 0.3.0](#back-to-030), word for word. Run `./nuntius` only on the server with control. With
+several servers, control comes first.
+
+1. Do what [To do before the update](#to-do-before-the-update) says.
+2. **Back up the database**, in the directory `nuntius`. Without this file there is no way back:
+
+   ```sh
+   (umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-0.3.0.dump)
+   docker compose exec -T postgres pg_restore -f /dev/null < nuntius-0.3.0.dump
+   ```
+
+   The second command reads the whole file again. Both must print nothing.
+3. Unpack the new release over the old one, and run `docker compose pull`. `.env` and the volumes stay.
+4. **The firewall files** are the same as in 0.3.0: there is nothing to load. This shows only your own
+   changes:
+
+   ```sh
+   diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft
+   ```
+5. Look at the mail that waits: `docker compose exec edge-postfix postqueue -p`. It goes on waiting
+   during the update.
+6. **Update control:** `./nuntius migrate`. This also starts the new control. The rest of the server still
+   runs 0.3.0 and takes mail.
+7. **Update the rest:** `docker compose up -d --no-build`. Mail waits at the other servers until the
+   filter is ready again; that can take some minutes.
+8. When `docker compose ps` shows everything as healthy, try the waiting mail once:
+   `docker compose exec edge-postfix postqueue -f`.
+
 ## To do after the update
 
 - **A server without IPv6** (pklnx/nuntius#212). In 0.3.0 the edge needed the file
@@ -33,6 +64,58 @@ this page, and then it starts again empty.
   sudo rm /etc/sysctl.d/91-nuntius.conf
   sudo sysctl -w net.ipv6.ip_nonlocal_bind=0
   ```
+
+## Back to 0.3.0
+
+An older release over the new one is not enough, also if the update stopped halfway: every server has to
+join again. You need the backup from step 2. **What you changed on control since the backup is gone.**
+What that means for passwords, new mailboxes and mail that waits is the same as in
+[Back to 0.2.0](agent.md#back-to-020), which explains each step.
+
+1. **On control, check the backup.** It must print nothing:
+
+   ```sh
+   docker compose exec -T postgres pg_restore -f /dev/null < nuntius-0.3.0.dump
+   ```
+2. **Stop control and save the newer database too.** With it you can undo step 3: run its commands again,
+   the second with `nuntius-new.dump`, and then `docker compose start nuntius`.
+
+   ```sh
+   docker compose stop nuntius
+   (umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-new.dump)
+   docker compose exec -T postgres pg_restore -f /dev/null < nuntius-new.dump
+   ```
+3. **Put the backup in the place of the database.** The second command must print nothing:
+
+   ```sh
+   docker compose exec -T postgres psql -U nuntius -d nuntius -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'
+   docker compose exec -T postgres pg_restore -U nuntius -d nuntius --exit-on-error < nuntius-0.3.0.dump
+   ```
+4. **On every server, control first**, remove the containers and the volumes of the gates. **Delete no other
+   volume.** The last command must print nothing:
+
+   ```sh
+   docker compose down --remove-orphans
+   docker volume rm nuntius_control-gate-pki nuntius_edge-gate-pki nuntius_store-gate-pki nuntius_filter-gate-pki
+   docker volume ls --quiet --filter name=gate-pki
+   ```
+
+   Then unpack 0.3.0 over this release and start it: `docker compose up -d --no-build`.
+5. **Join every server again**, the edges first ([Rejoin a server](agent.md#rejoin-a-server)). On the
+   server itself:
+
+   ```sh
+   docker compose rm --stop --force agent
+   docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-staging nuntius_agent-token
+   docker compose up -d --no-build agent
+   ```
+
+   And with a new token from control:
+
+   ```sh
+   (umask 077; ./nuntius server token mail-one --rejoin > token)
+   docker compose exec -T agent nuntius agent token < token && rm token
+   ```
 
 ## What changes by itself
 

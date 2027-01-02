@@ -1,46 +1,48 @@
 #!/usr/bin/env bash
-# The update from 0.2.0, and the way back, while mail comes in all the time
-# (pklnx/nuntius#160). It starts the released 0.2.0 with a mailbox and stored mail, and
+# The update from 0.3.0, and the way back, while mail comes in all the time
+# (pklnx/nuntius#160, #217). It starts the released 0.3.0 with a mailbox and stored mail, and
 # another mail server that brings a mail every 2 s and keeps what is not taken. Then it
-# runs the commands of docs/operations/mail.md, "Update from 0.2.0", and
-# docs/operations/agent.md, "Back to 0.2.0". Each of them must stand there word for word.
+# runs the commands of docs/operations/next-update.md, "The steps of the update" and
+# "Back to 0.3.0". Each of them must stand there word for word.
 #
-#  1. After `./nuntius migrate` control runs the new release, and the edge of 0.2.0 still
+#  1. After `./nuntius migrate` control runs the new release, and the edge of 0.3.0 still
 #     takes mail.
 #  2. After the update every mail has arrived, none twice, none was refused for good, the
 #     mail from before is there, and the test virus is refused. One exception: if Postfix
 #     is stopped after it took a mail and before it answered, the sender has to send it
 #     again. Then the sender's log names this mail, and it may be there once more.
-#  3. The same after the way back, and again the virus arrives, which shows that 0.2.0
-#     runs. A mailbox from after the backup is unknown then; made again, it has its mail.
+#  3. The same after the way back. Control and the agent are those of 0.3.0 again. A mailbox
+#     from after the backup is unknown then; made again, it has its mail.
 #  4. A mail program logs in over 993 before the update, after it and after the way back,
-#     gets the same certificate each time and reads the mail from before (pklnx/nuntius#168).
-#     After the update it also sends over 465.
-#  5. A mail that waits on the edge of 0.2.0 still waits after the update, and is there once
+#     gets the same certificate each time, reads the mail from before and sends over 465
+#     (pklnx/nuntius#168).
+#  5. A mail that waits on the edge of 0.3.0 still waits after the update, and is there once
 #     after the step that tries all waiting mail.
 #  6. A second domain, an alias with two targets, an alias domain and a send-as right of
-#     0.2.0 work after the update.
-#  7. The network from `ban allow` is on the list, also after `up`. The commands that look
-#     for own changes in the firewall file find only the own line; the file is only compared
-#     here and never loaded, because this machine keeps its rules.
-#  8. The refused virus is in the quarantine, `nuntius status` has no warning, and it has one
-#     while the filter gate is stopped. The old volume of Valkey stays, and can be deleted.
+#     0.3.0 work after the update.
+#  7. The network from `ban allow` stays on the list. The firewall files are those of 0.3.0, so
+#     the operator has nothing to do for them: if one changes, this test fails, and the steps
+#     need one more. The files are only compared here and never loaded, because this machine
+#     keeps its rules.
+#  8. The virus that 0.3.0 refused can be read from the quarantine after the update and after
+#     the way back. `nuntius status` has no warning, and it has one while the filter gate is
+#     stopped. No container and no volume of 0.3.0 is left over.
 #
 # With `half` the update stops after `./nuntius migrate`, and the way back starts there.
 #
 # Usage: scripts/update-test.sh OLD.tar.gz NEW.tar.gz [half]
-#   OLD.tar.gz  the bundle nuntius-0.2.0.tar.gz of the release
+#   OLD.tar.gz  the bundle nuntius-0.3.0.tar.gz of the release
 #   NEW.tar.gz  a bundle of this tree (scripts/release-bundle.sh)
 # Environment: NUNTIUS_IMAGE, NUNTIUS_POSTFIX_IMAGE, NUNTIUS_UNBOUND_IMAGE,
 # NUNTIUS_OLEFY_IMAGE and NUNTIUS_DOVECOT_IMAGE of this tree, NUNTIUS_POSTGRES_PASSWORD, EDGE_IPV4 and EDGE_IPV6
-# (addresses of this host). The images of 0.2.0 come from its bundle, by digest;
+# (addresses of this host). The images of 0.3.0 come from its bundle, by digest;
 # OLD_NUNTIUS_IMAGE and so on name others.
 #
-# It runs on its own and not on every push (.github/workflows/update.yml): 0.2.0 does not
+# It runs on its own and not on every push (.github/workflows/update.yml): 0.3.0 does not
 # change. Only synthetic data under example.test; no mail leaves the machine.
 set -euo pipefail
 
-old=$(realpath "${1:?the bundle of 0.2.0}") new=$(realpath "${2:?the bundle of this tree}")
+old=$(realpath "${1:?the bundle of 0.3.0}") new=$(realpath "${2:?the bundle of this tree}")
 half=${3:-}
 [[ $half == "" || $half == half ]] || { echo "the third argument is half or nothing" >&2 && exit 2; }
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -69,7 +71,7 @@ cleanup() {
 	exec 7>&-
 	docker rm -f nuntius-update-sender >/dev/null 2>&1
 	docker compose --profile '*' down --volumes --timeout 10 >/dev/null 2>&1 || rc=1
-	# After the way back the template is that of 0.2.0, which does not know the newer volumes.
+	# After the way back the template is that of 0.3.0, which does not know a newer volume.
 	# All of the project are of this test: it does not start beside an installation.
 	docker volume ls -q --filter label=com.docker.compose.project=nuntius | while IFS= read -r v; do
 		docker volume rm "$v" >/dev/null
@@ -95,14 +97,12 @@ release() {
 		if [ -n "${!v:-}" ]; then export "NUNTIUS_$i=${!v}"; else unset "NUNTIUS_$i"; fi
 	done
 }
-# documented <page> <command>: runs a command of the docs, which must stand there. The page
-# `update` is the section "Update from 0.2.0" of mail.md.
-sed -n '/^### Update from 0\.2\.0$/,/^### Check the firewall file$/p' "$repo/docs/operations/mail.md" >"$tmp/update"
-stands() {
-	local page=$repo/docs/operations/$1
-	[ "$1" != update ] || page=$tmp/update
-	grep -qF -- "$2" "$page" || die "not in the guide, $1: $2"
-}
+# documented <update|back> <command>: runs a command of that part of next-update.md, which must
+# stand there.
+guide=$repo/docs/operations/next-update.md
+awk '/^## / { on = $0 == "## To do before the update" || $0 == "## The steps of the update" } on' "$guide" >"$tmp/update"
+awk '/^## / { on = $0 == "## Back to 0.3.0" } on' "$guide" >"$tmp/back"
+stands() { grep -qF -- "$2" "$tmp/$1" || die "not in the guide, $1: $2"; }
 documented() {
 	stands "$@"
 	eval "$2" || die "$2"
@@ -146,6 +146,9 @@ stream() {
 }
 settled() {
 	local made
+	# An update that changes little is over in seconds: let some mail come after it too.
+	some() { [ "$(ids | uniq | grep -c "^$1-")" -gt 5 ]; }
+	until_ok 120 "more than five mails of the other server are there" some "$1"
 	exec 7>&-
 	wait "$sender" || die "the other server: $(tail -n 3 "$tmp/stream.$1.log")"
 	made=$(sed -n 's/^sent \([0-9]*\) .*/\1/p' "$tmp/stream.$1")
@@ -166,15 +169,22 @@ doubles() { # the mailbox has the mails of every stream so far, so all of their 
 	done < <(uniq -c "$tmp/ids")
 	pass "none is there twice without a reason"
 }
-# reads <password> <id>: alice logs in over 993 and sees that mail in her inbox.
-imap() { program 993 "a LOGIN $to $1" "b SELECT INBOX" "c FETCH 1:* BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]" "d LOGOUT" 2>&1 || true; }
+# reads <password> <id>: alice logs in over 993 and sees that mail, in her inbox or in Junk:
+# the filter puts the mail of this unknown sender there.
+imap() {
+	local fetch='FETCH 1:* BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]'
+	program 993 "a LOGIN $to $1" "b SELECT INBOX" "c $fetch" "d SELECT Junk" "e $fetch" "f LOGOUT" 2>&1 || true
+}
 reads() { imap "$1" >"$tmp/imap" && grep -q '^a OK' "$tmp/imap" && grep -q "<$2@probe\.example\.test>" "$tmp/imap"; }
 serial() { timeout 30 openssl s_client -connect "$EDGE_IPV4:993" -servername mail.example.org </dev/null 2>/dev/null | openssl x509 -noout -serial 2>/dev/null || true; }
 same_certificate() { [ "$(serial)" = "$(openssl x509 -in "$tmp/one.pem" -noout -serial)" ]; }
+sendings=0
 mail_program() { # <when>
 	until_ok 180 "$1 a mail program logs in and reads the old mail" reads "$password" before
 	same_certificate || die "$1 the certificate is another one: $(serial)"
 	! reads "wrong$password" before && grep -q '^a NO' "$tmp/imap" || die "$1 a wrong password gets [$(<"$tmp/imap")]"
+	until_ok 60 "$1 it sends over 465" sent "$to" "$bob" "sent-$((++sendings))"
+	to=$bob until_ok 60 "$1 that mail is there" has "sent-$sendings"
 	pass "$1 it gets the same certificate, and a wrong password gets NO"
 }
 # sends <sender> <recipient> <id>: alice over 465. The answers of the server.
@@ -189,10 +199,10 @@ quiet() { # status knows the filter and warns of nothing
 	./nuntius status >"$tmp/status" 2>"$tmp/warnings" && grep -q 'filter gate or the way to it: *open' "$tmp/status" && [ ! -s "$tmp/warnings" ]
 }
 warned() { ./nuntius status 2>&1 >/dev/null | grep -q 'warning: .* is closed since'; }
-in_quarantine() { ./nuntius quarantine list | grep -q ' virus '; }
+in_quarantine() { [ "$(./nuntius quarantine list | grep -c ' virus .* kept ')" = "${1:-1}" ]; }
 running() { docker compose exec -T "$1" nuntius --version 2>/dev/null; }
 
-echo "---- update: 0.2.0"
+echo "---- update: 0.3.0"
 release OLD
 cd "$tmp/nuntius"
 trap cleanup EXIT
@@ -201,114 +211,109 @@ sed -i "s/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=control,edge,store,filter/; s/^N
 	s/^EDGE_IPV4=.*/EDGE_IPV4=$EDGE_IPV4/; s/^EDGE_IPV6=.*/EDGE_IPV6=$EDGE_IPV6/" .env
 [ -n "${OLD_NUNTIUS_IMAGE:-}" ] || docker compose pull -q
 ./nuntius migrate >/dev/null
+sh "$repo/scripts/no-signature-update.sh" # for a day, and its volume stays over the update
 docker compose up -d --no-build
-(umask 077; ./nuntius server add mail-one --roles control,edge,store >token)
-./nuntius server configure mail-one --store-gate-ipv4 172.29.8.40 --edge-gate-ipv4 172.29.2.20
+(umask 077; ./nuntius server add mail-one --roles control,edge,store,filter >token)
+./nuntius server configure mail-one --store-gate-ipv4 172.29.8.40 --edge-gate-ipv4 172.29.2.20 --filter-gate-ipv4 172.29.8.50
 docker compose exec -T agent nuntius agent token <token && rm token
 active() { [ "$(sql "SELECT count(*) FROM stores WHERE state = 'active'")" = 1 ]; }
-until_ok 300 "0.2.0 is enrolled" active
+until_ok 300 "0.3.0 is enrolled" active
 ./nuntius group add ci && ./nuntius domain add example.test --group ci
 ./nuntius mailbox add "$to" --quota 1GiB --password-stdin <<<"$password"
-until_ok 120 "0.2.0 takes mail" takes text before
-until_ok 60 "0.2.0 stores it" has before
+until_ok 300 "0.3.0 takes mail" takes text before
+until_ok 60 "0.3.0 stores it" has before
 ./nuntius domain add two.example.test --group ci
 ./nuntius mailbox add "$bob" --quota 1GiB --password-stdin <<<"$password"
 ./nuntius alias add both@example.test --target "$to" --target "$bob"
 ./nuntius alias-domain add other.example.test --domain example.test
 ./nuntius send-as add "$to" "$bob"
+./nuntius ban allow 203.0.113.0/24
+allowed() { grep -q '^Never banned: 203\.0\.113\.0/24, ' <<<"$(./nuntius ban list)"; }
+allowed || die "ban list: $(./nuntius ban list)"
 certificate ca "synthetic CA" ca
 new_certificate one
 ./nuntius tls configure --mode imported --dns-name mail.example.org --edge "$(./nuntius server list | awk '$1 == "mail-one" { print $NF }')"
 cat "$tmp/one.pem" "$tmp/one.key" | ./nuntius tls import --bundle-stdin
-mail_program "with 0.2.0"
-takes eicar virus-old || die "0.2.0 does not take the test virus: $(once eicar virus-old)"
+mail_program "with 0.3.0"
+refused_virus() { [ "$(once eicar "$1")" = "554 5.7.1 this mail contains a virus" ]; }
+refused_virus virus-old || die "the test virus gets [$(once eicar virus-old)]"
+until_ok 60 "a copy of it is in the quarantine" in_quarantine
+# The same mail each time: the first one that was refused.
+old_virus() { ./nuntius quarantine export --with-virus 1 >"$tmp/virus" && grep -q '^Message-ID: <virus-old@probe\.example\.test>' "$tmp/virus"; }
+old_virus || die "0.3.0 does not give the copy"
 old_version=$(running nuntius)
 
 # The operator has a line of his own in the firewall file.
-documented update 'sudo install -m 0644 deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft'
+sudo install -m 0644 deploy/edge/egress.nft "$own"
 echo '# our own line' | sudo tee -a "$own" >/dev/null
 only_own() { [ "$(grep '^[<>]' <<<"$1")" = '> # our own line' ]; }
 # One mail finds the way to the store closed. Postfix tries it again after 5 minutes at
 # the earliest, so it waits through the update.
 docker compose stop store-gate
 until_ok 60 "a mail comes while the store is away" takes text waits
-waits() { queued=$(waiting | awk '/sender@elsewhere\.test/ { id = $1 } /^ *\(/ && id != "" { print id; exit }' | tr -d '*!') && [ -n "$queued" ]; }
+# Its sender is empty in the queue: the filter takes it from mail that could be spam.
+waits() { queued=$(waiting | awk '/^[0-9A-F]/ { id = $1 } /^ *\(/ && id != "" { print id; exit }' | tr -d '*!') && [ -n "$queued" ]; }
 until_ok 60 "it waits" waits
 docker compose start store-gate
 
 echo "---- update: to this tree"
 stream up
-compare='diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft'
-stands update "$compare"
-only_own "$(eval "$compare")" || die "before unpacking: $(eval "$compare")"
-documented update '(umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-0.2.0.dump)'
-check='docker compose exec -T postgres pg_restore -f /dev/null < nuntius-0.2.0.dump'
+documented update "grep '^EDGE_IPV6=' .env"
+documented update '(umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-0.3.0.dump)'
+check='docker compose exec -T postgres pg_restore -f /dev/null < nuntius-0.3.0.dump'
 documented update "$check"
 # The check finds a file whose end is missing.
-head -c $(($(stat -c %s nuntius-0.2.0.dump) * 98 / 100)) nuntius-0.2.0.dump >"$tmp/cut"
+head -c $(($(stat -c %s nuntius-0.3.0.dump) * 98 / 100)) nuntius-0.3.0.dump >"$tmp/cut"
 ! docker compose exec -T postgres pg_restore -f /dev/null <"$tmp/cut" || die "a cut backup passes the check"
 pass "the backup is whole, and a cut one is found"
+for f in deploy/*/egress.nft; do cp "$f" "$tmp/$(basename "$(dirname "$f")").nft"; done
 release NEW
-[ "$(eval "$compare" | grep -c '^[<>]')" -gt 1 ] || die "the firewall file of this tree is the one of 0.2.0"
-cp "$old" "$tmp/nuntius-0.2.0.tar.gz"
-unpack='tar -xzOf ../nuntius-0.2.0.tar.gz nuntius/deploy/edge/egress.nft |' with='diff - /etc/nuntius-edge-firewall.nft'
-stands update "$unpack" && stands update "$with"
-only_own "$(eval "$unpack $with")" || die "after unpacking: $(eval "$unpack $with")"
-pass "the own line of the firewall file is found before and after unpacking"
+for f in deploy/*/egress.nft; do
+	cmp -s "$f" "$tmp/$(basename "$(dirname "$f")").nft" || die "$f is not the one of 0.3.0: the steps must say what to do with it"
+done
+compare='diff deploy/edge/egress.nft /etc/nuntius-edge-firewall.nft'
+stands update "$compare"
+only_own "$(eval "$compare")" || die "the firewall file: $(eval "$compare")"
+pass "the firewall files are those of 0.3.0, and the own line is found"
 got=$(documented update 'docker compose exec edge-postfix postqueue -p')
 grep -q "^$queued" <<<"$got" || die "the queue does not show the waiting mail $queued: $got"
 documented update './nuntius migrate' 2>&1 | tee "$tmp/migrate"
-grep -q 'so mail waits' "$tmp/migrate" || die "migrate does not warn"
+! grep -q 'so mail waits' "$tmp/migrate" || die "migrate says that mail waits"
 [ "$(running nuntius)" != "$old_version" ] && [ "$(running agent)" = "$old_version" ] || die "control runs $(running nuntius), the agent $(running agent)"
-takes text between || die "the edge of 0.2.0 takes no mail any more: $(once text between)"
-pass "control is new, and the edge of 0.2.0 still takes mail"
+takes text between || die "the edge of 0.3.0 takes no mail any more: $(once text between)"
+pass "control is new, and the edge of 0.3.0 still takes mail"
 if [ "$half" = half ]; then
 	name=up # the same stream goes on
 	pass "the update stops here"
 else
-	documented update './nuntius server roles mail-one --add filter'
-	documented update './nuntius server configure mail-one --filter-gate-ipv4 172.29.8.50'
-	allowed() { ./nuntius ban list | grep -q '^Never banned: 203\.0\.113\.0/24, '; }
-	! allowed || die "the network is allowed already"
-	documented update './nuntius ban allow 203.0.113.0/24'
-	allowed || die "ban list: $(./nuntius ban list)"
-	sh "$repo/scripts/no-signature-update.sh"
 	services() { docker ps -a --filter label=com.docker.compose.project=nuntius --format '{{.Label "com.docker.compose.service"}}' | sort; }
-	services >"$tmp/services"
-	documented update 'docker compose up -d --no-build --remove-orphans'
+	volumes() { docker volume ls -q --filter label=com.docker.compose.project=nuntius | sort; }
+	docker compose config --volumes | sed 's/^/nuntius_/' | sort >"$tmp/known"
+	documented update 'docker compose up -d --no-build'
 	until_ok 30 "the mail from before the update still waits" in_queue
 	allowed || die "after up, ban list: $(./nuntius ban list)"
-	[ "$(services | comm -23 "$tmp/services" - | xargs)" = valkey ] || die "the update removes [$(services | comm -23 "$tmp/services" - | xargs)], not the container valkey alone"
-	pass "of the old containers only valkey is gone"
-	documented update 'docker volume rm nuntius_valkey-data' >/dev/null
-	pass "its volume was still there, and can be deleted"
-	may_pass() { # the filter's gate and the edge's both say so
-		local got
-		got=$(documented update "docker compose logs filter-gate edge-gate | grep -E 'listening listener=(milter|filter)'" 2>/dev/null)
-		[[ $got == *"listener=milter"* && $got == *"listener=filter"* ]]
-	}
-	until_ok 300 "the filter lets mail pass" may_pass
-	until_ok 30 "a mail passes" takes text after
+	gone=$(services | comm -23 - <(docker compose config --services | sort) | xargs)
+	[ -z "$gone" ] || die "the containers [$gone] of 0.3.0 are left over: the steps must say what to do with them"
+	gone=$(volumes | comm -23 - "$tmp/known" | xargs)
+	[ -z "$gone" ] || die "the volumes [$gone] of 0.3.0 are left over: the steps must say what to do with them"
+	pass "no container and no volume of 0.3.0 is left over"
+	until_ok 300 "a mail passes" takes text after
 	settled up
 	until_ok 240 "every role is healthy" healthy_roles 5
 	documented update 'docker compose exec edge-postfix postqueue -f'
-	got=$(documented mail.md 'docker compose logs filter-gate | grep -E '\''listening"? listener=milter'\'' | tail -n 1')
-	[[ $got == *"msg=listening listener=milter"* ]] || die "the filter gate's last line is [$got]"
 	until_ok 60 "the mail that waited is there" has waits
 	[ "$(grep -cx waits "$tmp/ids")" = 1 ] && ! in_queue || die "the mail that waited is there $(grep -cx waits "$tmp/ids") times"
-	./nuntius quarantine list >"$tmp/list" && ! grep -q ' virus ' "$tmp/list" || die "before the virus: $(<"$tmp/list")"
-	[ "$(once eicar virus-new)" = "554 5.7.1 this mail contains a virus" ] || die "the test virus gets [$(once eicar virus-new)]"
+	old_virus || die "the copy of the virus from before the update cannot be read"
+	refused_virus virus-new || die "the test virus gets [$(once eicar virus-new)]"
 	got=$(./nuntius server list 2>&1)
 	[[ $got != *"so mail waits"* && $got != *"needs the update"* ]] || die "server list: $got"
-	until_ok 60 "a copy of it is in the quarantine" in_quarantine
+	until_ok 60 "a copy of it is in the quarantine" in_quarantine 2
 	mail_program "after the update"
-	until_ok 60 "it sends over 465" sent "$to" "$bob" program
-	to=$bob until_ok 60 "that mail is there" has program
 	sent "$bob" "$to" send-as || die "the send-as right: $(<"$tmp/smtp")"
 	! sent carol@two.example.test "$to" no-right && grep -q '^553 ' "$tmp/smtp" || die "without a right: $(<"$tmp/smtp")"
 	to=both@example.test takes text both || die "the alias"
 	to=alice@other.example.test takes text alias-domain || die "the alias domain"
-	for m in send-as both alias-domain; do until_ok 60 "$m of 0.2.0 works" has "$m"; done
+	for m in send-as both alias-domain; do until_ok 60 "$m of 0.3.0 works" has "$m"; done
 	to=$bob until_ok 60 "the alias has its second target" has both
 	got=$(to=never@example.test once text never)
 	[[ $got == "550 "* ]] || die "an alias that was never made gets [$got]"
@@ -324,49 +329,47 @@ else
 	pass "the update is done"
 fi
 
-echo "---- update: back to 0.2.0"
+echo "---- update: back to 0.3.0"
 [ "$half" = half ] || { name=back && stream back; }
-documented agent.md "$check"
-documented agent.md 'docker compose stop nuntius'
-documented agent.md '(umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-0.3.0.dump)'
-documented agent.md 'docker compose exec -T postgres pg_restore -f /dev/null < nuntius-0.3.0.dump'
+documented back "$check"
+documented back 'docker compose stop nuntius'
+documented back '(umask 077; docker compose exec -T postgres pg_dump -U nuntius -Fc nuntius > nuntius-new.dump)'
+documented back 'docker compose exec -T postgres pg_restore -f /dev/null < nuntius-new.dump'
 drop="docker compose exec -T postgres psql -U nuntius -d nuntius -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'"
-restore='docker compose exec -T postgres pg_restore -U nuntius -d nuntius --exit-on-error < nuntius-0.2.0.dump'
-documented agent.md "$drop"
-documented agent.md "$restore"
+restore='docker compose exec -T postgres pg_restore -U nuntius -d nuntius --exit-on-error < nuntius-0.3.0.dump'
+documented back "$drop"
+documented back "$restore"
 if [ "$half" != half ]; then
 	# The step can be undone.
-	eval "$drop" && eval "${restore/0.2.0.dump/0.3.0.dump}"
-	documented agent.md 'docker compose start nuntius'
+	eval "$drop" && eval "${restore/0.3.0.dump/new.dump}"
+	documented back 'docker compose start nuntius'
 	control_up() { [ "$(docker inspect -f '{{.State.Health.Status}}' nuntius-nuntius-1)" = healthy ]; }
-	until_ok 120 "undone: control runs with the database of 0.3.0" control_up
-	[ "$(sql "SELECT count(*) FROM mailboxes WHERE local_part = 'later'")" = 1 ] || die "the database of 0.3.0 is not back"
+	until_ok 120 "undone: control runs with the newer database" control_up
+	[ "$(sql "SELECT count(*) FROM mailboxes WHERE local_part = 'later'")" = 1 ] || die "the newer database is not back"
 	docker compose stop nuntius
 	eval "$drop" && eval "$restore"
 fi
-documented agent.md 'docker compose down --remove-orphans'
-# After half an update there is no volume of the filter gate: an error, as the guide says.
-gates='docker volume rm nuntius_control-gate-pki nuntius_edge-gate-pki nuntius_store-gate-pki nuntius_filter-gate-pki'
-stands agent.md "$gates"
-eval "$gates" || [ "$half" = half ] || die "$gates"
-[ -z "$(documented agent.md 'docker volume ls --quiet --filter name=gate-pki')" ] || die "a volume of a gate is left"
+documented back 'docker compose down --remove-orphans'
+documented back 'docker volume rm nuntius_control-gate-pki nuntius_edge-gate-pki nuntius_store-gate-pki nuntius_filter-gate-pki'
+[ -z "$(documented back 'docker volume ls --quiet --filter name=gate-pki')" ] || die "a volume of a gate is left"
 release OLD
-documented agent.md 'docker compose up -d --no-build'
-documented agent.md 'docker compose rm --stop --force agent'
-documented agent.md 'docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-staging nuntius_agent-token'
-documented agent.md 'docker compose up -d --no-build agent'
-until_ok 120 "control of 0.2.0 answers" ./nuntius server list
-documented agent.md '(umask 077; ./nuntius server token mail-one --rejoin > token)'
-documented agent.md 'docker compose exec -T agent nuntius agent token < token && rm token'
+documented back 'docker compose up -d --no-build'
+documented back 'docker compose rm --stop --force agent'
+documented back 'docker volume rm nuntius_agent-identity nuntius_agent-journal nuntius_agent-staging nuntius_agent-token'
+documented back 'docker compose up -d --no-build agent'
+until_ok 120 "control of 0.3.0 answers" ./nuntius server list
+documented back '(umask 077; ./nuntius server token mail-one --rejoin > token)'
+documented back 'docker compose exec -T agent nuntius agent token < token && rm token'
 ready() { [ -n "$(docker compose logs --no-log-prefix agent | grep -x 'agent: ready')" ]; }
 until_ok 300 "the server has joined again" ready
-until_ok 300 "0.2.0 takes mail again" takes text back
+until_ok 300 "0.3.0 takes mail again" takes text back
 settled "$name"
 marks=(before waits between back)
 [ "$half" = half ] || marks+=(after)
 for m in "${marks[@]}"; do until_ok 60 "the mail $m is there" arrived "$m"; done
-takes eicar virus-back || die "this is not 0.2.0"
-[ "$(running agent)" = "$old_version" ] || die "the agent is $(running agent)"
+[ "$(running nuntius)" = "$old_version" ] && [ "$(running agent)" = "$old_version" ] || die "control runs $(running nuntius), the agent $(running agent)"
+old_virus || die "the copy of the virus from before the update cannot be read"
+refused_virus virus-back || die "the test virus gets [$(once eicar virus-back)]"
 if [ "$half" != half ]; then
 	got=$(to=$later once text unknown)
 	[[ $got == "550 "* ]] || die "a mailbox from after the backup gets [$got]"
@@ -376,4 +379,4 @@ if [ "$half" != half ]; then
 	pass "and its old mail is there"
 fi
 mail_program "after the way back"
-pass "0.2.0 runs again with all mail"
+pass "0.3.0 runs again with all mail"
