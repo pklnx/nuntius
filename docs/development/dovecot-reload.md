@@ -242,7 +242,8 @@ edge 162.5–168.2 MB, 33 pids (window max 37).
     the auth process still had its worker.
   - `idle_kill_interval = infinite` in `service auth-worker` keeps the last
     worker: 44 of 44 logins passed with the moment stretched (met in 43).
-    Measured on this fixture, not on the template, which does not set it.
+    That is measured on this fixture, which does not set it. The template
+    does ([below](#idle-auth-workers-on-the-template)).
   - `doveadm auth test` has no limit of its own and waits for ever. The burst
     here gives each lookup 20 s and records it as "no answer".
 - **A warm-up lookup does not close the window.** Locally a warm-up (one
@@ -262,6 +263,32 @@ edge 162.5–168.2 MB, 33 pids (window max 37).
   the service's `process_limit`. `service auth-worker { process_min_avail
   = N }`, which starts workers with each generation, was not measured. The
   bound "auth-worker `process_limit` at least 16" stands.
+
+### Idle auth workers on the template
+
+`deploy/edge/dovecot/dovecot.conf` sets `idle_kill_interval = infinite` for
+`auth-worker` (pklnx/nuntius#211). Measured on 2027-01-02, arm64, on the
+enrolled template with control, edge and store, with logins over 993:
+
+| Check | With the line | Without it |
+|---|---|---|
+| `doveconf`, and the log at start | `infinite`, no warning | – |
+| One login, 75 s of quiet, one login; 10 s later | 1 worker, the same process | 0 workers |
+| The same quiet time, then a reload with the master stopped for 0.3 s while the worker socket is missing, and a login on a connection from before | answered in 0.2 s and 0.4 s (2 of 2, the moment was met in both) | no answer, closed after 180 s (1 of 1, met); a new connection works |
+| A session over a reload, then its end | the old auth process and its worker are gone within 1 s | the same |
+
+- The quiet time is really quiet: the health checks (`LOGOUT` over IMAP, the
+  greeting over LMTP) cause no lookup. In the 75 s the log has no login and no
+  delivery.
+- **Cost:** three bursts of 16 logins start 16 workers, and all of them are still
+  there after 100 s without a login. The container then uses 35 MiB instead of
+  19 MiB, and 27 processes instead of 12. With an old generation beside it there
+  were 32 workers; the peak was 65 MiB of 384 MiB. M2's limit of 90 % already
+  counts 16 workers in each generation.
+- The worker that stays goes on working after a restart of `nuntius-edge` and
+  after a new replica. Not checked: a worker that stays for days.
+- It does not help an auth process that has answered no lookup since its own
+  start (see M1).
 
 ### M2-CPU (two busy loops per container, pinger on 64 sessions, 6 reloads per role)
 
