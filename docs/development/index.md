@@ -517,7 +517,7 @@ write), and the hash never appears in an audit row, an output or an error.
 | `group list` | | `GROUP  DOMAINS` |
 | `group set <name>` | `--name <new>` | `group <new> updated` |
 | `domain add <domain>` | `--group <g>` (required) | `domain <domain> added to group <g>` |
-| `domain list` | `--group` | `DOMAIN  GROUP  ACTIVE` |
+| `domain list` | `--group` | `DOMAIN  GROUP  ACTIVE  SENDING` (`on` or `off`) |
 | `domain set <domain>` | `--active=<bool>` (the group never changes) | `domain <domain> updated` |
 | `alias-domain add <name>` | `--domain <d>` (required) | `alias domain <name> added for <d>` |
 | `alias-domain list` | `--domain`, `--group` | `ALIAS DOMAIN  DOMAIN  GROUP  ACTIVE` |

@@ -134,7 +134,7 @@ func (q *Queries) ListAliasDomains(ctx context.Context, arg ListAliasDomainsPara
 }
 
 const listDomains = `-- name: ListDomains :many
-SELECT d.id, d.name, g.name AS group_name, d.active, d.created_at
+SELECT d.id, d.name, g.name AS group_name, d.active, d.sending, d.created_at
 FROM domains d
 JOIN customer_groups g ON g.id = d.group_id
 WHERE ($1::text IS NULL OR g.name = $1)
@@ -146,6 +146,7 @@ type ListDomainsRow struct {
 	Name      string
 	GroupName string
 	Active    bool
+	Sending   bool
 	CreatedAt pgtype.Timestamptz
 }
 
@@ -163,6 +164,7 @@ func (q *Queries) ListDomains(ctx context.Context, groupName *string) ([]ListDom
 			&i.Name,
 			&i.GroupName,
 			&i.Active,
+			&i.Sending,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err

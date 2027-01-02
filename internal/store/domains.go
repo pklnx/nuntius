@@ -16,6 +16,7 @@ type Domain struct {
 	Name      string
 	Group     string
 	Active    bool
+	Sending   bool // to the internet; off at first
 	CreatedAt time.Time
 }
 
@@ -90,7 +91,7 @@ func (s *Store) ListDomains(ctx context.Context, group string) ([]Domain, error)
 	}
 	out := make([]Domain, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, Domain{ID: r.ID, Name: r.Name, Group: r.GroupName, Active: r.Active, CreatedAt: r.CreatedAt.Time})
+		out = append(out, Domain{ID: r.ID, Name: r.Name, Group: r.GroupName, Active: r.Active, Sending: r.Sending, CreatedAt: r.CreatedAt.Time})
 	}
 	return out, nil
 }

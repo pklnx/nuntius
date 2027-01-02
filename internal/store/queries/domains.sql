@@ -7,7 +7,7 @@ RETURNING id, name, active, created_at;
 UPDATE domains SET active = sqlc.arg(active) WHERE name = sqlc.arg(name);
 
 -- name: ListDomains :many
-SELECT d.id, d.name, g.name AS group_name, d.active, d.created_at
+SELECT d.id, d.name, g.name AS group_name, d.active, d.sending, d.created_at
 FROM domains d
 JOIN customer_groups g ON g.id = d.group_id
 WHERE (sqlc.narg(group_name)::text IS NULL OR g.name = sqlc.narg(group_name))
