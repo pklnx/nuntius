@@ -23,6 +23,7 @@ import (
 	"github.com/pklnx/nuntius/internal/store"
 	"github.com/pklnx/nuntius/internal/store/storetest"
 	"github.com/pklnx/nuntius/internal/testwait"
+	"github.com/pklnx/nuntius/internal/webapi"
 )
 
 // syncBuffer is a bytes.Buffer safe for concurrent writes and reads.
@@ -409,4 +410,89 @@ func TestMigrateCommandLockTimeout(t *testing.T) {
 	if baselineApplied(t, dbURL) {
 		t.Error("migrate applied version 1 while the lock was held")
 	}
+}
+
+// webSockets sets a directory for the sockets of the web pages. Its path is short,
+// as that of a Unix socket must be.
+func webSockets(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv(config.EnvWebSocketDir, dir)
+	return dir
+}
+
+// serve offers the API of the web pages on its two sockets, and takes them away at
+// its end. Without the directory there is none.
+func TestServeWebAPI(t *testing.T) {
+	url := storetest.NewUnmigrated(t)
+	t.Setenv(config.EnvDatabaseURL, url)
+	_, stop, log := startServeLog(t)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(log.String(), "web pages") {
+		t.Error("serve offers the API without a directory")
+	}
+
+	dir := webSockets(t)
+	_, stop = startServe(t)
+	if _, _, err := execute(t.Context(), options{}, "web", "set", "--admin-name", "admin.example.test", "--user-name", "account.example.test"); err != nil {
+		t.Fatal(err)
+	}
+	for _, page := range []string{"admin", "user"} {
+		client := &http.Client{Timeout: testwait.Limit(t), Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(dir, page+".sock"))
+		}}}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://page/api/session", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(webapi.ClientHeader, "198.51.100.1")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(string(body), "no_session") {
+			t.Errorf("%s: %d %s", page, resp.StatusCode, body)
+		}
+	}
+	if err := stop(); err != nil {
+		t.Errorf("serve ends with %v", err)
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Errorf("sockets after the end: %v, %v", left, err)
+	}
+}
+
+// With a route that names no access, or without a place for the sockets, serve does
+// not start.
+func TestServeRefusesAWebAPIWithoutAccess(t *testing.T) {
+	url := storetest.NewUnmigrated(t)
+	t.Setenv(config.EnvDatabaseURL, url)
+	t.Setenv(config.EnvKEKFile, filepath.Join(t.TempDir(), "kek"))
+	t.Setenv(config.EnvControlGateDir, t.TempDir())
+	dir := webSockets(t)
+	refuses := func(o options, want string) {
+		t.Helper()
+		o.ready = func(net.Addr) { t.Error("serve listens") }
+		ctx, cancel := context.WithTimeout(t.Context(), testwait.Limit(t))
+		defer cancel()
+		if _, _, err := execute(ctx, o, "serve", "--listen", "127.0.0.1:0"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("serve: %v, want an error with %q", err, want)
+		}
+		if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+			t.Errorf("sockets: %v, %v", left, err)
+		}
+	}
+	route := webapi.Routes()[0]
+	route.Path, route.Access = "/api/forgotten", 0
+	refuses(options{webRoutes: append(webapi.Routes(), route)}, "/api/forgotten names no access")
+	t.Setenv(config.EnvWebSocketDir, filepath.Join(dir, "missing"))
+	refuses(options{}, "missing")
 }
