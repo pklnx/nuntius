@@ -98,11 +98,17 @@ yet: without `nuntius-web` nobody would use it. Who sets it must also give the c
 - **Login.** Name, password and code go in one call, so no answer tells a password without a second factor.
   A wrong name costs the same Argon2id. A login always makes a new session and ends the one that
   the browser had; so a recent login is a new one.
-- **Limits**, counted in memory and apart for the two pages, for wrong logins in 10 minutes: 10 from an
-  address (IPv6: a /64), 10 for an account, whether it exists or not, and 50 (administrators) or 200 (users) in all. The
-  tenth from an address bans it, for both pages and on every edge, for 1, then 4, then 24 hours. A network that is never
-  banned has only the other two limits. Ten wrong codes with the right password in 24 hours stop that
-  administrator's password login; the log says so, the answer does not.
+- **Limits**, counted in memory and apart for the two pages, for wrong logins in 10 minutes:
+  - **10 from an address** (IPv6: a /64), or 30 if it had a good login at this page in the last 24 hours. The
+    last one bans it, for both pages and on every edge, for 1, then 4, then 24 hours. As at the
+    [edges](edge-service.md#bans), the same password for the same account counts once here, and a good login
+    does not clear the count. The code does not matter for that: else a ban would show that only the
+    code was wrong. What is remembered is 8 bytes of an HMAC with a key of this process.
+  - **10 for an account**, whether it exists or not, and **50 (administrators) or 200 (users) in all**. Both count every
+    wrong login, repeats included. A network that is never banned has only these two.
+  - **10 wrong codes with the right password in 24 hours** stop that administrator's password login, repeats
+    included. The log says so, the answer does not. The count belongs to the TOTP secret: after
+    `admin reset` and a new set-up it starts from zero.
 - **Argon2id** has one place for both pages, beside the hash lock: a flood of logins does not hold up a command.
   Eight logins of each page can wait for it, 4 from one address, for 5 seconds. Administrators go first.
 - An old hash of a mailbox becomes Argon2id at the first right login. That is a change of the hash, so the

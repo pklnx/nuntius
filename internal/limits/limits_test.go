@@ -37,6 +37,8 @@ const (
 	releases        = "internal/store/refused_release.go"
 	releasePass     = "internal/agent/refused.go"
 	releaseLMTP     = "internal/agent/lmtp.go"
+	pages           = "internal/webapi/attempts.go"
+	pagesPlace      = "internal/webapi/place.go"
 )
 
 // constant is a Go constant or a setting at the start of a line.
@@ -210,6 +212,18 @@ var sources = map[string]struct{ file, expr string }{
 	"Filter: points for a refusal":                                            {"deploy/filter/rspamd/points.lua", `(?m)^  refuse = (\d+),`},
 	"Filter: text of a mail in which letters of two alphabets are looked for": {"deploy/filter/rspamd/spam.lua", `(?m)^local MOST_TEXT = (\d+)$`},
 
+	"Web pages: different wrong logins of one address before a ban": {pages, constant("guessesOfSource")},
+	"Web pages: the same after a good login":                        {pages, constant("guessesOfKnown")},
+	"Web pages: wrong logins remembered of one address":             {pages, constant("maxWrongLogins")},
+	"Web pages: addresses with remembered logins":                   {pages, constant("maxAddresses")},
+	"Web pages: wrong logins for one account":                       {pages, constant("guessesOfAccount")},
+	"Web pages: wrong logins of administrators in all":              {pages, constant("guessesOfAdmins")},
+	"Web pages: wrong logins of users in all":                       {pages, constant("guessesOfUsers")},
+	"Web pages: wrong codes with the right password in a day":       {pages, constant("wrongCodes")},
+	"Web pages: password checks that wait":                          {pagesPlace, constant("maxWaiting")},
+	"Web pages: password checks of one client":                      {pagesPlace, constant("maxOfSource")},
+	"Web pages: seconds that a password check waits":                {pagesPlace, `(?m)^\s*placeWait\s*= (\d+) \* time\.Second$`},
+
 	"Forwarded: recipients of one alias in an hour":               {forwards, constant("forwardHour")},
 	"Forwarded: recipients of one alias in a day":                 {forwards, constant("forwardDay")},
 	"Forwarded: recipients of all aliases of one edge in an hour": {forwards, constant("forwardEdge")},
@@ -236,6 +250,17 @@ func TestTableOfLimits(t *testing.T) {
 			continue
 		}
 		want[row] = strings.ReplaceAll(found[0][1], "_", "")
+	}
+	// A ban by a page is one for the edges, so they count alike.
+	for edge, page := range map[string]string{
+		"Different wrong logins of one address before a ban": "Web pages: different wrong logins of one address before a ban",
+		"The same after a good login":                        "Web pages: the same after a good login",
+		"Wrong logins remembered of one address":             "Web pages: wrong logins remembered of one address",
+		"Addresses with remembered logins":                   "Web pages: addresses with remembered logins",
+	} {
+		if want[edge] != want[page] {
+			t.Errorf("%s: %s at an edge, %s at a page", edge, want[edge], want[page])
+		}
 	}
 	want["Memory of one Argon2id check"] += " MiB"
 	want["Gates: receive buffer, each side"] += " KiB"
