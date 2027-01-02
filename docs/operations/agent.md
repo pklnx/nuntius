@@ -810,8 +810,8 @@ TLS: a new answer is accepted` shows each change. The WARN lines start with
 | `the challenge has expired by this server's clock` | If it comes right after a new challenge, correct the clock |
 | `the challenge is refused` | The responder could not use it. Control makes a new one; if it recurs, report it |
 | `the responder's volume is missing or unsafe`, `the responder's volume cannot be written; every pass tries again` | Check that the agent mounts `edge-acme` read-write, that it belongs to 65532:65532 with mode 0700, and that only the agent writes to it |
-| `a challenge waits, and no responder answers` | Start `edge-acme` (the Compose profile `acme`), and mount its status volume for the agent |
-| `the responder's status cannot be true` | Restart `edge-acme`. If it recurs, treat the container as compromised |
+| `a challenge waits, and no responder answers` | Start `edge-front` (the Compose profile `acme`), and mount its status volume for the agent |
+| `the responder's status cannot be true` | Restart `edge-front`. If it recurs, treat the container as compromised |
 
 The first certificate is loaded at once: without one nobody can log in from
 outside. If sessions from before the last reload are still open then, the agent ends

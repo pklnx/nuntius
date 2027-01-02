@@ -34,6 +34,17 @@ this page, and then it starts again empty.
   sudo sysctl -w net.ipv6.ip_nonlocal_bind=0
   ```
 
+- **Update the edge with `--remove-orphans`** (pklnx/nuntius#220), on every server with `acme` in `COMPOSE_PROFILES`:
+
+  ```sh
+  docker compose up -d --no-build --remove-orphans
+  ```
+
+  The container `edge-acme` is now called `edge-front`. Without `--remove-orphans` the old one stays and keeps
+  port 443, and `edge-front` cannot start: `up` stops with an error, and the next certificate would not come. The same
+  command again with `--remove-orphans` repairs that. If you have added containers of your own to this
+  Compose project, name their file with `-f` too, or they are removed as well.
+
 ## What changes by itself
 
 - **An empty `EDGE_IPV6=` in `.env` now means "no IPv6"** (pklnx/nuntius#212). In 0.3.0 it meant the
@@ -41,5 +52,8 @@ this page, and then it starts again empty.
 - **After a change of `EDGE_IPV4` or `EDGE_IPV6`, `docker compose up -d --no-build` is enough**
   (pklnx/nuntius#215). In 0.3.0 the edge could lose its DNS by that, and mail to other servers waited. If that
   has happened to a server, the update repairs it.
+- **`edge-front` takes the place of `edge-acme`** (pklnx/nuntius#220). `COMPOSE_PROFILES` needs no change: with
+  `acme`, port 443 is still open only while Let's Encrypt validates a name. The container may use 48 MiB, before 32 MiB.
+  The firewall file of the edge has only new comments, so there is no need to load it again.
 - **Migration 00017 adds tables for administrators** (pklnx/nuntius#219). There is none after the update, and
   nothing to do. Going back with `migrate down` removes them, and the bans that came from the web pages.

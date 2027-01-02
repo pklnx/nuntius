@@ -210,8 +210,8 @@ no secret: the socket's directory is the boundary, and only the agent mounts it.
 | Edge Dovecot | `client.pem` combines its local key and certificate; `trust.pem`, `nuntius.conf`, and `server.pem` if the edge holds a public mail certificate; directory0750/group 61143, files0440; only agent RW and edge Dovecot RO |
 | Store Dovecot | `users`, `master`, `mail-crypt-private.pem`, `mail-crypt-public.pem`, `trust.pem`, `nuntius.conf`; directory0750/group 61143, files0440; only agent RW and store Dovecot RO |
 | Postfix | `generation`0444, `tls.pem`0400 if the edge holds a public mail certificate, directory0700, all 65532:65532; agent RW, only Postfix RO |
-| Edge ACME | `challenge.json`0400 and `generation`0444, directory0700, all 65532:65532, at `/var/lib/nuntius/edge-acme` (`--edge-acme-dir`); agent RW, only the ACME responder RO |
-| ACME status | The responder's `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-acme-status` (`--edge-acme-status-dir`); agent RO |
+| Edge ACME | `challenge.json`0400 and `generation`0444, directory0700, all 65532:65532, at `/var/lib/nuntius/edge-acme` (`--edge-acme-dir`); agent RW, only `edge-front` RO |
+| ACME status | `status.sock` of `edge-front`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-acme-status` (`--edge-acme-status-dir`); agent RO |
 | Gate status | Gate-owned socket0600 in separate0700 volume; agent RO |
 | Edge status | `nuntius-edge`'s `status.sock`0600 in a separate0700 volume, 65532:65532, at `/run/nuntius-edge-status` (`--edge-replica-status-dir`); agent RO |
 | Edge queue | `queue.json`0644 of root, numbers without addresses, at `/run/nuntius-queue` (`--edge-queue-dir`); Postfix RW, only agent RO |

@@ -162,7 +162,7 @@ administrators.
 
 [Public mail TLS state](public-tls.md) describes the state, the ACME worker and what
 control answers each edge; [the operator page](../operations/tls.md) describes the
-`tls` commands. The [ACME responder](public-tls.md#the-acme-responder) (`edge-acme`)
+`tls` commands. The [front on port 443](public-tls.md#the-front-on-port-443) (`edge-front`)
 is in the template and waits for challenges, which
 [the agent](agent.md#public-tls-pklnxnuntius100) fetches from control. The worker
 waits until an operator configures ACME, and there is no public mail listener.
@@ -927,8 +927,9 @@ make image-scripts-test           # check-source, source-listing.sh, nuntius-sog
 ### The Compose template
 
 [`docker-compose.yml`](../../docker-compose.yml) holds every role, one
-profile each (architecture section 7), and `edge-acme` a profile of its own,
-`acme`, for a server that gets its certificates from Let's Encrypt; with
+profile each (architecture section 7). `edge-front` has two of its own:
+`acme`, for a server that gets its certificates from Let's Encrypt, and `front`, for one that will show
+web pages ([the front](public-tls.md#the-front-on-port-443)). With
 `COMPOSE_PROFILES=control,edge,acme,store,filter,groupware` it is the template
 "all roles on one server": 22 containers, plus the one-shot
 `edge-addresses`, which exits once it has checked the edge addresses. It
@@ -961,7 +962,7 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
 | Role | Containers | Network (internal) |
 |---|---|---|
 | control | `nuntius`, `postgres`, `control-unbound` | `control-private`; `nuntius` and `control-unbound` also on `control-egress`, which has a way out and is not internal |
-| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-acme` | `edge-private`; `edge-postfix`, `edge-dovecot` and `edge-unbound` also on `edge-public`, which has a way out; `edge-acme` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
+| edge | `edge-postfix`, `edge-dovecot`, `edge-unbound`, `nuntius-edge`, `edge-front` | `edge-private`; `edge-postfix`, `edge-dovecot` and `edge-unbound` also on `edge-public`, which has a way out; `edge-front` only on `edge-public`; `nuntius-edge` on none (Unix sockets only) |
 | store | `store-dovecot` | `store-private` |
 | filter | `filter-rspamd`, `filter-valkey`, `filter-clamd`, `filter-freshclam`, `filter-olefy`, `filter-unbound` | `filter-private`; `filter-olefy` (olefy has no authentication) holds only rspamd and olefy; `filter-freshclam` holds only freshclam and `filter-unbound`; `filter-unbound` and `filter-freshclam` also on `filter-egress`, which has a way out and is not internal; `filter-valkey` on none (a Unix socket only) |
 | groupware | `groupware-sogo`, `groupware-memcached` | `groupware-private` |
@@ -970,8 +971,8 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
 
 - **Only the ports 25, 465, 587, 993, 995 and 443 are published**, to `EDGE_IPV4` and `EDGE_IPV6`:
   25, 465 and 587 by `edge-postfix`, 993 and 995 by `edge-dovecot`, 443 by
-  `edge-acme`, which listens there only while an ACME challenge is open. Without the
-  profile `acme`, no 443. Outbound
+  `edge-front`, which listens there only while an ACME challenge is open, or always with the
+  profile `front`. Without the profiles `acme` and `front`, no 443. Outbound
   mail is SNATed to them. A wildcard there (`0.0.0.0`, `::` or another
   spelling of them) is refused by
   [`deploy/edge/check-edge-addresses.sh`](../../deploy/edge/check-edge-addresses.sh),
@@ -986,7 +987,7 @@ with `up -d` then, and expect every edge lookup to be temporary (`451 4.3.0`,
   in the container listens and no data is handled (measured: 8 of 6468
   probes accepted, no `220` banner). After a refusal, fix `.env`, then
   run `up` again.
-  `edge-acme`'s image has no shell; its command makes the same check on the
+  `edge-front`'s image has no shell; its command makes the same check on the
   addresses in `--published` and exits 64. The check is in
   Compose and not in `./nuntius`, because `./nuntius` never starts the edge role.
 - **Without IPv6** (pklnx/nuntius#212) `EDGE_IPV6` is empty. Compose cannot leave a line of `ports:`
