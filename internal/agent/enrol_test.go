@@ -46,6 +46,7 @@ func TestRoleList(t *testing.T) {
 		"":                                    {[]string{}, nil},
 		"store,control,edge":                  {[]string{"control", "edge", "store"}, nil},
 		"filter,control,edge,store,acme":      {[]string{"control", "edge", "store", "filter"}, nil},
+		"edge,acme,front":                     {[]string{"edge"}, nil},
 		"edge, store,edge":                    {[]string{"edge", "store"}, nil},
 		"groupware":                           {[]string{}, nil},
 		"*":                                   {[]string{}, []string{"*"}},

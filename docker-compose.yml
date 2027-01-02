@@ -37,9 +37,8 @@
 # filter-olefy, an internal network for rspamd and olefy only,
 # filter-freshclam, one for freshclam and its resolver only, and the three
 # networks with a way out: edge-public, where three services publish the only
-# ports (Postfix 25, 465 and 587, edge Dovecot 993 and 995, the ACME
-# responder 443) and edge-unbound asks name servers; control-egress, where
-# nuntius gets the mail certificate (docs/operations/tls.md); and
+# ports (Postfix 25, 465 and 587, edge Dovecot 993 and 995, edge-front 443)
+# and edge-unbound asks name servers; control-egress, where nuntius gets the mail certificate (docs/operations/tls.md); and
 # filter-egress, where filter-unbound asks name servers and filter-freshclam fetches
 # the virus signatures. On the last two
 # nothing is published and nothing listens. The internal networks use the gateway mode
@@ -251,8 +250,8 @@ services:
     environment:
       GOMEMLIMIT: 24MiB
       GOMAXPROCS: "1"
-    # The roles are this server's profiles; the agent ignores acme and
-    # groupware. They come from .env or the shell: with
+    # The roles are this server's profiles; acme, front and groupware are no
+    # work for the agent. They come from .env or the shell: with
     # `docker compose --profile` alone the list is empty.
     command:
       - agent
@@ -329,12 +328,12 @@ services:
 
   # Refuses an edge address that means every interface (0.0.0.0, :: and
   # their other spellings; deploy/edge/check-edge-addresses.sh, #61). It
-  # runs once on every `up`; there, edge-postfix, edge-dovecot and edge-acme
+  # runs once on every `up`; there, edge-postfix, edge-dovecot and edge-front
   # start, and publish their ports, only after it exited 0. It runs in the
   # nuntius-dovecot image, which the edge role has anyway, with no network. A
   # start that skips the dependency (`restart`, `docker start`, `up --no-deps`)
   # does not run it; the first step of edge-postfix and edge-dovecot does
-  # (below), and edge-acme's command checks them itself.
+  # (below), and edge-front's command checks them itself.
   edge-addresses:
     <<: *service
     profiles: [edge]
@@ -453,28 +452,38 @@ services:
         ipv4_address: ${NUNTIUS_SUBNET4:-172.29}.3.10
         ipv6_address: ${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::10
 
-  # The ACME responder (nuntius acme-responder; docs/development/public-tls.md):
-  # answers the CA's TLS-ALPN-01 validations, and has port 443 open only while
-  # the agent has put a challenge into edge-acme (pklnx/nuntius#100). Its own
-  # profile, next to edge: a server that only imports certificates leaves
-  # `acme` out and publishes no 443. It is on edge-public only and holds no key
-  # but the challenge's. Its health asks the status socket, so it is healthy
-  # with 443 closed.
-  edge-acme:
+  # The front on port 443 (nuntius front; docs/development/public-tls.md). It reads
+  # only the first message of each TLS connection. The CA's TLS-ALPN-01 validation of
+  # a waiting challenge, which the agent puts into the volume edge-acme
+  # (pklnx/nuntius#100), is answered here. Two profiles, next to edge:
+  #   acme   the port is open only while there is a challenge;
+  #   front  it is always open, and every other connection with a name goes on
+  #          unopened to control (pklnx/nuntius#220). The way there is not in this
+  #          file yet: until then such a connection is closed.
+  # A server that only imports certificates and shows no pages has neither, and
+  # publishes no 443. It is on edge-public only and holds no key but the challenge's.
+  # Its health asks the status socket, so it is healthy with 443 closed. Until 0.3.0
+  # the service was edge-acme: the volumes keep that name.
+  edge-front:
     <<: *service
-    profiles: [acme]
+    profiles: [acme, front]
     image: ${NUNTIUS_IMAGE:-${NUNTIUS_REGISTRY:-ghcr.io/pklnx}/nuntius:${NUNTIUS_VERSION:-dev}}
     build: .
     user: "65532:65532"
     read_only: true
-    mem_limit: 32m
+    # 64 connections that are passed on, with about 320 KiB each in socket buffers,
+    # 64 whose first message is being read, with half of that, and 16 MiB for Go
+    # (docs/development/architecture.md, section 9).
+    mem_limit: 48m
     cpus: 0.5
     pids_limit: 64
     environment:
-      GOMEMLIMIT: 24MiB
+      GOMEMLIMIT: 16MiB
+    # --profiles comes from .env or the shell: with `docker compose --profile` alone
+    # it is empty, and the port stays closed without a challenge.
     # --published repeats the addresses of ports: below, so that the command
     # refuses a wildcard however the container is started, like edge-postfix.
-    command: ["acme-responder", "--listen", "${NUNTIUS_SUBNET4:-172.29}.3.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::20", "--published", "${EDGE_IPV4:-192.0.2.10}${EDGE_IPV6:+,}${EDGE_IPV6:-}"]
+    command: ["front", "--profiles", "${COMPOSE_PROFILES:-}", "--listen", "${NUNTIUS_SUBNET4:-172.29}.3.20,${NUNTIUS_SUBNET6:-fd7c:3b9e:5a21}:3::20", "--published", "${EDGE_IPV4:-192.0.2.10}${EDGE_IPV6:+,}${EDGE_IPV6:-}"]
     volumes:
       # Read-only here; only the agent writes to it.
       - edge-acme:/var/lib/nuntius/edge-acme:ro

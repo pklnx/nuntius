@@ -58,8 +58,15 @@ several servers, control comes first.
    minutes:
 
    ```sh
-   docker compose up -d --no-build
+   docker compose up -d --no-build --remove-orphans
    ```
+
+   **Do not leave out `--remove-orphans`.** The container `edge-acme` is now called `edge-front`
+   (pklnx/nuntius#220), and the old one would keep port 443: then `up` stops with an error, other containers can
+   stay stopped too, so that mail waits, and the next certificate does not come. The same command with
+   `--remove-orphans` repairs that. Before this step Compose can warn about the orphan container
+   `nuntius-edge-acme-1`; that is normal. If you have added containers of your own to this Compose project,
+   name their file with `-f` too, or they are removed as well.
 8. When `docker compose ps` shows everything as healthy, try the waiting mail once:
 
    ```sh
@@ -166,6 +173,8 @@ What that means for passwords, new mailboxes and mail that waits is the same as 
 - **After a change of `EDGE_IPV4` or `EDGE_IPV6`, `docker compose up -d --no-build` is enough**
   (pklnx/nuntius#215). In 0.3.0 the edge could lose its DNS by that, and mail to other servers waited. If that
   has happened to a server, the update repairs it.
+- **`edge-front` takes the place of `edge-acme`** (pklnx/nuntius#220). `COMPOSE_PROFILES` needs no change: with
+  `acme`, port 443 is still open only while Let's Encrypt validates a name. The container may use 48 MiB, before 32 MiB.
 - **A login in the moment of a change now works** (pklnx/nuntius#213). In 0.3.0 it could get the error
   `Temporary authentication failure` while control published any change, for example a new mailbox.
 - **Edge Dovecot keeps its login helpers when nobody logs in** (pklnx/nuntius#211). Before, a login on an older

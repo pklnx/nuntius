@@ -19,8 +19,8 @@ const healthcheckTimeout = 5 * time.Second
 
 // newHealthcheckCmd is the container's health probe (the image has no
 // curl): it asks the local serve's /healthz and exits 0 on 200, 1
-// otherwise. It needs no database URL. With --acme-status-dir it asks the ACME
-// responder's status socket instead, which has no TCP health port.
+// otherwise. It needs no database URL. With --acme-status-dir it asks the
+// front's status socket instead, which has no TCP health port.
 func newHealthcheckCmd() *cobra.Command {
 	var listen, acmeStatusDir string
 	cmd := &cobra.Command{
@@ -58,7 +58,7 @@ func newHealthcheckCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&listen, "listen", "", "serve's listen address host:port (default $"+config.EnvListen+" or "+config.DefaultListen+")")
-	cmd.Flags().StringVar(&acmeStatusDir, "acme-status-dir", "", "ask the ACME responder's status socket in this directory instead")
+	cmd.Flags().StringVar(&acmeStatusDir, "acme-status-dir", "", "ask the status socket of nuntius front in this directory instead")
 	cmd.MarkFlagsMutuallyExclusive("listen", "acme-status-dir")
 	return cmd
 }

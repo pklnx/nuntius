@@ -7,7 +7,7 @@
 #
 # 26  on control-egress are exactly nuntius and control-unbound, on filter-egress
 #     filter-unbound and filter-freshclam, and nothing of theirs listens there (test 8); on
-#     edge-public are Postfix, Dovecot, the ACME responder and edge-unbound. A
+#     edge-public are Postfix, Dovecot, edge-front and edge-unbound. A
 #     listener on the host's own edge addresses is reachable from these, over IPv4
 #     and IPv6, and from no other container. The bridges of the three
 #     networks have their fixed names, Postfix and edge-unbound their fixed MAC
@@ -35,7 +35,7 @@ egress_checks() {
 		[ "$got" = "$want" ] && pass "test 26: on $n are only $got" || fail "test 26: on $n are [$got], want [$want]"
 	done <<-'EOF'
 		control-egress nuntius control-unbound
-		edge-public edge-postfix edge-dovecot edge-acme edge-unbound
+		edge-public edge-postfix edge-dovecot edge-front edge-unbound
 		filter-egress filter-unbound filter-freshclam
 	EOF
 	for s in edge-postfix:02:6e:75:6e:03:10 edge-unbound:02:6e:75:6e:03:53; do
@@ -98,7 +98,7 @@ signal.pause()' "$EDGE_IPV4" "$EDGE_IPV6" >"$listener/port" &
 			[ "$line" = "$s" ] || reached+=("$line")
 		done
 		got=$(printf '%s\n' "${reached[@]}" | sort)
-		want=$(printf "%s $EDGE_IPV4 $EDGE_IPV6\n" nuntius control-unbound edge-postfix edge-dovecot edge-acme edge-unbound filter-unbound filter-freshclam | sort)
+		want=$(printf "%s $EDGE_IPV4 $EDGE_IPV6\n" nuntius control-unbound edge-postfix edge-dovecot edge-front edge-unbound filter-unbound filter-freshclam | sort)
 		[ "$got" = "$want" ] && pass "test 26: only nuntius, the resolvers, freshclam and the containers of edge-public have a way out of their networks" ||
 			fail "test 26: a listener on the host is reached by [$(paste -sd ';' - <<<"$got")], want [$(paste -sd ';' - <<<"$want")]"
 	else

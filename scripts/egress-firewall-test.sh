@@ -7,7 +7,7 @@
 # that the names and addresses in the files are the template's.
 #
 #   containers  nuntius, control-unbound (bridge nuntius-egress), edge-postfix,
-#               edge-dovecot, edge-acme, edge-unbound (bridge nuntius-edge),
+#               edge-dovecot, edge-front, edge-unbound (bridge nuntius-edge),
 #               filter-unbound and filter-freshclam (bridge nuntius-filter),
 #               as in docker-compose.yml
 #   outside     public addresses, a local network, cloud metadata services
@@ -31,7 +31,7 @@
 #
 # Then for the edge's file, next to control's:
 #   - Postfix reaches port 25 and edge-unbound port 53 of public addresses, and
-#     nothing else; Dovecot and the ACME responder reach nothing. What the file
+#     nothing else; Dovecot and edge-front reach nothing. What the file
 #     forbids ends, also from before the load; all answer clients and the host,
 #     also when no neighbour is known;
 #   - no container gets a packet out with the address of Postfix or edge-unbound,

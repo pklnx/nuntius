@@ -41,7 +41,7 @@
 #     same network can (#61); every container is on exactly its networks,
 #     with exactly its fixed addresses (nuntius-edge: network_mode none,
 #     no address); only edge-postfix (25, 465, 587), edge-dovecot (993, 995)
-#     and edge-acme (443) publish ports, on EDGE_IPV4 and EDGE_IPV6. The line in architecture section 7
+#     and edge-front (443) publish ports, on EDGE_IPV4 and EDGE_IPV6. The line in architecture section 7
 #     that lists the internal subnets, read from the document (one fixed
 #     form, checked before it runs) and run with no active profile, lists
 #     exactly the subnets this test checks (#66).
@@ -85,7 +85,7 @@
 #     first bundle (generation 1).
 # 18–21 the gates (scripts/compose-gate-test.sh).
 # 22  nuntius-edge's boundary (scripts/compose-edge-test.sh).
-# 23  the ACME responder (scripts/compose-acme-test.sh).
+# 23  the front on port 443 (scripts/compose-acme-test.sh).
 # 24  the agent's boundary, before it is enrolled (scripts/compose-agent-test.sh).
 # 25  store Dovecot (scripts/compose-store-test.sh): quota, POP3 over the
 #     master user, compressed mail, another mail key, and the session limits
@@ -130,7 +130,7 @@ die() {
 # The planned services: the 22 containers of the five roles, including four gates and the agent.
 expected_services=(
 	nuntius control-gate postgres control-unbound
-	nuntius-edge edge-postfix edge-dovecot edge-unbound edge-gate edge-acme
+	nuntius-edge edge-postfix edge-dovecot edge-unbound edge-gate edge-front
 	store-dovecot store-gate
 	filter-rspamd filter-valkey filter-clamd filter-freshclam filter-olefy filter-unbound filter-gate
 	groupware-sogo groupware-memcached
@@ -155,7 +155,7 @@ declare -A want_networks=(
 	[control-unbound]="control-egress control-private"
 	[nuntius-edge]="none"
 	[edge-postfix]="edge-private edge-public"
-	[edge-acme]="edge-public"
+	[edge-front]="edge-public"
 	[edge-dovecot]="edge-private edge-public"
 	[edge-unbound]="edge-private edge-public"
 	[store-dovecot]="store-private"
@@ -176,7 +176,7 @@ declare -A want_networks=(
 declare -A want_published=(
 	[edge-postfix]="25 465 587"
 	[edge-dovecot]="993 995"
-	[edge-acme]="443"
+	[edge-front]="443"
 )
 
 # The one-shot services: each runs once per start and must exit 0.
@@ -294,6 +294,7 @@ done
 . scripts/compose-agent-test.sh
 . scripts/compose-egress-test.sh
 acme_refusals
+front_update
 
 # smtp_talk <host> <port> <line>...: an SMTP/LMTP client in bash. It reads
 # the greeting, then sends each line and prints the server's reply to it
@@ -575,8 +576,8 @@ check_listeners() {
 		else
 			fail "$t: $s has $n listening sockets, want none: $(paste -sd ' ' - <<<"$socks")"
 		fi
-	# Without a challenge edge-acme has at most the socket of Docker's DNS.
-	elif [ "$n" = 0 ] && [ "$s" != edge-acme ]; then
+	# Without a challenge edge-front has at most the socket of Docker's DNS.
+	elif [ "$n" = 0 ] && [ "$s" != edge-front ]; then
 		fail "$t: $s has no listening socket"
 	elif [ "$bad" = 0 ]; then
 		pass "$t: $s: $n listening sockets: exactly [${planned[*]}], and $lo on loopback"

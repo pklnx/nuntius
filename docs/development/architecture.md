@@ -102,7 +102,7 @@ Prototype files are cited by their path in this repository's `prototypes/`.
 | Role | Containers | Purpose |
 |---|---|---|
 | **control** | `nuntius` (`nuntius serve`: API, admin UI, the internal anchors (section 5a), the key-encryption key and the sealed secrets (section 5), ACME client, desired-state API for agents), `postgres` | The only authoritative state. |
-| **edge** | `postfix` (MX 25, submission 587/465), `dovecot` (proxy only: IMAP, POP3, ManageSieve, LMTP proxy), `nuntius-edge` (`nuntius edge`: Postfix socketmap, Dovecot auth backend, bans, HTTPS front for autoconfig/autodiscover, MTA-STS, reverse proxy to admin UI and webmail), `edge-acme` (`nuntius acme-responder`: the ACME TLS-ALPN-01 challenge on 443, open only while there is one; pklnx/nuntius#99) | Internet-facing; stateless apart from the Postfix queue. |
+| **edge** | `postfix` (MX 25, submission 587/465), `dovecot` (proxy only: IMAP, POP3, ManageSieve, LMTP proxy), `nuntius-edge` (`nuntius edge`: Postfix socketmap, Dovecot auth backend, bans), `edge-front` (`nuntius front`: port 443. It answers the ACME TLS-ALPN-01 challenge and passes every other TLS connection with a name on, unopened; pklnx/nuntius#99, pklnx/nuntius#220) | Internet-facing; stateless apart from the Postfix queue. |
 | **store** | `dovecot` (mail storage, LMTP, Sieve/Pigeonhole, mail_crypt and mail_compress) | Holds the mailboxes placed on it. |
 | **filter** | `rspamd` (normal workers), `clamd`, `freshclam` (fetches the virus signatures), `olefy`, `valkey` (what the filter remembers) | Scanning, DKIM signing, Bayes, delay of doubtful mail. |
 | **groupware** | `sogo`, `memcached`, `groupware-web` (static files, in front of `sogod`) | Webmail, CalDAV/CardDAV, vacation and filters through ManageSieve. Reached only through the edge's HTTPS front, which authenticates (section 4a). |
@@ -117,7 +117,10 @@ Prototype files are cited by their path in this repository's `prototypes/`.
   because the release pipeline (#5) and pinning are simpler with one Go
   image, and pklnx/archivum ships one binary too
   (pklnx/archivum's `docs/development/architecture.md:3`).
-- **Decision: the HTTPS front on the edge is the Go service.** **Rejected:**
+- **Decision: the HTTPS front on the edge is a mode of the Go binary, `edge-front`.** It
+  does not open TLS: the keys of the web names stay on control, so a taken-over edge
+  reads no session of an administrator (pklnx/nuntius#216). It is not in `nuntius-edge`,
+  which holds all password hashes and keeps no network. **Rejected:**
   nginx or Caddy as an extra image (mailcow uses nginx), because the routes
   are few and the Go service has the per-domain data. SOGo's static files get
   their own `groupware-web`, reachable only through the groupware's gate.
@@ -135,7 +138,7 @@ flowchart LR
     postfix["postfix"]
     edovecot["dovecot proxy"]
     kedge["nuntius-edge"]
-    eacme["edge-acme"]
+    efront["edge-front"]
     egate["gate"]
   end
   subgraph store["store role (one or more)"]
@@ -163,8 +166,8 @@ flowchart LR
 
   internet -->|"25, 465, 587"| postfix
   internet -->|"993, 995, 4190"| edovecot
-  internet -->|"443 (HTTPS front, 0.4.0)"| kedge
-  internet -->|"443 (acme-tls/1)"| eacme
+  internet -->|"443"| efront
+  efront -->|"TLS, unopened (0.4.0)"| egate
   postfix -->|"socketmap"| kedge
   edovecot -->|"Lua passdb"| kedge
   postfix -->|"milter"| egate
@@ -1524,10 +1527,9 @@ socket for the local agent only, no network listener; see
 sockets (R-AUTH-SOCKET). The edge's public ports (25, 465, 587, 993, 995,
 4190, 443) are internet listeners and do not pass a gate. In 0.2.0, 443
 answers only the ACME `acme-tls/1` challenge (TLS-ALPN-01, RFC 8737;
-#93, #102): `edge-acme`, a container of its own that is on
-edge-public only and listens only while a challenge is open ([Public mail
-TLS](public-tls.md#the-acme-responder)). The HTTPS front comes in 0.4.0 and
-then shares the port. Port 4190 opens with
+#93, #102). Since 0.4.0 it belongs to `edge-front`, a container of its own that is on
+edge-public only: with the profile `acme` alone it listens only while a challenge is
+open, with the profile `front` always ([the front](public-tls.md#the-front-on-port-443)). Port 4190 opens with
 ManageSieve in 0.4.0. No port 80 is published. **Rejected:** HTTP-01,
 because it needs a public port 80.
 
@@ -2445,7 +2447,7 @@ groupware in it, and no mail went to other servers.
 | edge | postfix | real run: 9 and 53 MiB; up to about 208 MiB with TLS on all 70 connections and 15 deliveries, 10 of them to other servers (pklnx/nuntius#163) | 320 MiB |
 | edge | dovecot proxy | real run: 18 and 68 MiB with 200 IMAP connections; 175 MiB with 1024 silent TLS connections on 993 and 995 (pklnx/nuntius#5); the limit with the login limits of section 5 (maintainer, 2026-12-06) | 384 MiB |
 | edge | nuntius-edge | real run: 10 and 139 MiB, the second while 200 connections logged in. It holds the replica of all mailboxes, plus one 64 MiB Argon2id array for each concurrent verification (m=64 MiB, #93). #99 bounds the concurrent verifications so that they fit, and measures the peak; pklnx/nuntius#112 frees each array before its worker takes the next login ([Edge service](edge-service.md), "Throughput tuning"). | 384 MiB |
-| edge | edge-acme | real run: 7 and 14 MiB; measured peak 13.1 MiB (`memory.peak`, arm64) with 200 clients doing handshakes and 100 silent ones for 20 s; idle 2.6 MiB | 32 MiB |
+| edge | edge-front | measured without the socket buffers, arm64 (pklnx/nuntius#220): 17 MiB with all 64 connections that are passed on full in both directions and 64 more that stop near the end of a first message of 60 KiB; 9 MiB if those say nothing; 7 MiB at rest (`docker stats`). The buffers come on top, see the table of the gates below | 48 MiB |
 | store | dovecot | real run: 6 and 513 MiB with 200 IMAP connections; on arm64 200 IMAP sessions hold 391 MiB after the login and up to 653 MiB under load (pklnx/nuntius#5, "The store limit scales with sessions" below) | 1 GiB for 200 IMAP, 20 POP3 and 20 LMTP sessions |
 | filter | rspamd | real run: 88 and 1132 MiB, the second with three mails of 99 MiB and others beside them. The test that needs the most is `scripts/filter-test.sh gates`. One mail of 100 MiB, HTML with very many links, needs 875 to 977 MiB in CI; not all of it is given back, and a series of such mails reached 1024 MiB (pklnx/nuntius#160). A series with other large mails beside it: 1313 to 1414 MiB in CI. With two copies of 24.9 MiB always waiting for control 1401 to 1500 MiB in five runs on arm64, without them 1295 and 1323 MiB there (pklnx/nuntius#167). With Bayes 1455 (400 mails learned) to 1490 MiB in three runs on arm64 (pklnx/nuntius#165), with the block lists on 1429 to 1534 MiB in CI (pklnx/nuntius#203, 18 values) and 1528 MiB in one run on arm64 (pklnx/nuntius#168). If an operator teaches it a mail with 600 parts 100 times during the largest mails: up to 1648 MiB. `scripts/filter-test.sh gates` fails above 90 % of the limit, so that the next growth shows in the pull request that brings it | 1792 MiB |
 | filter | clamd + freshclam | real run: clamd 962 and 2123 MiB, the second while it loaded new signatures, freshclam 1 and 8 MiB; upstream: 1.2 GiB for the engine, about 2.4 GiB during the daily concurrent reload; 3 GiB minimum, 4 GiB preferred | 3 GiB (clamd 2944 MiB, freshclam 128 MiB) |
@@ -2528,9 +2530,11 @@ about 6.7 MiB during these probes; this is not a saturated control benchmark.
 | edge | 512, and 72 for the filter | 146 MiB | 24 MiB | 170 MiB | 224 MiB |
 | store | 256 | 64 MiB | 24 MiB | 88 MiB | 128 MiB |
 | control | 128 | 32 MiB | 24 MiB | 56 MiB | 32 MiB |
+| `edge-front`, no gate | 64, and 64 whose first message is read | 24 MiB | 16 MiB | 40 MiB | 48 MiB |
 
-The rest is for what the kernel keeps besides. `TestGateMemory` checks edge and store
-with a quarter more, 320 KiB for each connection. One user has at most 39 IMAP and 7
+The rest is for what the kernel keeps besides. `TestGateMemory` checks edge, store and
+`edge-front` with a quarter more, 320 KiB for each connection, and half of it for one
+that has only the client's side. One user has at most 39 IMAP and 7
 POP3 connections, about 12 MiB. Above its
 number of connections a gate closes new ones and goes on. The control gate keeps
 32 MiB: agents connect to it, up to 32 of them, with small messages, and refused mail
@@ -2566,15 +2570,15 @@ a machine that does not count it to the containers:
   (before 33). Without delay there is no loss.
 
 Per role (sum of the limits above, without gate, agent and `unbound`):
-control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 5120 MiB, groupware
+control 896 MiB, edge 1136 MiB, store 1024 MiB, filter 5120 MiB, groupware
 640 MiB.
 
-- **All roles on one server:** the sum of the limits is **9792 MiB, about
+- **All roles on one server:** the sum of the limits is **9808 MiB, about
   9.6 GiB**, with five gates, one agent and three `unbound`. ClamAV is 3 GiB
   of it.
 
-  Arithmetic: per role 896 + 1120 + 1024 + 5120 + 640 = 8800, plus gates
-  2 × 32 + 96 + 224 + 128 = 512, the agent 96 and `unbound` 3 × 128 = 384, gives 9792.
+  Arithmetic: per role 896 + 1136 + 1024 + 5120 + 640 = 8816, plus gates
+  2 × 32 + 96 + 224 + 128 = 512, the agent 96 and `unbound` 3 × 128 = 384, gives 9808.
 
   **By milestone:**
   - The 14 containers of 0.1.0's template have 6464 MiB of it: 6336 MiB,
@@ -2587,8 +2591,10 @@ control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 5120 MiB, groupware
     `edge-gate` 32 MiB more, and pklnx/nuntius#165 adds freshclam (128 MiB),
     Postfix got 64 MiB more for the mail to other servers (pklnx/nuntius#163), and rspamd
     128 MiB more for the copies of refused mail (pklnx/nuntius#167) and 128 MiB more for
-    learning and block lists (pklnx/nuntius#168): the
-    template totals **9696 MiB**.
+    learning and block lists (pklnx/nuntius#168): 9696 MiB.
+  - For 0.4.0 `edge-front` (48 MiB) takes the place of `edge-acme` (32 MiB,
+    pklnx/nuntius#220): the template totals **9712 MiB**. Without the profiles `acme` and
+    `front` it is 9664 MiB.
   - The groupware gate (32 MiB) and groupware-web (64 MiB) add 96 MiB later. There is no `rspamd-proxy` on the edge (128 MiB in the first plan): the
     edge gate brings the mails to the filter.
 
@@ -2606,7 +2612,7 @@ control 896 MiB, edge 1120 MiB, store 1024 MiB, filter 5120 MiB, groupware
   from 8 GiB with the Argon2id limits), **with Docker Engine 28 or later**
   (section 7: below 28 the internal networks either fail to start or,
   on 26 and older, are not isolated from the host). The sum of limits is
-  9792 MiB. All limits follow from one target size, 50 active mailboxes on
+  9808 MiB. All limits follow from one target size, 50 active mailboxes on
   such a server (maintainer, 2026-12-24; [Every limit](#every-limit)). The rest is for the host, Docker and the page cache. Disk: the images of the template,
   measured (#26; Docker's image size on the CI runner): Postgres
   456 MB, ClamAV 338 MB (with its signatures), SOGo 302 MB, rspamd 204
@@ -2818,11 +2824,16 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Agent: seconds to fetch a released mail | 90 | `refusedFetch`, `internal/agent/refused.go` | The try failed, nobody has the mail |
 | Agent: seconds for a released mail and the answers | 420 | `lmtpMail`, `internal/agent/lmtp.go` | The connection is closed: the try failed, or after the end of the mail the result is unknown |
 | Agent: seconds for the answers of the stores | 150 | `lmtpLast`, `internal/agent/lmtp.go` | The result is unknown |
-| ACME responder: connections | 64 | `maxConns`, `internal/acmeresponder/responder.go` | Closed at once |
+| Front: connections passed on | 64 | `maxWeb`, `internal/acmeresponder/places.go` | A new one is closed after its first message. Validations go on |
+| Front: connections that are not passed on | 64 | `maxOpening`, same file | The oldest is closed and the new one stays |
+| Front: KiB of a first message | 64 | `maxHello`, `internal/acmeresponder/hello.go` | The connection is closed |
+| Front: seconds of a first message | 5 | `connTimeout`, `internal/acmeresponder/responder.go` | The connection is closed, also during the answer to a validation |
+| Front: seconds without a byte | 30 | `idleTimeout`, `internal/acmeresponder/pass.go` | A connection that is passed on is reset. Until then it keeps its place, also if only its last bytes are not read yet |
+| Front: seconds for the next hop to answer | 5 | `nextTimeout`, same file | The connection is closed |
 | Firewall file: IMAP connections of one client | 250 | `clients`, `deploy/edge/egress.nft` | Refused at once by the host, only where the operator [loads the file](../operations/mail.md#load-the-firewall-file). 50 people with 4 each need 200. For IPv6 a client is a /64 |
 | Firewall file: POP3 connections of one client | 60 | As above | As above |
 | Firewall file: one client on 25, 465 and 587 | 12 | As above, for each port | As above. Postfix itself refuses more than 10 with `421`, which takes one of its processes |
-| ACME responder: connections of one client | 16 | `maxSource`, same file | Closed at once. For IPv6 a client is a /64 |
+| Front: connections of one client | 16 | `maxSource`, `internal/acmeresponder/places.go` | Of both kinds together. Closed at once. For IPv6 a client is a /64 |
 | Store: IMAP sessions | 200 | `imap`, `deploy/store/dovecot/dovecot.conf` | The login fails for now; Dovecot logs `process_limit (200) reached` ([stored mail](../operations/mail.md#number-of-connections)) |
 | Store: POP3 sessions | 20 | `pop3`, same file | As for IMAP |
 | Store: deliveries | 20 | `lmtp`, same file | The delivery is put off |
@@ -2862,7 +2873,7 @@ what it is stands behind the links and in the budget above. For a larger server 
 | Memory / processes of `agent` | 96 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap |
 | Memory / processes of `edge-addresses` | 16 MiB / 16 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Runs only for a moment at the start |
 | Memory / processes of `edge-postfix` | 320 MiB / 512 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Up to about 208 MiB with all 70 connections in use, all with TLS, and 15 deliveries (measured) |
-| Memory / processes of `edge-acme` | 32 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
+| Memory / processes of `edge-front` | 48 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. Has room for all its connections with full buffers |
 | Memory / processes of `nuntius-edge` | 384 MiB / 128 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below, no swap. Logins and mail for this edge fail for now until it is back |
 | Memory / processes of `edge-dovecot` | 384 MiB / 200 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below. If a login process ends, up to 64 connections end with it |
 | Memory / processes of `edge-unbound` | 128 MiB / 64 | `mem_limit`, `pids_limit`, `docker-compose.yml` | The rule below |
@@ -2900,7 +2911,7 @@ host has some and the row does not say otherwise. Then the kernel ends a process
 it. If that was its main process, Docker starts the container again. Above its
 number of processes (threads count too) a new one cannot start. Dovecot, Postfix and
 PostgreSQL go on with those they have. Our Go programs (`nuntius`, `agent`,
-`nuntius-edge`, `edge-acme` and the gates) end when they cannot start a thread;
+`nuntius-edge`, `edge-front` and the gates) end when they cannot start a thread;
 Docker starts them again, and the connections of a gate end with it.
 
 ## 10. Data model sketch
@@ -3093,9 +3104,10 @@ notifications, which come with internal submission in 0.4.0 (maintainer, 2026-12
   0.5.0's plan must add a path and must not route SOGo's submission through
   the unauthenticated internal relay, which would let any groupware container
   send with any sender (security property 1).
-- **`nuntius-edge` has no gated path to the control admin UI** (0.4.0, which
-  builds the admin login). Section 1 has the edge's HTTPS front reverse-proxy
-  the admin UI, but control's gate lists no admin UI listener (section 5a).
+- **The edge has no gated path to the control admin UI** (0.4.0, which
+  builds the admin login). Half of it is done: `edge-front` has port 443 and would pass
+  the connections on without opening them (pklnx/nuntius#220). The listeners of the edge's and
+  control's gates for them are still missing (section 5a), so it closes them.
 - **Rehash write-back** (0.2.0, #98 and #99). Section 4 has `nuntius-edge`
   rehash a password on login, but no endpoint carries a hash from an edge to
   control (section 5). Those plans design that

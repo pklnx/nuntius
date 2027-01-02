@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -36,6 +37,7 @@ type harness struct {
 	dir    string
 	status string
 	looks  chan time.Time
+	front  bool
 	log    bytes.Buffer // read only after stop
 	stop   func()
 
@@ -61,23 +63,31 @@ func privateDir(t *testing.T) string {
 	return d
 }
 
-// start runs a responder that gives a connection an hour, so that only what a
-// test does ends one.
-func start(t *testing.T) *harness { t.Helper(); return startWith(t, time.Hour) }
+// start runs a responder with the profile acme that gives a connection an hour, so
+// that only what a test does ends one.
+func start(t *testing.T) *harness { t.Helper(); return startWith(t, time.Hour, false, nil) }
 
-func startWith(t *testing.T, timeout time.Duration) *harness {
+// profiles runs a test of the responder twice: with the profile acme alone, and
+// through the open front. No page is behind it.
+func profiles(t *testing.T, test func(t *testing.T, h *harness)) {
+	for name, front := range map[string]bool{"acme": false, "front": true} {
+		t.Run(name, func(t *testing.T) { test(t, startWith(t, time.Hour, front, nil)) })
+	}
+}
+
+func startWith(t *testing.T, timeout time.Duration, front bool, next func(context.Context, netip.AddrPort) (net.Conn, error)) *harness {
 	t.Helper()
-	h := &harness{t: t, dir: privateDir(t), status: privateDir(t), looks: make(chan time.Time), now: time.Date(2026, 12, 24, 11, 0, 0, 0, time.UTC)}
+	h := &harness{front: front, t: t, dir: privateDir(t), status: privateDir(t), looks: make(chan time.Time), now: time.Date(2026, 12, 24, 11, 0, 0, 0, time.UTC)}
 	cfg := Config{
 		Listen:    []netip.Addr{netip.MustParseAddr("172.29.3.20"), netip.MustParseAddr("fd7c:3b9e:5a21:3::20")},
 		Published: []netip.Addr{netip.MustParseAddr("192.0.2.10")},
-		Dir:       h.dir, StatusDir: h.status,
+		Dir:       h.dir, StatusDir: h.status, Front: front,
 	}
-	r, err := New(cfg, Options{Log: slog.New(slog.NewTextHandler(&h.log, nil)), Now: h.clock, Looks: h.looks, Listen: h.listen})
+	r, err := New(cfg, Options{Log: slog.New(slog.NewTextHandler(&h.log, nil)), Now: h.clock, Looks: h.looks, Listen: h.listen, Next: next})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.timeout = timeout
+	r.timeout, r.idle = timeout, timeout
 	h.r = r
 	before := r.status.Load()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -156,11 +166,12 @@ func (h *harness) want(listening bool, refusal string) Status {
 	if s.Listening != listening || s.RefusalCode != refusal {
 		h.t.Fatalf("status %+v, want listening=%v, refusal %q", s, listening, refusal)
 	}
-	// Exactly the two latest ports are open, or none. A closed port is not
-	// dialled: the kernel may have given its number to another listener.
-	open := h.open()
-	if !listening && len(open) != 0 || listening && !slices.Equal(open, h.latest()) {
-		h.t.Fatalf("ports %v are open, want listening=%v", open, listening)
+	// Exactly the two latest ports are open, or none. The front's are always open.
+	// A closed port is not dialled: the kernel may have given its number to another
+	// listener.
+	open, want := h.open(), listening || h.front
+	if !want && len(open) != 0 || want && !slices.Equal(open, h.latest()) {
+		h.t.Fatalf("ports %v are open, want open=%v", open, want)
 	}
 	for _, a := range open {
 		c, err := net.DialTimeout("tcp", a, testwait.Limit(h.t))
@@ -244,6 +255,9 @@ func (h *harness) dialFrom(client byte, name string, protocols ...string) (state
 	if n, err := c.Read(make([]byte, 1)); n != 0 || err == nil {
 		h.t.Fatalf("the responder sent application data (%d, %v)", n, err)
 	}
+	if _, err := c.NetConn().Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		h.t.Fatalf("a validation ends with %v, want a proper end", err)
+	}
 	return c.ConnectionState(), cert, nil
 }
 
@@ -300,8 +314,9 @@ func TestListensOnlyWithChallenge(t *testing.T) {
 	}
 }
 
-func TestDeadline(t *testing.T) {
-	h := start(t)
+func TestDeadline(t *testing.T) { profiles(t, testDeadline) }
+
+func testDeadline(t *testing.T, h *harness) {
 	begin := h.clock()
 	expires := begin.Add(50 * time.Minute)
 	b, id := h.challenge(1, expires, mail)
@@ -332,8 +347,9 @@ func TestDeadline(t *testing.T) {
 	h.want(false, RefusalExpired)
 }
 
-func TestVolumeRefusals(t *testing.T) {
-	h := start(t)
+func TestVolumeRefusals(t *testing.T) { profiles(t, testVolumeRefusals) }
+
+func testVolumeRefusals(t *testing.T, h *harness) {
 	good, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
 	path := filepath.Join(h.dir, publictls.ChallengeFile)
 	for _, c := range []struct {
@@ -369,8 +385,9 @@ func TestVolumeRefusals(t *testing.T) {
 }
 
 // Nothing but a validation gets a certificate.
-func TestHandshakes(t *testing.T) {
-	h := start(t)
+func TestHandshakes(t *testing.T) { profiles(t, testHandshakes) }
+
+func testHandshakes(t *testing.T, h *harness) {
 	b, _ := h.challenge(1, h.clock().Add(time.Minute), "imap.example.org", mail)
 	h.write(b)
 	h.want(true, "")
@@ -415,10 +432,14 @@ func TestHandshakes(t *testing.T) {
 	if s := h.r.Status(); s.Counters.Answered != 4 || s.Counters.Refused < 11 {
 		t.Errorf("counters %+v, want 4 answered and at least 11 refused", s.Counters)
 	}
-	// One line for the opened port and one for the end, none for a connection.
-	log := h.log.String()
-	if n := strings.Count(log, "\n"); n != 2 || strings.Contains(log, "PRIVATE") || strings.Contains(log, "127.0.0.1") {
-		t.Errorf("want two lines and nothing of a connection, got %d:\n%s", n, log)
+	// One line for the challenge, one for the end and one for the front's port; none
+	// for a connection.
+	log, lines := h.log.String(), 2
+	if h.front {
+		lines = 3
+	}
+	if n := strings.Count(log, "\n"); n != lines || strings.Contains(log, "PRIVATE") || strings.Contains(log, "127.0.0.1") {
+		t.Errorf("want %d lines and nothing of a connection, got %d:\n%s", lines, n, log)
 	}
 }
 
@@ -437,12 +458,13 @@ func (l countedListener) Close() error {
 	return err
 }
 
+// countedConn can do all that the program's own connection can.
 type countedConn struct {
-	net.Conn
+	*net.TCPConn
 	closed func()
 }
 
-func (c *countedConn) Close() error { defer c.closed(); return c.Conn.Close() }
+func (c *countedConn) Close() error { defer c.closed(); return c.TCPConn.Close() }
 
 func (l countedListener) Accept() (net.Conn, error) {
 	c, err := l.Listener.Accept()
@@ -456,7 +478,7 @@ func (l countedListener) Accept() (net.Conn, error) {
 		l.h.changed.Notify()
 	}
 	add(1)
-	return &countedConn{Conn: c, closed: sync.OnceFunc(func() { add(-1) })}, nil
+	return &countedConn{TCPConn: c.(*net.TCPConn), closed: sync.OnceFunc(func() { add(-1) })}, nil
 }
 
 // silent opens n connections of one client that say nothing.
@@ -464,14 +486,24 @@ func (h *harness) silent(client byte, n int) []net.Conn {
 	h.t.Helper()
 	conns := make([]net.Conn, n)
 	for i := range conns {
-		c, err := h.from(client).Dial("tcp", h.address())
-		if err != nil {
-			h.t.Fatal(err)
-		}
-		h.t.Cleanup(func() { _ = c.Close() })
-		conns[i] = c
+		conns[i] = h.connection(client)
 	}
 	return conns
+}
+
+// connection opens one of client's. The reset of a refused one can come before the
+// dial returns: then it is one that has ended.
+func (h *harness) connection(client byte) net.Conn {
+	h.t.Helper()
+	c, err := h.from(client).Dial("tcp", h.address())
+	if errors.Is(err, syscall.ECONNRESET) {
+		c, _ = net.Pipe()
+		_ = c.Close()
+	} else if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { _ = c.Close() })
+	return c
 }
 
 // closed waits until the responder has closed c.
@@ -505,28 +537,30 @@ func (h *harness) validates(client byte) {
 	}
 }
 
-// At most 64 connections are open at once; the others are closed at once. The
-// end of the challenge closes them all.
+// At most 64 connections without a web place are open at once. A new one always
+// stays, and the oldest goes. The end of the challenge closes them all.
 func TestConnectionBounds(t *testing.T) {
 	h := start(t)
 	b, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
 	h.write(b)
 	h.look()
 	var conns []net.Conn
-	for client := range byte(maxConns / maxSource) {
+	for client := range byte(maxOpening / maxSource) {
 		conns = append(conns, h.silent(client+1, maxSource)...)
 	}
-	h.waitActive(maxConns)
-	// More than its own 16, none of which it may keep.
-	for _, c := range h.silent(100, maxSource+1) {
-		h.closed(c, "a connection above 64")
+	h.waitActive(maxOpening)
+	late := h.silent(100, maxSource+1)
+	h.closed(late[maxSource], "a client's 17th connection")
+	for _, c := range conns[:maxSource] {
+		h.closed(c, "the oldest of 65 connections")
 	}
-	h.waitActive(maxConns)
-	_ = conns[0].Close()
-	h.waitActive(maxConns - 1)
-	h.validates(100)
+	h.waitActive(maxOpening)
+	conns = append(conns[maxSource:], late[:maxSource]...)
+	// A validation is a new connection too, and one place is free after it.
+	h.validates(101)
+	h.closed(conns[0], "the oldest beside a validation")
 	conns = conns[1:]
-	h.waitActive(maxConns - 1)
+	h.waitActive(maxOpening - 1)
 	h.write(nil)
 	h.want(false, RefusalWaiting)
 	h.waitActive(0)
@@ -535,15 +569,34 @@ func TestConnectionBounds(t *testing.T) {
 	}
 }
 
+// A connection that has ended takes no place from the others: after as many as there
+// are places, one after the other, the silent one from before is still open.
+func TestEndedConnectionGivesItsPlaceBack(t *testing.T) {
+	h := startWith(t, time.Hour, true, nil)
+	first := h.silent(1, 1)[0]
+	h.waitActive(1)
+	for range maxOpening {
+		c := h.connect(2)
+		_, _ = c.Write([]byte("no TLS"))
+		h.closed(c, "a connection without TLS")
+		h.waitActive(1)
+	}
+	_ = first.SetReadDeadline(time.Now())
+	if _, err := first.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("the silent connection was closed: %v", err)
+	}
+}
+
 // One client that opens far more connections than there are places keeps 16.
 // The others are closed at once and wait nowhere, so a certificate's ten names
 // can still be validated at the same time from another address.
-func TestOneSourceLeavesRoom(t *testing.T) {
-	h := start(t)
+func TestOneSourceLeavesRoom(t *testing.T) { profiles(t, testOneSourceLeavesRoom) }
+
+func testOneSourceLeavesRoom(t *testing.T, h *harness) {
 	b, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
 	h.write(b)
 	h.look()
-	flood := h.silent(1, 5*maxConns)
+	flood := h.silent(1, 5*maxOpening)
 	h.waitActive(maxSource)
 	for _, c := range flood[maxSource:] {
 		h.closed(c, "a connection above the client's 16")
@@ -567,7 +620,7 @@ func TestOneSourceLeavesRoom(t *testing.T) {
 
 // A silent client is cut off by the connection's own deadline.
 func TestSilentClientIsClosed(t *testing.T) {
-	h := startWith(t, connTimeout)
+	h := startWith(t, connTimeout, false, nil)
 	b, _ := h.challenge(1, h.clock().Add(time.Minute), mail)
 	h.write(b)
 	h.look()
@@ -640,7 +693,7 @@ func TestStatusIsClosedAndHasNoKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"schema":1,"listening":true,"order_epoch":9,"challenge_id":"` + id + `","expires_at":"2026-12-24T11:01:00Z","refusal_code":"","counters":{"answered":0,"refused":0}}`
+	want := `{"schema":1,"listening":true,"order_epoch":9,"challenge_id":"` + id + `","expires_at":"2026-12-24T11:01:00Z","refusal_code":"","counters":{"answered":0,"passed":0,"refused":0}}`
 	if string(got) != want {
 		t.Fatalf("status %s\nwant   %s", got, want)
 	}
@@ -684,8 +737,9 @@ func TestAddresses(t *testing.T) {
 
 // A challenge that replaces an open one is answered at once, and the old one
 // no longer.
-func TestReplacedChallenge(t *testing.T) {
-	h := start(t)
+func TestReplacedChallenge(t *testing.T) { profiles(t, testReplacedChallenge) }
+
+func testReplacedChallenge(t *testing.T, h *harness) {
 	expires := h.clock().Add(50 * time.Minute)
 	b, _ := h.challenge(1, expires, "imap.example.org", mail)
 	h.write(b)

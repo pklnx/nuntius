@@ -12,7 +12,7 @@
 declare -A want_listen=(
 	[agent]="" # its health on loopback
 	[nuntius-edge]=""
-	[edge-acme]="" # nothing without a challenge; test 23 has one
+	[edge-front]="" # nothing without a challenge; test 23 has one, and the profile front
 	[edge-gate]="tcp:edge-private:7400 tcp:edge-private/6:7400 tcp:edge-private:7401 tcp:edge-private/6:7401 tcp:edge-private:20000 tcp:edge-private/6:20000 tcp:edge-private:20001 tcp:edge-private/6:20001 tcp:edge-private:20002 tcp:edge-private/6:20002 tcp:edge-private:20004 tcp:edge-private/6:20004"
 	[store-gate]="tcp:mesh:7143 tcp:mesh/6:7143 tcp:mesh:7110 tcp:mesh/6:7110 tcp:mesh:7024 tcp:mesh/6:7024 tcp:store-private:7400 tcp:store-private/6:7400 tcp:store-private:7401 tcp:store-private/6:7401"
 	[filter-gate]="tcp:filter-private:7400 tcp:filter-private/6:7400 tcp:filter-private:7401 tcp:filter-private/6:7401" # without certificates from the agent no 7332 and no 7402; scripts/filter-way-test.sh has one

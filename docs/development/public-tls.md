@@ -388,47 +388,97 @@ latencies, CPU and peak memory/OOM state. Local functional results do not certif
 native cgroup capacity. Native amd64/arm64 acceptance, infrastructure negative
 proofs, two independent implementation reviews and exact-head CI remain gates.
 
-## The ACME responder
+## The front on port 443
 
 Let's Encrypt validates a name with TLS-ALPN-01 (RFC 8737): it connects to port
 443 of the name's address, and the edge must answer with a certificate that
-control made for this one validation. `nuntius acme-responder` does that in the
-container `edge-acme`, behind the Compose profile `acme`. A server that only
-imports certificates leaves the profile out and publishes no port 443.
+control made for this one validation. Browsers of the web pages will come to the same port.
+Two containers cannot publish one port of one address, so one container has it:
+`edge-front`, with the command `nuntius front` (pklnx/nuntius#99, pklnx/nuntius#220).
 
-The agent (pklnx/nuntius#100) puts the challenge into the volume `edge-acme`,
-which the responder mounts read-only: `challenge.json` (0400) first, then
+It reads the first message of a connection, the ClientHello, and then decides:
+
+| First message | What happens |
+|---|---|
+| The only protocol is `acme-tls/1`, and the challenge has the name | The front answers the validation itself |
+| Any other with a name, also a validation of a name that the challenge does not have | The connection goes to the next hop unopened, from its first byte on |
+| No name, no TLS, more than 64 KiB, or not complete within 5 seconds | The connection is closed |
+
+The front has no key of a web name, so it cannot read what it passes on. It sends nothing
+before it has decided. Who is not answered sees a connection that is reset, no TLS alert and no
+certificate.
+
+**The next hop is not there yet.** The way through the gates of edge and control comes as the next part of
+pklnx/nuntius#220, as `Options.Next` of `internal/acmeresponder`. It gets the client's address, for
+the PROXY header. Until then the connection is closed right after its first message and holds no
+place. It is the same when the next hop refuses. A next hop that does not answer at all holds one of the
+64 places for web connections for 5 seconds; then the connection is closed.
+
+**Two profiles,** next to `edge`. The command reads them from `COMPOSE_PROFILES`:
+
+| Profile | Port 443 |
+|---|---|
+| `acme` | open only while there is a valid challenge, and only validations are answered |
+| `front`, with or without `acme` | always open |
+| neither | not published: a server that only imports certificates and shows no web pages |
+
+With `docker compose --profile front` alone `COMPOSE_PROFILES` is empty, and the front does as with `acme`.
+
+Compose does not remove a container whose profiles are no longer named, also not with
+`--remove-orphans`. So who takes `front` out and has no `acme` there either also removes the container.
+Otherwise it goes on, with port 443 open:
+
+```sh
+docker compose rm --stop --force edge-front
+```
+
+The agent (pklnx/nuntius#100) puts the challenge into the volume `edge-acme` (the container's
+name until 0.3.0), which the front mounts read-only: `challenge.json` (0400) first, then
 `generation` (0444). Both are in a directory of uid 65532 with mode 0700. To end
 a challenge, the agent removes `challenge.json` and raises `generation`. The
-responder looks once a second.
+front looks once a second.
 
-**Port 443 is closed unless a valid challenge is there.** The process then has no
-listening socket at all. It opens the port on its two fixed addresses, both or
+**With the profile `acme` alone, port 443 is closed unless a valid challenge is there.** The process
+then has no listening socket at all. It opens the port on its two fixed addresses, both or
 neither, and closes it when the challenge is removed or replaced by something it
 refuses, at the challenge's deadline, and at the latest one hour after it read
 it, so a host clock that is behind does not keep it open. Closing the port also
-closes the open connections.
+closes the open connections. With the profile `front` the port stays open, and at the same moments
+only the answers to validations end.
 
-It accepts a challenge only if all of this is true; otherwise the port stays
-closed and the status says `challenge_refused`:
+It accepts a challenge only if all of this is true; otherwise it answers no validation
+and the status says `challenge_refused`:
 
 - one P-256 key, and one to ten certificates of at most 4096 bytes for it;
 - each certificate has exactly one name, its own, and is no CA;
 - each has the critical `acmeIdentifier` extension with 32 bytes, and no other
   critical extension that Go does not know.
 
-The responder does not know the configured names. Control and the agent compare
+The front does not know the configured names. Control and the agent compare
 the challenge's names with them.
 
-**What the port answers:** a handshake goes on only if the client offers exactly
-one protocol, `acme-tls/1`, and a name that has a challenge. This is checked
-before a certificate is chosen, so every other client gets a TLS alert and no
-certificate. After the handshake the connection is closed; no application data is
-read. There are at most 64 connections at once, each for at most five seconds, and
-at most 16 of them from one IPv4 address or IPv6 /64. Every connection is accepted
-at once and closed if there is no place for it, so none stands in the kernel's queue
-before a validation. 16 is enough for the CA: it validates from several addresses, and
+After the handshake of a validation the connection is closed; no application data is
+read.
+
+**Places.** Every connection is accepted at once, so none stands in the kernel's queue
+before a validation. There are two kinds of places:
+
+- 64 for connections whose first message is still coming or whose validation is being answered, each
+  for at most five seconds in all. **If all are taken, the oldest connection is closed and the new one
+  stays.** So nobody can hold these places with silent connections. A validation fails only if 64
+  others come after it before it is done, which takes a few round trips.
+- 64 for connections that are passed on. A further one is closed after its first message. They are
+  never closed for another one, and a validation does not need such a place.
+
+One IPv4 address or IPv6 /64 has at most 16 places of both kinds together. 16 is enough for the CA:
+it validates from several addresses, and
 one of them asks for at most the ten names of a certificate at the same time.
+
+A connection that is passed on ends when both sides have ended it, when one of them breaks, or after 30 seconds
+without a byte in either direction. **It keeps its place until the other sides have taken every byte** that the kernel
+still holds for them, and at the end of the 30 seconds it is reset and the kernel drops them. Otherwise
+clients that never read could leave any amount behind, outside the places and the memory limit. Each has 4 KiB to copy and at most 32 KiB of socket buffers for each direction and side,
+which Linux doubles ([the limits](architecture.md#every-limit)).
 Connections are counted in the status and never logged.
 
 **Status:** `GET /status` on `/run/nuntius-acme-status/status.sock` (0600 in a
@@ -437,26 +487,23 @@ Connections are counted in the status and never logged.
 | Field | Content |
 |---|---|
 | `schema` | 1 |
-| `listening` | whether port 443 is open |
+| `listening` | whether port 443 is open and the front answers the validations of the challenge it holds |
 | `order_epoch`, `challenge_id`, `expires_at` | the challenge it holds, 0 and empty without one; `challenge_id` is the digest that the agent reports to control |
-| `refusal_code` | why it does not listen: `waiting` (no challenge), `challenge_refused`, `expired`, `not_listening` (the port cannot be opened; tried again every second), `stopped`; empty while it listens |
-| `counters` | `answered` and `refused` connections since the start |
+| `refusal_code` | why `listening` is false: `waiting` (no challenge), `challenge_refused`, `expired`, `not_listening` (the port cannot be opened; tried again every second), `stopped`; otherwise empty |
+| `counters` | `answered`, `passed` and `refused` connections since the start |
 
 **Health:** `nuntius healthcheck --acme-status-dir /run/nuntius-acme-status` is
 green when the status socket answers, also with port 443 closed, which is the
-normal state. It is red when there is no answer, and on `not_listening`.
+normal state with the profile `acme` alone. It is red when there is no answer, and on `not_listening`.
 
 **Addresses:** `--listen` takes the container's own addresses and `--published`
 the host addresses that Docker publishes the port to. The command refuses a
 wildcard in either (exit 64), because Docker would then publish 443 on every
 interface.
 
-**A later HTTPS front** on port 443 (0.4.0) must share the port with `edge-acme` or take
-over its validations: two containers cannot publish the same port of one address.
-
 **What remains possible:**
 
-- `edge-acme` is on `edge-public`, like Postfix and edge Dovecot. Someone who takes over the
+- `edge-front` is on `edge-public`, like Postfix and edge Dovecot. Someone who takes over the
   process could open connections to the outside, and could answer a validation
   that they started themselves for a name that points to this edge. These
   connections leave from the edge addresses that SPF names, so it could send mail
@@ -464,10 +511,12 @@ over its validations: two containers cannot publish the same port of one address
   where the operator [loads it](../operations/mail.md#load-the-firewall-file). Its `dns:` in the
   template keeps Docker from passing its questions for names on to a name server, which the
   file could not see. What is left is an answer to a client. The process holds no
-  mail key, no password and no path to another role.
-- One client cannot fill the connections: it gets 16 of the 64. Four or more
-  addresses (for IPv6, four /64) can fill them all during a challenge, and the
-  validation then fails. The next try has a new challenge. Where Docker hides the
+  mail key, no key of a web name, no password and no path to another role.
+- One client cannot fill the places: it gets 16. Four or more
+  addresses (for IPv6, four /64) can. For the first 64 places they must open 64 new connections
+  within the few round trips of a validation, again and again: from about 200 to 640 a second, depending
+  on how long the validation takes and how busy the front is. Then it fails, and the next try has a new challenge. The 64 places for web pages they can hold for
+  as long as they like, with one byte in 30 seconds on each connection. The web pages are then not reachable; mail and
+  validations go on. Where Docker hides the
   clients' addresses (no DNAT), all clients share the 16, and one can fill them.
-- From 0.4.0 the HTTPS front needs port 443 of the same addresses. It then has to
-  pass `acme-tls/1` handshakes on to this responder.
+- The front sees the name in a first message, as everybody on the way does.
